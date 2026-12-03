@@ -2470,6 +2470,22 @@ body.page-projects #dock, body.page-settings #dock, body.page-tool #dock { displ
 .beta-chip { display: inline-block; margin-left: 8px; padding: 1px 7px; border-radius: 999px; font: 600 10.5px/1.5 var(--sans, inherit); letter-spacing: 0.04em; text-transform: uppercase; vertical-align: 2px; color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent); }
 .ultra-agree { margin: 10px 0 2px; }
 .computer-use-warn .use-missing { margin: 8px 0 0; color: var(--text); }
+/* Computer Use's app lists: two cards, each its chips over a line to add one, none touching. */
+.cu-apps { display: flex; flex-direction: column; gap: 12px; max-width: 620px; }
+.cu-list { display: flex; flex-direction: column; gap: 10px; padding: 14px 16px; border: 1px solid var(--border); border-radius: 14px; background: var(--surface); }
+.cu-list .what { display: flex; flex-direction: column; gap: 3px; }
+.cu-list .what b { font-weight: 550; font-size: 14px; }
+.cu-list .what span { font-size: 12.5px; line-height: 1.45; color: var(--text-3); }
+.cu-chips { display: flex; flex-wrap: wrap; gap: 6px 8px; }
+.cu-chips:empty { display: none; }
+.cu-chip { display: inline-flex; align-items: center; gap: 6px; padding: 3px 4px 3px 11px; border-radius: 999px; border: 1px solid var(--border); background: var(--hover); font-size: 13px; }
+.cu-chip button { display: grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; color: var(--text-3); }
+.cu-chip button:hover { background: var(--pressed); color: var(--text); }
+.cu-chip button svg { width: 12px; height: 12px; }
+.cu-add { display: flex; gap: 8px; }
+.cu-add input { flex: 1; min-width: 0; font: 13.5px var(--sans); color: var(--text); background: var(--bg); border: 1px solid var(--border-strong); border-radius: 9px; padding: 6px 10px; outline: 0; }
+.cu-add input:focus { border-color: color-mix(in srgb, var(--text) 35%, transparent); }
+.cu-apps .settings-sub { margin: 0; }
 .computer-use-warn kbd { font: 12px var(--mono); padding: 0 5px; border-radius: 5px; border: 1px solid var(--border-strong); background: var(--surface); }
 .tunnel-box { margin-top: 10px; }
 .tunnel-row { flex-wrap: wrap; row-gap: 12px; }
@@ -11452,6 +11468,50 @@ async function drawInstructions(box) {
   area.onkeydown = (e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !save.disabled) { e.preventDefault(); store(); } };
 }
 
+// Computer Use's app lists, in Settings: the only apps it may control (none, any app) and the apps it never
+// controls. Both only ever keep it out of more; password managers, and windows that ask, are kept out whatever
+// is on them.
+function computerAppLists() {
+  const box = el("div", "cu-apps");
+  const lists = { only: [], never: [], file: "", file_apps: [] };
+  const LISTS = [
+    ["only", "Only these apps", "Empty, Computer Use may control any app. With apps here, it controls those alone and stops at any other."],
+    ["never", "Never these apps", "Computer Use stops before these, whatever else is set. Password managers are never controlled."],
+  ];
+  const draw = () => {
+    box.innerHTML = LISTS.map(([key, title, sub]) => `<div class="cu-list" data-list="${key}"><span class="what"><b>${title}</b><span>${sub}</span></span><div class="cu-chips">${lists[key].map((name, i) => `<span class="cu-chip"><span class="name">${esc(name)}</span><button type="button" data-remove="${i}" aria-label="Take ${esc(name)} off" data-tip="Take it off">${icon("x")}</button></span>`).join("")}</div><div class="cu-add"><input type="text" name="cu-${key}" placeholder="An app's name, as its menu or title bar shows it" aria-label="Add an app to ${title.toLowerCase()}" autocomplete="off" spellcheck="false"><button type="button" class="btn small" data-add>Add</button></div></div>`).join("")
+      + (lists.file_apps.length ? `<p class="settings-sub cu-file"></p>` : "");
+    const file = box.querySelector(".cu-file");
+    if (file) file.textContent = `Also kept out, from ${lists.file}: ${lists.file_apps.join(", ")}.`;
+  };
+  const save = async (key, names) => {
+    try { Object.assign(lists, await command("computer-use-apps-set", "", null, { [key]: names })); }
+    catch (error) { showFailure(error); }
+    draw();
+  };
+  const add = (key) => {
+    const field = box.querySelector(`[name="cu-${key}"]`);
+    const typed = String(field ? field.value : "").split(",").map((n) => n.trim()).filter(Boolean);
+    if (!typed.length) { if (field) field.focus(); return; }
+    save(key, [...lists[key], ...typed]).then(() => { const again = box.querySelector(`[name="cu-${key}"]`); if (again) again.focus(); });
+  };
+  box.addEventListener("click", (e) => {
+    const list = e.target.closest("[data-list]");
+    if (!list) return;
+    const key = list.dataset.list;
+    const remove = e.target.closest("[data-remove]");
+    if (remove) { save(key, lists[key].filter((_, i) => i !== +remove.dataset.remove)); return; }
+    if (e.target.closest("[data-add]")) add(key);
+  });
+  box.addEventListener("keydown", (e) => {
+    const list = e.target.closest && e.target.closest("[data-list]");
+    if (e.key === "Enter" && list && e.target.tagName === "INPUT") { e.preventDefault(); add(list.dataset.list); }
+  });
+  draw();
+  command("computer-use-apps", "", null).then((r) => { Object.assign(lists, r); draw(); }, () => { /* an older Flash: no lists */ });
+  return box;
+}
+
 function drawGeneral(body) {
   body.innerHTML = `<h2 class="settings-section">Appearance</h2><p class="settings-sub">How Flash looks in this browser. System follows your computer's light or dark setting.</p><div class="appearance" role="radiogroup" aria-label="Appearance"></div>`;
   const grid = body.querySelector(".appearance");
@@ -11742,7 +11802,7 @@ function drawGeneral(body) {
   const humanRow = el("button", "setting-row computer-use-human-row", `<span class="what"><b>Move like a person</b><span>The pointer travels along a curve, quick in the middle and slowing as it arrives, sometimes overshooting a little; it rests on a button before clicking, and text comes a key at a time in a typist's rhythm. Websites that block robots see a hand on the mouse. Off, it jumps straight there. Fast mode always jumps.</span></span><span class="switch" aria-hidden="true"></span>`);
   humanRow.type = "button";
   humanRow.setAttribute("role", "switch");
-  const showUse = () => {
+  let showUse = () => {
     useRow.setAttribute("aria-checked", !!info.computer_use);
     useRow.disabled = !info.computer;
     useNeeds.hidden = !!info.computer;
@@ -11796,7 +11856,11 @@ function drawGeneral(body) {
   body.appendChild(mouseRow);
   body.appendChild(humanRow);
   body.appendChild(fastRow);
+  const appLists = computerAppLists();
+  body.appendChild(appLists);
   body.appendChild(useWarn);
+  const showUseRows = showUse;
+  showUse = () => { showUseRows(); appLists.hidden = !info.computer_use; };
   showUse();
 
   // The briefing, on or off: off, its button, its dot and Alt B go, and Flash stops looking for new cards.

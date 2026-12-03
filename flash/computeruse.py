@@ -425,8 +425,8 @@ def _check_window(action: str, args: dict) -> None:
     why = agentguard.check(system(), at)
     if why:
         raise UseError(
-            f"Not doing that: {why}, which asks agents not to work it. "
-            "Tell the user what is needed there and let them do it."
+            f"Not doing that: {why}. Tell the user what is needed there "
+            "and let them do it."
         )
 
 

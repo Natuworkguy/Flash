@@ -12,7 +12,13 @@ Flash for anything:
     any part of it);
   * the user named the app in Flash's own setting, COMPUTER_USE_NEVER
     (names, comma separated);
+  * the user keeps a list of the only apps Flash may work,
+    COMPUTER_USE_ONLY, and the app is not on it;
   * it is a password manager: those are never worked by an agent.
+
+Both of Flash's own lists are set in Settings, Computer Use. They only
+ever keep Flash out of more: nothing on them lets it into a window that
+asks to be left alone in any other way.
 
 Before Computer Use clicks, types or presses a key, it asks which window
 that lands in (the one under the pointer for a click where the system
@@ -31,6 +37,10 @@ from typing import Optional
 
 MARKERS = ("[no agents]", "[no agent]")
 SETTING = "COMPUTER_USE_NEVER"
+ONLY_SETTING = "COMPUTER_USE_ONLY"
+# The most names a list keeps, and the longest name.
+MOST_APPS = 100
+LONGEST_NAME = 100
 NEVER = (
     "1password",
     "bitwarden",
@@ -72,6 +82,74 @@ def _listed() -> tuple[list[str], list[str]]:
     return apps, titles
 
 
+def _names(given) -> list[str]:
+    """GIVEN, a list or text with commas or new lines between names, as
+    a list of names: trimmed, each once, the first spelling kept."""
+
+    if isinstance(given, str):
+        given = given.replace("\n", ",").split(",")
+    out: list[str] = []
+    for name in given or []:
+        text = " ".join(str(name).split())[:LONGEST_NAME].strip(" ,")
+        if text and text.lower() not in (n.lower() for n in out):
+            out.append(text)
+    return out[:MOST_APPS]
+
+
+def _setting(name: str) -> list[str]:
+    try:
+        from .notify import _saved
+
+        return _names(_saved(name))
+    except Exception:  # noqa: BLE001
+        return []
+
+
+def never_apps() -> list[str]:
+    """The apps the user keeps Flash out of, in Settings."""
+
+    return _setting(SETTING)
+
+
+def only_apps() -> list[str]:
+    """The only apps Flash may work, in Settings: [] for no such list."""
+
+    return _setting(ONLY_SETTING)
+
+
+def lists() -> dict:
+    """Both of the user's lists, and where the shared file is with the
+    apps it names, which Flash reads but does not change."""
+
+    try:
+        found = json.loads(deny_file().read_text(encoding="utf-8"))
+        shared = _names([str(a) for a in found.get("apps") or []])
+    except (OSError, ValueError, AttributeError):
+        shared = []
+    return {"only": only_apps(), "never": never_apps(),
+            "file": str(deny_file()), "file_apps": shared}
+
+
+def set_lists(only=None, never=None) -> dict:
+    """Keeps ONLY and NEVER (lists, or text with commas), each left as
+    it is when None, and returns lists()."""
+
+    from .envfile import set_env_var
+    from .paths import ENV_PATH
+
+    for name, given in ((ONLY_SETTING, only), (SETTING, never)):
+        if given is None:
+            continue
+        value = ", ".join(_names(given))
+        os.environ[name] = value
+        set_env_var(ENV_PATH, name, value)
+    return lists()
+
+
+def _on(names: list[str], app: str, bundle: str) -> bool:
+    return any(n.lower() in (app, bundle) for n in names if n)
+
+
 def refused(window: dict) -> str:
     """Why WINDOW ({"app", "bundle", "title"}) is not to be worked, or ""
     when it may be."""
@@ -80,9 +158,11 @@ def refused(window: dict) -> str:
     bundle = str(window.get("bundle") or "").lower()
     title = str(window.get("title") or "")
     if any(m in title.lower() for m in MARKERS):
-        return f'the window "{title}" says [no agents] in its title'
+        return (f'the window "{title}" says [no agents] in its title, '
+                "which asks agents not to work it")
     if any(n == app or n == bundle or (n and n in app) for n in NEVER):
-        return f"{window.get('app') or bundle} is a password manager"
+        return (f"{window.get('app') or bundle} is a password manager, "
+                "which agents never work")
     apps, titles = _listed()
     if any(a and (a == app or a == bundle) for a in apps):
         who = window.get("app") or bundle
@@ -90,6 +170,14 @@ def refused(window: dict) -> str:
     if any(t and t in title.lower() for t in titles):
         return (f'the window "{title}" is on the list of windows agents '
                 "keep out of")
+    only = only_apps()
+    if only and not (app or bundle):
+        return ("Flash cannot tell which app this window is, and only the "
+                "apps on the list in Settings, Computer Use may be "
+                "controlled")
+    if only and not _on(only, app, bundle):
+        return (f"{window.get('app') or bundle} is not on the list of the "
+                "only apps Flash may control, in Settings, Computer Use")
     return ""
 
 
@@ -184,4 +272,7 @@ def check(kind: str, at: Optional[tuple[float, float]] = None) -> str:
     front), or "" to go on."""
 
     found = window(kind, at)
-    return refused(found) if found else ""
+    if found:
+        return refused(found)
+    # Nothing to go by: fine, unless only some apps may be worked.
+    return refused({}) if only_apps() else ""

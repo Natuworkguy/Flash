@@ -59,6 +59,7 @@ from rich.text import Text
 
 from . import agent as subagents
 from . import (
+    agentguard,
     asked_on,
     background,
     briefing,
@@ -7575,6 +7576,16 @@ def command(session: Session, body: dict, browser: str = "") -> dict:
         computeruse.set_mouse_stops(arg in ("on", "1", "true"))
         session.hub.publish({"type": "status"})
         return _computer_use()
+
+    if name == "computer-use-apps":
+        # The only apps Computer Use may control, and the apps it keeps
+        # out of, with the shared file's apps beside them.
+        return agentguard.lists()
+
+    if name == "computer-use-apps-set":
+        # Either list, as the user wrote it: both only ever keep Computer
+        # Use out of more.
+        return agentguard.set_lists(body.get("only"), body.get("never"))
 
     if name == "incoming-calls-setting":
         # Whether sparks may call the user at all.
