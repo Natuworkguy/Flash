@@ -374,6 +374,15 @@ def answer_from(answerer: Answerer) -> Iterator[None]:
         _capture.answerer = before
 
 
+def someone_to_ask() -> bool:
+    """Whether a yes-or-no question on this thread reaches the user: the
+    web page asking for this turn, or the terminal itself. A sub-agent's
+    or a spark's thread, whose output goes to a log, has nobody there."""
+
+    return getattr(_capture, "answerer", None) is not None or (
+        _sink() is None)
+
+
 def remote_answer(question: str) -> Optional[str]:
     """The answer from this thread's answerer, or None to ask here.
     Asked from the terminal and the web alike, it is where a turn is

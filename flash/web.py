@@ -97,6 +97,7 @@ from . import (
     rules,
     scope,
     showcase,
+    signin,
     skills,
     skilltrials,
     sparkcalls,
@@ -7586,6 +7587,16 @@ def command(session: Session, body: dict, browser: str = "") -> dict:
         # Either list, as the user wrote it: both only ever keep Computer
         # Use out of more.
         return agentguard.set_lists(body.get("only"), body.get("never"))
+    if name == "sign-in-sources":
+        # Where Flash may read a login from to sign in to a site, each
+        # off until the user turns it on.
+        return signin.status()
+    if name == "sign-in-set":
+        try:
+            return signin.set_source(str(body.get("source") or ""),
+                                     body.get("on") is True)
+        except signin.SignInError as exc:
+            raise ValueError(str(exc)) from exc
 
     if name == "incoming-calls-setting":
         # Whether sparks may call the user at all.

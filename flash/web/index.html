@@ -2486,6 +2486,10 @@ body.page-projects #dock, body.page-settings #dock, body.page-tool #dock { displ
 .cu-add input { flex: 1; min-width: 0; font: 13.5px var(--sans); color: var(--text); background: var(--bg); border: 1px solid var(--border-strong); border-radius: 9px; padding: 6px 10px; outline: 0; }
 .cu-add input:focus { border-color: color-mix(in srgb, var(--text) 35%, transparent); }
 .cu-apps .settings-sub { margin: 0; }
+/* Sign-in's switches: one card per password manager, a gap between each. */
+.sign-in-rows { display: flex; flex-direction: column; gap: 10px; max-width: 620px; }
+.sign-in-rows .setting-row + .setting-row { margin-top: 0; }
+.sign-in-settings[hidden] { display: none; }
 .computer-use-warn kbd { font: 12px var(--mono); padding: 0 5px; border-radius: 5px; border: 1px solid var(--border-strong); background: var(--surface); }
 .tunnel-box { margin-top: 10px; }
 .tunnel-row { flex-wrap: wrap; row-gap: 12px; }
@@ -11512,6 +11516,35 @@ function computerAppLists() {
   return box;
 }
 
+// Signing in with a saved password, in Settings: each password manager Flash may read a login from, off until
+// the user switches it on. Flash asks before every sign-in; the password never reaches the model or the page.
+function signInSettings() {
+  const box = el("div", "sign-in-settings");
+  box.innerHTML = `<h2 class="settings-section settings-gap">Sign-in<span class="beta-chip">Beta</span></h2><p class="settings-sub">Flash signs in to sites in its own browser with a login from your password manager. It asks you first, every time, naming the site and the account, and types the password only into that site, on https. The model never sees the password, and no chat or log keeps it.</p><div class="sign-in-rows"></div>`;
+  const rows = box.querySelector(".sign-in-rows");
+  const draw = (said) => {
+    rows.innerHTML = "";
+    for (const source of (said && said.sources) || []) {
+      const row = el("button", "setting-row sign-in-row", `<span class="what"><b>${esc(source.name)}</b><span>${esc(source.note)}</span></span><span class="switch" aria-hidden="true"></span>`);
+      row.type = "button";
+      row.dataset.source = source.key;
+      row.setAttribute("role", "switch");
+      row.setAttribute("aria-checked", !!source.on);
+      // One that can't work here can still be switched off, never on.
+      row.disabled = !source.ready && !source.on;
+      row.onclick = async () => {
+        const on = row.getAttribute("aria-checked") !== "true";
+        row.setAttribute("aria-checked", on);
+        try { draw(await command("sign-in-set", "", null, { source: source.key, on })); }
+        catch (error) { row.setAttribute("aria-checked", !on); showFailure(error); }
+      };
+      rows.appendChild(row);
+    }
+  };
+  command("sign-in-sources", "", null).then(draw, () => { box.hidden = true; /* an older Flash: no sign-in */ });
+  return box;
+}
+
 function drawGeneral(body) {
   body.innerHTML = `<h2 class="settings-section">Appearance</h2><p class="settings-sub">How Flash looks in this browser. System follows your computer's light or dark setting.</p><div class="appearance" role="radiogroup" aria-label="Appearance"></div>`;
   const grid = body.querySelector(".appearance");
@@ -11862,6 +11895,8 @@ function drawGeneral(body) {
   const showUseRows = showUse;
   showUse = () => { showUseRows(); appLists.hidden = !info.computer_use; };
   showUse();
+
+  body.appendChild(signInSettings());
 
   // The briefing, on or off: off, its button, its dot and Alt B go, and Flash stops looking for new cards.
   body.insertAdjacentHTML("beforeend", `<h2 class="settings-section settings-gap">Briefing</h2><p class="settings-sub">What came in while you were away, as a list of cards: unread email and messages, sparks' reports, finished waits and what is coming up.</p>`);

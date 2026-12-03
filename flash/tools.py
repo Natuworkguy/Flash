@@ -54,6 +54,7 @@ from . import (
     pcb,
     plan,
     rules,
+    signin,
     skills,
     sparks,
     systemone,
@@ -3032,6 +3033,7 @@ def available_tools() -> list[dict[str, Any]]:
            else [])
         + (LOCATION_TOOLS if location.current() else [])
         + (LOOK_BACK_TOOLS if lookback.enabled() else [])
+        + (SIGN_IN_TOOLS if signin.enabled() else [])
         + (XCODE_TOOLS if computer.system() == "mac" and _has_xcode() else [])
         + TIMER_TOOLS
     )
@@ -4410,6 +4412,49 @@ def user_location_tool(**_: Any) -> str:
     result = location.describe()
     tool_result(result)
     return result
+
+
+# Offered only while the user has turned on signing in with a password
+# manager, in Settings, Sign-in.
+SIGN_IN_TOOLS: list[dict[str, Any]] = [
+    {
+        "type": "function",
+        "function": {
+            "name": "sign_in",
+            "description": (
+                "Sign in to the site open in the browser (open_page) with "
+                "a login the user saved in their password manager. Use it "
+                "when a page asks them to sign in and they want you to: "
+                "open the sign-in page first. Flash asks the user before "
+                "every sign-in, then types the username and password and "
+                "sends the form; you never see the password. Never ask "
+                "the user for a password, and never type one with "
+                "interact."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "account": {
+                        "type": "string",
+                        "description": (
+                            "Which login, by its username, when the site "
+                            "has more than one. Leave it out the first "
+                            "time: if there are several, the result names "
+                            "them."
+                        ),
+                    },
+                    "wait_ms": {
+                        "type": "integer",
+                        "description": (
+                            "Milliseconds to wait after sending the form "
+                            "before looking at the page."
+                        ),
+                    },
+                },
+            },
+        },
+    },
+]
 
 
 # Flash's own timed reminders, and what is connected and how charged.
@@ -7559,6 +7604,88 @@ def interact(
         return result
 
     return _page_report(note, full_page=_truthy(full_page))
+
+
+def sign_in(account: str = "", wait_ms: Any = 0) -> str:
+    """Sign in to the site open in the browser with a login the user
+    keeps in a password manager they have turned on (signin.py). The
+    user says yes to each sign-in, every time, whatever mode Flash is
+    in; the model is never given the password."""
+
+    from . import vault
+    from .theme import someone_to_ask
+
+    account = str(account or "").strip()[:200]
+    url, _ = page_where()
+    host = signin.host_of(url)
+    tool_line(f"SignIn({host or 'no page'})")
+
+    def stop(why: str, style: str = ERROR) -> str:
+        tool_result(why, style=style)
+        return f"Error: {why}"
+
+    if not signin.enabled():
+        return stop("Signing in with a saved password is off. The user "
+                    "can turn it on in Settings, Sign-in.", WARN)
+    if not page_is_open():
+        return stop(NO_PAGE)
+    if page_devtools.taken():
+        return stop(page_devtools.TAKEN, WARN)
+    if not signin.secure(url):
+        return stop(f"The page ({host or url}) is not on https, so Flash "
+                    "will not type a password into it.")
+    if not someone_to_ask():
+        return stop("Nobody is here to say yes to a sign-in, so none was "
+                    "made. Tell the user it needs them.", WARN)
+    found, problems = signin.logins(host)
+    chosen = signin.pick(found, account)
+    if not chosen:
+        where = " or ".join(signin.NAMES[s] for s in signin.sources_on())
+        why = (f"No login for {host}"
+               + (f" named {account!r}" if account and found else "")
+               + f" is saved in {where}.")
+        if problems:
+            why += " " + " ".join(problems)
+        if found:
+            why += " Saved for this site: " + ", ".join(
+                f.label() for f in found) + "."
+        return stop(why, WARN)
+    if len(chosen) > 1:
+        names = "; ".join(f"{f.label()} ({signin.TITLES[f.source]})"
+                          for f in chosen)
+        result = (f"There are {len(chosen)} logins for {host}: {names}. "
+                  "Ask the user which one, unless they already said, then "
+                  "call sign_in again with it as account.")
+        tool_result(result)
+        return result
+    login = chosen[0]
+    source = signin.NAMES[login.source]
+    if not _user_allows(
+        f"Sign in to {host} as {login.label()}, with the password saved "
+        f"in {source}?", ask_why=True,
+    ):
+        why = denial_why()
+        return ("The user said no to signing in"
+                + (f', and why: "{why}"' if why else "")
+                + ". Do not try again unless they ask, and never ask them "
+                "for their password.")
+    try:
+        username, password = signin.secret(login)
+    except signin.SignInError as exc:
+        return stop(str(exc))
+    vault.hide(password)
+    try:
+        note = page_devtools.sign_in(
+            login.host, username, password,
+            wait_ms=_clamp(wait_ms, 0, MAX_SCREENSHOT_WAIT_MS, 0))
+    except page_devtools.PageProblem as exc:
+        why = vault.scrub(str(exc))
+        tool_result(why, style=ERROR)
+        return _page_report(f"Did not sign in: {why}")
+    return _page_report(
+        f"{note} The login was {login.label()}'s, from {source}. Look at "
+        "the page to see whether it worked. If it asks for a code from a "
+        "text or an app, ask the user for it.")
 
 
 GAMES = {
@@ -12079,6 +12206,7 @@ FUNCTIONS = {
     "screenshot": screenshot,
     "open_page": open_page,
     "interact": interact,
+    "sign_in": sign_in,
     "devtools": devtools,
     "play_realtime": play_realtime,
     "make_project": make_project,
@@ -12364,7 +12492,8 @@ def run_tool(call):
     try:
         return _from_outside(func(**args), OUTSIDE.get(name, ""))
     except Exception as e:  # noqa: BLE001
-        return f"{e.__class__.__name__}: {e}"
+        # Hidden as a result is: an error can quote what it was given.
+        return _from_outside(f"{e.__class__.__name__}: {e}", "")
 
 
 # Tools whose words come from someone other than the user: marked when

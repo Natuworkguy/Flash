@@ -373,7 +373,7 @@ _SCAN_JS = """
     el.setAttribute('data-flash-id', String(id));
     const label = el.getAttribute('aria-label')
       || (el.innerText || '').trim()
-      || el.value
+      || (String(el.type).toLowerCase() === 'password' ? '' : el.value)
       || el.getAttribute('placeholder')
       || el.getAttribute('title')
       || el.getAttribute('name')
@@ -907,10 +907,22 @@ ACTIONS = (*sorted(_ACTIONS), "close")
 MAX_EVAL_RESULT = 500
 
 
+def _unsecret(text: str) -> str:
+    """TEXT with every secret Flash holds hidden (vault.scrub), before it
+    is cut short: a password cut in two would no longer be found."""
+
+    try:
+        from .vault import scrub
+
+        return scrub(text)
+    except Exception:  # noqa: BLE001  (no vault, nothing to hide)
+        return text
+
+
 def _short(result) -> str:
     """A JavaScript result the model can read without drowning in it."""
 
-    text = " ".join(str(result).split())
+    text = " ".join(_unsecret(str(result)).split())
 
     if not text:
         return "nothing"
@@ -1007,6 +1019,7 @@ def _record(page, session: "_Session") -> None:
 
 
 def _short_url(url: str, keep: int = 110) -> str:
+    url = _unsecret(url)
     return url if len(url) <= keep else url[:keep - 3] + "..."
 
 
@@ -1051,7 +1064,7 @@ def network(
 
 def _headers(found: dict, keep: int = 30) -> str:
     return "\n".join(
-        f"  {name}: {value[:200]}"
+        f"  {name}: {_unsecret(value)[:200]}"
         for name, value in list(found.items())[:keep]
     ) or "  (none)"
 
@@ -1079,7 +1092,7 @@ def request(number: int) -> tuple[str, str]:
         ]
         body = found.post_data
         if body:
-            parts.append("Request body:\n" + body[:MAX_BODY])
+            parts.append("Request body:\n" + _unsecret(body)[:MAX_BODY])
         if entry["failure"]:
             parts.append(f"Failed: {entry['failure']}")
         response = found.response()
@@ -1091,7 +1104,7 @@ def request(number: int) -> tuple[str, str]:
             if any(t in kind for t in ("text", "json", "javascript", "xml",
                                        "html", "css", "svg")):
                 try:
-                    text = response.text()
+                    text = _unsecret(response.text())
                 except PlaywrightError as exc:
                     text = f"(could not be read: {_first_line(exc)})"
                 more = len(text) - MAX_BODY
@@ -1131,7 +1144,8 @@ def console(
              + (f", the last {limit}" if len(found) > limit else "") + ":"]
     for message in found[-limit:]:
         where = f" ({message['where']})" if message["where"] else ""
-        lines.append(f"[{message['type']}] {message['text'][:500]}{where}")
+        said = _unsecret(message["text"])[:500]
+        lines.append(f"[{message['type']}] {said}{where}")
     return lines, ""
 
 
@@ -1227,7 +1241,7 @@ def run_script(code: str) -> tuple[str, str]:
             problem = problem or _first_line(exc)
     if found is None:
         return "", problem
-    text = str(found.get("text", ""))
+    text = _unsecret(str(found.get("text", "")))
     if len(text) > MAX_RUN_RESULT:
         more = len(text) - MAX_RUN_RESULT
         text = text[:MAX_RUN_RESULT] + f"\n... ({more} more)"
@@ -1236,7 +1250,7 @@ def run_script(code: str) -> tuple[str, str]:
         + f" ({found.get('kind', '')}):\n{text}"
     ]
     if found.get("logs"):
-        parts.append("Logged:\n" + "\n".join(found["logs"][:50]))
+        parts.append("Logged:\n" + _unsecret("\n".join(found["logs"][:50])))
     return "\n".join(parts), ""
 
 
@@ -1298,7 +1312,7 @@ def inspect(target: str, properties: Optional[list] = None) -> tuple[str, str]:
     except (PageProblem, PlaywrightError) as exc:
         return "", _first_line(exc)
     box = found["box"]
-    html = found["html"]
+    html = _unsecret(found["html"])
     if len(html) > MAX_HTML:
         more = len(found["html"]) - MAX_HTML
         html = html[:MAX_HTML] + f"\n... ({more} more)"
@@ -1616,6 +1630,198 @@ def _on_browser_thread(fn):
     return run
 
 
+# Signing in ------------------------------------------------------------------
+
+# Where a sign-in form asks for the username, most likely first. Each
+# is checked to be on screen and typable before it is used.
+_USER_FIELDS = ", ".join(
+    f'input{what}:not([type="password" i]):not([type="hidden" i])'
+    for what in (
+        '[autocomplete~="username" i]', '[autocomplete~="email" i]',
+        '[type="email" i]', '[name*="user" i]', '[name*="email" i]',
+        '[name*="login" i]', '[id*="user" i]', '[id*="email" i]',
+        '[id*="login" i]',
+    )
+)
+_PASSWORD_FIELDS = 'input[type="password" i]'
+_SUBMITS = ('button[type="submit" i], input[type="submit" i], '
+            'button:not([type])')
+_SUBMIT_WORDS = re.compile(
+    r"^\s*(sign ?in|log ?in|continue|next|submit)\b", re.IGNORECASE)
+# How long a site that asks for the username first has to show the
+# password field after it.
+SECOND_STEP_MS = 10000
+# Empties every password field still filled on the page, once the form
+# has gone, so nothing that reads the page afterwards finds it there.
+_FORGET_JS = """() => {
+  for (const box of document.querySelectorAll('input[type="password" i]')) {
+    if (box.value) {
+      box.value = '';
+    }
+  }
+}"""
+
+
+def _shown(scope, selector: str, typable: bool = True):
+    """The first element SELECTOR finds in SCOPE that is on screen (and,
+    with TYPABLE, can be typed into), or None."""
+
+    found = scope.locator(selector)
+    for index in range(min(found.count(), 12)):
+        item = found.nth(index)
+        try:
+            if item.is_visible() and (
+                    item.is_editable() if typable else item.is_enabled()):
+                return item
+        except Exception:  # noqa: BLE001
+            continue
+    return None
+
+
+def _wait_for_password(page, wait_ms: int):
+    waited = 0
+    while True:
+        box = _shown(page, _PASSWORD_FIELDS)
+        if box is not None or waited >= wait_ms:
+            return box
+        page.wait_for_timeout(250)
+        waited += 250
+
+
+def _send_button(page, box):
+    """The button that sends the form BOX is in, or the page's sign-in
+    button when it has no form."""
+
+    form = box.locator("xpath=ancestor::form[1]")
+    if form.count():
+        button = _shown(form.first, _SUBMITS, typable=False)
+        if button is not None:
+            return button
+    named = page.get_by_role("button", name=_SUBMIT_WORDS)
+    for index in range(min(named.count(), 6)):
+        item = named.nth(index)
+        try:
+            if item.is_visible() and item.is_enabled():
+                return item
+        except Exception:  # noqa: BLE001
+            continue
+    return None
+
+
+# Notes on the page whether a form was sent, so a press of Enter that
+# sent one is never followed by a click that sends it again.
+_MARK_SENDING_JS = """() => {
+  window.__flashSent = false;
+  document.addEventListener('submit', () => { window.__flashSent = true; },
+                            {capture: true, once: true});
+}"""
+
+
+def _requests() -> int:
+    return len(getattr(_session, "network", None) or [])
+
+
+def _mark_sending(page) -> tuple[str, int]:
+    """Where the page is and how much it has fetched, before a press that
+    may send its form."""
+
+    try:
+        page.evaluate(_MARK_SENDING_JS)
+    except Exception:  # noqa: BLE001, S110
+        pass
+    return page.url, _requests()
+
+
+def _was_sent(page, before: tuple[str, int]) -> bool:
+    """Whether the page went somewhere, fetched something or sent a form
+    since BEFORE: if so, the press did its work."""
+
+    url, fetched = before
+    if page.url != url or _requests() > fetched:
+        return True
+    try:
+        return page.evaluate("() => window.__flashSent === true") is True
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _sign_in(saved_host: str, username: str, password: str,
+             wait_ms: int = 0) -> str:
+    """Type a saved login into the open page and send it, only while the
+    page is on https at SAVED_HOST or a part of it (signin.covers).
+    Returns what was typed, never the password; raises PageProblem."""
+
+    from playwright.sync_api import Error as PlaywrightError
+
+    from . import signin
+
+    if not is_open():
+        raise PageProblem(NO_PAGE)
+    page = _session.page
+
+    def on_its_site() -> None:
+        url = page.url
+        here = signin.host_of(url) or "no site"
+        if not signin.secure(url):
+            raise PageProblem(
+                f"The page ({here}) is not on https, so nothing was typed.")
+        if not signin.covers(saved_host, url):
+            raise PageProblem(
+                f"The page is on {here}, not {saved_host}, where the login "
+                "was saved, so nothing was typed.")
+
+    typed = []
+    try:
+        on_its_site()
+        user_box = _shown(page, _USER_FIELDS)
+        password_box = _shown(page, _PASSWORD_FIELDS)
+        if user_box is None and password_box is None:
+            raise PageProblem(
+                "There is no sign-in form on this page. Open the page where "
+                "the site asks for the username or the password, and try "
+                "again.")
+        if user_box is not None and username:
+            user_box.fill(username, timeout=ACTION_TIMEOUT_MS)
+            typed.append("the username")
+        if password_box is None:
+            # The username first, then the password on the next step.
+            before = _mark_sending(page)
+            user_box.press("Enter", timeout=ACTION_TIMEOUT_MS)
+            password_box = _wait_for_password(page, 3000)
+            if password_box is None and not _was_sent(page, before):
+                button = _send_button(page, user_box)
+                if button is not None:
+                    button.click(timeout=ACTION_TIMEOUT_MS)
+            if password_box is None:
+                password_box = _wait_for_password(page, SECOND_STEP_MS)
+            if password_box is None:
+                raise PageProblem(
+                    "The site took the username but showed no password "
+                    "field after it. Look at the page: it may want "
+                    "something else first.")
+            on_its_site()
+        password_box.fill(password, timeout=ACTION_TIMEOUT_MS)
+        typed.append("the password")
+        before = _mark_sending(page)
+        password_box.press("Enter", timeout=ACTION_TIMEOUT_MS)
+        _settle(page, wait_ms, ACTION_TIMEOUT_MS)
+        if not _was_sent(page, before):
+            # Enter sent nothing: the form's own button does.
+            button = _send_button(page, password_box)
+            if button is not None:
+                button.click(timeout=ACTION_TIMEOUT_MS)
+                _settle(page, 0, ACTION_TIMEOUT_MS)
+    except PlaywrightError as exc:
+        raise PageProblem(_first_line(exc)) from exc
+    finally:
+        try:
+            page.evaluate(_FORGET_JS)
+        except Exception:  # noqa: BLE001, S110
+            pass
+        _session.redraw_cursor()
+    return "Typed " + " and ".join(typed) + " and sent the form."
+
+
 # Taking it over --------------------------------------------------------------
 
 # While the user has the browser, the agent's actions wait: each is told
@@ -1718,3 +1924,5 @@ for _name in ("open_page", "interact", "snapshot", "elements", "where",
               "close_session", "network", "request", "console",
               "run_script", "inspect"):
     globals()[_name] = _on_browser_thread(globals()[_name])
+
+sign_in = _on_browser_thread(_sign_in)

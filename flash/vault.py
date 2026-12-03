@@ -250,12 +250,49 @@ def _values() -> list[tuple[str, str]]:
                   key=lambda item: -len(item[1]))
 
 
+# Values hidden for now and never kept, such as the password of a site
+# Flash has just signed in to: in memory only, until Flash closes, and
+# swapped out of everything a tool says, as they are or as a page would
+# send them (escaped for a URL, a form, JSON or HTML).
+_hidden: dict[str, str] = {}
+HIDDEN_SHOWN = "[hidden]"
+
+
+def _ways_written(value: str) -> list[str]:
+    import html
+    from urllib.parse import quote, quote_plus
+
+    in_json = json.dumps(value)[1:-1]
+    as_typed = json.dumps(value, ensure_ascii=False)[1:-1]
+    ways = [value, quote(value, safe=""), quote_plus(value), in_json,
+            as_typed, html.escape(value)]
+    return sorted({w for w in ways if w}, key=len, reverse=True)
+
+
+def hide(value: str, shown: str = HIDDEN_SHOWN) -> None:
+    """Keep VALUE out of everything a tool says from now on, shown as
+    SHOWN. Kept in memory only, never on disk."""
+
+    if not value:
+        return
+    with _lock:
+        for way in _ways_written(value):
+            _hidden[way] = shown
+
+
 def scrub(text: str) -> str:
     """TEXT with every secret's value swapped for its placeholder, and
-    each one an extension keeps for itself taken out."""
+    each one an extension keeps for itself, or one hidden for now (hide),
+    taken out."""
 
     if not text:
         return text
+    if _hidden:
+        with _lock:
+            hidden = sorted(_hidden.items(), key=lambda i: -len(i[0]))
+        for value, shown in hidden:
+            if value in text:
+                text = text.replace(value, shown)
     if _file().exists():
         for name, value in _values():
             if value in text:
