@@ -12,6 +12,7 @@ from flash import ai, llamacpp, llamaserver, web
 # model file it was given, the way the real one does once it is ready.
 FAKE = textwrap.dedent('''
     import json
+    import socketserver
     import sys
     from http.server import BaseHTTPRequestHandler, HTTPServer
 
@@ -43,7 +44,16 @@ FAKE = textwrap.dedent('''
             self.wfile.write(data)
 
 
-    HTTPServer(("127.0.0.1", port), Handler).serve_forever()
+    class Server(HTTPServer):
+        def server_bind(self):
+            # HTTPServer looks up this computer's full name first, which
+            # can take half a minute on a Mac.
+            socketserver.TCPServer.server_bind(self)
+            self.server_name = "127.0.0.1"
+            self.server_port = self.server_address[1]
+
+
+    Server(("127.0.0.1", port), Handler).serve_forever()
 ''')
 
 

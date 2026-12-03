@@ -46,9 +46,10 @@ def run(script: str):
         "console.log(JSON.stringify({ error: String(e && e.stack || e) }));"
         " });",
     ])
+    # Through stdin: on Windows a command line this long is refused.
     done = subprocess.run(  # nosec B603
-        [node, "-e", code], capture_output=True, text=True, encoding="utf-8",
-        errors="replace", check=True,
+        [node, "-"], input=code, capture_output=True, text=True,
+        encoding="utf-8", errors="replace", check=True,
     )
     said = json.loads(done.stdout)
     assert "error" not in said, said.get("error")  # nosec B101
