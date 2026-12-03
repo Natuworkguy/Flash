@@ -26,6 +26,11 @@ answered in pieces instead, one JSON object a line, each with part of
 the message, the last with "done": true; Flash shows them as they
 arrive where it can. {"error": "..."} on stdout, or a non-zero exit,
 is a failure, shown to the user as Ollama's own errors are.
+
+Flash has one provider of its own: llama.cpp, once a llama-server's
+address is set (llamacpp.py). It answers in the same protocol, over HTTP
+rather than from a program, and an extension that calls its provider
+llamacpp takes its place.
 """
 
 from __future__ import annotations
@@ -45,7 +50,7 @@ from typing import Any, Optional
 import ollama
 from ollama import ChatResponse, ListResponse, ResponseError, ShowResponse
 
-from . import extensions
+from . import extensions, llamacpp
 
 PREFIX = "@"
 
@@ -81,13 +86,25 @@ def name_of(provider: str, model: str) -> str:
     return f"{PREFIX}{provider}/{model}"
 
 
+def _all() -> list:
+    """Every provider, as (extension, provider): the extensions', then
+    Flash's own, llama.cpp, while its server's address is set. Its
+    extension is None."""
+
+    found = list(extensions.providers())
+    if llamacpp.url() and not any(f.name == llamacpp.NAME for _, f in found):
+        found.append((None, extensions.Provider(
+            llamacpp.NAME, llamacpp.LABEL, [], llamacpp.CHAT_TIMEOUT)))
+    return found
+
+
 def _find(provider: str):
     # A long-running spark keeper may predate an extension installed by
     # another Flash process. Recheck disk before reporting it missing.
     for refresh in (False, True):
         if refresh:
             extensions.reload()
-        for extension, found in extensions.providers():
+        for extension, found in _all():
             if found.name == provider:
                 return extension, found
     raise ResponseError(
@@ -157,8 +174,14 @@ def _images(images: Any) -> list[str]:
 def _lines(extension, provider, request: dict) -> Iterator[dict]:
     """Run PROVIDER with REQUEST, and give back each JSON object it
     prints, as it prints it. A program that prints one document over
-    several lines is read whole at the end."""
+    several lines is read whole at the end. Flash's own provider (no
+    EXTENSION) answers over HTTP instead."""
 
+    if extension is None:
+        for found in llamacpp.lines(request, timeout=provider.timeout):
+            _check(found, provider)
+            yield found
+        return
     try:
         process = subprocess.Popen(  # nosec B603
             extensions.argv(extension, provider.run),
@@ -348,12 +371,20 @@ def forget_models() -> None:
         _models.clear()
 
 
+def refresh_models(provider: str) -> list[dict]:
+    """PROVIDER's models, asked again now: after its address changes."""
+
+    with _models_lock:
+        _asking.add(provider)
+    return _refresh(provider)
+
+
 def every_model() -> list[str]:
     """Every provider model, by its full @provider/model name. Never
     waits: a provider asked for the first time is asked in the
     background, and loading() says so meanwhile."""
 
-    found = [f for _, f in extensions.providers()]
+    found = [f for _, f in _all()]
     lists = {f.name: provider_models(f.name, wait=False) for f in found}
     # One asked for the first time gets a moment to answer (all of them
     # at once), then the list goes without it.

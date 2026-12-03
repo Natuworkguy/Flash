@@ -76,7 +76,38 @@ def _packages() -> Check:
     return Check("Packages", OK, "Everything Flash needs is installed.")
 
 
+def _llamacpp(model: str) -> list[Check]:
+    """A model on a llama.cpp server: whether the server answers, and
+    serves it."""
+
+    from . import llamacpp
+
+    where = llamacpp.url()
+    if not where:
+        return [Check("Model", FAIL, f"{model} runs on llama.cpp, and no "
+                      "server is set.", "Connect one with /setup in the "
+                      "web UI, or set LLAMACPP_URL.")]
+    listed = llamacpp.models(where, timeout=OLLAMA_TIMEOUT)
+    if listed is None:
+        return [Check("llama.cpp", FAIL, f"Nothing answers at {where}.",
+                      "Start llama-server there (llama-server -m "
+                      "model.gguf --jinja), or connect another with /setup.")]
+    found = [Check("llama.cpp", OK, f"llama-server at {where}.")]
+    names = [llamacpp.model_name(m["name"]) for m in listed]
+    if model in names:
+        found.append(Check("Model", OK, f"{model}, from llama.cpp."))
+    else:
+        found.append(Check("Model", WARN, f"The server does not list {model}.",
+                           "Pick one it serves with /model."))
+    return found
+
+
 def _ollama(host: str, model: str) -> list[Check]:
+    from . import llamacpp
+
+    if model.startswith(llamacpp.PREFIX):
+        # Chats run on llama.cpp: Ollama is not needed for them.
+        return _llamacpp(model)
     from . import models
 
     try:

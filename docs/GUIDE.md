@@ -171,6 +171,27 @@ See [docs/CONFIGURATION.md](CONFIGURATION.md).
 
 Make sure the target server is reachable and that `MODEL` has been pulled on it.
 
+### Running models with llama.cpp
+
+Flash can run chats on a llama.cpp server instead of Ollama. Start one
+with tool calls on, for example `llama-server -m model.gguf --jinja`,
+then open onboarding (`/setup` in the web UI), pick llama.cpp, and
+connect to its address (`http://127.0.0.1:8080` by default). Flash picks
+the model it serves, named `@llamacpp/<model>` in the model menu, so
+chats run on it. The address is saved as `LLAMACPP_URL`, and a server
+started with `--api-key` takes its key from `LLAMACPP_API_KEY`. Ollama
+stays the default whenever it is running; disconnect llama.cpp from the
+Developer tab.
+
+### Developer tab
+
+Settings has a hidden Developer tab. Tap the version in Settings,
+General, Updates seven times in a row to turn it on (the last taps count
+down). It shows onboarding again, resets it, shows where models run and
+lets you disconnect llama.cpp, gives debug info to copy into a bug
+report, and lists the last day's model calls. Turn it off from inside
+the tab.
+
 Or switch from inside Flash with `/host`. It lists the saved hosts with
 whether each one answers, and Enter switches to the one picked; typing
 an address that isn't saved switches to that. `/host <name|url>`
@@ -383,7 +404,7 @@ python run.py
 - `/clear`: Clear the conversation history.
 - `/undo`: Take back the file changes from the last turn.
 - `/inbox` (or the bell at the top right of every page, with its count): Everything background work left for you, newest first: steps your sparks will not take without a yes, flows stopped at an approval, and the reports filed since you last looked. Approve or deny with one tap (a reason is optional and the spark hears it), open a report or put it away, or clear them all. It is laid out for a phone too, so open Flash on yours (`/web lan` or a tunnel) and answer from anywhere; with the page open in the background, a new ask is a notification.
-- `/setup`: The first-run checklist, again: a model, your name and how you like answers, email, calendar, Flash on your phone, and where your files are, each ticked off as it is done and one click from where it is set up. It shows on a new chat until all six are done or you say Not now.
+- `/setup`: The first-run checklist, again, in a popup: a model, your name and how you like answers, email, calendar, Flash on your phone, and where your files are, each ticked off as it is done and one click from where it is set up. It opens by itself on the first new chat until all six are done or you put it away, and while any are left, "Onboarding isn't finished" shows under the message box (the chat's and the team chat's) and opens it again. At its top you pick where models run: Ollama, or a llama.cpp server (see [Running models with llama.cpp](#running-models-with-llamacpp)). When Ollama doesn't answer, it says "Ollama not detected".
 - `/history`: The time machine: every turn's file changes this session, and going back to before any of them.
 - `/compact`: Summarize the conversation to free up room. It works in the browser too, from the message box or the command palette.
 - `/review`: Review your uncommitted changes for bugs. `/review main`

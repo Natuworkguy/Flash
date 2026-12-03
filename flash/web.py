@@ -83,6 +83,7 @@ from . import (
     keepalive,
     learning,
     livedocs,
+    llamacpp,
     loop,
     loaders,
     meeting,
@@ -226,7 +227,8 @@ PAGE_PATHS = re.compile(
     r"^/(?:c/[0-9a-f]{8}|p/[0-9a-f]{8}|projects|skills(?:/knowledge)?"
     r"|sparks|extensions|devices|made"
     r"|briefing|x/[a-z0-9][a-z0-9_-]{0,63}/[a-z][a-z0-9_-]{0,31}"
-    r"|settings(?:/(?:general|usage|memory|email|connectors|security))?)?"
+    r"|settings(?:/(?:general|usage|memory|email|connectors|security"
+    r"|developer))?)?"
     r"/?$"
 )
 
@@ -5523,6 +5525,48 @@ def _quietly(job) -> None:
         pass
 
 
+OLLAMA_CHECK_SECONDS = 2.0
+
+
+def ollama_answers(host: str, seconds: float = OLLAMA_CHECK_SECONDS) -> bool:
+    """Whether Ollama answers at HOST within SECONDS: onboarding says
+    "Ollama not detected" when it does not."""
+
+    import ollama
+
+    found: dict = {}
+
+    def ask() -> None:
+        try:
+            client = ollama.Client(host=host, timeout=seconds,
+                                   **workspace.client_options(host))
+            client.list()
+            found["yes"] = True
+        except Exception:  # noqa: BLE001  (any failure is the same answer)
+            found["yes"] = False
+
+    asking = threading.Thread(target=ask, daemon=True)
+    asking.start()
+    asking.join(seconds + 0.5)
+    return bool(found.get("yes"))
+
+
+def _engines(ai) -> dict:
+    """Where models run: Ollama, and the llama.cpp server if one is set."""
+
+    where = llamacpp.url()
+    listed = llamacpp.models(where) if where else None
+    return {
+        "ollama": ollama_answers(ai.Config.host),
+        "ollama_host": ai.Config.host,
+        "llamacpp": where,
+        "llamacpp_up": listed is not None,
+        "llamacpp_models": [llamacpp.model_name(m["name"])
+                            for m in listed or []],
+        "model": ai.Config.model or "",
+    }
+
+
 def list_models(ai) -> Optional[list[str]]:
     """The models on the current host, or None if it did not answer."""
 
@@ -7820,6 +7864,70 @@ def command(session: Session, body: dict, browser: str = "") -> dict:
         if where:
             said.append(memory.add_memory(f"The user's documents are in {where}."))
         return {"saved": len(said)}
+
+    if name == "setup-engines":
+        # Where models can run, for onboarding: whether Ollama answers,
+        # and the llama.cpp server, if one is set, with what it serves.
+        return {**_engines(ai), "llamacpp_default": llamacpp.DEFAULT_URL}
+
+    if name == "llamacpp-connect":
+        # A llama.cpp server, from onboarding: checked, kept, and its
+        # model picked, so chats run on it.
+        where = llamacpp.clean_url(body.get("url") or llamacpp.DEFAULT_URL)
+        if not where:
+            raise ValueError("That is not a web address. llama-server's "
+                             "looks like http://127.0.0.1:8080.")
+        listed = llamacpp.models(where, timeout=6)
+        if listed is None:
+            raise ValueError(
+                f"Nothing answered at {where}. Start llama-server there "
+                "(llama-server -m model.gguf --jinja), then connect again.")
+        ai.set_config_var(llamacpp.SETTING, where)
+        providers.refresh_models(llamacpp.NAME)
+        names = [llamacpp.model_name(m["name"]) for m in listed]
+        wanted = str(body.get("model") or "")
+        model = ai.Config.model or ""
+        if wanted in names:
+            model = wanted
+        elif model not in names and names:
+            model = names[0]
+        if names and model != (ai.Config.model or ""):
+            ai.set_config_var("MODEL", model)
+        session.hub.publish({"type": "status"})
+        return {"url": where, "models": names,
+                "model": model if model in names else ""}
+
+    if name == "llamacpp-forget":
+        # Back to Ollama alone: a model on the server is no longer picked.
+        ai.set_config_var(llamacpp.SETTING, "")
+        if (ai.Config.model or "").startswith(llamacpp.PREFIX):
+            ai.set_config_var("MODEL", "")
+        providers.forget_models()
+        session.hub.publish({"type": "status"})
+        return {"url": "", "model": ai.Config.model or ""}
+
+    if name == "dev-info":
+        # The Developer tab: what Flash runs on, where it keeps things,
+        # where its models run, and its last few model calls.
+        import platform
+
+        from . import routing
+
+        calls = [
+            {key: entry[key] for key in (
+                "at", "model", "ok", "ms", "ttft_ms", "tok_s", "error")
+             if key in entry}
+            for entry in routing.activity(days=1, most=12)
+        ]
+        return {
+            "version": __version__,
+            "python": platform.python_version(),
+            "platform": platform.platform(terse=True),
+            "flash_dir": str(paths.FLASH_DIR),
+            "env_file": paths.ENV_PATH,
+            "calls": calls,
+            **_engines(ai),
+        }
 
     if name == "history":
         return {"turns": checkpoint.history()}

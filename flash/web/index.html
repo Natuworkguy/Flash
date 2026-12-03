@@ -403,23 +403,55 @@ body.empty #dock { flex: 1; display: flex; flex-direction: column; justify-conte
 #greeting .soft { color: var(--text-3); font-weight: 400; }
 #greeting .in { display: block; font: 500 15px/1.4 var(--sans); letter-spacing: 0; color: var(--text-3); margin-top: 8px; }
 #suggestions { display: none; }
-#setup-card { display: none; }
-body.empty #setup-card:not([hidden]) { display: block; width: min(560px, 100%); margin: 22px auto 0; border: 1px solid var(--border); border-radius: 16px; padding: 16px 18px; background: var(--surface); text-align: left; }
-.setup-head { display: flex; align-items: baseline; gap: 10px; margin-bottom: 4px; }
-.setup-head b { font-size: 15px; flex: 1; } .setup-head .setup-n { font-size: 12.5px; color: var(--text-3); }
-.setup-head button { border: 0; background: none; color: var(--text-3); font: 12.5px var(--sans); cursor: pointer; }
-.setup-bar { height: 4px; border-radius: 4px; background: var(--hover); margin: 8px 0 10px; overflow: hidden; }
+/* Onboarding: the first run's steps in a popup, and under each message box a line saying it isn't finished, which
+   opens the popup again. Every block in the popup keeps space around it, so none touch. */
+#setup .dialog { width: min(520px, 100%); }
+.setup-head { display: flex; align-items: center; gap: 12px; margin: 0 0 6px; }
+.setup-head h2 { flex: 1; min-width: 0; margin: 0; }
+.setup-head .setup-n { flex: none; font-size: 12.5px; color: var(--text-3); white-space: nowrap; }
+.setup-head .icon-btn { flex: none; margin-right: -8px; }
+.setup-head .icon-btn svg { width: 16px; height: 16px; }
+#setup .sub { margin: 0 0 16px; }
+.setup-bar { height: 4px; border-radius: 4px; background: var(--hover); margin: 0 0 18px; overflow: hidden; }
 .setup-bar i { display: block; height: 100%; background: var(--add); border-radius: 4px; transition: width .4s var(--ease); }
-.setup-steps { display: flex; flex-direction: column; gap: 2px; }
-.setup-step { display: flex; align-items: center; gap: 10px; padding: 7px 8px; border-radius: 10px; border: 0; background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; width: 100%; }
-.setup-step:hover:not(.done) { background: var(--hover); }
+.setup-steps { display: flex; flex-direction: column; gap: 8px; }
+.setup-step { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--border); background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; width: 100%; transition: background 0.12s, border-color 0.12s; }
+.setup-step:hover:not(.done) { background: var(--hover); border-color: var(--border-strong); }
+.setup-step.done { cursor: default; }
 .setup-step .tick { flex: none; width: 20px; height: 20px; border-radius: 50%; border: 1.5px solid var(--border-strong); display: grid; place-items: center; }
 .setup-step.done .tick { background: var(--add); border-color: var(--add); color: #fff; }
 .setup-step.done .tick svg { width: 12px; height: 12px; }
-.setup-step .what { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.setup-step .what { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .setup-step .what b { font-weight: 550; font-size: 14px; } .setup-step .what span { font-size: 12.5px; color: var(--text-3); }
 .setup-step.done .what b { color: var(--text-2); text-decoration: line-through; text-decoration-color: var(--text-3); }
-.setup-step .go { color: var(--text-3); } .setup-step .go svg { width: 15px; height: 15px; }
+.setup-step .go { flex: none; color: var(--text-3); } .setup-step .go svg { width: 15px; height: 15px; }
+#setup .dialog-buttons { margin-top: 20px; }
+/* Where models run: Ollama or a llama.cpp server, picked at the top of onboarding. */
+.setup-engine { display: flex; flex-direction: column; gap: 12px; margin: 0 0 18px; padding: 14px 16px; border: 1px solid var(--border); border-radius: 14px; }
+.setup-engine-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.setup-engine-head b { font-size: 14px; font-weight: 550; }
+.setup-choice { display: inline-flex; gap: 4px; padding: 3px; border-radius: 10px; background: var(--hover); }
+.setup-choice button { padding: 5px 12px; border-radius: 8px; font: 500 13px var(--sans); color: var(--text-2); transition: background 0.12s, color 0.12s; }
+.setup-choice button.on { background: var(--surface); color: var(--text); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.14); }
+.setup-engine-say { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 13.5px; color: var(--text-2); }
+.setup-engine-say .dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--add); }
+.setup-engine-say.warn { color: var(--text); font-weight: 500; }
+.setup-engine-say.warn .dot { background: var(--warn); }
+.setup-engine-hint { margin: 0; font-size: 12.5px; line-height: 1.55; color: var(--text-3); }
+.setup-engine-row { display: flex; align-items: center; gap: 8px; }
+.setup-engine-row input { flex: 1; min-width: 0; height: 34px; padding: 0 10px; border-radius: 9px; border: 1px solid var(--border-strong); background: var(--bg); color: var(--text); font: 13px var(--mono); outline: 0; }
+.setup-engine-row input:focus { border-color: color-mix(in srgb, var(--accent) 60%, var(--border-strong)); }
+.setup-models { display: flex; flex-wrap: wrap; gap: 8px; }
+.setup-models button { padding: 5px 11px; border: 1px solid var(--border); border-radius: 999px; font: 12.5px var(--mono); color: var(--text-2); }
+.setup-models button.on { border-color: var(--accent); color: var(--text); }
+.setup-engine-error { margin: 0; font-size: 12.5px; line-height: 1.5; color: var(--del); }
+.tc-compose .setup-note { margin-top: 8px; }
+.setup-note { display: flex; justify-content: center; margin-top: 10px; }
+.setup-note[hidden] { display: none; }
+.setup-note button { display: inline-flex; align-items: center; gap: 8px; padding: 5px 12px; border-radius: 999px; border: 1px solid transparent; background: none; color: var(--text-3); font: 12.5px var(--sans); cursor: pointer; transition: background 0.12s, color 0.12s, border-color 0.12s; }
+.setup-note button:hover { color: var(--text); background: var(--hover); border-color: var(--border); }
+.setup-note .dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--warn); }
+body.voice-on #setup-note, .tc-wrap.voice .setup-note { display: none; }
 /* The Usage tab's first card: what Flash has done, in the user's numbers. */
 .yours { display: grid; gap: 4px; }
 .yours .big { font: 600 30px/1.1 var(--brand); letter-spacing: -0.02em; color: var(--text); }
@@ -2451,6 +2483,16 @@ body.page-projects #dock, body.page-settings #dock, body.page-tool #dock { displ
 .setting-row[aria-checked="true"] .switch { background: var(--accent); }
 .setting-row[aria-checked="true"] .switch::after { transform: translateX(16px); }
 .setting-row.static { cursor: default; }
+/* The Developer tab: its parts, the debug text and the last model calls, each with space around it. */
+.dev-part { max-width: 620px; }
+.setting-row .version-tap { cursor: default; user-select: none; -webkit-user-select: none; }
+.dev-pre { margin: 0 0 10px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--hover); font: 12.5px/1.6 var(--mono); color: var(--text-2); white-space: pre-wrap; word-break: break-word; }
+.dev-call-list { display: flex; flex-direction: column; gap: 8px; }
+.dev-call { display: grid; grid-template-columns: 56px minmax(0, 1fr); gap: 2px 12px; padding: 10px 14px; border: 1px solid var(--border); border-radius: 12px; font-size: 13px; }
+.dev-call .when { grid-row: span 2; color: var(--text-3); font-variant-numeric: tabular-nums; }
+.dev-call .model { font-family: var(--mono); color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dev-call .how { color: var(--text-3); }
+.dev-call.failed .how { color: var(--del); }
 .setting-row[disabled] { opacity: 0.6; cursor: default; }
 .setting-row.too-old .what span { color: var(--del); }
 .lan-warn { font-size: 13px !important; color: var(--text-3); margin-top: 10px !important; }
@@ -5017,8 +5059,8 @@ html.mac-app:not(.mac-full) :is(#call-elsewhere, #public-banner, .sc-wrap.mini .
           </div>
         </form>
         </div>
+        <div id="setup-note" class="setup-note" hidden><button type="button" data-setup-open data-tip="Finish setting up Flash"><span class="dot"></span>Onboarding isn't finished</button></div>
         <div id="suggestions"></div>
-        <div id="setup-card" hidden></div>
         <div id="ext-widgets"></div>
         <div class="fine"><span class="caution">Flash runs commands on this machine. Check what it asks to do.</span><span class="ext-status" hidden></span><span class="tip" hidden></span></div>
       </div>
@@ -5060,6 +5102,7 @@ html.mac-app:not(.mac-full) :is(#call-elsewhere, #public-banner, .sc-wrap.mini .
 <div id="present" hidden role="dialog" aria-label="Slides"></div>
 <div id="help" class="overlay" hidden><div class="dialog" role="dialog" aria-label="Keyboard shortcuts"><div class="inner" id="help-body"></div></div></div>
 <div id="phone" class="overlay" hidden><div class="dialog" role="dialog" aria-label="Open on your phone"><div class="inner" id="phone-body"></div></div></div>
+<div id="setup" class="overlay" hidden><div class="dialog" role="dialog" aria-modal="true" aria-labelledby="setup-title"><div class="inner" id="setup-body"></div></div></div>
 <div id="bg-panel" class="overlay" hidden><div class="dialog" role="dialog" aria-label="Background"><div class="inner" id="bg-body"></div></div></div>
 <div id="call-log" class="overlay" hidden><div class="dialog" role="dialog" aria-label="Call log"><div class="inner" id="call-log-body"></div></div></div>
 <div id="form" class="overlay" hidden><div class="dialog" role="dialog"><div class="inner" id="form-body"></div></div></div>
@@ -5068,7 +5111,7 @@ html.mac-app:not(.mac-full) :is(#call-elsewhere, #public-banner, .sc-wrap.mini .
 <div id="clock-ring" role="alertdialog" aria-label="Ringing" hidden></div>
 <div id="briefing" role="dialog" aria-modal="true" aria-label="Briefing" hidden><div class="bf-sheet"><div class="bf-top"><span class="bf-name">Briefing</span><span class="bf-count" aria-live="polite"></span><span class="grow"></span><button type="button" class="pill bf-brief" data-tip="Flash reads it to you in a chat, and marks it read">Brief me</button><button type="button" class="icon-btn bf-refresh" aria-label="Refresh" data-tip="Refresh"></button><button type="button" class="icon-btn bf-close" aria-label="Close" data-tip="Close" data-keys="Esc"></button></div><div class="bf-feed" tabindex="-1"></div></div></div>
 <div id="spark-call" class="sc-wrap" hidden><div class="tc-scrim"></div><section class="sc" role="dialog" aria-modal="true" aria-labelledby="sc-name"><button type="button" class="icon-btn sc-mini" aria-label="Minimise" data-tip="Keep the call going in a small bar"></button><span class="sc-face"></span><b id="sc-name" class="sc-name"></b><span class="sc-status" aria-live="polite"></span><p class="sc-caption" aria-live="polite"></p><div class="sc-btns"><button type="button" class="icon-btn sc-mute" aria-pressed="false" aria-label="Mute" data-tip="Mute"></button><button type="button" class="icon-btn sc-hang" aria-label="Hang up" data-tip="Hang up"></button><button type="button" class="icon-btn sc-screen" aria-pressed="false" aria-label="Share your screen" data-tip="Share your screen"></button></div><div class="sc-answer" hidden><button type="button" class="icon-btn sc-decline" aria-label="Decline" data-tip="Decline"></button><button type="button" class="icon-btn sc-pick" aria-label="Answer" data-tip="Answer"></button></div><video class="sc-screen-view" muted playsinline hidden></video></section></div>
-<div id="team-chat" class="tc-wrap" hidden><div class="tc-scrim" data-close></div><section class="tc" role="dialog" aria-modal="true" aria-labelledby="tc-name"><header class="tc-head"><span class="tc-badge"><span class="letter"></span></span><span class="tc-who"><b id="tc-name"></b><span class="tc-sub"></span></span><span class="tc-faces"></span><button type="button" class="icon-btn tc-call" aria-label="Voice call" data-tip="Voice call"></button><button type="button" class="icon-btn tc-full" aria-label="Full screen" data-tip="Full screen"></button><button type="button" class="icon-btn tc-close" data-close aria-label="Close"></button></header><div class="tc-log" aria-live="polite"></div><div class="tc-thread" hidden><div class="tc-thread-head"><button type="button" class="icon-btn tc-thread-back" aria-label="Back to the chat" data-tip="Back to the chat"></button><span class="tc-thread-title"><b>Thread</b><span class="sub"></span></span></div><div class="tc-thread-log" aria-live="polite"></div></div><div class="tc-typing" hidden></div><form class="tc-compose"><div class="tc-chips"></div><div class="tc-replying" hidden><span class="words"><b></b><span></span></span><button type="button" class="icon-btn tc-unreply" aria-label="Cancel the reply" data-tip="Cancel the reply"></button></div><div class="tc-tray" hidden></div><div class="tc-box"><button type="button" class="icon-btn tc-attach" aria-label="Attach files" data-tip="Attach files"></button><textarea rows="1" placeholder="Message the team" aria-label="Message the team"></textarea><button type="submit" class="tc-send" aria-label="Send"></button></div><div class="tc-mention" role="listbox" hidden></div></form></section></div>
+<div id="team-chat" class="tc-wrap" hidden><div class="tc-scrim" data-close></div><section class="tc" role="dialog" aria-modal="true" aria-labelledby="tc-name"><header class="tc-head"><span class="tc-badge"><span class="letter"></span></span><span class="tc-who"><b id="tc-name"></b><span class="tc-sub"></span></span><span class="tc-faces"></span><button type="button" class="icon-btn tc-call" aria-label="Voice call" data-tip="Voice call"></button><button type="button" class="icon-btn tc-full" aria-label="Full screen" data-tip="Full screen"></button><button type="button" class="icon-btn tc-close" data-close aria-label="Close"></button></header><div class="tc-log" aria-live="polite"></div><div class="tc-thread" hidden><div class="tc-thread-head"><button type="button" class="icon-btn tc-thread-back" aria-label="Back to the chat" data-tip="Back to the chat"></button><span class="tc-thread-title"><b>Thread</b><span class="sub"></span></span></div><div class="tc-thread-log" aria-live="polite"></div></div><div class="tc-typing" hidden></div><form class="tc-compose"><div class="tc-chips"></div><div class="tc-replying" hidden><span class="words"><b></b><span></span></span><button type="button" class="icon-btn tc-unreply" aria-label="Cancel the reply" data-tip="Cancel the reply"></button></div><div class="tc-tray" hidden></div><div class="tc-box"><button type="button" class="icon-btn tc-attach" aria-label="Attach files" data-tip="Attach files"></button><textarea rows="1" placeholder="Message the team" aria-label="Message the team"></textarea><button type="submit" class="tc-send" aria-label="Send"></button></div><div class="setup-note" hidden><button type="button" data-setup-open data-tip="Finish setting up Flash"><span class="dot"></span>Onboarding isn't finished</button></div><div class="tc-mention" role="listbox" hidden></div></form></section></div>
 
 <script src="/static/katex/katex.min.js" id="katex" async></script>
 <script src="/static/colour.js" defer></script>
@@ -5389,7 +5432,7 @@ function routeTo(path) {
   } else if ((m = path.match(/^\/p\/([0-9a-f]{8})\/?$/))) {
     if (projectOf(m[1])) { view = "project"; viewProject = m[1]; }
     else { view = "projects"; replaceUrl = true; }
-  } else if ((m = path.match(/^\/settings(?:\/(general|usage|memory|email|connectors|security))?\/?$/))) {
+  } else if ((m = path.match(/^\/settings(?:\/(general|usage|memory|email|connectors|security|developer))?\/?$/))) {
     view = "settings";
     settingsTab = m[1] || "general";
   } else if ((m = path.match(/^\/skills(?:\/(knowledge))?\/?$/))) {
@@ -10958,10 +11001,11 @@ function showSettings(tab) {
 }
 
 function drawSettings() {
+  if (settingsTab === "developer" && !devOn()) settingsTab = "general";
   $("#title").textContent = "Settings";
   document.title = "Settings · Flash";
   const page = el("div", "page settings");
-  page.innerHTML = `<div class="page-head"><h1>Settings</h1><label class="settings-search">${icon("search")}<input type="search" placeholder="Search settings" aria-label="Search settings" autocomplete="off" spellcheck="false"></label></div><div class="tabs" role="tablist"><span class="thumb"></span><button type="button" role="tab" data-tab="general">General</button><button type="button" role="tab" data-tab="usage">Usage</button><button type="button" role="tab" data-tab="memory">Memory</button><button type="button" role="tab" data-tab="email">Email</button><button type="button" role="tab" data-tab="connectors">Connectors</button><button type="button" role="tab" data-tab="security">Security</button></div><div class="tab-body"></div>`;
+  page.innerHTML = `<div class="page-head"><h1>Settings</h1><label class="settings-search">${icon("search")}<input type="search" placeholder="Search settings" aria-label="Search settings" autocomplete="off" spellcheck="false"></label></div><div class="tabs" role="tablist"><span class="thumb"></span><button type="button" role="tab" data-tab="general">General</button><button type="button" role="tab" data-tab="usage">Usage</button><button type="button" role="tab" data-tab="memory">Memory</button><button type="button" role="tab" data-tab="email">Email</button><button type="button" role="tab" data-tab="connectors">Connectors</button><button type="button" role="tab" data-tab="security">Security</button>${devOn() ? '<button type="button" role="tab" data-tab="developer">Developer</button>' : ""}</div><div class="tab-body"></div>`;
   messagesEl.appendChild(page);
   const tabs = page.querySelector(".tabs");
   const thumb = tabs.querySelector(".thumb");
@@ -10991,7 +11035,7 @@ function drawSettings() {
     const old = page.querySelector(".tab-body");
     const body = el("div", "tab-body");
     old.replaceWith(body);
-    ({ general: drawGeneral, usage: drawUsage, memory: drawMemory, email: drawEmail, connectors: drawConnectors, security: drawSecurity })[tab](body);
+    ({ general: drawGeneral, usage: drawUsage, memory: drawMemory, email: drawEmail, connectors: drawConnectors, security: drawSecurity, developer: drawDeveloper })[tab](body);
   };
   tabs.onclick = (e) => {
     const b = e.target.closest("button");
@@ -11002,7 +11046,7 @@ function drawSettings() {
 
   // Search: every tab drawn once, live (each control still works), with only what matches shown.
   const search = page.querySelector(".settings-search input");
-  const DRAW = { general: drawGeneral, usage: drawUsage, memory: drawMemory, email: drawEmail, connectors: drawConnectors, security: drawSecurity };
+  const DRAW = { general: drawGeneral, usage: drawUsage, memory: drawMemory, email: drawEmail, connectors: drawConnectors, security: drawSecurity, developer: drawDeveloper };
   let found = null, timer = 0;
   const run = () => {
     const q = search.value.trim().toLowerCase();
@@ -13330,6 +13374,8 @@ const tcClock = (at) => new Date(at * 1000).toLocaleTimeString(undefined, { hour
 
 async function openTeamChat(teamId) {
   const wrap = $("#team-chat");
+  // Its box has the onboarding line too.
+  refreshSetup();
   clearTimeout(teamChat.timer);
   Object.assign(teamChat, { id: teamId, seq: 0, typing: [], drawnDay: "", lastWho: "", byId: new Map() });
   tcCancelReply();
@@ -17911,6 +17957,118 @@ let updateLogOpen = false;
 let toldAboutUpdate = false;
 let waitingForRestart = false;
 
+// Developer mode, unlocked the way a phone's is: the version, in General's updates, tapped seven times in a row, with
+// the last few taps counted down. It stays on in this browser until it is turned off in its own tab.
+const DEV_KEY = "flash-developer";
+const DEV_TAPS = 7;
+const devTaps = { count: 0, last: 0 };
+function devOn() { try { return localStorage.getItem(DEV_KEY) === "1"; } catch (_) { return false; } }
+function setDev(on) { try { if (on) localStorage.setItem(DEV_KEY, "1"); else localStorage.removeItem(DEV_KEY); } catch (_) { /* this visit */ } }
+function tapVersion() {
+  if (devOn()) { toast("Developer mode is already on. The Developer tab is in Settings."); return; }
+  const now = Date.now();
+  // Taps with a pause between them start the count again.
+  devTaps.count = now - devTaps.last > 1500 ? 1 : devTaps.count + 1;
+  devTaps.last = now;
+  const left = DEV_TAPS - devTaps.count;
+  if (left > 0) { if (left <= 4) toast(`${left} tap${left === 1 ? "" : "s"} from developer mode`); return; }
+  devTaps.count = 0;
+  setDev(true);
+  toast("Developer mode is on. The Developer tab is in Settings.");
+  if (view === "settings") drawPage();
+}
+
+// A row with what it is, what it says, and a button on its right.
+function devRow(title, said, label, run, cls = "") {
+  const row = el("div", "setting-row static", `<span class="what"><b></b><span></span></span><span class="side"></span>`);
+  row.querySelector("b").textContent = title;
+  row.querySelector(".what span").textContent = said;
+  if (label) {
+    const b = el("button", `btn small${cls ? ` ${cls}` : ""}`);
+    b.type = "button";
+    b.textContent = label;
+    b.onclick = () => run(b);
+    row.querySelector(".side").appendChild(b);
+  }
+  return row;
+}
+
+// The Developer tab: onboarding to look at again, where models run, what Flash runs on, and its last model calls.
+async function drawDeveloper(body) {
+  body.innerHTML = `<h2 class="settings-section">Onboarding</h2><p class="settings-sub">The first-run popup, to look over or go through again.</p><div class="dev-part dev-onboarding"></div>
+    <h2 class="settings-section settings-gap">Where models run</h2><p class="settings-sub">Ollama, and the llama.cpp server if one is connected.</p><div class="dev-part dev-engines"><p class="settings-sub">Looking…</p></div>
+    <h2 class="settings-section settings-gap">Debug info</h2><p class="settings-sub">What Flash runs on and where it keeps things, to paste into a bug report.</p><div class="dev-part dev-info"><p class="settings-sub">Looking…</p></div>
+    <h2 class="settings-section settings-gap">Recent model calls</h2><p class="settings-sub">The last day's, newest first.</p><div class="dev-part dev-calls"><p class="settings-sub">Looking…</p></div>
+    <h2 class="settings-section settings-gap">Developer mode</h2><div class="dev-part dev-off"></div>`;
+  const onboarding = body.querySelector(".dev-onboarding");
+  onboarding.appendChild(devRow("Show onboarding", "Opens the popup now, whatever is done.", "Show", () => openSetup(), "primary"));
+  onboarding.appendChild(devRow("Reset onboarding", "It opens by itself again on the next new chat, as on a first run.", "Reset", () => {
+    try { localStorage.removeItem(SETUP_HIDDEN); } catch (_) { /* this visit */ }
+    greet.setupDrawn = false;
+    toast("Onboarding opens by itself on the next new chat.");
+  }));
+  body.querySelector(".dev-off").appendChild(devRow("Turn off developer mode", "The Developer tab goes until the version is tapped seven times again.", "Turn off", () => {
+    setDev(false);
+    settingsTab = "general";
+    toast("Developer mode is off.");
+    if (view === "settings") drawPage();
+  }));
+
+  let r;
+  try { r = await command("dev-info", "", null); }
+  catch (error) {
+    for (const part of body.querySelectorAll(".dev-engines, .dev-info, .dev-calls")) { part.textContent = ""; part.appendChild(el("p", "settings-sub", esc(error.message || String(error)))); }
+    return;
+  }
+  // Another tab opened meanwhile: this one is gone.
+  if (body.isConnected === false) return;
+
+  const engines = body.querySelector(".dev-engines");
+  engines.textContent = "";
+  engines.appendChild(devRow("Ollama", r.ollama ? `Answering at ${r.ollama_host}.` : `Ollama not detected at ${r.ollama_host}.`, "", null));
+  const llama = !r.llamacpp ? "Not connected. Connect a server from onboarding." : r.llamacpp_up
+    ? `llama-server at ${r.llamacpp}, serving ${r.llamacpp_models.length} model${r.llamacpp_models.length === 1 ? "" : "s"}.`
+    : `Set to ${r.llamacpp}, and nothing answers there.`;
+  engines.appendChild(devRow("llama.cpp", llama, r.llamacpp ? "Disconnect" : "Connect", async (b) => {
+    if (!r.llamacpp) { openSetup(); return; }
+    b.disabled = true;
+    try { await command("llamacpp-forget", "", null); toast("llama.cpp is disconnected."); drawDeveloper(body); }
+    catch (error) { b.disabled = false; showFailure(error); }
+  }));
+  engines.appendChild(devRow("Model", r.model || "None picked.", "", null));
+
+  const lines = [
+    ["Flash", r.version], ["Python", r.python], ["System", r.platform], ["Flash's folder", r.flash_dir], ["Settings file", r.env_file],
+    ["Ollama", `${r.ollama_host} (${r.ollama ? "answering" : "not detected"})`],
+    ["llama.cpp", r.llamacpp ? `${r.llamacpp} (${r.llamacpp_up ? "answering" : "not answering"})` : "not connected"],
+    ["Model", r.model || "none"], ["Page", location.origin], ["Browser", navigator.userAgent || ""],
+  ];
+  const text = lines.map(([k, v]) => `${k}: ${v || ""}`).join("\n");
+  const info = body.querySelector(".dev-info");
+  info.textContent = "";
+  const pre = el("pre", "dev-pre");
+  pre.textContent = text;
+  info.appendChild(pre);
+  info.appendChild(devRow("Copy debug info", "All of the above, as text.", "Copy", async () => {
+    try { await navigator.clipboard.writeText(text); toast("Debug info copied."); } catch (_) { toast("Could not copy. Select the text above instead."); }
+  }));
+
+  const calls = body.querySelector(".dev-calls");
+  calls.textContent = "";
+  if (!r.calls || !r.calls.length) { calls.appendChild(el("p", "settings-sub", "No model calls in the last day.")); return; }
+  const list = el("div", "dev-call-list");
+  for (const c of r.calls) {
+    const row = el("div", `dev-call${c.ok ? "" : " failed"}`, `<span class="when"></span><span class="model"></span><span class="how"></span>`);
+    row.querySelector(".when").textContent = new Date(c.at * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    row.querySelector(".model").textContent = c.model;
+    row.querySelector(".how").textContent = c.ok
+      ? [`${c.ms} ms`, c.ttft_ms != null ? `first word ${c.ttft_ms} ms` : "", c.tok_s ? `${c.tok_s} tok/s` : ""].filter(Boolean).join(" · ")
+      : `Failed${c.error ? `: ${c.error}` : ""}`;
+    list.appendChild(row);
+  }
+  calls.appendChild(list);
+}
+
 function renderUpdates(box = document.querySelector(".updates-box")) {
   if (!box) return;
   const u = info.update || {};
@@ -17933,6 +18091,9 @@ function renderUpdates(box = document.querySelector(".updates-box")) {
   box.textContent = "";
   const row = el("div", "setting-row static", `<span class="what"><b></b><span></span></span><span class="side"></span>`);
   row.querySelector("b").textContent = `Flash v${u.current || info.version || ""}`;
+  // Tapped seven times: developer mode, as on a phone.
+  row.querySelector("b").classList.add("version-tap");
+  row.querySelector("b").onclick = tapVersion;
   row.querySelector(".what span").textContent = line;
   const side = row.querySelector(".side");
   if (busy) side.appendChild(el("span", "spin"));
@@ -22947,7 +23108,7 @@ function apply(event) {
   extEmit(event);
   // A reply finished while you were away.
   if (event.type === "stats") tabMark.missed();
-  if (event.type === "chats" || event.type === "status" || event.type === "projects") { refreshLite(); return; }
+  if (event.type === "chats" || event.type === "status" || event.type === "projects") { if (event.type === "status") refreshSetup(true); refreshLite(); return; }
   if (event.type === "music") { onMusic(event); return; }
   if (event.type === "clock") { clockRefresh(); return; }
   if (event.type === "server-stopping") { setTimeout(serverStopped, 500); return; }
@@ -23547,35 +23708,196 @@ function greeting() {
   return text;
 }
 
-// The first run: six things that make Flash useful in five minutes, each ticked off as it is done, each one click
-// from where it is set up. It stays on the empty screen until all are done or it is put away.
+// Onboarding: six things that make Flash useful in five minutes, each ticked off as it is done, each one click from
+// where it is set up. It opens as a popup by itself on the first empty screen of a visit, until it has been put away
+// once. While any of it is left, a line under each message box says so and opens it again, as does /setup.
+// A step marked for the page closes the team chat first: what it opens is on the page, under the chat.
 const SETUP_STEPS = [
-  ["model", "Pick a model", "the brain Flash thinks with", () => openModelMenuSafe()],
+  ["model", "Pick a model", "the brain Flash thinks with", () => openModelMenuSafe(), true],
   ["you", "Tell Flash about you", "your name, how you like answers, where your documents are", () => setupAboutMe()],
-  ["mail", "Connect your email", "so it can triage, draft and send for you", () => showSettings("email")],
-  ["calendar", "Connect your calendar", "so it knows your day and can book things", () => showSettings("connectors")],
+  ["mail", "Connect your email", "so it can triage, draft and send for you", () => showSettings("email"), true],
+  ["calendar", "Connect your calendar", "so it knows your day and can book things", () => showSettings("connectors"), true],
   ["phone", "Open Flash on your phone", "the same chats, in your pocket", () => openPhone()],
   ["files", "Point it at your files", "so it can search and answer from them", () => setupAboutMe(true)],
 ];
+const SETUP_HIDDEN = "flash-setup-hidden";
+const SETUP_MODEL_PREFIX = "@llamacpp/";
+// state: what is set up, from Flash. engines: whether Ollama answers and where llama.cpp is. engine: the one picked
+// here, when it differs from the one Flash would pick.
+const setup = { state: null, at: 0, asking: null, engines: null, engine: "", error: "", busy: false };
 function openModelMenuSafe() { const b = document.querySelector("#model-btn, .model-btn, [data-model-menu]"); if (b) b.click(); else toast("Pick a model from the menu at the top of a chat."); }
-let setupState = null;
-async function drawSetup(force = false) {
-  const card = $("#setup-card");
-  let hidden = false; try { hidden = localStorage.getItem("flash-setup-hidden") === "1"; } catch (_) { /* shown */ }
-  if (hidden && !force) { card.hidden = true; return; }
-  try { setupState = await command("setup-status", "", null); } catch (_) { card.hidden = true; return; }
-  const done = SETUP_STEPS.filter(([k]) => setupState[k]).length;
-  if (done === SETUP_STEPS.length && !force) { card.hidden = true; return; }
-  card.hidden = false;
-  card.innerHTML = `<div class="setup-head"><b>Set up Flash</b><span class="setup-n">${done} of ${SETUP_STEPS.length}</span><button type="button" data-setup-hide>Not now</button></div>
-    <div class="setup-bar"><i style="width:${Math.round(100 * done / SETUP_STEPS.length)}%"></i></div>
-    <div class="setup-steps">${SETUP_STEPS.map(([k, label, sub], i) => `<button type="button" class="setup-step${setupState[k] ? " done" : ""}" data-setup="${i}"><span class="tick">${setupState[k] ? icon("check") : ""}</span><span class="what"><b>${label}</b><span>${sub}</span></span><span class="go">${setupState[k] ? "" : icon("chevRight")}</span></button>`).join("")}</div>`;
+const setupFinished = (state = setup.state) => !!state && SETUP_STEPS.every(([k]) => state[k]);
+function setupPutAway() { try { return localStorage.getItem(SETUP_HIDDEN) === "1"; } catch (_) { return false; } }
+
+// What is set up, asked of Flash at most every few seconds unless FORCE, with one question out at a time. The lines
+// under the boxes, and the popup when it is open, follow the answer.
+function refreshSetup(force = false) {
+  if (setup.asking) return setup.asking;
+  if (!force && Date.now() - setup.at < 5000) return Promise.resolve(setup.state);
+  setup.at = Date.now();
+  setup.asking = command("setup-status", "", null)
+    .then((state) => { setup.state = state; }, () => { /* an older Flash, or not reachable: no line */ })
+    .then(() => {
+      setup.asking = null;
+      drawSetupNotes();
+      if (isOpen($("#setup"))) drawSetup();
+      return setup.state;
+    });
+  return setup.asking;
 }
+
+// "Onboarding isn't finished", under the chat's box and the team chat's, while any step is left.
+function drawSetupNotes() {
+  const left = !!setup.state && !setupFinished();
+  for (const note of document.querySelectorAll(".setup-note")) note.hidden = !left;
+}
+
+// Where models run: Ollama, when it answers, or a llama.cpp server. A model already on llama.cpp keeps it picked.
+function setupEngine() {
+  const e = setup.engines;
+  if (setup.engine) return setup.engine;
+  if (!e) return "";
+  if (String(e.model || "").startsWith(SETUP_MODEL_PREFIX)) return "llamacpp";
+  return e.ollama ? "ollama" : "llamacpp";
+}
+async function refreshEngines() {
+  try { setup.engines = await command("setup-engines", "", null); } catch (_) { /* the steps still show */ }
+  if (isOpen($("#setup"))) drawSetup();
+}
+
+function setupEngineHtml() {
+  const e = setup.engines;
+  const head = (choice) => `<div class="setup-engine-head"><b>Run models with</b><div class="setup-choice" role="radiogroup" aria-label="Run models with">${[["ollama", "Ollama"], ["llamacpp", "llama.cpp"]].map(([k, label]) => `<button type="button" role="radio" data-engine="${k}" class="${choice === k ? "on" : ""}" aria-checked="${choice === k}">${label}</button>`).join("")}</div></div>`;
+  if (!e) return `<div class="setup-engine">${head("")}<p class="setup-engine-say">Looking for Ollama…</p></div>`;
+  const choice = setupEngine();
+  const missing = `<p class="setup-engine-say warn"><span class="dot"></span>Ollama not detected</p>`;
+  const parts = [head(choice)];
+  if (choice === "ollama") {
+    if (e.ollama) parts.push(`<p class="setup-engine-say ok"><span class="dot"></span>Ollama is running. Pick one of its models below.</p>`);
+    else parts.push(missing, `<p class="setup-engine-hint">Open the Ollama app, or run <code>ollama serve</code>, then check again. Or run models with llama.cpp instead.</p>`, `<div class="setup-engine-row"><button type="button" class="btn small" data-engine-check>Check again</button></div>`);
+  } else {
+    if (!e.ollama) parts.push(missing);
+    const up = !!(e.llamacpp && e.llamacpp_up);
+    const models = up ? e.llamacpp_models || [] : [];
+    if (up) parts.push(`<p class="setup-engine-say ok"><span class="dot"></span>${esc(String(e.model || "").startsWith(SETUP_MODEL_PREFIX) ? `Chats run on ${String(e.model).slice(SETUP_MODEL_PREFIX.length)} in llama.cpp.` : `llama-server answers at ${e.llamacpp}.`)}</p>`);
+    parts.push(`<p class="setup-engine-hint">Start a server with <code>llama-server -m model.gguf --jinja</code>, then connect Flash to it. Chats run on the model it serves.</p>`);
+    parts.push(`<div class="setup-engine-row"><input name="llamacpp-url" value="${esc(e.llamacpp || e.llamacpp_default || "")}" placeholder="${esc(e.llamacpp_default || "")}" aria-label="llama-server's address" spellcheck="false" autocomplete="off"><button type="button" class="btn small primary" data-engine-connect${setup.busy ? " disabled" : ""}>${setup.busy ? "Connecting…" : up ? "Connect again" : "Connect"}</button></div>`);
+    if (models.length > 1) parts.push(`<div class="setup-models" role="radiogroup" aria-label="llama.cpp model">${models.map((m) => `<button type="button" role="radio" data-engine-model="${esc(m)}" class="${m === e.model ? "on" : ""}" aria-checked="${m === e.model}">${esc(m.slice(SETUP_MODEL_PREFIX.length))}</button>`).join("")}</div>`);
+  }
+  if (setup.error) parts.push(`<p class="setup-engine-error" role="alert">${esc(setup.error)}</p>`);
+  return `<div class="setup-engine">${parts.join("")}</div>`;
+}
+
+function drawSetup() {
+  const body = $("#setup-body");
+  // A redraw keeps what is being typed in the address.
+  const typed = body.querySelector('[name="llamacpp-url"]');
+  const kept = typed ? { value: typed.value, focused: document.activeElement === typed } : null;
+  const state = setup.state || {};
+  const done = SETUP_STEPS.filter(([k]) => state[k]).length;
+  const all = done === SETUP_STEPS.length;
+  body.innerHTML = `<div class="setup-head"><h2 id="setup-title">Set up Flash</h2><span class="setup-n">${setup.state ? `${done} of ${SETUP_STEPS.length} done` : "Checking…"}</span><button type="button" class="icon-btn" data-setup-close aria-label="Close" data-tip="Close" data-keys="Esc">${icon("x")}</button></div>
+    <p class="sub">${all ? "All done. Flash has what it needs." : "Six things that make Flash useful in five minutes, each a click away."}</p>
+    <div class="setup-bar" role="progressbar" aria-label="Onboarding" aria-valuemin="0" aria-valuemax="${SETUP_STEPS.length}" aria-valuenow="${done}"><i style="width:${Math.round(100 * done / SETUP_STEPS.length)}%"></i></div>
+    ${setupEngineHtml()}
+    <div class="setup-steps">${SETUP_STEPS.map(([k, label, sub], i) => `<button type="button" class="setup-step${state[k] ? " done" : ""}" data-setup="${i}"${state[k] ? ' aria-disabled="true"' : ""}><span class="tick">${state[k] ? icon("check") : ""}</span><span class="what"><b>${label}</b><span>${sub}</span></span><span class="go">${state[k] ? "" : icon("chevRight")}</span></button>`).join("")}</div>
+    <div class="dialog-buttons">${all ? `<button type="button" class="btn primary" data-setup-close>Done</button>` : `<button type="button" class="btn" data-setup-hide>Not now</button>`}</div>`;
+  const field = body.querySelector('[name="llamacpp-url"]');
+  if (field && kept) { field.value = kept.value; if (kept.focused) field.focus(); }
+}
+
+// Opens the popup, drawn at once from what is known and again as Flash answers.
+async function openSetup() {
+  closeMenu();
+  const box = $("#setup");
+  setup.error = "";
+  drawSetup();
+  if (!isOpen(box)) showOverlay(box);
+  const first = $("#setup-body .setup-step:not(.done)") || $("#setup-body [data-setup-close]");
+  if (first) first.focus({ preventScroll: true });
+  await Promise.all([refreshSetup(true), refreshEngines()]);
+}
+// Put away, however it was closed: from then on it waits for the line under the box, or /setup.
+function closeSetup() {
+  try { localStorage.setItem(SETUP_HIDDEN, "1"); } catch (_) { /* this visit */ }
+  if (!isOpen($("#setup"))) return;
+  hideOverlay($("#setup"));
+  ($("#team-chat").hidden ? input : $("#team-chat textarea")).focus();
+}
+
+// The first empty screen of a visit: the popup opens by itself while any of it is left, until it has been put away,
+// and not over something already open.
+async function setupFirstLook() {
+  const away = setupPutAway();
+  await refreshSetup(true);
+  if (away || !setup.state || setupFinished()) return;
+  if (current || teamChat.id || voice.on || [...document.querySelectorAll(".overlay")].some(isOpen)) return;
+  openSetup();
+}
+
+function runSetupStep(i) {
+  const [key, , , run, onPage] = SETUP_STEPS[i];
+  // llama.cpp with no server yet: its address comes first, here in the popup.
+  if (key === "model" && setupEngine() === "llamacpp" && !(setup.engines && setup.engines.llamacpp_up)) {
+    const field = $("#setup-body [name=\"llamacpp-url\"]");
+    if (field) field.focus();
+    return;
+  }
+  closeSetup();
+  if (onPage && teamChat.id) closeTeamChat();
+  run();
+}
+
+async function setupConnect() {
+  const field = $("#setup-body [name=\"llamacpp-url\"]");
+  const url = field ? field.value.trim() : "";
+  setup.busy = true;
+  setup.error = "";
+  drawSetup();
+  try {
+    const r = await command("llamacpp-connect", "", null, { url });
+    setup.engines = { ...(setup.engines || {}), llamacpp: r.url, llamacpp_up: true, llamacpp_models: r.models || [], model: r.model || "" };
+    setup.engine = "llamacpp";
+    toast(r.model ? `Chats run on ${r.model.slice(SETUP_MODEL_PREFIX.length)} in llama.cpp` : "Connected to llama.cpp. It serves no model yet.");
+  } catch (error) {
+    setup.error = error.message || String(error);
+  }
+  setup.busy = false;
+  drawSetup();
+  refreshSetup(true);
+}
+
+async function setupUseModel(name) {
+  try {
+    const r = await command("model", name, null);
+    setup.engines = { ...(setup.engines || {}), model: r.model || name };
+  } catch (error) { setup.error = error.message || String(error); }
+  drawSetup();
+  refreshSetup(true);
+}
+
 document.addEventListener("click", (e) => {
-  if (e.target.closest("[data-setup-hide]")) { try { localStorage.setItem("flash-setup-hidden", "1"); } catch (_) { /* this visit */ } $("#setup-card").hidden = true; toast("Set it up any time with /setup."); return; }
+  if (e.target.closest("[data-setup-open]")) { openSetup(); return; }
+  if (!e.target.closest("#setup")) return;
+  if (e.target.closest("[data-setup-hide]")) { closeSetup(); toast("Finish it any time from the line under the message box."); return; }
+  if (e.target.closest("[data-setup-close]")) { closeSetup(); return; }
+  const engine = e.target.closest("[data-engine]");
+  if (engine) { setup.engine = engine.dataset.engine; setup.error = ""; drawSetup(); return; }
+  if (e.target.closest("[data-engine-check]")) { setup.error = ""; refreshEngines(); return; }
+  if (e.target.closest("[data-engine-connect]")) { if (!setup.busy) setupConnect(); return; }
+  const model = e.target.closest("[data-engine-model]");
+  if (model) { setupUseModel(model.dataset.engineModel); return; }
   const step = e.target.closest("[data-setup]");
-  if (step && !step.classList.contains("done")) SETUP_STEPS[+step.dataset.setup][3]();
+  if (step && !step.classList.contains("done")) runSetupStep(+step.dataset.setup);
 });
+$("#setup").addEventListener("mousedown", (e) => { if (e.target.id === "setup") closeSetup(); });
+$("#setup").addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && e.target.name === "llamacpp-url") { e.preventDefault(); if (!setup.busy) setupConnect(); }
+});
+// Set up somewhere else meanwhile (Settings, another tab): looked at again on the way back.
+addEventListener("focus", () => refreshSetup());
+document.addEventListener("visibilitychange", () => { if (!document.hidden) refreshSetup(); });
+
 function setupAboutMe(filesFirst = false) {
   const form = openForm(`<h2>${filesFirst ? "Your files" : "About you"}</h2><p class="tm-sub">Kept in Flash's memory on this computer, and used in every chat. Change it any time in Settings, Memory.</p>
     <label class="field"><span>What should Flash call you?</span><input name="who" placeholder="Your name"></label>
@@ -23583,14 +23905,16 @@ function setupAboutMe(filesFirst = false) {
     <label class="field"><span>Where are your documents?</span><input name="folder" placeholder="~/Documents"></label>
     <div class="dialog-buttons"><button type="button" class="btn" data-cancel>Cancel</button><button type="submit" class="btn primary">Save</button></div>`, async (data) => {
     await command("setup-about-me", "", null, data);
-    drawSetup();
+    // Back to the rest of it, while any is left.
+    refreshSetup(true).then(() => { if (setup.state && !setupFinished()) openSetup(); });
   });
   form.querySelector("[data-cancel]").onclick = closeForm;
   if (filesFirst) form.querySelector('[name="folder"]').focus();
 }
 
 function greet() {
-  if (!current && !greet.setupDrawn) { greet.setupDrawn = true; drawSetup(); }
+  if (!current && !greet.setupDrawn) { greet.setupDrawn = true; setupFirstLook(); }
+  else refreshSetup();
   const inProject = projectOf(viewProject);
   const withSpark = !current && sparkOf(viewSpark);
   const extGreeting = !withSpark && !inProject && (extUI().find((e) => e.greeting) || {}).greeting;
@@ -28066,7 +28390,7 @@ const ACTIONS = [
   { label: "Two models answer blind; you pick the better", keys: "", slash: "/compare", run: () => { input.value = "/compare "; autosize(); input.focus(); } },
   { label: "Undo the last turn's file changes", keys: "Alt Z", slash: "/undo", run: undo },
   { label: "Time machine: go back to before any turn", keys: "", slash: "/history", run: openTimeMachine },
-  { label: "Set up Flash: model, you, email, calendar, phone, files", keys: "", slash: "/setup", run: () => { try { localStorage.removeItem("flash-setup-hidden"); } catch (_) { /* fine */ } newChat().then(() => drawSetup(true), () => drawSetup(true)); } },
+  { label: "Set up Flash: model, you, email, calendar, phone, files", keys: "", slash: "/setup", run: () => openSetup() },
   { label: "Stop the reply", keys: "Esc", slash: "/stop", run: stopReply },
   { label: "Copy last reply", keys: "Alt C", slash: "/copy", run: copyLastReply },
   { label: "Copy last code block", keys: "Alt Shift C", slash: "/code", run: copyLastCode },
@@ -29000,6 +29324,7 @@ window.addEventListener("keydown", (e) => {
   if (voice.on && e.key === "Escape") { e.preventDefault(); endVoice(); return; }
   if (up($("#help"))) { if (e.key === "Escape" || e.key === "?" || (mod && e.key === "/")) { e.preventDefault(); closeHelp(); } return; }
   if (up($("#phone"))) { if (e.key === "Escape") { e.preventDefault(); closePhone(); } return; }
+  if (up($("#setup"))) { if (e.key === "Escape") { e.preventDefault(); closeSetup(); } return; }
   if (up($("#call-log"))) { if (e.key === "Escape") { e.preventDefault(); closeCallLog(); } return; }
   if (up($("#bg-panel"))) { if (e.key === "Escape") { e.preventDefault(); closeBgPanel(); } return; }
   if (up($("#form"))) return;

@@ -42,6 +42,8 @@ Requirements:
 | `MODEL` | Yes | - | - | Name of the Ollama model to use, e.g. `my-model:8b`. Must be pulled on the target server. |
 | `OLLAMA_HOST` | No | `http://localhost:11434` | - | Base URL of the Ollama server. Change this to switch from a local server to a remote one. |
 | `OLLAMA_API_KEY` | No | unset | - | Sent as `Authorization: Bearer <key>` to a server behind a proxy that asks for a key. A key saved with a host in the web UI's Add host form wins for that host; this covers the rest, the terminal included. |
+| `LLAMACPP_URL` | No | unset | - | Address of a llama.cpp server (`llama-server`) to run models on, set from onboarding in the web UI. Its models are named `@llamacpp/<model>`. Unset, llama.cpp is not offered. |
+| `LLAMACPP_API_KEY` | No | unset | - | Sent as `Authorization: Bearer <key>` to a llama.cpp server started with `--api-key`. |
 | `EMBED_MODEL` | No | unset | - | An Ollama embedding model (pulled with `ollama pull`) that the `search_files` tool uses to find passages by meaning as well as by their words. Left unset, it searches by words alone. |
 | `MAX_HISTORY_MESSAGES` | No | unset | `2` | Hard cap on how many messages of history are kept. Left unset, the token budget below decides, which is almost always the better answer; set it only to force a smaller history than the budget would allow. |
 | `MAX_HISTORY_CHARS` | No | unset | `1000` | Hard cap on the total characters of history kept, applied on top of the token budget. Left unset, the budget decides. |
