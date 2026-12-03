@@ -5628,7 +5628,10 @@ def fire_mornings(now: Optional[float] = None, client=None,
         def run(spark=spark) -> None:
             with contextlib.suppress(Exception):
                 room = teamchat.dm_id(spark.id)
-                asked = teamchat.say(room, mornings.note(spark.morning_tasks), hidden=True)
+                # What was left unfinished as of the morning's own time,
+                # the one it was found due at, not whenever this runs.
+                note = mornings.note(spark.morning_tasks, now)
+                asked = teamchat.say(room, note, hidden=True)
                 teamchat.answer(room, asked, client)
             # (with nothing of Flash open, the desktop is how they hear of it)
             with contextlib.suppress(Exception):

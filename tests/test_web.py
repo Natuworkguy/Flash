@@ -875,13 +875,27 @@ class TestPairing:
             web.command(server.session, {"name": "device-rename",
                                          "arg": "nope", "to": "x"})
 
-    def test_where_flash_can_be_reached(self):
+    def test_where_flash_can_be_reached(self, monkeypatch):
+        # This machine's addresses and name, whatever runs the tests.
+        monkeypatch.setattr(web, "lan_addresses",
+                            lambda every=False: ["192.0.2.2"])
+        monkeypatch.setattr(web.socket, "gethostname", lambda: "studio.lan")
         session = web.Session()
         assert web.command(session, {"name": "addresses"}) == {
             "addresses": []}
         session.lan, session.port = True, 7433
         found = web.command(session, {"name": "addresses"})["addresses"]
-        assert found == [f"http://{web.lan_address()}:7433"]
+        assert found == ["http://192.0.2.2:7433", "http://studio.local:7433"]
+
+    def test_a_machine_named_localhost_has_no_local_address(
+            self, monkeypatch):
+        monkeypatch.setattr(web, "lan_addresses",
+                            lambda every=False: ["192.0.2.2"])
+        monkeypatch.setattr(web.socket, "gethostname", lambda: "localhost")
+        session = web.Session()
+        session.lan, session.port = True, 7433
+        found = web.command(session, {"name": "addresses"})["addresses"]
+        assert found == ["http://192.0.2.2:7433"]
 
     def test_one_chat_with_its_log(self):
         session = web.Session()
