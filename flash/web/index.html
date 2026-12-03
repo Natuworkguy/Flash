@@ -2171,6 +2171,36 @@ body.page-projects #dock, body.page-settings #dock, body.page-tool #dock { displ
 .made-chips .chip span { color: var(--text-3); margin-left: 3px; font-variant-numeric: tabular-nums; }
 .made-chips .chip[aria-pressed="true"] { background: var(--text); color: var(--bg); border-color: var(--text); }
 .made-chips .chip[aria-pressed="true"] span { color: inherit; opacity: 0.6; }
+/* Map: the stage fills the page under its bar, and dots, labels and controls keep their distance. */
+body.page-map #messages { max-width: min(1400px, 100%); }
+.map-body { display: flex; flex-direction: column; gap: 14px; }
+.map-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.map-find { display: flex; align-items: center; gap: 8px; flex: 1 1 280px; padding: 0 12px; height: 38px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); color: var(--text-3); }
+.map-find:focus-within { border-color: var(--text-3); }
+.map-find .i { width: 15px; height: 15px; flex: none; }
+.map-find input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; color: var(--text); font: inherit; font-size: 14px; }
+.map-chips { margin: 0; }
+.map-stage { position: relative; height: max(420px, calc(100vh - 260px)); border: 1px solid var(--border); border-radius: 14px; background: var(--surface); overflow: hidden; touch-action: none; }
+.map-stage:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.map-stage canvas { display: block; }
+.map-zoom { position: absolute; left: 12px; bottom: 12px; display: flex; flex-direction: column; gap: 6px; }
+.map-zoom .icon-btn { width: 32px; height: 32px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); font-size: 17px; }
+.map-card { position: absolute; top: 12px; right: 12px; width: min(300px, calc(100% - 24px)); max-height: calc(100% - 24px); overflow-y: auto; padding: 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--bg); display: flex; flex-direction: column; gap: 10px; box-shadow: 0 8px 24px rgba(0, 0, 0, .12); }
+.map-card[hidden] { display: none; }
+.map-card-head { display: flex; align-items: center; gap: 8px; color: var(--text-3); font-size: 12.5px; }
+.map-card-head .kind { flex: 1; }
+.map-card-head .i { width: 15px; height: 15px; }
+.map-card-name { font-size: 15px; word-break: break-word; }
+.map-card-sub { margin: 0; color: var(--text-3); font-size: 12.5px; word-break: break-all; }
+.map-card .btn { align-self: flex-start; }
+.map-card-label { font-size: 11.5px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--text-3); margin-top: 4px; }
+.map-card-links { display: flex; flex-direction: column; gap: 4px; }
+.map-link { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 8px; text-align: left; color: var(--text-2); font-size: 13px; }
+.map-link:hover { background: var(--hover); color: var(--text); }
+.map-link .i { width: 14px; height: 14px; flex: none; }
+.map-link span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.map-note { margin: 0; }
+@media (max-width: 640px) { .map-stage { height: max(360px, calc(100vh - 300px)); } .map-card { top: auto; bottom: 12px; left: 56px; width: auto; max-height: 50%; } }
 .made-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 14px; }
 .made-card { display: flex; flex-direction: column; gap: 8px; text-align: left; animation: rise-far 0.35s var(--ease) both; animation-delay: calc(var(--i, 0) * 0.025s); }
 .made-card .look { position: relative; aspect-ratio: 4 / 3; border-radius: 10px; border: 1px solid var(--border); background: var(--surface); overflow: hidden; display: grid; place-items: center; align-content: center; gap: 6px; color: var(--text-3); transition: border-color 0.15s; }
@@ -4870,6 +4900,7 @@ html.mac-app:not(.mac-full) :is(#call-elsewhere, #public-banner, .sc-wrap.mini .
     <button class="side-row" id="briefing-btn" data-tip="Briefing" data-keys="Alt B"></button>
     <button class="side-row" id="projects-btn" data-tip="Projects" data-keys="Alt P"></button>
     <button class="side-row" id="made-btn" data-tip="Everything Flash made, newest first"></button>
+    <button class="side-row" id="map-btn" data-tip="Map: your people, projects, files and chats"></button>
     <button class="side-row" id="skills-btn" data-tip="Skills"></button>
     <button class="side-row" id="sparks-btn" data-tip="Sparks"></button>
     <div id="spark-roster" aria-label="Your sparks"></div>
@@ -5168,6 +5199,7 @@ const ICON = {
   film: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 4v16M17 4v16M3 9h4M3 15h4M17 9h4M17 15h4"/>',
   cube: '<path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><path d="M3.3 7 12 12l8.7-5M12 22V12"/>',
   image: '<rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="10" r="1.6"/><path d="m21 16-5.5-5.5L6 20"/>',
+  map: '<path d="m9 4-6 2.5v14L9 18l6 2.5 6-2.5v-14L15 6 9 4z"/><path d="M9 4v14M15 6v14.5"/>',
   chip: '<rect x="5" y="5" width="14" height="14" rx="2"/><rect x="9" y="9" width="6" height="6" rx="1"/><path d="M9 2v3M15 2v3M9 19v3M15 19v3M19 9h3M19 15h3M2 9h3M2 15h3"/>',
   server: '<rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01"/>',
   more: '<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>',
@@ -5370,7 +5402,7 @@ function routeTo(path) {
   } else if ((m = path.match(/^\/skills(?:\/(knowledge))?\/?$/))) {
     view = "skills";
     skillsTab = m[1] ? "knowledge" : "mine";
-  } else if ((m = path.match(/^\/(projects|sparks|extensions|devices|made)\/?$/))) {
+  } else if ((m = path.match(/^\/(projects|sparks|extensions|devices|made|map)\/?$/))) {
     view = m[1];
   } else if (/^\/briefing\/?$/.test(path)) {
     // The briefing, over a new chat: it opens once the page is in.
@@ -10719,11 +10751,12 @@ function drawPage() {
   document.body.classList.toggle("page-projects", view === "projects");
   document.body.classList.toggle("page-project", view === "project");
   document.body.classList.toggle("page-settings", view === "settings");
-  document.body.classList.toggle("page-tool", view === "skills" || view === "sparks" || view === "extensions" || view === "devices" || view === "made" || view === "inbox");
+  document.body.classList.toggle("page-tool", view === "skills" || view === "sparks" || view === "extensions" || view === "devices" || view === "made" || view === "map" || view === "inbox");
+  document.body.classList.toggle("page-map", view === "map");
   messagesEl.textContent = "";
   streamNode = null;
   $("#crumb").hidden = true;
-  const pages = { projects: drawProjects, settings: drawSettings, skills: drawSkillsPage, sparks: drawSparksPage, extensions: drawExtensionsPage, devices: drawDevicesPage, made: drawMadePage, inbox: drawInboxPage };
+  const pages = { projects: drawProjects, settings: drawSettings, skills: drawSkillsPage, sparks: drawSparksPage, extensions: drawExtensionsPage, devices: drawDevicesPage, made: drawMadePage, map: drawMapPage, inbox: drawInboxPage };
   (pages[view] || drawProject)();
   renderPending();
   renderBtw();
@@ -12570,6 +12603,496 @@ function openMade(f) {
   jumpTo = { chat: f.chat, index: f.index, terms: [] };
   switchTo(f.chat);
   setTimeout(() => openViewer(f), 250);
+}
+
+// Map ------------------------------------------------------------------------
+// Your projects, chats, files and the people in them, as one picture you can zoom.
+// Built each time from what Flash keeps; nothing is indexed for it. Type to find
+// something: the rest fades and the view closes in on what matches.
+
+const MAP_KINDS = [["all", "All"], ["project", "Projects"], ["thread", "Chats"], ["file", "Files"], ["person", "People"]];
+const MAP_ICONS = { project: "folder", thread: "chat", file: "file", person: "users" };
+const MAP_NAMES = { project: "Project", thread: "Chat", file: "File", person: "Person" };
+// Space kept between any two dots, and around a label, in screen pixels: nothing touches.
+const MAP_GAP = 10;
+let mapKind = "all";
+const drawMapPage = () => toolPage("Map", drawMap);
+
+function mapSeed(id) {
+  let h = 2166136261;
+  for (const ch of String(id)) h = Math.imul(h ^ ch.charCodeAt(0), 16777619) >>> 0;
+  return h / 4294967296;
+}
+
+async function drawMap(body) {
+  body.classList.add("map-body");
+  const bar = body.appendChild(el("div", "map-bar"));
+  bar.innerHTML = `<label class="map-find">${icon("search")}<input type="search" placeholder="Type to find a person, project, file or chat" aria-label="Find on the map" autocomplete="off" spellcheck="false"></label><div class="made-chips map-chips" role="group" aria-label="Show"></div>`;
+  const stage = body.appendChild(el("div", "map-stage"));
+  stage.tabIndex = 0;
+  stage.setAttribute("aria-label", "Map. Drag to move, scroll or pinch to zoom.");
+  const canvas = stage.appendChild(el("canvas"));
+  const zoomBar = stage.appendChild(el("div", "map-zoom"));
+  for (const [z, label, tip] of [["in", "+", "Zoom in"], ["out", "−", "Zoom out"], ["fit", icon("expand"), "Show everything"]]) {
+    const b = el("button", "icon-btn", label);
+    b.type = "button";
+    b.dataset.z = z;
+    b.dataset.tip = tip;
+    b.setAttribute("aria-label", tip);
+    zoomBar.appendChild(b);
+  }
+  const card = stage.appendChild(el("div", "map-card"));
+  card.hidden = true;
+  const note = body.appendChild(el("p", "settings-sub map-note"));
+
+  let data;
+  try { data = await command("map"); } catch (error) {
+    if (!body.isConnected) return;
+    stage.remove();
+    bar.remove();
+    if (/unknown command/i.test(error.message || "")) {
+      body.appendChild(el("div", "dev-empty", `<b>Restart Flash to see your map</b><p>Flash was updated while it was running, so this page is newer than the Flash behind it. Quit Flash and open it again.</p>`));
+    } else showFailure(error);
+    return;
+  }
+  if (!body.isConnected) return;
+  const nodes = data.nodes || [];
+  if (!nodes.length) {
+    stage.remove();
+    bar.remove();
+    body.appendChild(el("div", "dev-empty", `<b>Nothing to map yet</b><p>Your projects, chats, the files in them and the people you mention show up here as you use Flash.</p>`));
+    return;
+  }
+  const counts = data.counts || {};
+  note.textContent = [["project", "project"], ["thread", "chat"], ["file", "file"], ["person", "person"]]
+    .map(([k, w]) => `${counts[k] || 0} ${w === "person" ? (counts[k] === 1 ? "person" : "people") : w + (counts[k] === 1 ? "" : "s")}`).join(", ")
+    + ". People are the ones you named in your own words, in memory and in your profile.";
+
+  // The graph: each node with its place, its size and its links.
+  const byId = new Map();
+  const RADIUS = { project: 14, thread: 7, file: 5, person: 8 };
+  for (const n of nodes) {
+    n.r = RADIUS[n.kind] + Math.min(10, Math.sqrt(n.weight || 1) * 1.6);
+    n.links = [];
+    n.vx = 0; n.vy = 0;
+    n.find = `${n.label} ${n.sub || ""}`.toLowerCase();
+    byId.set(n.id, n);
+  }
+  const links = (data.links || []).map(([a, b]) => [byId.get(a), byId.get(b)]).filter(([a, b]) => a && b);
+  for (const [a, b] of links) { a.links.push(b); b.links.push(a); }
+  // Seed: projects on a ring, everything else near what it is linked to, so the picture settles fast and the same
+  // way each time.
+  const projs = nodes.filter((n) => n.kind === "project");
+  const ring = 120 + projs.length * 40;
+  projs.forEach((n, i) => {
+    const a = (i / Math.max(1, projs.length)) * Math.PI * 2;
+    n.x = Math.cos(a) * ring; n.y = Math.sin(a) * ring;
+  });
+  const placed = new Set(projs.map((n) => n.id));
+  for (const kind of ["thread", "file", "person"]) {
+    for (const n of nodes.filter((m) => m.kind === kind)) {
+      const near = n.links.find((m) => placed.has(m.id));
+      const a = mapSeed(n.id) * Math.PI * 2, d = 40 + mapSeed(n.id + "d") * 80;
+      const ox = near ? near.x : (mapSeed(n.id + "x") - 0.5) * ring * 2.4;
+      const oy = near ? near.y : (mapSeed(n.id + "y") - 0.5) * ring * 2.4;
+      n.x = ox + Math.cos(a) * d; n.y = oy + Math.sin(a) * d;
+      placed.add(n.id);
+    }
+  }
+
+  // The view: world to screen is x * k + tx.
+  const viewOf = { k: 1, tx: 0, ty: 0 };
+  let want = null;          // a view being eased to
+  let alpha = 1;            // how much the layout still moves
+  let query = "";
+  let matches = null;       // Set of ids, while something is typed
+  let hover = null, picked = null, dragNode = null;
+  // Once it has settled, the view fits it again, unless you have moved it yourself by then.
+  let touched = false, settled = false;
+  let W = 0, H = 0, dpr = 1;
+  const g = canvas.getContext("2d");
+
+  const shown = (n) => mapKind === "all" || n.kind === mapKind;
+
+  function step() {
+    // Pull along links, push every pair apart, keep a gap between dots, and drift to the middle.
+    const list = nodes;
+    for (const [a, b] of links) {
+      const dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy) || 1;
+      const rest = a.r + b.r + 26;
+      const f = (d - rest) / d * 0.04 * alpha;
+      a.vx += dx * f; a.vy += dy * f; b.vx -= dx * f; b.vy -= dy * f;
+    }
+    for (let i = 0; i < list.length; i++) {
+      const a = list[i];
+      for (let j = i + 1; j < list.length; j++) {
+        const b = list[j];
+        let dx = b.x - a.x, dy = b.y - a.y;
+        let d2 = dx * dx + dy * dy;
+        if (d2 > 62500) continue;
+        if (d2 < 0.01) { dx = mapSeed(a.id + b.id) - 0.5; dy = 0.5 - mapSeed(b.id + a.id); d2 = dx * dx + dy * dy; }
+        const f = 250 * alpha / d2;
+        a.vx -= dx * f; a.vy -= dy * f; b.vx += dx * f; b.vy += dy * f;
+      }
+    }
+    for (const n of list) {
+      if (n === dragNode) { n.vx = 0; n.vy = 0; continue; }
+      n.vx -= n.x * 0.012 * alpha; n.vy -= n.y * 0.012 * alpha;
+      n.vx *= 0.6; n.vy *= 0.6;
+      n.x += Math.max(-30, Math.min(30, n.vx)); n.y += Math.max(-30, Math.min(30, n.vy));
+    }
+    collide();
+    alpha *= 0.975;
+  }
+
+  // No two dots overlap, and each keeps MAP_GAP world units clear around it.
+  function collide() {
+    const cell = 60, grid = new Map();
+    for (const n of nodes) {
+      const key = `${Math.floor(n.x / cell)},${Math.floor(n.y / cell)}`;
+      (grid.get(key) || grid.set(key, []).get(key)).push(n);
+    }
+    for (let pass = 0; pass < 2; pass++) {
+      for (const a of nodes) {
+        const cx = Math.floor(a.x / cell), cy = Math.floor(a.y / cell);
+        for (let ix = cx - 1; ix <= cx + 1; ix++) for (let iy = cy - 1; iy <= cy + 1; iy++) {
+          for (const b of grid.get(`${ix},${iy}`) || []) {
+            if (b === a) continue;
+            const dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy) || 0.01, min = a.r + b.r + MAP_GAP;
+            if (d >= min) continue;
+            const push = (min - d) / d / 2;
+            const ma = a === dragNode ? 0 : 1, mb = b === dragNode ? 0 : 1;
+            a.x -= dx * push * ma * (mb ? 1 : 2); a.y -= dy * push * ma * (mb ? 1 : 2);
+            b.x += dx * push * mb * (ma ? 1 : 2); b.y += dy * push * mb * (ma ? 1 : 2);
+          }
+        }
+      }
+    }
+  }
+
+  function bounds(list) {
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const n of list) { x0 = Math.min(x0, n.x - n.r); y0 = Math.min(y0, n.y - n.r); x1 = Math.max(x1, n.x + n.r); y1 = Math.max(y1, n.y + n.r + 18); }
+    return { x0, y0, x1, y1 };
+  }
+  function fitTo(list, now) {
+    if (!list.length || !W) return;
+    const b = bounds(list), pad = 48;
+    const k = Math.max(0.15, Math.min(2.5, Math.min((W - pad * 2) / Math.max(1, b.x1 - b.x0), (H - pad * 2) / Math.max(1, b.y1 - b.y0))));
+    const next = { k, tx: W / 2 - (b.x0 + b.x1) / 2 * k, ty: H / 2 - (b.y0 + b.y1) / 2 * k };
+    if (now || calm.matches) { Object.assign(viewOf, next); want = null; } else want = next;
+    kick();
+  }
+  function zoomAt(factor, sx, sy) {
+    const k = Math.max(0.15, Math.min(6, viewOf.k * factor));
+    const f = k / viewOf.k;
+    viewOf.tx = sx - (sx - viewOf.tx) * f; viewOf.ty = sy - (sy - viewOf.ty) * f; viewOf.k = k;
+    want = null;
+    touched = true;
+    kick();
+  }
+
+  function colours() {
+    const s = getComputedStyle(body);
+    const v = (name) => s.getPropertyValue(name).trim();
+    return { project: v("--accent"), thread: v("--text-2"), file: v("--warn"), person: v("--add"), line: v("--border"), text: v("--text"), soft: v("--text-3"), bg: v("--bg") };
+  }
+
+  function draw() {
+    const c = colours();
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    g.clearRect(0, 0, W, H);
+    const { k, tx, ty } = viewOf;
+    const near = picked || hover;
+    const lit = near ? new Set([near.id, ...near.links.map((m) => m.id)]) : null;
+    const dim = (n) => (matches && !matches.has(n.id)) || (lit && !lit.has(n.id));
+    const order = nodes.filter(shown).sort((a, b) => (dim(b) - dim(a)) || (a.r - b.r));
+    // Where each dot lands on screen. A dot is drawn to scale, so the gap the layout keeps between dots is there
+    // at every zoom.
+    const dots = [];
+    for (const n of order) {
+      n.px = n.x * k + tx; n.py = n.y * k + ty;
+      n.sr = Math.max(1.2, n.r * Math.min(1.4, k));
+      n.hide = false;
+      n.off = n.px < -n.sr - 200 || n.py < -n.sr - 40 || n.px > W + n.sr + 200 || n.py > H + n.sr + 40;
+      if (!n.off) dots.push({ n, x0: n.px - n.sr - 3, y0: n.py - n.sr - 3, x1: n.px + n.sr + 3, y1: n.py + n.sr + 3 });
+    }
+    // Names: the ones that matter first, each under its dot, else over it, else beside it, wherever it touches no
+    // other name and no dot. A project's name always shows: the small dots it would sit on step aside until you
+    // zoom in. The dot pointed at keeps its name too, the way a tip would.
+    g.font = "12px system-ui, sans-serif";
+    g.textAlign = "center";
+    g.textBaseline = "top";
+    const taken = [], names = [];
+    const keep = (n) => n === picked || n === hover;
+    const wantLabel = (n) => keep(n) || (matches && matches.has(n.id)) || (lit && lit.has(n.id)) || n.kind === "project" || n.r * k >= 9;
+    const labelled = order.filter((n) => !n.off && !dim(n) && wantLabel(n))
+      .sort((a, b) => (keep(b) - keep(a)) || (b.kind === "project") - (a.kind === "project") || b.r - a.r);
+    for (const n of labelled) {
+      if (n.hide) continue;
+      const text = n.label.length > 28 ? n.label.slice(0, 27) + "…" : n.label;
+      const w = g.measureText(text).width;
+      const spots = [[n.px, n.py + n.sr + 5], [n.px, n.py - n.sr - 21], [n.px + n.sr + 8 + w / 2, n.py - 8], [n.px - n.sr - 8 - w / 2, n.py - 8]];
+      const boxAt = ([x, y]) => ({ x0: x - w / 2 - 4, y0: y - 2, x1: x + w / 2 + 4, y1: y + 16 });
+      const over = (b) => (t) => b.x0 < t.x1 && b.x1 > t.x0 && b.y0 < t.y1 && b.y1 > t.y0;
+      let at = spots.find((p) => { const b = boxAt(p); return !taken.some(over(b)) && !dots.some((d) => !d.n.hide && over(b)(d)); });
+      if (!at && (n.kind === "project" || keep(n))) {
+        // Room is made under it: only small dots move out of the way, never a project or one pointed at.
+        at = spots.find((p) => { const b = boxAt(p); return !taken.some(over(b)) && !dots.some((d) => !d.n.hide && over(b)(d) && (d.n.kind === "project" || keep(d.n))); });
+        if (at) { const b = boxAt(at); for (const d of dots) if (over(b)(d) && d.n !== n) d.n.hide = true; }
+      }
+      if (!at) continue;
+      taken.push(boxAt(at));
+      names.push([n, text, at, boxAt(at)]);
+    }
+    const seen = (n) => !n.hide;
+    g.lineWidth = 1;
+    for (const [a, b] of links) {
+      if (!shown(a) || !shown(b) || !seen(a) || !seen(b)) continue;
+      const on = near && (a === near || b === near);
+      g.globalAlpha = on ? 0.9 : (dim(a) || dim(b)) ? 0.12 : 0.55;
+      g.strokeStyle = on ? c.soft : c.line;
+      g.beginPath(); g.moveTo(a.px, a.py); g.lineTo(b.px, b.py); g.stroke();
+    }
+    for (const n of order) {
+      if (n.off || n.hide) continue;
+      const x = n.px, y = n.py, r = n.sr;
+      g.globalAlpha = dim(n) ? 0.18 : 1;
+      g.fillStyle = c[n.kind] || c.thread;
+      g.beginPath();
+      if (n.kind === "file") g.rect(x - r, y - r, r * 2, r * 2);
+      else if (n.kind === "project") { g.moveTo(x, y - r); g.lineTo(x + r, y); g.lineTo(x, y + r); g.lineTo(x - r, y); g.closePath(); }
+      else g.arc(x, y, r, 0, Math.PI * 2);
+      g.fill();
+      if (keep(n)) { g.strokeStyle = c.text; g.lineWidth = 2; g.stroke(); g.lineWidth = 1; }
+    }
+    for (const [n, text, at, box] of names) {
+      g.globalAlpha = 1;
+      g.fillStyle = c.bg;
+      g.fillRect(box.x0, box.y0, box.x1 - box.x0, box.y1 - box.y0);
+      g.fillStyle = n.kind === "project" || keep(n) ? c.text : c.soft;
+      g.fillText(text, at[0], at[1]);
+    }
+    g.globalAlpha = 1;
+  }
+
+  let frame = 0;
+  function tick() {
+    frame = 0;
+    if (!stage.isConnected) return;
+    if (alpha > 0.004) step();
+    else if (!settled) { settled = true; if (!touched) fitTo(nodes.filter(shown)); }
+    if (want) {
+      const e = 0.2;
+      viewOf.k += (want.k - viewOf.k) * e; viewOf.tx += (want.tx - viewOf.tx) * e; viewOf.ty += (want.ty - viewOf.ty) * e;
+      if (Math.abs(want.k - viewOf.k) < 0.002 && Math.abs(want.tx - viewOf.tx) < 0.5 && Math.abs(want.ty - viewOf.ty) < 0.5) { Object.assign(viewOf, want); want = null; }
+    }
+    draw();
+    if (alpha > 0.004 || want || dragNode) kick();
+  }
+  function kick() { if (!frame && stage.isConnected) frame = requestAnimationFrame(tick); }
+
+  function resize() {
+    const box = stage.getBoundingClientRect();
+    dpr = devicePixelRatio || 1;
+    const first = !W;
+    W = box.width; H = box.height;
+    canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr);
+    canvas.style.width = `${W}px`; canvas.style.height = `${H}px`;
+    if (first) {
+      // Lay most of it out before the first frame, so it opens nearly still.
+      for (let i = 0, n = nodes.length > 400 ? 60 : 140; i < n; i++) step();
+      fitTo(nodes.filter(shown), true);
+    }
+    kick();
+  }
+  new ResizeObserver(resize).observe(stage);
+
+  // Finding: every word typed must be in the name or the line under it.
+  const input = bar.querySelector("input");
+  function find() {
+    query = input.value.trim().toLowerCase();
+    if (query) touched = true;
+    const words = query.split(/\s+/).filter(Boolean);
+    if (!words.length) { matches = null; fitTo(nodes.filter(shown)); return; }
+    const found = nodes.filter((n) => shown(n) && words.every((w) => n.find.includes(w)));
+    matches = new Set(found.map((n) => n.id));
+    if (found.length) fitTo(found.length > 1 ? found : [found[0], ...found[0].links.filter(shown)]);
+    else kick();
+  }
+  input.addEventListener("input", find);
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && matches && matches.size) {
+      e.preventDefault();
+      const best = nodes.filter((n) => matches.has(n.id)).sort((a, b) => (b.weight || 0) - (a.weight || 0))[0];
+      pick(best, true);
+    } else if (e.key === "Escape" && input.value) { e.preventDefault(); input.value = ""; find(); }
+  });
+
+  // Kind chips: show one kind, or all.
+  const chips = bar.querySelector(".map-chips");
+  function drawChips() {
+    chips.textContent = "";
+    for (const [key, label] of MAP_KINDS) {
+      const n = key === "all" ? nodes.length : counts[key] || 0;
+      if (!n && key !== "all") continue;
+      const chip = el("button", "chip", `${esc(label)} <span>${n}</span>`);
+      chip.type = "button";
+      chip.setAttribute("aria-pressed", String(mapKind === key));
+      chip.onclick = () => { mapKind = key; drawChips(); if (picked && !shown(picked)) pick(null); find(); };
+      chips.appendChild(chip);
+    }
+  }
+  drawChips();
+
+  // What a dot is, and where it leads.
+  function openNode(n) {
+    const o = n.open || {};
+    if (o.chat) { if (chats.has(o.chat)) switchTo(o.chat, "forward"); else toast("That chat is not here any more."); }
+    else if (o.project) openProject(o.project, "forward");
+    else if (o.made) openMade(o.made);
+    else if (o.path) copyMapText(o.path, "Copied the path");
+    else if (o.resume) copyMapText(`/resume ${o.resume}`, "Copied: paste it into Flash in the terminal");
+  }
+  async function copyMapText(text, said) {
+    try { await navigator.clipboard.writeText(text); toast(said); } catch (error) { showFailure(error); }
+  }
+  function pick(n, centre) {
+    picked = n;
+    if (n) touched = true;
+    card.hidden = !n;
+    if (!n) { kick(); return; }
+    card.textContent = "";
+    const head = card.appendChild(el("div", "map-card-head", `${icon(MAP_ICONS[n.kind])}<span class="kind">${MAP_NAMES[n.kind]}</span>`));
+    const shut = el("button", "icon-btn", icon("x"));
+    shut.type = "button";
+    shut.setAttribute("aria-label", "Close");
+    shut.onclick = () => pick(null);
+    head.appendChild(shut);
+    card.appendChild(el("b", "map-card-name")).textContent = n.label;
+    const line = [n.sub, n.at ? ago(n.at) : ""].filter(Boolean).join(" · ");
+    if (line) card.appendChild(el("p", "map-card-sub")).textContent = line;
+    const o = n.open || {};
+    const go = o.chat ? "Open chat" : o.project ? "Open project" : o.made ? "Open" : o.path ? "Copy path" : o.resume ? "Copy /resume" : "";
+    if (go) {
+      const b = card.appendChild(el("button", "btn", go));
+      b.type = "button";
+      b.onclick = () => openNode(n);
+    }
+    if (o.resume) card.appendChild(el("p", "map-card-sub", "A terminal chat: pick it up there with /resume."));
+    const near = n.links.filter(shown).sort((a, b) => (b.weight || 0) - (a.weight || 0));
+    if (near.length) {
+      card.appendChild(el("div", "map-card-label", `Linked to ${near.length}`));
+      const list = card.appendChild(el("div", "map-card-links"));
+      for (const m of near.slice(0, 8)) {
+        const b = el("button", "map-link", `${icon(MAP_ICONS[m.kind])}<span></span>`);
+        b.type = "button";
+        b.querySelector("span").textContent = m.label;
+        b.onclick = () => pick(m, true);
+        list.appendChild(b);
+      }
+      if (near.length > 8) list.appendChild(el("span", "map-card-sub", `and ${near.length - 8} more`));
+    }
+    if (centre) {
+      const k = Math.max(viewOf.k, 0.9);
+      const next = { k, tx: W / 2 - n.x * k, ty: H / 2 - n.y * k };
+      if (calm.matches) Object.assign(viewOf, next); else want = next;
+    }
+    kick();
+  }
+
+  // Pointing: drag empty space to move, drag a dot to move it, scroll or pinch to zoom, click a dot for its card,
+  // double-click to open it.
+  const at = (e) => { const b = canvas.getBoundingClientRect(); return [e.clientX - b.left, e.clientY - b.top]; };
+  function hit(x, y) {
+    let best = null, bd = Infinity;
+    for (const n of nodes) {
+      if (!shown(n) || n.sr == null || n.hide || n.off) continue;
+      const d = Math.hypot(n.x * viewOf.k + viewOf.tx - x, n.y * viewOf.k + viewOf.ty - y);
+      if (d <= Math.max(n.sr, 8) + 3 && d < bd) { best = n; bd = d; }
+    }
+    return best;
+  }
+  const pointers = new Map();
+  let pan = null, moved = false, pinch = null;
+  canvas.addEventListener("pointerdown", (e) => {
+    canvas.setPointerCapture(e.pointerId);
+    pointers.set(e.pointerId, at(e));
+    moved = false;
+    if (pointers.size === 2) {
+      const [p, q] = [...pointers.values()];
+      pinch = { d: Math.hypot(p[0] - q[0], p[1] - q[1]), k: viewOf.k };
+      pan = null; dragNode = null;
+      return;
+    }
+    const [x, y] = at(e);
+    const n = hit(x, y);
+    touched = true;
+    if (n) { dragNode = n; alpha = Math.max(alpha, 0.15); }
+    else pan = { x, y, tx: viewOf.tx, ty: viewOf.ty };
+    want = null;
+  });
+  canvas.addEventListener("pointermove", (e) => {
+    const [x, y] = at(e);
+    if (pointers.has(e.pointerId)) pointers.set(e.pointerId, [x, y]);
+    if (pinch && pointers.size === 2) {
+      const [p, q] = [...pointers.values()];
+      const d = Math.hypot(p[0] - q[0], p[1] - q[1]);
+      zoomAt((pinch.k * d / Math.max(1, pinch.d)) / viewOf.k, (p[0] + q[0]) / 2, (p[1] + q[1]) / 2);
+      moved = true;
+      return;
+    }
+    if (dragNode) {
+      dragNode.x = (x - viewOf.tx) / viewOf.k; dragNode.y = (y - viewOf.ty) / viewOf.k;
+      moved = true; alpha = Math.max(alpha, 0.08); kick(); return;
+    }
+    if (pan) {
+      if (Math.abs(x - pan.x) + Math.abs(y - pan.y) > 3) moved = true;
+      viewOf.tx = pan.tx + x - pan.x; viewOf.ty = pan.ty + y - pan.y; kick(); return;
+    }
+    const n = hit(x, y);
+    if (n !== hover) { hover = n; canvas.style.cursor = n ? "pointer" : "grab"; kick(); }
+  });
+  const up = (e) => {
+    const [x, y] = at(e);
+    const was = dragNode, panned = pan;
+    pointers.delete(e.pointerId);
+    if (pointers.size < 2) pinch = null;
+    dragNode = null; pan = null;
+    if (moved) return;
+    if (was) pick(was);
+    else if (panned) pick(hit(x, y));
+  };
+  canvas.addEventListener("pointerup", up);
+  canvas.addEventListener("pointercancel", (e) => { pointers.delete(e.pointerId); pinch = null; dragNode = null; pan = null; });
+  canvas.addEventListener("pointerleave", () => { if (hover && !dragNode) { hover = null; kick(); } });
+  canvas.addEventListener("dblclick", (e) => { const n = hit(...at(e)); if (n) openNode(n); });
+  canvas.addEventListener("wheel", (e) => {
+    e.preventDefault();
+    const [x, y] = at(e);
+    // A pinch on a trackpad comes as a wheel with Ctrl held, in small steps.
+    const dy = e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? H : 1);
+    zoomAt(Math.exp(-dy * (e.ctrlKey ? 0.01 : 0.0015)), x, y);
+  }, { passive: false });
+  zoomBar.addEventListener("click", (e) => {
+    const z = e.target.closest("button")?.dataset.z;
+    if (z === "in") zoomAt(1.3, W / 2, H / 2);
+    else if (z === "out") zoomAt(1 / 1.3, W / 2, H / 2);
+    else if (z === "fit") fitTo(matches && matches.size ? nodes.filter((n) => matches.has(n.id)) : nodes.filter(shown));
+  });
+  stage.addEventListener("keydown", (e) => {
+    if (e.target !== stage) return;
+    if (e.key === "+" || e.key === "=") zoomAt(1.3, W / 2, H / 2);
+    else if (e.key === "-") zoomAt(1 / 1.3, W / 2, H / 2);
+    else if (e.key === "0") fitTo(nodes.filter(shown));
+    else if (e.key === "Escape" && picked) pick(null);
+    else if (e.key === "Enter" && picked) openNode(picked);
+    else return;
+    e.preventDefault();
+  });
+  canvas.style.cursor = "grab";
+  // Typing anywhere on the page finds.
+  setTimeout(() => { if (innerWidth > 800 && body.isConnected) input.focus({ preventScroll: true }); }, 50);
 }
 
 // Sparks ---------------------------------------------------------------------
@@ -19470,6 +19993,7 @@ function markSide() {
   $("#projects-btn").classList.toggle("active", !panel && (view === "projects" || view === "project"));
   $("#skills-btn").classList.toggle("active", !panel && view === "skills");
   $("#made-btn").classList.toggle("active", !panel && view === "made");
+  $("#map-btn").classList.toggle("active", !panel && view === "map");
   $("#inbox-btn").classList.toggle("on", view === "inbox");
   $("#sparks-btn").classList.toggle("active", !panel && view === "sparks");
   $("#extensions-btn").classList.toggle("active", !panel && view === "extensions");
@@ -23087,7 +23611,7 @@ function refreshLite() {
     // Not while something on the page is being edited: redrawing it
     // would throw away what is half typed.
     const editing = messagesEl.contains(document.activeElement) && /TEXTAREA|INPUT/.test(document.activeElement.tagName);
-    if (!["chat", "settings", "skills", "sparks", "extensions", "made", "inbox"].includes(view) && !editing && $("#form").hidden) drawPage();
+    if (!["chat", "settings", "skills", "sparks", "extensions", "made", "map", "inbox"].includes(view) && !editing && $("#form").hidden) drawPage();
     renderChats();
     renderInfo();
     renderSparkBtn();
@@ -27913,6 +28437,7 @@ const ACTIONS = [
   { label: "Brief me: Flash reads the briefing to you", keys: "", slash: "/brief", run: () => briefMe() },
   { label: "Skills", keys: "", slash: "/skills", run: () => showPage("skills") },
   { label: "Made: everything Flash made", keys: "", slash: "/made", run: () => showPage("made") },
+  { label: "Map: your people, projects, files and chats", keys: "", slash: "/map", run: () => showPage("map") },
   { label: "Inbox: approvals and reports from background work", keys: "", slash: "/inbox", run: () => showPage("inbox") },
   { label: "Sparks", keys: "", slash: "/sparks", run: () => showPage("sparks") },
   { label: "Background", keys: "", slash: "/background", run: () => showSettings("general") },
@@ -28951,6 +29476,8 @@ $("#new-chat .plus").innerHTML = icon("plus");
 $("#projects-btn").innerHTML = icon("folder") + "<span>Projects</span>";
 $("#made-btn").innerHTML = icon("image") + "<span>Made</span>";
 $("#made-btn").onclick = () => showPage("made");
+$("#map-btn").innerHTML = icon("map") + "<span>Map</span>";
+$("#map-btn").onclick = () => showPage("map");
 $("#inbox-btn").innerHTML = icon("bell") + "<span class=\"inbox-badge\" id=\"inbox-n\"></span>";
 $("#inbox-btn").onclick = () => showPage("inbox");
 $("#skills-btn").innerHTML = icon("book") + "<span>Skills</span>";
@@ -28979,7 +29506,7 @@ $("#devices-btn").innerHTML = icon("monitor") + "<span>Devices</span>";
 // Right-click a row to move it, or More > Customize sidebar for them all.
 // Kept for this browser. A spark list and the extensions' rows go with
 // the row they belong to.
-const SIDE_ROWS = [["search-btn", "Search"], ["briefing-btn", "Briefing"], ["projects-btn", "Projects"], ["made-btn", "Made"],
+const SIDE_ROWS = [["search-btn", "Search"], ["briefing-btn", "Briefing"], ["projects-btn", "Projects"], ["made-btn", "Made"], ["map-btn", "Map"],
   ["skills-btn", "Skills"], ["sparks-btn", "Sparks"], ["extensions-btn", "Extensions"], ["devices-btn", "Devices"]];
 // Rows in the More menu until you move them out: the ones most people open now and then, not every day.
 const SIDE_TUCKED = new Set(["made-btn", "skills-btn", "extensions-btn"]);

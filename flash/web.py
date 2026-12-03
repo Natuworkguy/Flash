@@ -224,7 +224,7 @@ HTML_SANDBOX = "sandbox allow-scripts allow-forms allow-popups allow-modals"
 # opens whatever the address names: a chat, a project, a settings tab.
 PAGE_PATHS = re.compile(
     r"^/(?:c/[0-9a-f]{8}|p/[0-9a-f]{8}|projects|skills(?:/knowledge)?"
-    r"|sparks|extensions|devices|made"
+    r"|sparks|extensions|devices|made|map"
     r"|briefing|x/[a-z0-9][a-z0-9_-]{0,63}/[a-z][a-z0-9_-]{0,31}"
     r"|settings(?:/(?:general|usage|memory|email|connectors|security))?)?"
     r"/?$"
@@ -6043,6 +6043,15 @@ def command(session: Session, body: dict, browser: str = "") -> dict:
 
     if name == "made":
         return {"files": made_files(session)}
+
+    if name == "map":
+        # Projects, chats, files and people, joined, for the Map page.
+        from . import atlas
+
+        chats = [{"id": c.id, "title": c.title, "messages": c.messages,
+                  "updated": c.updated, "project": c.project}
+                 for c in list(session.chats.values())]
+        return atlas.build(chats=chats, made=made_files(session))
 
     if name == "pasted-text":
         # The whole of a block of pasted text, for the page to show.

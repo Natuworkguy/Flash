@@ -217,6 +217,10 @@ def isolated_home(tmp_path_factory, monkeypatch):
     monkeypatch.setattr(sparks, "_told", set())
     # The web UI's saved hosts, projects, and chats.
     monkeypatch.setattr(workspace, "FLASH_DIR", home / ".flash")
+    # What dreams learned overnight, and the ratings kept for them.
+    from flash import dreams
+
+    monkeypatch.setattr(dreams, "FLASH_DIR", home / ".flash")
     # Each model call's health, log, cache and traces.
     from flash import routing
 

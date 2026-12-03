@@ -365,6 +365,43 @@ class TestState:
 
 
 class TestCommands:
+    def test_map_joins_chats_and_the_people_in_them(self, monkeypatch):
+        from flash import atlas
+
+        monkeypatch.setattr(atlas, "_terminal_sessions", lambda: [])
+        monkeypatch.setattr(atlas, "_memory_lines", lambda: [])
+        session = web.Session()
+        chat_id = web.command(session, {"name": "new"})["chat"]
+        chat = session.chat(chat_id)
+        chat.title = "Launch"
+        chat.messages = [{"role": "user", "content": "email Priya the plan"}]
+
+        found = web.command(session, {"name": "map"})
+
+        nodes = {(n["kind"], n["label"]): n for n in found["nodes"]}
+        assert nodes[("thread", "Launch")]["open"] == {"chat": chat_id}
+        person = nodes[("person", "Priya")]["id"]
+        assert sorted([person, "t:" + chat_id]) in found["links"]
+
+    def test_dreams_settings(self, monkeypatch):
+        # Setting them writes the environment too: put it back after.
+        monkeypatch.setenv("DREAMS", "0")
+        monkeypatch.setenv("DREAM_AT", "03:00")
+        session = web.Session()
+
+        assert web.command(session, {"name": "dreams"})["on"] is False
+        with pytest.raises(ValueError):
+            web.command(session, {"name": "dreams-now"})
+        assert web.command(session, {"name": "dreams-on", "on": True})["on"]
+        said = web.command(session, {"name": "dreams-at", "at": "04:30"})
+        assert said["at"] == "04:30"
+        said = web.command(session, {"name": "dreams-save",
+                                     "lessons": ["Keep replies short"]})
+        assert said["lessons"] == ["Keep replies short"]
+        assert web.command(session, {"name": "dreams-forget"})["lessons"] == []
+        assert not web.command(session, {"name": "dreams-on",
+                                         "on": False})["on"]
+
     def test_chats(self):
         session = web.Session()
 
