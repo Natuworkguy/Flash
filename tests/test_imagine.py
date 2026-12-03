@@ -6,9 +6,11 @@ import io
 from types import SimpleNamespace
 
 import pytest
-from PIL import Image
 
 from flash import imagine, tools
+
+# Pictures need Pillow, which Flash installs only for this feature.
+Image = pytest.importorskip("PIL.Image")
 
 
 def png(w=8, h=8, colour=(200, 40, 40)):

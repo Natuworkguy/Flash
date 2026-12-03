@@ -1,10 +1,13 @@
 """The wake word in the owner's voice: kept from a few sayings, and found again
 in what is heard after."""
 
-import numpy as np
 import pytest
 
-from flash import wake_voice
+# numpy comes with the voice extras, which not every install has, and
+# wake_voice needs it to load.
+np = pytest.importorskip("numpy")
+
+from flash import wake_voice  # noqa: E402
 
 
 def _saying(seed: int, pitch: float = 140.0, stretch: float = 1.0,
