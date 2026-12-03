@@ -83,6 +83,7 @@ from . import (
     learning,
     livedocs,
     llamacpp,
+    llamaserver,
     loaders,
     loop,
     meeting,
@@ -5601,6 +5602,7 @@ def _engines(ai) -> dict:
         "llamacpp_up": listed is not None,
         "llamacpp_models": [llamacpp.model_name(m["name"])
                             for m in listed or []],
+        "llamacpp_running": llamaserver.running(),
         "model": ai.Config.model or "",
     }
 
@@ -7974,8 +7976,39 @@ def command(session: Session, body: dict, browser: str = "") -> dict:
         return {"url": where, "models": names,
                 "model": model if model in names else ""}
 
+    if name == "llamacpp-files":
+        # The .gguf model files on this computer, for onboarding to run
+        # one, and whether llama-server is here to run them.
+        return {"program": llamaserver.program(),
+                "files": llamaserver.model_files(),
+                "folders": [str(p) for p in llamaserver.folders()],
+                "running": llamaserver.running()}
+
+    if name == "llamacpp-run":
+        # A model file, served by a llama-server Flash starts, and picked,
+        # so chats run on it. Kept, so the next start of Flash serves it.
+        try:
+            started = llamaserver.start(body.get("path"))
+        except llamaserver.ServerError as exc:
+            raise ValueError(str(exc)) from None
+        listed = llamacpp.models(started["url"], timeout=6) or []
+        ai.set_config_var(llamacpp.SETTING, started["url"])
+        ai.set_config_var(llamaserver.FILE_SETTING, started["file"])
+        providers.refresh_models(llamacpp.NAME)
+        names = [llamacpp.model_name(m["name"]) for m in listed]
+        model = names[0] if names else ""
+        if model and model != (ai.Config.model or ""):
+            ai.set_config_var("MODEL", model)
+        session.hub.publish({"type": "status"})
+        return {"url": started["url"], "file": started["file"],
+                "models": names, "model": model}
+
     if name == "llamacpp-forget":
-        # Back to Ollama alone: a model on the server is no longer picked.
+        # Back to Ollama alone: a model on the server is no longer picked,
+        # and a server Flash started is stopped.
+        if llamaserver.running():
+            llamaserver.stop()
+        ai.set_config_var(llamaserver.FILE_SETTING, "")
         ai.set_config_var(llamacpp.SETTING, "")
         if (ai.Config.model or "").startswith(llamacpp.PREFIX):
             ai.set_config_var("MODEL", "")
@@ -10176,6 +10209,16 @@ def _attach(server: "Server", standalone: bool) -> None:
 
     clock.on_change(lambda st: session.hub.publish({"type": "clock"}))
     clock.state()
+    # The llama.cpp model file run last time is served again, in the
+    # background, since a big one takes a while to load.
+    if os.getenv(llamaserver.FILE_SETTING, "").strip():
+        def serve_kept() -> None:
+            if llamaserver.start_kept():
+                providers.refresh_models(llamacpp.NAME)
+                session.hub.publish({"type": "status"})
+
+        threading.Thread(target=serve_kept, daemon=True,
+                         name="llama-server").start()
     # Sparks work for as long as the server runs, and the page hears of
     # every shift they start and finish.
     sparks.on_change(session.sparks_changed)

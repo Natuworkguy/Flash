@@ -111,9 +111,22 @@ let state = { model: 1, you: 0, mail: 1, calendar: 0, phone: 1, files: 0 };
 let engines = { ollama: false, ollama_host: "http://localhost:11434",
   llamacpp: "", llamacpp_up: false, llamacpp_models: [],
   llamacpp_default: "http://127.0.0.1:8080", model: "llama3.2" };
+let files = { program: "/usr/local/bin/llama-server",
+  folders: ["/Users/n/models"], running: {},
+  files: [{ path: "/Users/n/models/qwen3-8b.gguf", name: "qwen3-8b.gguf",
+            size: 5.03e9 },
+          { path: "/Users/n/models/tiny.gguf", name: "tiny.gguf",
+            size: 2.4e8 }] };
 said.answer = (name, arg, extra) => {
   if (name === "setup-status") return state;
   if (name === "setup-engines") return engines;
+  if (name === "llamacpp-files") return files;
+  if (name === "llamacpp-run") {
+    if (!String(extra.path).endsWith(".gguf"))
+      throw new Error("llama.cpp runs .gguf model files.");
+    return { url: "http://127.0.0.1:8080", file: extra.path,
+      models: ["@llamacpp/qwen3-8b.gguf"], model: "@llamacpp/qwen3-8b.gguf" };
+  }
   if (name === "llamacpp-connect") {
     if (!extra.url) throw new Error("Nothing answers there.");
     return { url: extra.url,
@@ -355,6 +368,111 @@ def test_pick_a_model_on_llama_cpp_with_no_server_stays_in_the_popup():
     """)
 
     assert said == {"open": True, "opened": []}  # nosec B101
+
+
+@needs_node
+def test_the_model_files_found_are_listed_each_with_a_run_button():
+    said = run(ANSWERS + """
+      await openSetup();
+      console.log(JSON.stringify({
+        title: texts(body(), ".setup-run-title"),
+        names: texts(body(), ".setup-file b"),
+        about: texts(body(), ".setup-file .what span"),
+        runs: texts(body(), "[data-engine-run]"),
+        or: texts(body(), ".setup-or"),
+      }));
+    """)
+
+    assert said == {  # nosec B101
+        "title": ["Run a model file"],
+        "names": ["qwen3-8b.gguf", "tiny.gguf"],
+        "about": ["5.0 GB · /Users/n/models", "240 MB · /Users/n/models"],
+        "runs": ["Run", "Run"],
+        "or": ["Or connect to a server that is already running"],
+    }
+
+
+@needs_node
+def test_running_a_model_file_starts_it_and_runs_chats_on_it():
+    said = run(ANSWERS + """
+      await openSetup();
+      click(body().querySelector(
+        '[data-engine-run="/Users/n/models/qwen3-8b.gguf"]'));
+      const loading = texts(body(), "[data-engine-run]");
+      await tick(); await tick(); await tick();
+      const sent = said.commands.find((c) => c.name === "llamacpp-run");
+      console.log(JSON.stringify({
+        loading, sent: sent.body,
+        runs: texts(body(), "[data-engine-run]"),
+        on: texts(body(), ".setup-file.on b"),
+        say: texts(body(), ".setup-engine-say"),
+        toasts: said.toasts,
+      }));
+    """)
+
+    assert said["loading"] == ["Loading…", "Run"]  # nosec B101
+    assert said["sent"] == {  # nosec B101
+        "path": "/Users/n/models/qwen3-8b.gguf"}
+    assert said["runs"] == ["Running", "Run"]  # nosec B101
+    assert said["on"] == ["qwen3-8b.gguf"]  # nosec B101
+    assert said["say"][-1] == (  # nosec B101
+        "Chats run on qwen3-8b.gguf in llama.cpp.")
+    assert said["toasts"] == [  # nosec B101
+        "Chats run on qwen3-8b.gguf in llama.cpp"]
+
+
+@needs_node
+def test_a_typed_path_is_run_and_a_wrong_one_says_why():
+    said = run(ANSWERS + """
+      await openSetup();
+      body().querySelector('[name="llamacpp-file"]').value = " ~/m/a.bin ";
+      click(body().querySelector("[data-engine-run-typed]"));
+      await tick(); await tick(); await tick();
+      const why = texts(body(), ".setup-engine-error");
+      const kept = body().querySelector('[name="llamacpp-file"]').value;
+      console.log(JSON.stringify({ why, kept,
+        sent: said.commands.filter((c) => c.name === "llamacpp-run")
+          .map((c) => c.body) }));
+    """)
+
+    assert said == {  # nosec B101
+        "why": ["llama.cpp runs .gguf model files."],
+        "kept": " ~/m/a.bin ",
+        "sent": [{"path": "~/m/a.bin"}],
+    }
+
+
+@needs_node
+def test_with_no_llama_server_it_says_to_install_llama_cpp():
+    said = run(ANSWERS + """
+      files = { ...files, program: "" };
+      await openSetup();
+      console.log(JSON.stringify({
+        say: texts(body(), ".setup-engine-say"),
+        runs: body().querySelectorAll("[data-engine-run]").length,
+        check: texts(body(), ".setup-run [data-engine-check]"),
+      }));
+    """)
+
+    assert said == {  # nosec B101
+        "say": ["Ollama not detected",
+                "llama-server is not on this computer"],
+        "runs": 0, "check": ["Check again"],
+    }
+
+
+@needs_node
+def test_with_no_model_files_it_says_where_it_looked():
+    said = run(ANSWERS + """
+      files = { ...files, files: [] };
+      await openSetup();
+      const hints = texts(body(), ".setup-run .setup-engine-hint");
+      console.log(JSON.stringify(hints));
+    """)
+
+    assert said == [  # nosec B101
+        "No .gguf model files found yet. Flash looked in /Users/n/models. "
+        "Put one there, or give its path."]
 
 
 # --- the Developer tab -----------------------------------------------------
