@@ -5554,12 +5554,12 @@ def ollama_answers(host: str, seconds: float = OLLAMA_CHECK_SECONDS) -> bool:
 def _engines(ai) -> dict:
     """Where models run: Ollama, and the llama.cpp server if one is set."""
 
-    where = llamacpp.url()
-    listed = llamacpp.models(where) if where else None
+    server = llamacpp.url()
+    listed = llamacpp.models(server) if server else None
     return {
         "ollama": ollama_answers(ai.Config.host),
         "ollama_host": ai.Config.host,
-        "llamacpp": where,
+        "llamacpp": server,
         "llamacpp_up": listed is not None,
         "llamacpp_models": [llamacpp.model_name(m["name"])
                             for m in listed or []],
@@ -7913,7 +7913,9 @@ def command(session: Session, body: dict, browser: str = "") -> dict:
 
         from . import routing
 
-        calls = [
+        # Not "calls": that is the phone calls module, here as everywhere
+        # else in this function.
+        recent = [
             {key: entry[key] for key in (
                 "at", "model", "ok", "ms", "ttft_ms", "tok_s", "error")
              if key in entry}
@@ -7925,7 +7927,7 @@ def command(session: Session, body: dict, browser: str = "") -> dict:
             "platform": platform.platform(terse=True),
             "flash_dir": str(paths.FLASH_DIR),
             "env_file": paths.ENV_PATH,
-            "calls": calls,
+            "calls": recent,
             **_engines(ai),
         }
 
