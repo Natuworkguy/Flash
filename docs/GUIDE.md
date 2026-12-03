@@ -2037,20 +2037,6 @@ the model writes them. Tool calls show as compact rows that expand, and
 file changes show as colored diffs. A permission prompt takes the
 keyboard focus, so a single `y` or `n` answers it.
 
-**Map**, in the sidebar (or `/map` in the command palette), draws your
-projects, chats, files and the people in them as one picture you can
-zoom: drag to move, scroll or pinch to zoom, and click a dot to see
-what it links to. Type in its box to find someone or something: the
-rest fades and the view closes in on what matches, and Enter opens the
-best match. A chat links to its project, a file to the chat that made
-or named it and to its project, and a person to every chat they come
-up in. People are the ones named in your own words with a cue, such as
-"my brother Sam", "email Priya" or "lunch with Jo", and in memory and
-your profile, so a capitalised word alone is never taken for a name.
-The map is built from what Flash already keeps each time you open it,
-with no model call and no index of its own. It shows your newest 300
-chats, 300 files (40 a project) and 80 people.
-
 **Think harder**, in the + menu, has the model think harder about your
 next message: a model that can reason apart from its answer reasons
 longer, and every model is told to take its time and check its work. A
