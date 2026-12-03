@@ -34,6 +34,7 @@ from . import (
     computeruse,
     connectors,
     context,
+    dreams,
     extensions,
     frontmatter,
     greetings,
@@ -1329,6 +1330,7 @@ def _chat(client: "ollama.Client", messages: list, tools_arg=None):
 # requested num_ctx changes, so mismatched requests would thrash it.
 subagents.chat_options = _chat_options
 learning.chat_options = _chat_options
+dreams.chat_options = _chat_options
 
 
 _model_system_prompts: dict[str, str] = {}
@@ -5770,6 +5772,56 @@ def _rate_command(line: str, history: list) -> None:
         "Thanks. Flash will learn from it.", style=DIM))
 
 
+def _dream_command(arg: str) -> None:
+    """/dream: what Flash learned overnight, and its settings. on|off,
+    at <time>, now (dream once, now), forget (clear what it learned)."""
+
+    word, _, rest = arg.partition(" ")
+    word = word.lower()
+    if word in ("on", "off"):
+        on = dreams.set_enabled(word == "on")
+        console.print(Text(
+            f"Dreams are on: each night at {dreams.dream_at()} Flash learns "
+            "from the day's ratings and corrections. Nothing is retrained."
+            if on else "Dreams are off. What they learned is kept, and left "
+            "out of chats until you turn them on.", style=DIM))
+        return
+    if word == "at":
+        try:
+            at = dreams.set_dream_at(rest)
+        except ValueError as exc:
+            warn(f"Say a time of day: {exc}.")
+            return
+        console.print(Text(f"Dreams run at {at}.", style=DIM))
+        return
+    if word == "now":
+        if not dreams.enabled():
+            warn("Dreams are off. Turn them on with /dream on.")
+            return
+        with console.status("Dreaming…"):
+            done = dreams.dream()
+        console.print(Text(done.summary(), style=DIM))
+        for line in done.learned:
+            console.print(Text(f"  + {line}", style=DIM))
+        return
+    if word == "forget":
+        dreams.forget()
+        console.print(Text("Cleared what dreams learned.", style=DIM))
+        return
+    if word:
+        warn("Try /dream on, /dream off, /dream at 3:00, /dream now or "
+             "/dream forget.")
+        return
+    kept = dreams.lessons()
+    said = dreams.state().get("said") or ""
+    head = (f"Dreams are on, at {dreams.dream_at()}." if dreams.enabled()
+            else "Dreams are off. /dream on to turn them on.")
+    lines = [head] + ([said] if said else [])
+    lines += [f"{i}. {line}" for i, line in enumerate(kept, start=1)] \
+        or ["Nothing learned yet."]
+    console.print(Text("\n".join(lines), style=DIM))
+
+
 # The last debate here, for /debate more to keep going.
 _last_debate: dict = {}
 
@@ -7970,6 +8022,10 @@ def _main() -> None:
 
             if uin.split(" ", 1)[0] in ("/good", "/bad"):
                 _rate_command(uin, messages)
+                continue
+
+            if uin == "/dream" or uin.startswith("/dream "):
+                _dream_command(uin[len("/dream"):].strip())
                 continue
 
             if uin == "/debate" or uin.startswith("/debate "):

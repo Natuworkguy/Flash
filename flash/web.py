@@ -6147,6 +6147,11 @@ def command(session: Session, body: dict, browser: str = "") -> dict:
             return {"rating": "", "answer": "Yes"}
         if arg == "clear":
             entry.pop("rating", None)
+            from . import dreams
+
+            # Taken back: tonight's dream does not learn from it.
+            with contextlib.suppress(OSError):
+                dreams.unrated(str(entry.get("text") or ""))
         else:
             entry["rating"] = arg
             learning.rated(
@@ -7877,6 +7882,36 @@ def command(session: Session, body: dict, browser: str = "") -> dict:
 
         usermodel.set_enabled(bool(body.get("on")))
         return {"on": usermodel.enabled()}
+
+    if name in ("dreams", "dreams-on", "dreams-at", "dreams-save",
+                "dreams-forget", "dreams-now"):
+        # Dreams: what Flash learns overnight from ratings and
+        # corrections, without retraining (flash/dreams.py).
+        from . import dreams
+
+        if name == "dreams-on":
+            dreams.set_enabled(bool(body.get("on")))
+        elif name == "dreams-at":
+            try:
+                dreams.set_dream_at(str(body.get("at") or ""))
+            except ValueError as exc:
+                raise ValueError(f"Say a time of day: {exc}.") from None
+        elif name == "dreams-save":
+            lines = body.get("lessons")
+            if isinstance(lines, str):
+                lines = lines.splitlines()
+            dreams.save_lessons(str(line) for line in lines or [])
+        elif name == "dreams-forget":
+            dreams.forget()
+        elif name == "dreams-now":
+            if not dreams.enabled():
+                raise ValueError("Turn dreams on first.")
+            if not dreams.running():
+                threading.Thread(target=dreams.dream, daemon=True).start()
+            # Under way, though the thread may not have said so yet: the
+            # page asks again until it is done.
+            return {**dreams.status(), "running": True}
+        return dreams.status()
 
     if name == "memory-preview":
         known = {e.lower() for e in memory.list_memory()}

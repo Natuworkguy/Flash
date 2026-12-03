@@ -215,9 +215,16 @@ def prompt_block() -> str:
             profile = usermodel.prompt_block()
         except Exception:  # noqa: BLE001
             profile = ""
+        from . import dreams  # deferred: kept beside memory
+
+        try:
+            # What the nights' dreams learned, while they are on.
+            dreamt = dreams.prompt_block()
+        except Exception:  # noqa: BLE001
+            dreamt = ""
         _snapshot = "\n\n".join(
-            part for part in (profile, memory_block(), skills.listing(),
-                              secrets)
+            part for part in (profile, dreamt, memory_block(),
+                              skills.listing(), secrets)
             if part
         )
 
@@ -329,6 +336,13 @@ def rated(
 
     try:
         skilltrials.rated(reply, good)
+    except OSError:
+        pass
+    from . import dreams  # deferred: kept beside memory
+
+    try:
+        # Kept for tonight's dream too, while dreams are on.
+        dreams.noted_rating(messages, reply, good, why)
     except OSError:
         pass
     if not model:
@@ -605,9 +619,13 @@ def after_turn(
 
 def cancel() -> None:
     """Stop a running review, so the user's next turn is not kept
-    waiting behind it. It is owed again after the next turn."""
+    waiting behind it. It is owed again after the next turn. A dream in
+    progress stops too, and tries again once they have been quiet."""
 
     _state.cancel.set()
+    from . import dreams  # deferred: kept beside memory
+
+    dreams.cancel()
 
 
 def news() -> list[str]:

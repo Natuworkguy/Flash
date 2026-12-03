@@ -2576,6 +2576,12 @@ body.page-projects #dock, body.page-settings #dock, body.page-tool #dock { displ
 .profile-acts small { color: var(--text-3); font-size: 12.5px; }
 .profile-acts .buttons { display: flex; gap: 8px; flex: none; }
 .profile .profile-auto { margin-top: 12px; max-width: none; }
+.dreams .settings-section { margin-top: 0; }
+.dreams .dream-said { display: block; margin-top: 6px; }
+.dreams .setting-row { max-width: none; margin-top: 12px; }
+.dreams .dream-at input { font: 13.5px var(--sans); color: var(--text); background: var(--bg); border: 1px solid var(--border-strong); border-radius: 9px; padding: 7px 10px; outline: 0; flex: none; }
+.dreams .dream-at input:focus { border-color: var(--accent); }
+.dream-lessons li.new .text::after { content: " · new"; color: var(--text-3); font-size: 12.5px; }
 .mem-head .sub { color: var(--text-3); font-size: 14px; margin: 0; max-width: 440px; }
 .btn.with-icon { display: inline-flex; align-items: center; gap: 7px; white-space: nowrap; }
 .btn.with-icon svg { width: 15px; height: 15px; }
@@ -19127,12 +19133,15 @@ function drawConnectorForm(body, server = null) {
 }
 
 async function drawMemory(body) {
-  let m, profile;
+  let m, profile, dreams = null;
   try { [m, profile] = await Promise.all([command("memory"), command("profile")]); } catch (error) { showFailure(error); return; }
+  // A Flash from before dreams: the rest of the tab still draws.
+  try { dreams = await command("dreams"); } catch (_) { dreams = null; }
   if (!body.isConnected) return;
   memoryPrompt = m.prompt;
-  body.innerHTML = `<div class="profile"></div><h2 class="settings-section settings-gap">Facts</h2><div class="mem-head facts-head"><p class="sub">Facts Flash keeps about you and your work. Every new chat starts with them, and Flash adds to them as it learns.</p></div><div class="mem-list"></div><div class="mem-path"></div>`;
+  body.innerHTML = `<div class="profile"></div><div class="dreams settings-gap"></div><h2 class="settings-section settings-gap">Facts</h2><div class="mem-head facts-head"><p class="sub">Facts Flash keeps about you and your work. Every new chat starts with them, and Flash adds to them as it learns.</p></div><div class="mem-list"></div><div class="mem-path"></div>`;
   drawProfile(body.querySelector(".profile"), profile);
+  if (dreams) drawDreams(body.querySelector(".dreams"), dreams); else body.querySelector(".dreams").remove();
   const host = body.querySelector(".mem-list");
   const addBtn = el("button", "btn with-icon", `${icon("plus")}<span>Add</span>`);
   addBtn.type = "button";
@@ -19180,6 +19189,95 @@ function drawProfile(host, p) {
     catch (error) { auto.setAttribute("aria-checked", !on); showFailure(error); }
   };
   host.appendChild(auto);
+}
+
+// Dreams: each night Flash looks back over the day's ratings and
+// corrections and keeps what they teach as a few short lessons, which
+// every chat starts with. Nothing is retrained. Off until turned on.
+function drawDreams(host, d) {
+  clearTimeout(host._poll);
+  const when = d.last ? `Last dream ${ago(d.last)}. ${d.said}` : "No dream yet.";
+  const under = d.running ? "Dreaming now…" : d.on ? when : "Off: Flash learns nothing overnight, and chats leave out what it learned before.";
+  host.innerHTML = `<div class="mem-head"><div><h2 class="settings-section">Dreams</h2><p class="sub">Each night Flash looks back over the day: the replies you rated and the times you put it right. What they teach it keeps as a few short lessons that every chat starts with. Nothing is retrained, and a quiet day costs nothing. <span class="dream-said"></span></p></div><div class="buttons"></div></div><div class="dream-list"></div>`;
+  host.querySelector(".dream-said").textContent = under;
+  const buttons = host.querySelector(".buttons");
+  if (d.on) {
+    const now = el("button", "btn with-icon", `${icon("moon")}<span>Dream now</span>`);
+    now.type = "button";
+    now.disabled = !!d.running;
+    now.dataset.tip = d.waiting ? `${d.waiting} moment${d.waiting === 1 ? "" : "s"} to learn from since the last dream` : "Nothing new to learn from yet";
+    now.onclick = async () => {
+      now.disabled = true;
+      try { drawDreams(host, await command("dreams-now")); } catch (error) { now.disabled = false; showFailure(error); }
+    };
+    buttons.appendChild(now);
+  }
+  if (d.lessons.length) {
+    const clear = el("button", "btn with-icon", `${icon("trash")}<span>Clear</span>`);
+    clear.type = "button";
+    clear.onclick = async () => {
+      const ok = await confirmPop(clear, { title: "Clear what dreams learned?", text: "Chats stop using these lessons, and the next dream starts fresh.", yes: "Clear" });
+      if (!ok) return;
+      try { drawDreams(host, await command("dreams-forget")); toast("Cleared what dreams learned"); } catch (error) { showFailure(error); }
+    };
+    buttons.appendChild(clear);
+  }
+  const list = host.querySelector(".dream-list");
+  if (!d.lessons.length) {
+    list.innerHTML = `<div class="mem-empty"><b>Nothing learned yet</b>${d.on ? "Rate a reply with the thumbs under it, or tell Flash when it gets something wrong. The next dream learns from it." : "Turn dreams on below, then rate replies or tell Flash when it gets something wrong."}</div>`;
+  } else {
+    const ul = el("ul", "memories dream-lessons");
+    const fresh = new Set(d.learned || []);
+    d.lessons.forEach((text, i) => {
+      const item = el("li", fresh.has(text) ? "new" : "", `<span class="text"></span>`);
+      item.firstChild.textContent = text;
+      if (fresh.has(text)) item.dataset.tip = "Learned in the last dream";
+      const acts = el("span", "acts");
+      acts.append(button("icon-btn", "x", "Forget this lesson", "", async () => {
+        try { drawDreams(host, await command("dreams-save", null, null, { lessons: d.lessons.filter((_, j) => j !== i) })); }
+        catch (error) { showFailure(error); }
+      }));
+      item.appendChild(acts);
+      ul.appendChild(item);
+    });
+    list.appendChild(ul);
+  }
+  const auto = el("button", "setting-row dream-auto", `<span class="what"><b>Dream overnight</b><span></span></span><span class="switch" aria-hidden="true"></span>`);
+  auto.querySelector(".what span").textContent = `At ${clockTime(d.at)}, while Flash is open or sparks run in the background. One short look back with your model, only on nights with something to learn from: no tools, and about as many words as a long message.`;
+  auto.type = "button";
+  auto.setAttribute("role", "switch");
+  auto.setAttribute("aria-checked", !!d.on);
+  auto.onclick = async () => {
+    const on = auto.getAttribute("aria-checked") !== "true";
+    auto.setAttribute("aria-checked", on);
+    try { drawDreams(host, await command("dreams-on", null, null, { on })); }
+    catch (error) { auto.setAttribute("aria-checked", !on); showFailure(error); }
+  };
+  host.appendChild(auto);
+  if (d.on) {
+    const row = el("label", "setting-row dream-at", `<span class="what"><b>Dream at</b><span>Best while you sleep: a dream started while you chat stops for you, and tries again later.</span></span><input type="time" aria-label="Dream at">`);
+    const field = row.querySelector("input");
+    field.value = d.at;
+    field.onchange = async () => {
+      if (!field.value) { field.value = d.at; return; }
+      try { drawDreams(host, await command("dreams-at", null, null, { at: field.value })); toast(`Dreams run at ${clockTime(field.value)}`); }
+      catch (error) { field.value = d.at; showFailure(error); }
+    };
+    host.appendChild(row);
+  }
+  // While a dream runs, asked again until it is done.
+  if (d.running) host._poll = setTimeout(async () => {
+    if (!host.isConnected) return;
+    try { drawDreams(host, await command("dreams")); } catch (_) { /* tried again when the tab opens */ }
+  }, 2500);
+}
+
+// "03:00" as the page says times: 3:00 AM where the clock is 12-hour.
+function clockTime(hhmm) {
+  const [h, m] = String(hhmm || "00:00").split(":").map(Number);
+  const at = new Date();
+  at.setHours(h || 0, m || 0, 0, 0);
+  return at.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 }
 
 function editProfile(host, p) {

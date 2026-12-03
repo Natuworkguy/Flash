@@ -292,6 +292,11 @@ python run.py
   what to do differently, as a skill or a remembered preference. In the
   web UI, the thumbs under each reply do the same; a thumbs down asks
   what was wrong, which you can skip. Clicking it again takes it back.
+- `/dream`: What Flash has learned overnight. `/dream on` and `/dream
+  off` turn dreams on and off (off by default), `/dream at 03:00` sets
+  when they run, `/dream now` runs one straight away, and `/dream
+  forget` clears the lessons and the ratings kept for them. See
+  Learning.
 - `/debate <question>`: Two sides argue it out, two turns each: the
   first argues the answer it finds strongest, the second the best case
   against, each answering the other. Then a summary: where they agree
@@ -1962,6 +1967,20 @@ Flash learns from its own work.
   can only change skills Flash wrote itself, never ones you wrote. It
   stops the moment you send a message, so it never holds up your turn,
   and it runs again after the next turn.
+
+- **Dreams** are a short list of lessons about how you like things
+  done, learned once a night from your `/good` and `/bad` ratings and
+  from the turns where you corrected a reply ("no, shorter", "I said
+  Friday"). Nothing is retrained: the model stays the same, and the
+  lessons go in the system prompt under Learned overnight. A night
+  costs one call of at most about 6000 characters in and 500 tokens
+  out, and none at all on a night with no new rating and at most one
+  correction. Dreams are off until you turn on Dream overnight in
+  Settings, Memory (or `/dream on`). They run at 3:00 by default, while
+  Flash is open or its sparks run at login, and stop the moment you
+  send a message, waiting half an hour before trying again. Settings,
+  Memory lists what was learned, with an x to drop a lesson, Dream now,
+  and Clear. Ratings are only kept while dreams are on.
 
 - **Skills improve themselves.** Each time Flash uses a skill, the run
   is scored: how many tool calls failed after it read the skill, and

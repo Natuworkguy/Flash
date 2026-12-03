@@ -79,6 +79,9 @@ COMMANDS = [
               "(/good <why>)"),
     ("/bad", "the last reply was bad: Flash learns what to do "
              "differently (/bad <why>)"),
+    ("/dream", "learn overnight from your ratings and corrections, "
+               "without retraining (on|off, at <time>, now, forget); "
+               "alone, what it learned"),
     ("/debate", "two sides argue a question out, then a summary "
                 "(/debate a vs b; rounds 4; question picks models and how "
                 "long; /debate more [steer] keeps it going)"),

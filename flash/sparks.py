@@ -7257,6 +7257,12 @@ def _keep(
 
             with contextlib.suppress(OSError, SparkError):
                 teambrief.tick()
+            # Tonight's dream, once a night while dreams are on: what the
+            # day's ratings and corrections taught, as a few lessons.
+            from . import dreams
+
+            with contextlib.suppress(OSError):
+                dreams.tick()
             # Flows: started by their triggers, each step handed on as the one before it reports.
             from . import flows
 
