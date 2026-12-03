@@ -939,6 +939,23 @@ div.front-matter { margin: 0 0 1.2em; padding: 16px 18px; border: 1px solid var(
 .front-fields .key { color: var(--text-3); text-transform: capitalize; }
 .front-chips .front-item { background: var(--bg, transparent); }
 .front-item { display: inline-block; margin: 1px 6px 1px 0; padding: 1px 9px; border-radius: 999px; font-size: 13px; background: var(--hover); border: 1px solid var(--border); }
+/* A directive, ::name{title="..."}, as a small card: what happened, with its kind as a label. */
+.directives { display: flex; flex-direction: column; gap: 8px; margin: 10px 0; }
+.directive { display: flex; align-items: flex-start; gap: 10px; padding: 10px 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--hover); color: var(--text); font-size: 13.5px; line-height: 1.45; }
+.directive .ico { flex: none; display: grid; place-items: center; width: 18px; height: 18px; margin-top: 1px; color: var(--text-3); }
+.directive .ico svg { width: 16px; height: 16px; }
+.directive.waiting { opacity: 0.7; }
+.directive.ok .ico { color: var(--add); }
+.directive.warn { border-color: color-mix(in srgb, var(--warn) 45%, var(--border)); }
+.directive.warn .ico { color: var(--warn); }
+.directive .words { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.directive .kind { font-size: 11.5px; font-weight: 550; letter-spacing: 0.02em; color: var(--text-3); text-transform: uppercase; }
+.directive .title { overflow-wrap: anywhere; }
+.directive .fields { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 12.5px; color: var(--text-2); }
+.directive .fields .key { color: var(--text-3); margin-right: 4px; }
+.directive-chip { display: inline-flex; align-items: baseline; gap: 6px; margin: 0 2px; padding: 1px 8px; border: 1px solid var(--border); border-radius: 999px; background: var(--hover); font-size: 0.92em; }
+.directive-chip .kind { font-size: 11px; color: var(--text-3); text-transform: uppercase; letter-spacing: 0.02em; }
+.directive-chip.warn { border-color: color-mix(in srgb, var(--warn) 45%, var(--border)); }
 pre.front-matter { font-family: var(--mono); font-size: 13px; padding: 10px 14px; border: 1px dashed var(--border); border-radius: 10px; white-space: pre-wrap; }
 code { font: 0.87em/1.5 var(--mono); }
 :not(pre) > code { background: var(--hover); border: 1px solid var(--border); padding: 1px 5px; border-radius: 5px; }
@@ -5493,6 +5510,81 @@ document.documentElement.dataset.chessStyle = pref("chess-style", "carved");
 
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
+// A leaf directive, ::name{key="value" ...}, which some agents write to report a step, as in
+// ::browser-complete{title="Encountered an access restriction"}: never shown as its marks, but as a small card
+// with its title, its kind as a label and any other fields under it. Inside code it stays as written.
+const DIRECTIVE_SRC = String.raw`(?<![\w:])::([A-Za-z][\w-]{0,40})\{((?:[^{}"'\n]|"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*')*)\}`;
+const DIRECTIVE_RE = new RegExp(DIRECTIVE_SRC, "g");
+const DIRECTIVE_LINE_RE = new RegExp(`^\\s*(?:${DIRECTIVE_SRC}\\s*)+$`);
+// One still streaming in, its closing brace not here yet: a card that waits.
+const DIRECTIVE_OPEN_RE = /^\s*::([A-Za-z][\w-]{0,40})\{(?:[^}\n]*=[^}\n]*)?$/;
+const DIRECTIVE_TITLE = ["title", "label", "text", "message", "summary", "status", "name"];
+// Its fields are key=value pairs, or there are none: code such as a::b{1, 2} or ::before{content: ""} is not one.
+const isDirective = (body) => !String(body).trim() || /^\s*[A-Za-z_][\w.-]*\s*=/.test(body);
+
+function directiveFields(text) {
+  const fields = [];
+  const re = /([A-Za-z_][\w.-]*)(?:\s*=\s*(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'|([^\s"'}]+)))?/g;
+  let m;
+  while ((m = re.exec(text))) {
+    const raw = m[2] ?? m[3] ?? m[4] ?? "";
+    fields.push([m[1], raw.replace(/\\(.)/g, "$1")]);
+  }
+  return fields;
+}
+
+function directiveParts(name, body) {
+  const fields = directiveFields(body || "");
+  const titled = DIRECTIVE_TITLE.map((k) => fields.find(([key, v]) => key.toLowerCase() === k && v)).find(Boolean);
+  const title = titled ? titled[1] : "";
+  const rest = fields.filter((f) => f !== titled && f[1]).slice(0, 6);
+  const kind = name.replace(/[-_]+/g, " ").trim();
+  const said = `${name} ${title}`;
+  const tone = /error|fail|denied|refus|restrict|block|blocked|not allowed|forbidden|warn/i.test(said) ? "warn"
+    : /complete|done|success|finish|ready|ok\b/i.test(said) ? "ok" : "";
+  return { kind, title, rest, tone };
+}
+
+function directiveCard(name, body, waiting = false) {
+  const { kind, title, rest, tone } = directiveParts(name, body);
+  const ico = tone === "warn" ? "alert" : tone === "ok" ? "check" : "dot";
+  return `<div class="directive${tone ? ` ${tone}` : ""}${waiting ? " waiting" : ""}" data-directive="${esc(name)}"><span class="ico">${icon(ico)}</span><span class="words"><span class="kind">${esc(kind)}</span>`
+    + (title ? `<span class="title">${esc(title)}</span>` : "")
+    + (rest.length ? `<span class="fields">${rest.map(([k, v]) => `<span><span class="key">${esc(k)}</span>${esc(v)}</span>`).join("")}</span>` : "")
+    + `</span></div>`;
+}
+
+function directiveChip(name, body) {
+  const { kind, title, tone } = directiveParts(name, body);
+  return `<span class="directive-chip${tone ? ` ${tone}` : ""}" data-directive="${esc(name)}"><span class="kind">${esc(kind)}</span>${title ? `<span>${esc(title)}</span>` : ""}</span>`;
+}
+
+// A line of nothing but directives, as their cards: html, or "" when the line is something else.
+const directiveRow = (line) => {
+  if (!DIRECTIVE_LINE_RE.test(line)) return null;
+  const found = [...line.matchAll(DIRECTIVE_RE)];
+  return found.every((m) => isDirective(m[2])) ? found : null;
+};
+function directiveLine(line, last = false) {
+  const found = directiveRow(line);
+  if (found) return `<div class="directives">${found.map((m) => directiveCard(m[1], m[2])).join("")}</div>`;
+  const open = last && line.match(DIRECTIVE_OPEN_RE);
+  return open ? `<div class="directives">${directiveCard(open[1], "", true)}</div>` : "";
+}
+
+// Plain text, a tool's output, with its lines of directives taken out and drawn as cards: { cards, rest }.
+function pullDirectives(text) {
+  const lines = String(text || "").split("\n");
+  let cards = "";
+  const rest = lines.filter((line) => {
+    const found = directiveRow(line);
+    if (!found) return true;
+    cards += found.map((m) => directiveCard(m[1], m[2])).join("");
+    return false;
+  });
+  return { cards: cards ? `<div class="directives">${cards}</div>` : "", rest: rest.join("\n").replace(/^\n+|\n+$/g, "") };
+}
+
 // Bold, italics and strike-through, in text already escaped.
 function emphasis(s) {
   s = s.replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>").replace(/__([^_\n]+)__/g, "<strong>$1</strong>");
@@ -5507,6 +5599,8 @@ function inline(text) {
   // emphasis. The editor writes these for marks typed as text.
   let s = text.replace(/\\([\\`*_~\[\]#>|.+-])/g, (_, c) => { kept.push(c); return `\u0001${kept.length - 1}\u0001`; });
   s = s.replace(/`([^`\n]+)`/g, (_, c) => { codes.push(c); return `\u0000${codes.length - 1}\u0000`; });
+  const chips = [];
+  if (s.includes("::")) s = s.replace(DIRECTIVE_RE, (m, name, body) => { if (!isDirective(body)) return m; chips.push(directiveChip(name, body)); return `\u0004${chips.length - 1}\u0004`; });
   s = esc(s);
   // Underline has no Markdown of its own: <u>, as GitHub reads it too.
   s = s.replace(/&lt;u&gt;(.+?)&lt;\/u&gt;/g, "<u>$1</u>");
@@ -5526,6 +5620,7 @@ function inline(text) {
   s = emphasis(s);
   s = s.replace(/\u0002(\d+)\u0002/g, (_, i) => links[+i]);
   s = s.replace(/\u0000(\d+)\u0000/g, (_, i) => `<code>${esc(codes[+i])}</code>`);
+  if (chips.length) s = s.replace(/\u0004(\d+)\u0004/g, (_, i) => chips[+i]);
   return s.replace(/\u0001(\d+)\u0001/g, (_, i) => esc(kept[+i]));
 }
 
@@ -6965,6 +7060,10 @@ function markdownBody(text) {
       continue;
     }
     if (!line.trim()) { flush(); continue; }
+    if (line.includes("::")) {
+      const cards = directiveLine(line, i === lines.length - 1);
+      if (cards) { flush(); html += cards; continue; }
+    }
     const heading = line.match(/^(#{1,6})\s+(.*)$/);
     if (heading) { flush(); const n = Math.min(heading[1].length, 4); html += `<h${n}>${inline(heading[2])}</h${n}>`; continue; }
     if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(line)) { flush(); html += "<hr>"; continue; }
@@ -7153,9 +7252,19 @@ function addResult(card, text, error, warn) {
   card.classList.remove("running");
   if (error) card.classList.add("failed");
   if (warn) card.classList.add("blocked");
-  const first = String(text || "").split("\n")[0];
+  // Directives in the output are drawn as cards, never as their marks, and the first one's title can be the summary.
+  const pulled = !error && String(text || "").includes("::") ? pullDirectives(text) : { cards: "", rest: String(text || "") };
+  let first = String(text || "").split("\n")[0];
+  if (pulled.cards && directiveRow(first)) {
+    const lead = directiveRow(first)[0];
+    const parts = directiveParts(lead[1], lead[2]);
+    first = parts.title || parts.kind;
+  }
   const summary = card.querySelector(".summary");
   if (!summary.textContent) summary.textContent = first.slice(0, 80);
+  if (!text) return;
+  if (pulled.cards) slideBox(card).appendChild(el("div", "", pulled.cards).firstChild);
+  text = pulled.rest;
   if (!text) return;
   const body = el("div", "body" + (error ? " error" : ""));
   // An error is words to read; anything else is the tool's own output.
