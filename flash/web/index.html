@@ -705,6 +705,31 @@ body.empty #suggestions { display: flex; flex-wrap: wrap; justify-content: cente
 .chat-link-away { font-size: 12px; color: var(--text-3); }
 .chat-link-go { position: absolute; right: 10px; top: 50%; transform: translateY(-50%); color: var(--text-3); }
 .chat-link-go svg { width: 16px; height: 16px; }
+/* Sources: one chip under a looked-back answer, open to what it quoted. */
+.ui-card.ui-sources { padding: 0; border: 0; background: none; box-shadow: none; margin: 14px 0; }
+.ui-card.ui-sources:empty { display: none; }
+.src-chip { display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface); color: var(--text-2); font-size: 13px; font-weight: 500; cursor: pointer; list-style: none; user-select: none; transition: border-color .15s, background .15s; }
+.src-chip::-webkit-details-marker { display: none; }
+.src-chip:hover { border-color: var(--border-strong); background: var(--hover); }
+.src-chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.src-count { color: var(--text-3); font-variant-numeric: tabular-nums; }
+.src-caret { display: inline-flex; color: var(--text-3); transition: transform .2s var(--apple); }
+.src[open] .src-caret { transform: rotate(180deg); }
+.src .src-ic { display: inline-flex; flex: none; color: var(--text-3); }
+.src .src-ic svg, .src-caret svg { width: 14px; height: 14px; }
+.src .src-list { list-style: none; margin: 10px 0 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.src .src-item { margin: 0; padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); }
+.src-top { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.src-n { flex: none; color: var(--text-3); font-variant-numeric: tabular-nums; }
+.src-head { flex: 1; min-width: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.src-when { flex: none; color: var(--text-3); font-size: 12px; }
+.src .src-quote { margin: 0; padding: 2px 0 2px 12px; border-left: 2px solid var(--border-strong); color: var(--text-2); font-size: 13.5px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.src .src-go { align-self: flex-start; display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); color: var(--text-2); font: inherit; font-size: 12.5px; text-decoration: none; cursor: pointer; transition: border-color .15s, background .15s; }
+.src .src-go:hover:not(:disabled) { border-color: var(--border-strong); background: var(--hover); color: var(--text); }
+.src .src-go:disabled { cursor: default; opacity: .75; }
+.src .src-go svg { width: 13px; height: 13px; }
+.recall-foot { display: flex; flex-wrap: wrap; gap: 10px; }
+.setting-row.recall-source.dim { opacity: 0.45; pointer-events: none; }
 /* 3D structures */
 .mol-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
 .mol-head .ui-title { margin-bottom: 2px; }
@@ -5958,8 +5983,8 @@ function table(rows) {
 // the kinds). Drawn as HTML here; the controls in it work through the
 // listeners under uiBlock, so a reply drawn again keeps working.
 
-const UI_TYPES = new Set(["chart", "compare", "stats", "steps", "flow", "calc", "choices", "form", "checklist", "card", "molecule", "chats", "map", "sheet", "say"]);
-const UI_BUILDING = { chart: "Drawing a chart", compare: "Laying out the options", stats: "Gathering the figures", steps: "Setting out the steps", flow: "Drawing a diagram", calc: "Building a calculator", choices: "Getting your options ready", form: "Building a form", checklist: "Making a checklist", card: "Filling in the details", molecule: "Folding a structure", chats: "Finding the chats", map: "Drawing a map", sheet: "Filling in the table", say: "Setting up the phrase" };
+const UI_TYPES = new Set(["chart", "compare", "stats", "steps", "flow", "calc", "choices", "form", "checklist", "card", "molecule", "chats", "map", "sheet", "say", "sources"]);
+const UI_BUILDING = { chart: "Drawing a chart", compare: "Laying out the options", stats: "Gathering the figures", steps: "Setting out the steps", flow: "Drawing a diagram", calc: "Building a calculator", choices: "Getting your options ready", form: "Building a form", checklist: "Making a checklist", card: "Filling in the details", molecule: "Folding a structure", chats: "Finding the chats", map: "Drawing a map", sheet: "Filling in the table", say: "Setting up the phrase", sources: "Gathering the sources" };
 
 function uiBlock(src, closed) {
   let specs = null;
@@ -5993,7 +6018,7 @@ function uiCard(spec) {
   const title = spec.title && !["choices", "card", "molecule", "map"].includes(spec.type) ? `<div class="ui-title">${uiText(spec.title)}</div>` : "";
   const body = {
     chart: uiChart, compare: uiCompare, stats: uiStats, steps: uiSteps, flow: uiFlow,
-    calc: uiCalc, choices: uiChoices, form: uiForm, checklist: uiChecklist, card: uiSummary, molecule: uiMolecule, chats: uiChats, map: uiMap, sheet: uiSheet, say: uiSay,
+    calc: uiCalc, choices: uiChoices, form: uiForm, checklist: uiChecklist, card: uiSummary, molecule: uiMolecule, chats: uiChats, map: uiMap, sheet: uiSheet, say: uiSay, sources: uiSources,
   }[spec.type](spec);
   const data = ["calc", "form", "choices", "molecule", "map", "sheet", "say"].includes(spec.type) ? ` data-spec="${esc(JSON.stringify(spec))}"` : "";
   const kind = spec.type === "card" ? "summary" : spec.type;
@@ -6570,6 +6595,29 @@ function uiChats(spec) {
       ${away ? `<span class="chat-link-away">${i.where === "terminal" ? "In the terminal: /resume there" : "Not on this page"}</span>` : `<span class="chat-link-go">${icon("chevRight")}</span>`}
     </button>`;
   }).join("")}</div>`;
+}
+
+// Where a looked-back answer came from: one chip that opens to the words
+// quoted, who wrote them and when, and a way back to each.
+const SOURCE_ICONS = { messages: "chat", mail: "mail", calendar: "calendar", chats: "thread" };
+function uiSources(spec) {
+  const items = (Array.isArray(spec.items) ? spec.items : []).filter((i) => i && (i.quote || i.title)).slice(0, 12);
+  if (!items.length) return "";
+  const kinds = [...new Set(items.map((i) => SOURCE_ICONS[i.kind] || "search"))];
+  const rows = items.map((i, n) => {
+    const name = SOURCE_ICONS[i.kind] || "search";
+    const link = String(i.link || "");
+    let go = "";
+    if (/^(https?|imessage|message):/i.test(link)) {
+      go = `<a class="src-go" href="${esc(link)}" target="_blank" rel="noopener">${icon("external")}<span>Open${i.service ? ` in ${uiText(i.service)}` : ""}</span></a>`;
+    } else if (i.chat) {
+      const away = i.where === "terminal" || (typeof chats !== "undefined" && !chats.has(String(i.chat)));
+      go = `<button type="button" class="src-go"${away ? " disabled" : ""} data-open-chat="${esc(String(i.chat))}" data-find="${esc(String(i.find || ""))}">${away ? `<span>${i.where === "terminal" ? "In the terminal: /resume there" : "Not on this page"}</span>` : `${icon("chevRight")}<span>Go to the chat</span>`}</button>`;
+    }
+    const head = [i.who, i.title].filter(Boolean).map(uiText).join(" · ") || uiText(i.label || "");
+    return `<li class="src-item"><div class="src-top"><span class="src-n">${n + 1}</span><span class="src-ic" title="${uiText(i.label || "")}">${icon(name)}</span><span class="src-head">${head}</span><span class="src-when">${uiText(i.when || "")}</span></div>${i.quote ? `<blockquote class="src-quote">${uiText(i.quote)}</blockquote>` : ""}${go}</li>`;
+  }).join("");
+  return `<details class="src"><summary class="src-chip">${kinds.map((k) => `<span class="src-ic">${icon(k)}</span>`).join("")}<span>Sources</span><span class="src-count">${items.length}</span><span class="src-caret">${icon("chevDown")}</span></summary><ol class="src-list">${rows}</ol></details>`;
 }
 
 function uiChecklist(spec) {
@@ -19145,6 +19193,87 @@ async function drawMemory(body) {
   body.querySelector(".facts-head").appendChild(buttons);
   body.querySelector(".mem-path").textContent = `Saved in ${shortPath(m.path)}`;
   renderMemories(host, m.entries);
+  drawRecall(body);
+}
+
+// Recall: Flash looks back through the user's own messages, mail, calendar
+// and chats, from an index kept on this computer. The heading, the note and
+// each row go straight into the tab, so the search and the spacing find them.
+async function drawRecall(body) {
+  let s;
+  try { s = await command("recall-status"); } catch (_) { return; }
+  if (!body.isConnected) return;
+  body.insertAdjacentHTML("beforeend", `<h2 class="settings-section settings-gap">Recall</h2><p class="settings-sub">Ask about something from before, like “where did I eat with Dylan last year?”, and Flash finds it in your own messages, mail, calendar and chats, quotes it and shows where it came from. The index stays on this computer.</p>`);
+  const main = el("button", "setting-row recall-main", `<span class="what"><b>Look back when you ask</b><span>Off, Flash never reads them for this.</span></span><span class="switch" aria-hidden="true"></span>`);
+  main.type = "button";
+  main.setAttribute("role", "switch");
+  body.appendChild(main);
+  const rows = {};
+  for (const src of s.sources) {
+    const row = el("button", "setting-row recall-source", `<span class="what"><b></b><span></span></span><span class="switch" aria-hidden="true"></span>`);
+    row.type = "button";
+    row.setAttribute("role", "switch");
+    row.querySelector("b").textContent = src.name;
+    row.onclick = async () => {
+      const on = row.getAttribute("aria-checked") !== "true";
+      row.setAttribute("aria-checked", on);
+      try { show(await command("recall-setting", null, null, { source: src.id, on })); }
+      catch (error) { row.setAttribute("aria-checked", !on); showFailure(error); }
+    };
+    rows[src.id] = row;
+    body.appendChild(row);
+  }
+  const foot = el("div", "recall-foot");
+  const update = el("button", "btn small with-icon", `${icon("search")}<span>Update now</span>`);
+  const clear = el("button", "btn small danger", "Clear the index");
+  update.type = clear.type = "button";
+  foot.append(update, clear);
+  body.appendChild(foot);
+  const path = el("div", "mem-path");
+  body.appendChild(path);
+
+  let timer = null;
+  function show(st) {
+    s = st;
+    main.setAttribute("aria-checked", !!st.on);
+    for (const src of st.sources) {
+      const row = rows[src.id];
+      if (!row) continue;
+      row.setAttribute("aria-checked", !!src.on);
+      row.classList.toggle("dim", !st.on);
+      let note;
+      if (!src.available) note = src.why || "Not available here.";
+      else if (!src.on) note = "Off.";
+      else if (src.reading) note = "Reading…";
+      else if (src.error) note = `Couldn’t read it: ${src.error}`;
+      else if (src.updated) note = `${src.count.toLocaleString()} ${src.count === 1 ? "item" : "items"}, updated ${src.ago}.`;
+      else note = "Read the first time you ask.";
+      row.querySelector(".what span").textContent = note;
+      if (!src.available) row.setAttribute("disabled", "");
+      else row.removeAttribute("disabled");
+    }
+    update.disabled = !st.on;
+    path.textContent = `Kept in ${shortPath(st.path)}, covering the last ${st.years === 1 ? "year" : `${st.years} years`}. /recall years in the terminal changes it.`;
+    clearTimeout(timer);
+    if (st.sources.some((x) => x.reading) && body.isConnected) {
+      timer = setTimeout(() => command("recall-status").then(show).catch(() => {}), 2000);
+    }
+  }
+  main.onclick = async () => {
+    const on = main.getAttribute("aria-checked") !== "true";
+    main.setAttribute("aria-checked", on);
+    try { show(await command("recall-setting", null, null, { on })); }
+    catch (error) { main.setAttribute("aria-checked", !on); showFailure(error); }
+  };
+  update.onclick = async () => {
+    try { show(await command("recall-update")); toast("Reading what came since"); }
+    catch (error) { showFailure(error); }
+  };
+  clear.onclick = async () => {
+    try { show(await command("recall-clear")); toast("Cleared. It reads again when you next ask."); }
+    catch (error) { showFailure(error); }
+  };
+  show(s);
 }
 
 // The profile: who Flash understands the user to be, in sections it keeps
@@ -27820,6 +27949,7 @@ const ACTIONS = [
   { label: "Background", keys: "", slash: "/background", run: () => showSettings("general") },
   { label: "Extensions", keys: "", slash: "/extensions", run: () => showPage("extensions") },
   { label: "Devices", keys: "", slash: "/devices", run: () => showPage("devices") },
+  { label: "Recall: look back through your messages, mail, calendar and chats", keys: "", slash: "/recall", run: () => showSettings("memory") },
   { label: "Import memory from another AI", keys: "", slash: "/import", run: () => { showSettings("memory"); importMemory(); } },
   { label: "Voice mode", keys: "", slash: "/voice", run: () => startVoice() },
   { label: `Listen for “${wakeName()}”, or stop`, keys: "", slash: "/wake", run: () => setWake(!wakeWanted()) },
@@ -27947,6 +28077,14 @@ function runSlash(text) {
   if (word === "/rename" && arg) { const c = chats.get(current); if (c) { c.title = arg; renderChats(); setTitle($("#title"), arg); } command("rename", arg); clearInput(); return true; }
   if (word === "/theme" && /^(light|dark)$/i.test(arg)) { if ((document.documentElement.dataset.theme || "light") !== arg.toLowerCase()) toggleTheme(); clearInput(); return true; }
   if (word === "/wake" && /^(on|off)$/i.test(arg)) { setWake(arg.toLowerCase() === "on"); clearInput(); return true; }
+  if (word === "/recall" && arg) {
+    clearInput();
+    const a = arg.toLowerCase();
+    if (a === "on" || a === "off") { command("recall-setting", null, null, { on: a === "on" }).then(() => toast(a === "on" ? "Recall on" : "Recall off"), showFailure); return true; }
+    if (a === "update") { command("recall-update").then(() => toast("Reading what came since"), showFailure); return true; }
+    send(`Look back through my messages, mail, calendar and chats: ${arg}`);
+    return true;
+  }
   if (word === "/background" && arg) { clearInput(); command("background", arg).then(() => toast(arg === "off" ? "Background off" : `Background: ${arg}`), showFailure); return true; }
   if (extCommands().some((c) => c.slash === word)) { runExtCommand(text); return true; }
   const action = ACTIONS.find((a) => a.slash === word);

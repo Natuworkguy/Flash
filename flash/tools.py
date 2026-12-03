@@ -48,6 +48,7 @@ from . import (
     learning,
     livedocs,
     location,
+    lookback,
     mail,
     midi,
     model3d,
@@ -2210,6 +2211,100 @@ def search_chats(query: str = "", chat_id: str = "", limit: int = 5) -> str:
     return result
 
 
+# Recall (lookback.py): the user's own messages, mail, calendar and past
+# chats, looked back through. Offered while recall is on.
+LOOK_BACK_TOOLS: list[dict[str, Any]] = [
+    {
+        "type": "function",
+        "function": {
+            "name": "look_back",
+            "description": (
+                "Look back through the user's own messages, email, "
+                "calendar and past chats with you, kept in an index on "
+                "their computer, for something that happened: \"where did "
+                "I eat with Dylan last year?\", \"what was the wifi "
+                "password Sam sent?\", \"when did I last see the dentist?\". "
+                "Returns the best passages, each with who, when, the exact "
+                "words to quote and how to act on it (reply, read the whole "
+                "email, open the chat), and a sources block to end the "
+                "reply with. Answer by quoting the passage that answers."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {
+                        "type": "string",
+                        "description": (
+                            "Words the answer would be written in, not the "
+                            "question: for where they ate, 'dinner lunch "
+                            "restaurant table'."
+                        ),
+                    },
+                    "who": {
+                        "type": "string",
+                        "description":
+                            "Optional: only with this person, by name.",
+                    },
+                    "when": {
+                        "type": "string",
+                        "description": (
+                            "Optional: when, in words: 'last year', 'in "
+                            "March', '2025', '3 weeks ago'."
+                        ),
+                    },
+                    "sources": {
+                        "type": "array",
+                        "items": {"type": "string",
+                                  "enum": ["messages", "mail", "calendar",
+                                           "chats"]},
+                        "description": "Optional: only these. Default all.",
+                    },
+                    "limit": {"type": "integer",
+                              "description": "How many (6)."},
+                },
+                "required": ["query"],
+            },
+        },
+    },
+]
+
+
+def look_back(query: str = "", who: str = "", when: str = "",
+              sources: Any = None, limit: Any = 0) -> str:
+    """The user's own messages, mail, calendar and past chats, searched,
+    with the words to quote."""
+
+    from . import ai, providers, worknotes
+
+    shown = ", ".join(x for x in (query, who, when) if x)
+    tool_line(f"LookBack({shown})")
+    if not lookback.enabled():
+        result = ("Error: the user turned recall off. They can turn it on in "
+                  "Settings > Memory > Recall, or with /recall on.")
+        tool_result(result, style=WARN)
+        return result
+    if not str(query or "").strip() and not str(who or "").strip():
+        result = "Error: give the words to look for, or who."
+        tool_result(result, style=ERROR)
+        return result
+    picked = sources if isinstance(sources, list) else \
+        [x.strip() for x in str(sources or "").split(",") if x.strip()]
+    client = None
+    host = str(getattr(ai.Config, "host", "") or "")
+    # What a message means is only asked of an Ollama on this computer.
+    if lookback.local_host(host):
+        with contextlib.suppress(Exception):
+            client = providers.client(host)
+    found = lookback.search(
+        str(query or ""), who=str(who or ""), when=str(when or ""),
+        sources=[str(x).lower() for x in picked] or None,
+        limit=_clamp(limit, 1, lookback.MOST, lookback.LIMIT),
+        exclude_chat=worknotes.current(), client=client)
+    tool_result(f"{len(found.results)} found" if found.results
+                else "Nothing found")
+    return lookback.describe(found)
+
+
 def forget(index: int, project: Any = False) -> str:
     """Delete one saved memory entry by its 1-based index: the user's,
     or with PROJECT, the project's."""
@@ -2825,6 +2920,7 @@ def available_tools() -> list[dict[str, Any]]:
         + (PRINT_TOOLS + REMINDERS_TOOLS if computer.system() == "mac"
            else [])
         + (LOCATION_TOOLS if location.current() else [])
+        + (LOOK_BACK_TOOLS if lookback.enabled() else [])
         + (XCODE_TOOLS if computer.system() == "mac" and _has_xcode() else [])
         + TIMER_TOOLS
     )
@@ -11633,6 +11729,7 @@ FUNCTIONS = {
     "notes": notes_tool,
     "remember": remember,
     "search_chats": search_chats,
+    "look_back": look_back,
     "update_user_model": update_user_model,
     "recall": recall,
     "forget": forget,
@@ -11888,6 +11985,7 @@ OUTSIDE = {
     "watch_youtube": "a YouTube video",
     "read_email": "an email", "check_inbox": "the user's inbox",
     "read_imessages": "messages",
+    "look_back": "the user's messages, mail and calendar",
 }
 
 

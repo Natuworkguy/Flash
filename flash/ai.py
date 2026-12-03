@@ -6343,6 +6343,74 @@ def _think_command(arg: str) -> None:
     ))
 
 
+def _recall_command(arg: str) -> None:
+    """/recall: what the recall index holds (bare), on|off, update, clear,
+    <source> on|off, years N, or words to look back for, now, without the
+    model."""
+
+    from . import lookback
+
+    words = arg.split()
+    low = [w.lower() for w in words]
+    if low in (["on"], ["off"]):
+        set_config_var(lookback.SETTING, "1" if low[0] == "on" else "0")
+        if lookback.enabled():
+            lookback.warm()
+    elif len(low) == 2 and low[0] in lookback.SOURCES \
+            and low[1] in ("on", "off"):
+        set_config_var(lookback.SOURCES_SETTING,
+                       lookback.with_source(low[0], low[1] == "on"))
+        if low[1] == "off":
+            lookback.forget(low[0])
+    elif low[:1] == ["years"] and len(low) == 2:
+        try:
+            span = max(0.1, min(float(low[1]), 10.0))
+            set_config_var(lookback.YEARS_SETTING, str(span))
+        except ValueError:
+            console.print(Text("Use /recall years 2 (up to 10).", style=WARN))
+            return
+    elif low == ["update"]:
+        with console.status("Reading what came since..."):
+            said = lookback.refresh(lookback.sources_on(), force=True)
+        for source, what in said.items():
+            console.print(Text(f"{lookback.NAMES[source]}: {what}", style=DIM))
+    elif low == ["clear"]:
+        lookback.forget()
+        console.print(Text("The recall index is deleted. It is read again "
+                           "the next time it is used.", style=DIM))
+        return
+    elif words:
+        if not lookback.enabled():
+            console.print(Text("Recall is off: /recall on turns it on.",
+                               style=WARN))
+            return
+        with console.status("Looking back..."):
+            found = lookback.search(arg)
+        console.print(Text(lookback.terminal(found)))
+        return
+    state = lookback.status()
+    years = f"{state['years']:g} year{'s' if state['years'] != 1 else ''}"
+    lines = [("Recall is on: " if state["on"] else "Recall is off: ")
+             + f"it looks back {years} in an index on this computer, "
+             f"{state['path'].replace(str(Path.home()), '~', 1)}."]
+    for source in state["sources"]:
+        if not source["on"]:
+            said = "off"
+        elif not source["available"]:
+            said = source["why"]
+        elif source["reading"]:
+            said = f"{source['count']:,}, being read now"
+        elif source["error"]:
+            said = f"{source['count']:,}, could not be read: {source['error']}"
+        else:
+            said = (f"{source['count']:,}, read "
+                    f"{lookback.ago(source['updated'])}")
+        lines.append(f"  {source['name']:<11} {said}")
+    lines.append("/recall <words> looks back now; on|off, update, clear, "
+                 "<source> on|off, years N.")
+    console.print(Text("\n".join(lines), style=DIM))
+
+
 def _briefing_about(card: dict) -> str:
     """A line for the box, to ask Flash about CARD."""
 
@@ -7986,6 +8054,10 @@ def _main() -> None:
 
             if uin == "/think" or uin.startswith("/think "):
                 _think_command(uin[len("/think"):].strip())
+                continue
+
+            if uin == "/recall" or uin.startswith("/recall "):
+                _recall_command(uin[len("/recall"):].strip())
                 continue
 
             if uin in ("/briefing on", "/briefing off"):

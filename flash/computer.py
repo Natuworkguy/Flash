@@ -1500,3 +1500,74 @@ def imessages_after(number: int, most: int = 20) -> list[str]:
         stamp = moment.strftime("%a %b %d, %H:%M") if moment else "?"
         lines.append(f"{stamp} · {sender}{place}: {words}")
     return lines
+
+
+# Every message after one, for the recall index (lookback.py): oldest
+# first, so a run that stops part way can carry on from the last.
+_SINCE = """
+SELECT m.ROWID, m.date, m.is_from_me, m.text, m.attributedBody,
+       m.cache_has_attachments, h.id, c.display_name, c.chat_identifier,
+       (SELECT COUNT(*) FROM chat_handle_join j WHERE j.chat_id = c.ROWID),
+       {app}, {payload}
+FROM message m
+LEFT JOIN handle h ON h.ROWID = m.handle_id
+LEFT JOIN chat_message_join cm ON cm.message_id = m.ROWID
+LEFT JOIN chat c ON c.ROWID = cm.chat_id
+WHERE m.item_type = 0 AND m.ROWID > ? AND m.date >= ?
+ORDER BY m.ROWID
+LIMIT ?
+"""
+
+
+def imessages_since(after: int, since: float, most: int = 5000) -> list[dict]:
+    """The messages after message number AFTER that were sent or came in
+    from SINCE (a timestamp) on, oldest first, at most MOST: each its
+    number, when, whether the user sent it, who from (their name in
+    Contacts), the conversation it is in and its words. Raises
+    ComputerError when they cannot be read."""
+
+    if system() != "mac":
+        raise ComputerError("iMessages can only be read on a Mac.")
+    if not MESSAGES_DB.exists():
+        return []
+    # Messages counts in nanoseconds since 2001 from macOS 10.13 on; a
+    # message older than that is older than any recall looks back.
+    start = max(0.0, since - _APPLE_EPOCH.timestamp()) * 1e9
+    try:
+        with contextlib.closing(sqlite3.connect(
+                f"file:{MESSAGES_DB}?mode=ro", uri=True, timeout=5)) as db:
+            have = {r[1] for r in db.execute("PRAGMA table_info(message)")}
+            app = "m.balloon_bundle_id" if "balloon_bundle_id" in have \
+                else "NULL"
+            payload = "m.payload_data" if "payload_data" in have else "NULL"
+            sql = _SINCE.format(app=app, payload=payload)  # nosec B608
+            rows = db.execute(sql,
+                              (int(after), int(start), int(most))).fetchall()
+    except sqlite3.Error as exc:
+        if "unable to open" in str(exc) or "authoriz" in str(exc):
+            raise ComputerError(_FULL_DISK) from None
+        raise ComputerError(f"Messages could not be read: {exc}") from None
+    names = _address_book()
+    out = []
+    for (rowid, date, mine, text, body, attached, handle, group, chat,
+         people, app, payload) in rows:
+        words = _words(text, body, app, payload, bool(mine))
+        if attached:
+            words = (words + " [attachment]").strip()
+        moment = _when(date)
+        if not words or moment is None:
+            out.append({"rowid": int(rowid), "skip": True})
+            continue
+        other = names.get(_key(chat or ""), chat or "")
+        out.append({
+            "rowid": int(rowid),
+            "at": moment.timestamp(),
+            "mine": bool(mine),
+            "who": "You" if mine else names.get(_key(handle), handle or "?"),
+            "handle": str(handle or chat or ""),
+            "chat": str(chat or handle or ""),
+            "group": str(group or "") if people and people > 1 else "",
+            "with": other if not (people and people > 1) else "",
+            "text": words,
+        })
+    return out
