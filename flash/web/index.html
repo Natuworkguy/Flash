@@ -418,6 +418,7 @@ body.empty #dock { flex: 1; display: flex; flex-direction: column; justify-conte
 .setup-step { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--border); background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; width: 100%; transition: background 0.12s, border-color 0.12s; }
 .setup-step:hover:not(.done) { background: var(--hover); border-color: var(--border-strong); }
 .setup-step.done { cursor: default; }
+.setup-step.at { border-color: var(--accent); background: var(--hover); }
 .setup-step .tick { flex: none; width: 20px; height: 20px; border-radius: 50%; border: 1.5px solid var(--border-strong); display: grid; place-items: center; }
 .setup-step.done .tick { background: var(--add); border-color: var(--add); color: #fff; }
 .setup-step.done .tick svg { width: 12px; height: 12px; }
@@ -456,11 +457,15 @@ body.empty #dock { flex: 1; display: flex; flex-direction: column; justify-conte
 .setup-file .what span { font-size: 12px; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .setup-or { margin: 6px 0 0; padding-top: 12px; border-top: 1px solid var(--border); font-size: 13px; font-weight: 550; color: var(--text); }
 .tc-compose .setup-note { margin-top: 8px; }
-.setup-note { display: flex; justify-content: center; margin-top: 10px; }
+.setup-note { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 6px 8px; margin-top: 10px; }
 .setup-note[hidden] { display: none; }
 .setup-note button { display: inline-flex; align-items: center; gap: 8px; padding: 5px 12px; border-radius: 999px; border: 1px solid transparent; background: none; color: var(--text-3); font: 12.5px var(--sans); cursor: pointer; transition: background 0.12s, color 0.12s, border-color 0.12s; }
 .setup-note button:hover { color: var(--text); background: var(--hover); border-color: var(--border); }
 .setup-note .dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--warn); }
+.setup-left { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px 8px; }
+.setup-left:empty { display: none; }
+.setup-note .setup-chip { padding: 4px 11px; border-color: var(--border); color: var(--text-2); }
+.setup-note .setup-chip:hover { border-color: var(--border-strong); }
 body.voice-on #setup-note, .tc-wrap.voice .setup-note { display: none; }
 /* The Usage tab's first card: what Flash has done, in the user's numbers. */
 .yours { display: grid; gap: 4px; }
@@ -23761,7 +23766,7 @@ const SETUP_HIDDEN = "flash-setup-hidden";
 const SETUP_MODEL_PREFIX = "@llamacpp/";
 // state: what is set up, from Flash. engines: whether Ollama answers and where llama.cpp is. engine: the one picked
 // here, when it differs from the one Flash would pick.
-const setup = { state: null, at: 0, asking: null, engines: null, engine: "", error: "", busy: false, files: null, running: "" };
+const setup = { state: null, at: 0, asking: null, engines: null, engine: "", error: "", busy: false, files: null, running: "", step: "" };
 function openModelMenuSafe() { const b = document.querySelector("#model-btn, .model-btn, [data-model-menu]"); if (b) b.click(); else toast("Pick a model from the menu at the top of a chat."); }
 const setupFinished = (state = setup.state) => !!state && SETUP_STEPS.every(([k]) => state[k]);
 function setupPutAway() { try { return localStorage.getItem(SETUP_HIDDEN) === "1"; } catch (_) { return false; } }
@@ -23783,10 +23788,22 @@ function refreshSetup(force = false) {
   return setup.asking;
 }
 
-// "Onboarding isn't finished", under the chat's box and the team chat's, while any step is left.
+// "Onboarding isn't finished", under the chat's box and the team chat's, while any step is left, with each step left
+// beside it: a click opens the popup at that step.
 function drawSetupNotes() {
   const left = !!setup.state && !setupFinished();
-  for (const note of document.querySelectorAll(".setup-note")) note.hidden = !left;
+  const steps = left ? SETUP_STEPS.filter(([k]) => !setup.state[k]) : [];
+  const html = steps.map(([k, label, sub]) => `<button type="button" class="setup-chip" data-setup-open="${k}" data-tip="${sub}">${label}</button>`).join("");
+  for (const note of document.querySelectorAll(".setup-note")) {
+    note.hidden = !left;
+    let list = note.querySelector(".setup-left");
+    if (!list) {
+      list = document.createElement("span");
+      list.className = "setup-left";
+      note.appendChild(list);
+    }
+    list.innerHTML = html;
+  }
 }
 
 // Where models run: Ollama, when it answers, or a llama.cpp server. A model already on llama.cpp keeps it picked.
@@ -23869,32 +23886,39 @@ function drawSetup() {
   const state = setup.state || {};
   const done = SETUP_STEPS.filter(([k]) => state[k]).length;
   const all = done === SETUP_STEPS.length;
+  const stepFocused = !!document.activeElement && !!document.activeElement.closest && !!document.activeElement.closest("#setup-body .setup-step.at");
   body.innerHTML = `<div class="setup-head"><h2 id="setup-title">Set up Flash</h2><span class="setup-n">${setup.state ? `${done} of ${SETUP_STEPS.length} done` : "Checking…"}</span><button type="button" class="icon-btn" data-setup-close aria-label="Close" data-tip="Close" data-keys="Esc">${icon("x")}</button></div>
     <p class="sub">${all ? "All done. Flash has what it needs." : "Six things that make Flash useful in five minutes, each a click away."}</p>
     <div class="setup-bar" role="progressbar" aria-label="Onboarding" aria-valuemin="0" aria-valuemax="${SETUP_STEPS.length}" aria-valuenow="${done}"><i style="width:${Math.round(100 * done / SETUP_STEPS.length)}%"></i></div>
     ${setupEngineHtml()}
-    <div class="setup-steps">${SETUP_STEPS.map(([k, label, sub], i) => `<button type="button" class="setup-step${state[k] ? " done" : ""}" data-setup="${i}"${state[k] ? ' aria-disabled="true"' : ""}><span class="tick">${state[k] ? icon("check") : ""}</span><span class="what"><b>${label}</b><span>${sub}</span></span><span class="go">${state[k] ? "" : icon("chevRight")}</span></button>`).join("")}</div>
+    <div class="setup-steps">${SETUP_STEPS.map(([k, label, sub], i) => `<button type="button" class="setup-step${state[k] ? " done" : ""}${!state[k] && setup.step === k ? " at" : ""}" data-setup="${i}"${state[k] ? ' aria-disabled="true"' : ""}><span class="tick">${state[k] ? icon("check") : ""}</span><span class="what"><b>${label}</b><span>${sub}</span></span><span class="go">${state[k] ? "" : icon("chevRight")}</span></button>`).join("")}</div>
     <div class="dialog-buttons">${all ? `<button type="button" class="btn primary" data-setup-close>Done</button>` : `<button type="button" class="btn" data-setup-hide>Not now</button>`}</div>`;
   for (const [name, was] of Object.entries(kept)) {
     const field = body.querySelector(`[name="${name}"]`);
     if (field) { field.value = was.value; if (was.focused) field.focus(); }
   }
+  if (stepFocused) { const at = body.querySelector(".setup-step.at"); if (at) at.focus({ preventScroll: true }); }
 }
 
-// Opens the popup, drawn at once from what is known and again as Flash answers.
-async function openSetup() {
+// Opens the popup, drawn at once from what is known and again as Flash answers. STEP, from a chip under the box,
+// is the step it opens at: marked, in view and focused, so Enter runs it.
+async function openSetup(step = "") {
   closeMenu();
   const box = $("#setup");
   setup.error = "";
+  setup.step = SETUP_STEPS.some(([k]) => k === step) ? step : "";
   drawSetup();
   if (!isOpen(box)) showOverlay(box);
-  const first = $("#setup-body .setup-step:not(.done)") || $("#setup-body [data-setup-close]");
-  if (first) first.focus({ preventScroll: true });
+  const at = $("#setup-body .setup-step.at");
+  const first = at || $("#setup-body .setup-step:not(.done)") || $("#setup-body [data-setup-close]");
+  if (first) first.focus({ preventScroll: !at });
+  if (at && at.scrollIntoView) at.scrollIntoView({ block: "nearest" });
   await Promise.all([refreshSetup(true), refreshEngines()]);
 }
 // Put away, however it was closed: from then on it waits for the line under the box, or /setup.
 function closeSetup() {
   try { localStorage.setItem(SETUP_HIDDEN, "1"); } catch (_) { /* this visit */ }
+  setup.step = "";
   if (!isOpen($("#setup"))) return;
   hideOverlay($("#setup"));
   ($("#team-chat").hidden ? input : $("#team-chat textarea")).focus();
@@ -23975,7 +23999,8 @@ async function setupUseModel(name) {
 }
 
 document.addEventListener("click", (e) => {
-  if (e.target.closest("[data-setup-open]")) { openSetup(); return; }
+  const opener = e.target.closest("[data-setup-open]");
+  if (opener) { openSetup(opener.dataset.setupOpen || ""); return; }
   if (!e.target.closest("#setup")) return;
   if (e.target.closest("[data-setup-hide]")) { closeSetup(); toast("Finish it any time from the line under the message box."); return; }
   if (e.target.closest("[data-setup-close]")) { closeSetup(); return; }

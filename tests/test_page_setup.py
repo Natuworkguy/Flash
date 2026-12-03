@@ -157,6 +157,64 @@ def test_the_line_under_each_box_shows_while_onboarding_is_left():
 
 
 @needs_node
+def test_each_step_left_is_listed_under_both_boxes():
+    said = run(ANSWERS + """
+      await refreshSetup(true);
+      const chips = (n) => texts(n, ".setup-left .setup-chip");
+      const left = [chips(note), chips(tcNote)];
+      const keys = note.querySelectorAll(".setup-chip")
+        .map((b) => b.dataset.setupOpen);
+      state = { ...state, you: 1 };
+      await refreshSetup(true);
+      const fewer = chips(note);
+      state = ALL;
+      await refreshSetup(true);
+      console.log(JSON.stringify({ left, keys, fewer, done: chips(note),
+        lists: note.querySelectorAll(".setup-left").length }));
+    """)
+
+    steps = ["Tell Flash about you", "Connect your calendar",
+             "Point it at your files"]
+    assert said == {  # nosec B101
+        "left": [steps, steps], "keys": ["you", "calendar", "files"],
+        "fewer": steps[1:], "done": [], "lists": 1,
+    }
+
+
+@needs_node
+def test_a_step_under_the_box_opens_the_popup_at_that_step():
+    said = run(ANSWERS + """
+      let focused = null;
+      FakeNode.prototype.focus = function () {
+        focused = this;
+        document.activeElement = this;
+      };
+      const label = document.createElement("button");
+      label.dataset.setupOpen = "";
+      note.appendChild(label);
+      await refreshSetup(true);
+      const chip = note.querySelectorAll(".setup-chip")
+        .find((b) => b.dataset.setupOpen === "calendar");
+      click(chip);
+      await tick(); await tick();
+      const at = body().querySelectorAll(".setup-step.at");
+      const marked = texts(body(), ".setup-step.at b");
+      const onIt = focused === at[0];
+      click(at[0]);
+      const ran = [...said.opened];
+      click(label);
+      await tick(); await tick();
+      console.log(JSON.stringify({ marked, onIt, ran, open: !box.hidden,
+        plain: body().querySelectorAll(".setup-step.at").length }));
+    """)
+
+    assert said == {  # nosec B101
+        "marked": ["Connect your calendar"], "onIt": True,
+        "ran": ["input", "settings:connectors"], "open": True, "plain": 0,
+    }
+
+
+@needs_node
 def test_the_line_opens_the_popup_with_steps_and_progress():
     said = run(ANSWERS + """
       const open = document.createElement("button");
