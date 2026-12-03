@@ -28,7 +28,8 @@ _picked: dict[str, dict] = {}
 
 
 def keep(compare_id: str, side: str) -> tuple[str, str, str]:
-    """The prompt, side "a" or "b"'s answer, and its model, to carry on the chat from."""
+    """The prompt, side "a" or "b"'s answer, and its model, to carry on the
+    chat from."""
 
     with _lock:
         held = _picked.get(compare_id)
@@ -55,8 +56,13 @@ def run(client: Any, models: list[str], prompt: str,
     prompt, answers: [a, b]}. Who wrote which waits for pick(). HISTORY:
     the chat so far, so both answer in the middle of it."""
 
-    said = [{"role": m["role"], "content": m["content"]} for m in (history or [])
-            if m.get("role") in ("user", "assistant") and isinstance(m.get("content"), str) and m["content"].strip()]
+    said = [
+        {"role": m["role"], "content": m["content"]}
+        for m in (history or [])
+        if m.get("role") in ("user", "assistant")
+        and isinstance(m.get("content"), str)
+        and m["content"].strip()
+    ]
     kept, size = [], 0
     for m in reversed(said):  # the end of a long chat, not all of it
         size += len(m["content"])

@@ -104,6 +104,13 @@ def test_the_line_under_the_face_stays_put_as_the_eyes_move():
         return next(i for i, row in enumerate(rows) if words in row)
 
     for height in (24, 30, 41, 60):
-        rows = {row_of(startup.frame(100, height, x, y, open_, "Checking", 0), "Checking")
-                for x in (-1, 0, 1) for y in (-1, 0, 0.75, 1) for open_ in (0.1, 1)}
+        rows = {
+            row_of(
+                startup.frame(100, height, x, y, open_, "Checking", 0),
+                "Checking",
+            )
+            for x in (-1, 0, 1)
+            for y in (-1, 0, 0.75, 1)
+            for open_ in (0.1, 1)
+        }
         assert len(rows) == 1

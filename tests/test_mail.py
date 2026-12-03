@@ -726,10 +726,12 @@ def test_the_settings_page_picks_the_default(two):
 
 
 class TrashIMAP(FakeIMAP):
-    """The mailbox above, on a server that marks its trash folder and moves messages."""
+    """The mailbox above, on a server that marks its trash folder and moves
+    messages."""
 
     capabilities = ("IMAP4REV1", "MOVE")
-    folders = [b'(\\HasNoChildren) "/" "INBOX"', b'(\\HasNoChildren \\Trash) "/" "[Gmail]/Bin"',
+    folders = [b'(\\HasNoChildren) "/" "INBOX"',
+               b'(\\HasNoChildren \\Trash) "/" "[Gmail]/Bin"',
                b'(\\HasNoChildren) "/" "Archive"']
 
     def list(self, *args):
@@ -758,22 +760,27 @@ def account(monkeypatch, tmp_path):
     return "me@gmail.com"
 
 
-def test_trash_moves_to_the_folder_the_server_calls_its_trash(account, monkeypatch):
+def test_trash_moves_to_the_folder_the_server_calls_its_trash(
+    account, monkeypatch
+):
     monkeypatch.setattr(imaplib, "IMAP4_SSL", TrashIMAP)
     assert mail.trash("9") == "[Gmail]/Bin"  # nosec B101
     box = FakeIMAP.instances[-1]
-    assert box.moves == [("MOVE", "9", '"[Gmail]/Bin"')] and box.readonly is False  # nosec B101
+    assert box.moves == [("MOVE", "9",
+                          '"[Gmail]/Bin"')] and box.readonly is False  # nosec B101
 
 
 def test_trash_without_move_copies_marks_and_expunges(account, monkeypatch):
     class Old(TrashIMAP):
         capabilities = ("IMAP4REV1",)
-        folders = [b'(\\HasNoChildren) "." "INBOX"', b'(\\HasNoChildren) "." "Deleted Items"']
+        folders = [b'(\\HasNoChildren) "." "INBOX"',
+                   b'(\\HasNoChildren) "." "Deleted Items"']
 
     monkeypatch.setattr(imaplib, "IMAP4_SSL", Old)
     assert mail.trash("8") == "Deleted Items"  # nosec B101
     box = FakeIMAP.instances[-1]
-    assert [m[0] for m in box.moves] == ["COPY", "STORE"] and box.expunged  # nosec B101
+    assert [m[0] for m in box.moves] == ["COPY",
+                                         "STORE"] and box.expunged  # nosec B101
 
 
 def test_no_trash_folder_is_said(account, monkeypatch):

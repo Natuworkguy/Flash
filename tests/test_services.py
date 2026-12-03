@@ -70,7 +70,8 @@ def test_a_manifest_names_its_services(tmp_path, home):
     assert [(s.name, s.run[-2]) for s in ext.services] == [
         ("eyes", "./svc.py")
     ]  # nosec B101
-    assert any("runs in the background" in line for line in ext.contents())  # nosec B101
+    assert any("runs in the background" in line
+               for line in ext.contents())  # nosec B101
 
 
 def test_a_service_runs_and_stops_with_flash(tmp_path, home):
@@ -83,7 +84,8 @@ def test_a_service_runs_and_stops_with_flash(tmp_path, home):
     stopped = (tmp_path / "beat").read_text()
     time.sleep(0.3)
     assert (tmp_path / "beat").read_text() == stopped  # nosec B101 -- no longer beating
-    assert services.log_path("watcher", "eyes").read_text().startswith("up")  # nosec B101
+    assert services.log_path("watcher",
+                             "eyes").read_text().startswith("up")  # nosec B101
 
 
 def test_one_that_stops_is_started_again(tmp_path, home):

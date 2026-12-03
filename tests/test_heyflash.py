@@ -462,7 +462,9 @@ def test_flash_can_end_the_conversation_itself(wakes):
             return super().send(chat, text, heard)
 
     session = Ending()
-    found, spoken = listener(session, heard=["thanks for that, bye for now", "never heard"])
+    found, spoken = listener(session,
+                             heard=["thanks for that, bye for now",
+                                    "never heard"])
     found.start()
     until(lambda: found.listening)
     wakes.set()
@@ -500,7 +502,8 @@ def test_what_flash_says_before_a_tool_is_said_while_it_works(wakes):
         def send(self, chat, text, heard=False):
             self.sent.append((chat.id, text, heard))
             chat.log.append({"type": "user", "text": text})
-            chat.log.append({"type": "assistant", "text": "Let me look around."})
+            chat.log.append({"type": "assistant",
+                             "text": "Let me look around."})
             chat.busy = True
 
             def finish():

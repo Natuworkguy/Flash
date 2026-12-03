@@ -17,7 +17,6 @@ import os
 import signal
 import sys
 import threading
-import time
 from pathlib import Path
 
 EVERY = 0.4
@@ -45,7 +44,8 @@ def main(spec_path: str) -> int:
     if spec.get("sandbox") and sandbox.available():
         sandbox.enabled = lambda: True  # type: ignore[assignment]
 
-    task = "\n\n".join([spec["task"], worktrees.describe(spec["path"]), spec.get("prompt", "")])
+    task = "\n\n".join([spec["task"], worktrees.describe(spec["path"]),
+                        spec.get("prompt", "")])
     entry = agent.SubAgent(id=f"fleet{os.getpid()}", task=task)
 
     def stop(*_args) -> None:
@@ -58,14 +58,18 @@ def main(spec_path: str) -> int:
 
     def said(state: str) -> dict:
         snap = agent._snapshot(entry)
-        return {"state": state, "activity": snap.activity, "rounds": snap.rounds,
-                "steps": [s.label for s in snap.steps[-6:]], "result": snap.result,
+        return {"state": state, "activity": snap.activity,
+                "rounds": snap.rounds,
+                "steps": [s.label for s in snap.steps[-6:]],
+                "result": snap.result,
                 "finished": snap.finished}
 
     while worker.is_alive():
         _write(status, said(agent.RUNNING))
         worker.join(EVERY)
-    state = {agent.DONE: "done"}.get(entry.status, "stopped" if entry.stop_asked else "error")
+    state = {agent.DONE: "done"}.get(entry.status,
+                                     "stopped" if entry.stop_asked
+                                     else "error")
     _write(status, said(state))
     return 0 if state == "done" else 1
 

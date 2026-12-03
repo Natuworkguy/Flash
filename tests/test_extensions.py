@@ -699,11 +699,13 @@ class TestSettings:
             "id": "size", "value": "large",
         })
         assert changed["values"]["size"] == "large"  # nosec B101
-        # Said at once to whatever is listening (a robot's eye colour changes as it is picked).
+        # Said at once to whatever is listening (a robot's eye colour changes
+        # as it is picked).
         heard = session.hub.subscribe()
         web.command(session, {"name": "extension-setting", "arg": "tuned",
                               "id": "size", "value": "small"})
-        said = [e for e in list(heard.queue) if e and e.get("type") == "extension-setting"]
+        said = [e for e in list(heard.queue) if e
+                and e.get("type") == "extension-setting"]
         assert said[0].items() >= {"name": "tuned", "id": "size",  # nosec B101
                                    "value": "small"}.items()
         with pytest.raises(ValueError, match="one of"):
@@ -715,8 +717,10 @@ class TestSettings:
         # A page and its device can signal each other ("sleep now").
         web.command(session, {"name": "extension-signal", "arg": "tuned",
                               "signal": "sleep", "data": {"why": "asked"}})
-        said = [e for e in list(heard.queue) if e and e.get("type") == "extension-signal"]
-        assert said[-1].items() >= {"name": "tuned", "signal": "sleep",  # nosec B101
+        said = [e for e in list(heard.queue) if e
+                and e.get("type") == "extension-signal"]
+        assert said[-1].items() >= {"name": "tuned",
+                                    "signal": "sleep",  # nosec B101
                                     "data": {"why": "asked"}}.items()
         with pytest.raises(ValueError, match="which signal"):
             web.command(session, {"name": "extension-signal", "arg": "tuned"})
@@ -786,7 +790,8 @@ def test_a_long_hidden_text_setting_for_the_extensions_own_records(tmp_path):
         "name": "recorder",
         "prompt": "p.md",
         "settings": [
-            {"id": "cards", "label": "Cards", "type": "text", "max": 8000, "hidden": True},
+            {"id": "cards", "label": "Cards", "type": "text", "max": 8000,
+             "hidden": True},
             {"id": "note", "label": "Note", "type": "text"},
         ],
     }, {"p.md": "hi"})
@@ -796,18 +801,26 @@ def test_a_long_hidden_text_setting_for_the_extensions_own_records(tmp_path):
     extensions.reload()
     ext = extensions.find("recorder")
     cards, note = ext.settings
-    assert cards.hidden and cards.summary()["hidden"] and not note.hidden  # nosec B101
+    assert (cards.hidden and cards.summary()["hidden"]
+            and not note.hidden)  # nosec B101
 
-    records = json.dumps({f"04:{i:02X}:7A:1B": {"name": f"card {i}", "do": "ask", "value": "x" * 30}
+    records = json.dumps({f"04:{i:02X}:7A:1B": {"name": f"card {i}",
+                                                "do": "ask", "value": "x" * 30}
                           for i in range(60)})
     assert len(records) > extensions.SETTING_CHARS  # nosec B101
     extensions.set_setting(ext, "cards", records)
-    assert json.loads(extensions.settings_values(ext)["cards"]) == json.loads(records)  # nosec B101
+    assert json.loads(extensions.settings_values(ext)["cards"]) == json.loads(
+        records
+    )  # nosec B101
     with pytest.raises(extensions.ExtensionError, match="at most 8000"):
-        extensions.set_setting(ext, "cards", "y" * 8001)  # kept whole or refused, never cut
+        # kept whole or refused, never cut
+        extensions.set_setting(ext, "cards", "y" * 8001)
     # An ordinary text setting is cut at the usual length, as it always was.
     extensions.set_setting(ext, "note", "z" * 900)
-    assert len(extensions.settings_values(ext)["note"]) == extensions.SETTING_CHARS  # nosec B101
+    assert (
+        len(extensions.settings_values(ext)["note"])
+        == extensions.SETTING_CHARS
+    )  # nosec B101
     # More than Flash allows at all is held to that.
     folder2 = make(tmp_path / "src2", {
         "name": "greedy", "prompt": "p.md",
@@ -815,7 +828,10 @@ def test_a_long_hidden_text_setting_for_the_extensions_own_records(tmp_path):
     }, {"p.md": "hi"})
     shutil.copytree(folder2, extensions.extensions_dir() / "greedy")
     extensions.reload()
-    assert extensions.find("greedy").settings[0].chars == extensions.SETTING_CHARS_MOST  # nosec B101
+    assert (
+        extensions.find("greedy").settings[0].chars
+        == extensions.SETTING_CHARS_MOST
+    )  # nosec B101
 
 
 def test_removing_empties_it_from_the_deepest_up(tmp_path, monkeypatch):
@@ -1104,21 +1120,27 @@ def test_an_extension_updated_on_disk_is_read_again(tmp_path, monkeypatch):
     # a running Flash learns of a setting added by an update, without a restart
     import json as _json
     import os as _os
+
     from flash import extensions as ext
 
     home = tmp_path / "exts"
     folder = home / "demo"
     folder.mkdir(parents=True)
     monkeypatch.setattr(ext, "extensions_dir", lambda: home)
-    manifest = {"name": "demo", "description": "d", "commands": [{"name": "hi", "description": "h", "run": ["true"]}],
-                "settings": [{"id": "effort", "label": "Effort", "type": "text"}]}
+    manifest = {"name": "demo", "description": "d",
+                "commands": [{"name": "hi", "description": "h",
+                              "run": ["true"]}],
+                "settings": [{"id": "effort", "label": "Effort",
+                              "type": "text"}]}
     (folder / ext.MANIFEST).write_text(_json.dumps(manifest))
     ext.reload()
     assert [s.id for s in ext.find("demo").settings] == ["effort"]
-    manifest["settings"].append({"id": "credits", "label": "Use credits", "type": "switch", "default": False})
+    manifest["settings"].append({"id": "credits", "label": "Use credits",
+                                 "type": "switch", "default": False})
     (folder / ext.MANIFEST).write_text(_json.dumps(manifest))
     st = (folder / ext.MANIFEST).stat()
-    _os.utime(folder / ext.MANIFEST, ns=(st.st_atime_ns, st.st_mtime_ns + 10_000_000))
+    _os.utime(folder / ext.MANIFEST,
+              ns=(st.st_atime_ns, st.st_mtime_ns + 10_000_000))
     monkeypatch.setattr(ext, "_looked", 0.0)
     assert [s.id for s in ext.find("demo").settings] == ["effort", "credits"]
     ext.reload()
@@ -1131,7 +1153,8 @@ def test_a_speaker_needs_one_of_its_switches(tmp_path):
         "speaker": {"setting": "out", "label": "Desk robot"},
     }, {"p.md": "hi"})
     ext = extensions.load(ok)
-    assert ext.speaker == extensions.Speaker(setting="out", label="Desk robot")  # nosec B101
+    assert ext.speaker == extensions.Speaker(setting="out",
+                                             label="Desk robot")  # nosec B101
 
     bad = make(tmp_path / "bad", {
         "name": "robot", "prompt": "p.md",
@@ -1147,7 +1170,8 @@ def test_a_speaker_can_listen_through_its_device_too(tmp_path):
         "name": "robot", "prompt": "p.md",
         "settings": [{"id": "out", "label": "Speak here", "type": "switch"},
                      {"id": "in", "label": "Listen here", "type": "switch"}],
-        "speaker": {"setting": "out", "label": "Desk robot", "microphone": "in"},
+        "speaker": {"setting": "out", "label": "Desk robot",
+                    "microphone": "in"},
     }, {"p.md": "hi"})
     assert extensions.load(ok).speaker.microphone == "in"  # nosec B101
 
@@ -1162,12 +1186,19 @@ def test_a_speaker_can_listen_through_its_device_too(tmp_path):
 
 def test_an_extension_tool_can_show_the_model_a_picture():
     import base64
+
     from flash import tools
 
     tools._pending_images.clear()
     jpeg = b"\xff\xd8\xff\xe0 a picture"
-    said = tools._tool_pictures(json.dumps({"text": "What the robot sees.",
-                                            "images": [base64.b64encode(jpeg).decode()]}))
+    said = tools._tool_pictures(
+        json.dumps(
+            {
+                "text": "What the robot sees.",
+                "images": [base64.b64encode(jpeg).decode()],
+            }
+        )
+    )
     assert said == "What the robot sees.\n(1 picture attached)"  # nosec B101
     assert tools._pending_images == [jpeg]  # nosec B101
     assert tools._tool_pictures("plain words") == "plain words"  # nosec B101
@@ -1195,7 +1226,6 @@ def test_a_model_that_cant_see_gets_the_tools_words_for_its_picture(
     assert said.startswith("Opened YouTube.")  # nosec B101
 
 
-
 def test_extension_programs_get_the_web_token(tmp_path, monkeypatch):
     from flash import extensions
 
@@ -1207,54 +1237,71 @@ def test_extension_programs_get_the_web_token(tmp_path, monkeypatch):
 def test_an_extension_updates_itself_unless_it_asks_for_more(tmp_path):
     from flash import web
 
-    source = make(tmp_path / "src", {"name": "selfup", "version": "1", "prompt": "p.md"},
+    source = make(tmp_path / "src",
+                  {"name": "selfup", "version": "1", "prompt": "p.md"},
                   {"p.md": "one"})
     session = web.Session()
     try:
-        staged = web.command(session, {"name": "extension-preview", "arg": f"path@{source}"})
-        web.command(session, {"name": "extension-install", "arg": staged["id"]})
+        staged = web.command(session,
+                             {"name": "extension-preview",
+                              "arg": f"path@{source}"})
+        web.command(session,
+                    {"name": "extension-install", "arg": staged["id"]})
         assert extensions.find("selfup").version == "1"  # nosec B101
 
         # Nothing new where it came from: left as it is.
-        said = web.command(session, {"name": "extension-self-update", "arg": "selfup"})
+        said = web.command(session,
+                           {"name": "extension-self-update", "arg": "selfup"})
         assert said["status"] == "current"  # nosec B101
 
         # A new version asking for nothing more goes in by itself.
-        make(source, {"name": "selfup", "version": "2", "prompt": "p.md"}, {"p.md": "two"})
-        said = web.command(session, {"name": "extension-self-update", "arg": "selfup"})
-        assert said == {"status": "updated", "name": "selfup", "version": "2"}  # nosec B101
+        make(source, {"name": "selfup", "version": "2", "prompt": "p.md"},
+             {"p.md": "two"})
+        said = web.command(session,
+                           {"name": "extension-self-update", "arg": "selfup"})
+        assert said == {"status": "updated", "name": "selfup",
+                        "version": "2"}  # nosec B101
         assert extensions.find("selfup").version == "2"  # nosec B101
 
         # One that wants to run something new waits for the user.
         make(source, {"name": "selfup", "version": "3", "prompt": "p.md",
-                      "services": [{"name": "watcher", "run": ["python3", "w.py"]}]},
+                      "services": [{"name": "watcher",
+                                    "run": ["python3", "w.py"]}]},
              {"p.md": "three", "w.py": "print('hi')"})
-        said = web.command(session, {"name": "extension-self-update", "arg": "selfup"})
-        assert said["status"] == "review" and "service:watcher" in said["adds"]  # nosec B101
+        said = web.command(session,
+                           {"name": "extension-self-update", "arg": "selfup"})
+        assert (said["status"] == "review"
+                and "service:watcher" in said["adds"])  # nosec B101
         assert extensions.find("selfup").version == "2"  # nosec B101
 
-        # The background check updates every extension with a source, the same way.
+        # The background check updates every extension with a source, the same
+        # way.
         done = web.update_extensions(session)
-        assert [d["status"] for d in done if d["name"] == "selfup"] == ["review"]  # nosec B101
+        assert [d["status"] for d in done
+                if d["name"] == "selfup"] == ["review"]  # nosec B101
 
         with pytest.raises(ValueError, match="No extension"):
-            web.command(session, {"name": "extension-self-update", "arg": "nope"})
+            web.command(session,
+                        {"name": "extension-self-update", "arg": "nope"})
     finally:
         session.close()
 
 
 def test_updating_from_a_clone_pulls_it_first(tmp_path):
-    """Installed from a folder that is a git clone: updating pulls what was pushed since."""
+    """Installed from a folder that is a git clone: updating pulls what was
+    pushed since."""
     import subprocess  # nosec B404
 
     from flash import web
 
     def git(*args, cwd):
-        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *args], cwd=cwd,  # nosec B603 B607
+        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t",
+                        *args], cwd=cwd,  # nosec B603 B607
                        check=True, capture_output=True)
 
     origin = tmp_path / "origin"
-    make(origin, {"name": "pulled", "version": "1", "prompt": "p.md"}, {"p.md": "one"})
+    make(origin, {"name": "pulled", "version": "1", "prompt": "p.md"},
+         {"p.md": "one"})
     git("init", "-q", "-b", "main", cwd=origin)
     git("add", "-A", cwd=origin)
     git("commit", "-qm", "one", cwd=origin)
@@ -1262,16 +1309,23 @@ def test_updating_from_a_clone_pulls_it_first(tmp_path):
     git("clone", "-q", str(origin), str(clone), cwd=tmp_path)
     session = web.Session()
     try:
-        staged = web.command(session, {"name": "extension-preview", "arg": f"path@{clone}"})
-        web.command(session, {"name": "extension-install", "arg": staged["id"]})
+        staged = web.command(session,
+                             {"name": "extension-preview",
+                              "arg": f"path@{clone}"})
+        web.command(session,
+                    {"name": "extension-install", "arg": staged["id"]})
         # Pushed after it was cloned: the clone itself is behind.
-        make(origin, {"name": "pulled", "version": "2", "prompt": "p.md"}, {"p.md": "two"})
+        make(origin, {"name": "pulled", "version": "2", "prompt": "p.md"},
+             {"p.md": "two"})
         git("commit", "-qam", "two", cwd=origin)
-        said = web.command(session, {"name": "extension-self-update", "arg": "pulled"})
-        assert said["status"] == "updated" and extensions.find("pulled").version == "2"  # nosec B101
+        said = web.command(session,
+                           {"name": "extension-self-update", "arg": "pulled"})
+        assert (said["status"] == "updated"
+                and extensions.find("pulled").version == "2")  # nosec B101
 
         # The user's own changes in the clone are never pulled over.
-        make(origin, {"name": "pulled", "version": "3", "prompt": "p.md"}, {"p.md": "three"})
+        make(origin, {"name": "pulled", "version": "3", "prompt": "p.md"},
+             {"p.md": "three"})
         git("commit", "-qam", "three", cwd=origin)
         (clone / "p.md").write_text("mine", encoding="utf-8")
         assert not extensions.pull_folder(f"path@{clone}")  # nosec B101
@@ -1284,30 +1338,40 @@ def test_the_updates_switch(monkeypatch):
     from flash import web
 
     assert extensions.updates_on()  # nosec B101  (on unless switched off)
-    assert web.command(None, {"name": "extension-updates-setting", "arg": "off"}) == {"extension_updates": False}  # nosec B101
+    assert web.command(None,
+                       {"name": "extension-updates-setting",
+                        "arg": "off"}) == {"extension_updates": False}  # nosec B101
     assert not extensions.updates_on()  # nosec B101
     web.command(None, {"name": "extension-updates-setting", "arg": "on"})
     assert extensions.updates_on()  # nosec B101
 
 
 def test_a_tool_knows_how_its_turn_was_asked_for(tmp_path):
-    """FLASH_TURN_FROM: robot, voice or typed for a turn someone asked for, empty for one nobody did."""
+    """FLASH_TURN_FROM: robot, voice or typed for a turn someone asked for,
+    empty for one nobody did."""
     from flash import web
 
-    ext = extensions.load(make(tmp_path / "e", {"name": "origin", "version": "1", "prompt": "p.md"}, {"p.md": "x"}))
+    ext = extensions.load(make(tmp_path / "e",
+                               {"name": "origin", "version": "1",
+                                "prompt": "p.md"}, {"p.md": "x"}))
     session = web.Session()
     try:
         chat = session.new_chat()
         with session._lock:
-            chat.busy = True  # waits in line: nothing runs, and where it came from rides with it
-        session.send(chat, "hello", asked_from={"from": "robot", "device": "ab12", "name": "Desk"})
+            # waits in line: nothing runs, and where it came from rides with it
+            chat.busy = True
+        session.send(chat, "hello",
+                     asked_from={"from": "robot", "device": "ab12",
+                                 "name": "Desk"})
         item = chat.pending[-1]
         asked = extensions.turn_from[f"{chat.id}:{item['id']}"]
         assert asked["from"] == "robot"  # nosec B101
         extensions.turn_from[chat.id] = asked  # as it is when that turn starts
         env = extensions.environment(ext, chat.id)
-        assert env["FLASH_TURN_FROM"] == "robot" and env["FLASH_TURN_DEVICE"] == "ab12"  # nosec B101
+        assert (env["FLASH_TURN_FROM"] == "robot"
+                and env["FLASH_TURN_DEVICE"] == "ab12")  # nosec B101
         assert env["FLASH_TURN_DEVICE_NAME"] == "Desk"  # nosec B101
-        assert extensions.environment(ext, "")["FLASH_TURN_FROM"] == ""  # nosec B101
+        assert extensions.environment(ext,
+                                      "")["FLASH_TURN_FROM"] == ""  # nosec B101
     finally:
         session.close()

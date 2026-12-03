@@ -102,7 +102,9 @@ UNTIL_RE = re.compile(
 WIN_RE = re.compile(
     r"^(?:(?:rounds?\s+)?(?:until|till)\s+(?:(?:someone|one(?:\s+side)?|a\s+side)"
     r"\s+wins?|(?:there\s+is\s+)?a\s+winner|one\s+of\s+them\s+wins|the\s+end)"
-    r"|to\s+the\s+end|no\s+limit|winner\s+takes\s+all|fight\s+to\s+the\s+end)$", re.I)
+    r"|to\s+the\s+end|no\s+limit|winner\s+takes\s+all|fight\s+to\s+the\s+end)$",
+    re.I,
+)
 
 
 def parse_full(text: str) -> dict:
@@ -182,8 +184,13 @@ def suggest(typed: str, models: list[str]) -> list[tuple[str, int, str]]:
             "until".startswith(word):
         out.append(("until settled; ", len(lead),
                     "go on until they agree or one side wins"))
-        out.append(("until one side wins; ", len(lead),
-                    "go on until there is a winner (agreeing does not end it)"))
+        out.append(
+            (
+                "until one side wins; ",
+                len(lead),
+                "go on until there is a winner (agreeing does not end it)",
+            )
+        )
     if not any(VS_RE.match(p.strip()) for p in done.split(";")):
         out += [(f"{m} ", len(lead), "the first side's model")
                 for m in models if word in m.lower()][:12]
@@ -238,7 +245,7 @@ def run(
     stopped: Callable[[], bool] = lambda: False,
     turns: Optional[list[dict]] = None,
     steers: Callable[[], list[str]] = lambda: [],
-    until: "bool | str" = False,
+    until: bool | str = False,
 ) -> dict:
     """Argue QUESTION out. MODELS are the two sides' (one for both, or
     two); JUDGE sums it up. TURNS goes on from a debate already had, for
@@ -345,7 +352,8 @@ def until_mode(until: Any) -> str:
         word = until.strip().lower()
         if word in ("win", "winner", "wins"):
             return "win"
-        return "settled" if word and word not in ("0", "false", "no", "off") else ""
+        return "settled" if word and word not in ("0", "false", "no",
+                                                  "off") else ""
     return "settled" if until else ""
 
 

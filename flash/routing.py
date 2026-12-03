@@ -35,9 +35,9 @@ import secrets
 import threading
 import time
 import urllib.request
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
-from typing import Any, Callable, Optional
+from typing import Any, Optional
 
 from . import workspace
 from .paths import FLASH_DIR
@@ -569,7 +569,7 @@ def _log(entry: dict) -> None:
                 lines = _activity_path().read_text(
                     encoding="utf-8").splitlines()[-ACTIVITY_KEPT_LINES:]
                 _activity_path().write_text("\n".join(lines) + "\n",
-                                         encoding="utf-8")
+                                            encoding="utf-8")
     except OSError:
         pass
 
@@ -687,8 +687,8 @@ def _send(target: str, body: dict) -> None:
         try:
             _traces_dir().mkdir(parents=True, exist_ok=True)
             day = time.strftime("%Y-%m-%d")
-            with (_traces_dir() / f"{day}.jsonl").open("a",
-                                                    encoding="utf-8") as out:
+            trace = _traces_dir() / f"{day}.jsonl"
+            with trace.open("a", encoding="utf-8") as out:
                 out.write(data.decode("utf-8") + "\n")
         except OSError:
             pass
@@ -704,7 +704,7 @@ def _send(target: str, body: dict) -> None:
     try:
         with urllib.request.urlopen(request, timeout=5):  # nosec B310
             pass
-    except Exception:  # noqa: BLE001 -- a collector that is down
+    except Exception:  # noqa: BLE001, S110 -- a collector that is down
         pass
 
 

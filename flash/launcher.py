@@ -201,7 +201,8 @@ WINDOW_SOURCE = Path(__file__).with_name("window.swift")
 
 
 def _swiftc() -> Optional[str]:
-    """Apple's Swift compiler, from the Command Line Tools or Xcode, or None."""
+    """Apple's Swift compiler, from the Command Line Tools or Xcode, or
+    None."""
 
     found = shutil.which("swiftc")
     if found:
@@ -210,7 +211,8 @@ def _swiftc() -> Optional[str]:
         return None
     try:
         done = subprocess.run(["xcrun", "--find", "swiftc"],  # nosec B603 B607
-                              capture_output=True, text=True, timeout=30, check=False)
+                              capture_output=True, text=True, timeout=30,
+                              check=False)
     except (OSError, subprocess.SubprocessError):
         return None
     return (done.stdout.strip() or None) if done.returncode == 0 else None
@@ -219,14 +221,17 @@ def _swiftc() -> Optional[str]:
 def _window_stamp(base: list[str]) -> str:
     """What the window app is made from: its source and the command it runs."""
 
-    return hashlib.sha256(WINDOW_SOURCE.read_bytes() + json.dumps(base).encode()).hexdigest()
+    return hashlib.sha256(
+        WINDOW_SOURCE.read_bytes() + json.dumps(base).encode()
+    ).hexdigest()
 
 
 def _window_app(target: Path, base: list[str], swiftc: str) -> None:
-    """Flash.app as a window of its own (window.swift): Flash's web UI in a native window, not a browser tab."""
+    """Flash.app as a window of its own (window.swift): Flash's web UI in a
+    native window, not a browser tab."""
 
-    from .web import RUNNING_FILE
     from . import workspace
+    from .web import RUNNING_FILE
 
     work = FLASH_DIR / "window-build"
     shutil.rmtree(work, ignore_errors=True)
@@ -235,34 +240,48 @@ def _window_app(target: Path, base: list[str], swiftc: str) -> None:
     (contents / "Resources").mkdir()
     arch = "arm64" if platform.machine() == "arm64" else "x86_64"
     done = subprocess.run(  # nosec B603 -- a fixed tool, on Flash's own source
-        [swiftc, "-O", "-target", f"{arch}-apple-macos12.0", "-framework", "Cocoa", "-framework", "WebKit",
+        [swiftc, "-O", "-target", f"{arch}-apple-macos12.0", "-framework",
+         "Cocoa", "-framework", "WebKit",
          str(WINDOW_SOURCE), "-o", str(contents / "MacOS" / NAME)],
         capture_output=True, text=True, timeout=600, check=False)
     if done.returncode:
-        raise ShortcutError("Swift would not build Flash's window: " + (done.stderr.strip()[-600:] or "no reason given"))
+        raise ShortcutError(
+            "Swift would not build Flash's window: "
+            + (done.stderr.strip()[-600:] or "no reason given")
+        )
     (contents / "Resources" / "launch.json").write_text(json.dumps({
         "command": [*base, *OPEN], "log": str(FLASH_DIR / "launcher.log"),
-        "status": str(FLASH_DIR / "launcher.status"), "running": str(workspace.store() / RUNNING_FILE),
+        "status": str(FLASH_DIR / "launcher.status"),
+        "running": str(workspace.store() / RUNNING_FILE),
     }), encoding="utf-8")
     shutil.copyfile(WEB / "flash.icns", contents / "Resources" / "Flash.icns")
     with open(contents / "Info.plist", "wb") as f:
         plistlib.dump({
-            "CFBundleName": NAME, "CFBundleDisplayName": NAME, "CFBundleExecutable": NAME,
-            "CFBundleIdentifier": "app.flash.open", "CFBundleIconFile": "Flash", "CFBundlePackageType": "APPL",
-            "CFBundleShortVersionString": "1.0", "CFBundleVersion": "1", "LSMinimumSystemVersion": "12.0",
+            "CFBundleName": NAME, "CFBundleDisplayName": NAME,
+            "CFBundleExecutable": NAME,
+            "CFBundleIdentifier": "app.flash.open",
+            "CFBundleIconFile": "Flash", "CFBundlePackageType": "APPL",
+            "CFBundleShortVersionString": "1.0", "CFBundleVersion": "1",
+            "LSMinimumSystemVersion": "12.0",
             "NSHighResolutionCapable": True,
-            "NSMicrophoneUsageDescription": "Flash listens when you talk to it in voice mode and on calls.",
-            "NSCameraUsageDescription": "Flash sees what you show it when you turn the camera on.",
-            "CFBundleURLTypes": [{"CFBundleURLName": "Flash link", "CFBundleURLSchemes": ["flash"]}],
+            "NSMicrophoneUsageDescription": "Flash listens when you talk to "
+                                            "it in voice mode and on calls.",
+            "NSCameraUsageDescription": "Flash sees what you show it when you "
+                                        "turn the camera on.",
+            "CFBundleURLTypes": [{"CFBundleURLName": "Flash link",
+                                  "CFBundleURLSchemes": ["flash"]}],
         }, f)
-    subprocess.run(["codesign", "--force", "--deep", "--sign", "-", str(work / f"{NAME}.app")],  # nosec B603 B607
+    subprocess.run(["codesign", "--force", "--deep", "--sign", "-",
+                    str(work / f"{NAME}.app")],  # nosec B603 B607
                    capture_output=True, timeout=120, check=False)
     if target.exists():
         shutil.rmtree(target)
     target.parent.mkdir(parents=True, exist_ok=True)
     shutil.move(str(work / f"{NAME}.app"), str(target))
     shutil.rmtree(work, ignore_errors=True)
-    (FLASH_DIR / "window.stamp").write_text(_window_stamp(base), encoding="utf-8")
+    (FLASH_DIR / "window.stamp").write_text(
+        _window_stamp(base), encoding="utf-8"
+    )
     if Path(LSREGISTER).exists():
         subprocess.run([LSREGISTER, "-f", str(target)],  # nosec B603
                        capture_output=True, timeout=60, check=False)
@@ -270,8 +289,9 @@ def _window_app(target: Path, base: list[str], swiftc: str) -> None:
 
 def _mac(target: Path, argv: list[str]) -> None:
     base = argv[:-len(OPEN)] if argv[-len(OPEN):] == list(OPEN) else argv
-    # A window of its own where Swift is there to build it (Apple's Command Line Tools), else the applet that
-    # opens Flash in the browser. FLASH_WINDOW=0 asks for the browser.
+    # A window of its own where Swift is there to build it (Apple's Command
+    # Line Tools), else the applet that opens Flash in the browser.
+    # FLASH_WINDOW=0 asks for the browser.
     swiftc = _swiftc() if os.environ.get("FLASH_WINDOW", "1") != "0" else None
     if swiftc:
         try:
@@ -309,7 +329,8 @@ def _mac(target: Path, argv: list[str]) -> None:
     # The plist changed after osacompile signed it: sign it again (ad hoc,
     # as osacompile does), or Apple silicon will not open it. Then tell
     # Launch Services, so links find it now rather than at the next login.
-    subprocess.run(["codesign", "--force", "--sign", "-", str(target)],  # nosec B603 B607
+    subprocess.run(["codesign", "--force", "--sign", "-",
+                    str(target)],  # nosec B603 B607
                    capture_output=True, timeout=60, check=False)
     if Path(LSREGISTER).exists():
         subprocess.run([LSREGISTER, "-f", str(target)],  # nosec B603
@@ -334,8 +355,11 @@ def refresh() -> bool:
     try:
         if stamp and stamp == _window_stamp(base) and wants_window:
             return False
-        if not stamp and source.read_text(encoding="utf-8") == _applescript(base) and \
-                (not wants_window or not _swiftc()):
+        if (
+            not stamp
+            and source.read_text(encoding="utf-8") == _applescript(base)
+            and (not wants_window or not _swiftc())
+        ):
             return False
     except OSError:
         pass
@@ -370,9 +394,14 @@ def install() -> str:
     links = " It also opens flash:// links." if _host() == "mac" else ""
     from .web import opens_in_window
     if _host() == "mac":
-        how = "in a window of its own" if (FLASH_DIR / "window.stamp").exists() else "in your browser"
+        how = ("in a window of its own"
+               if (FLASH_DIR / "window.stamp").exists() else "in your browser")
     else:
-        how = "in a window of its own" if opens_in_window() else "in your browser"
+        how = (
+            "in a window of its own"
+            if opens_in_window()
+            else "in your browser"
+        )
     return f"Added {NAME} {where}: it opens Flash {how}.{links}"
 
 

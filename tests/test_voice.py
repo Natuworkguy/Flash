@@ -1700,10 +1700,12 @@ class TestPhonon:
 class TestFalseWakes:
     def test_the_name_must_really_be_heard(self):
         phrases = voice.wake_phrases("hey flash")
-        assert voice._name_heard("hey flash what time is it", phrases)  # nosec B101
+        assert voice._name_heard("hey flash what time is it",
+                                 phrases)  # nosec B101
         assert voice._name_heard("a flesh", phrases)  # nosec B101
         assert not voice._name_heard("hey fella", phrases)  # nosec B101
-        assert not voice._name_heard("the weather today", phrases)  # nosec B101
+        assert not voice._name_heard("the weather today",
+                                     phrases)  # nosec B101
 
     def test_heard_again_freely_before_it_wakes(self, monkeypatch):
         monkeypatch.setenv("VOICE_WAKE_SENSITIVITY", "100")
@@ -1729,13 +1731,17 @@ class TestFalseWakes:
 
 
 class TestDismissals:
-    @pytest.mark.parametrize("text", ["Stop voice.", "close", "Never mind", "okay cancel",
+    @pytest.mark.parametrize("text", ["Stop voice.", "close", "Never mind",
+                                      "okay cancel",
                                       "flash stop", "nothing", "go away"])
     def test_first_words_that_end_it(self, text):
         assert voice.voice_command(text, first=True)["exit"]  # nosec B101
 
     def test_later_only_the_exit_phrases_do(self):
-        assert not voice.voice_command("never mind", first=False)["exit"]  # nosec B101
+        assert not voice.voice_command("never mind",
+                                       first=False)["exit"]  # nosec B101
         assert voice.voice_command("close", first=False)["exit"]  # nosec B101
-        assert not voice.voice_command("stop the music now please", first=True)["exit"]  # nosec B101
-        assert not voice.voice_command("what can you do", first=True)["exit"]  # nosec B101
+        assert not voice.voice_command("stop the music now please",
+                                       first=True)["exit"]  # nosec B101
+        assert not voice.voice_command("what can you do",
+                                       first=True)["exit"]  # nosec B101

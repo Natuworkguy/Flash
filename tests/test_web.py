@@ -691,30 +691,44 @@ class TestPairing:
     def test_each_extension_has_its_own_code(self, server, monkeypatch):
         from flash import extensions
 
-        monkeypatch.setattr(extensions, "find", lambda name: object() if name in ("tv", "watch") else None)
-        tv = web.command(server.session, {"name": "device-pair", "arg": "tv"})["code"]
-        watch = web.command(server.session, {"name": "device-pair", "arg": "watch"})["code"]
+        monkeypatch.setattr(
+            extensions,
+            "find",
+            lambda name: object() if name in ("tv", "watch") else None,
+        )
+        tv = web.command(server.session,
+                         {"name": "device-pair", "arg": "tv"})["code"]
+        watch = web.command(server.session,
+                            {"name": "device-pair", "arg": "watch"})["code"]
         assert tv != watch  # nosec B101
-        assert set(server.session.pairing.live()) == {"tv", "watch"}  # nosec B101
+        assert set(server.session.pairing.live()) == {"tv",
+                                                      "watch"}  # nosec B101
 
-        status, body = request(server, "POST", "/api/pair", {"code": tv, "name": "Living room"},
-                               headers={"User-Agent": "FlashDevice/1.0 GoogleTV"}, token=False)
+        status, body = request(server, "POST", "/api/pair",
+                               {"code": tv, "name": "Living room"},
+                               headers={"User-Agent": "FlashDevice/1.0 "
+                                                      "GoogleTV"}, token=False)
         assert status == 200  # nosec B101
-        listed = [b for b in server.session.access.listing("", set()) if b["paired"]]
-        assert [(b["device"], b["extension"], b["product"]) for b in listed] == [  # nosec B101
+        listed = [
+            b for b in server.session.access.listing("", set()) if b["paired"]
+        ]
+        assert [(b["device"], b["extension"],
+                 b["product"]) for b in listed] == [  # nosec B101
             ("Living room", "tv", "tv")]
         # the watch's code is still out; the TV's was used up
         assert set(server.session.pairing.live()) == {"watch"}  # nosec B101
 
     def test_an_unknown_extension_gets_no_code(self, server):
         with pytest.raises(ValueError, match="No extension"):
-            web.command(server.session, {"name": "device-pair", "arg": "nothing-here"})
+            web.command(server.session,
+                        {"name": "device-pair", "arg": "nothing-here"})
 
     def test_a_wrong_try_counts_against_every_code(self):
         pairing = web.Pairing()
         a = pairing.start("tv")["code"]
         pairing.start("watch")
-        wrong = next(f"{n:06d}" for n in range(10 ** 6) if f"{n:06d}" not in {a, pairing.live()["watch"]["code"]})
+        wrong = next(f"{n:06d}" for n in range(10 ** 6)
+                     if f"{n:06d}" not in {a, pairing.live()["watch"]["code"]})
         for _ in range(web.PAIR_TRIES):
             assert pairing.take(wrong) is None  # nosec B101
         assert pairing.live() == {}  # nosec B101
@@ -728,20 +742,28 @@ class TestPairing:
         (folder / "flash-extension.json").write_text(json.dumps({
             "name": "tv",
             "description": "Flash on a TV",
-            "device": {"label": "TV", "matches": ["GoogleTV"], "connect": ["Open Flash on the TV.", "Type the code."],
+            "device": {"label": "TV", "matches": ["GoogleTV"],
+                       "connect": ["Open Flash on the TV.", "Type the code."],
                        "app": "https://example.com/flash-tv"},
         }), encoding="utf-8")
         ext = extensions.load(folder)
         monkeypatch.setattr(extensions, "installed", lambda: [ext])
-        monkeypatch.setattr(extensions, "find", lambda name: ext if name == "tv" else None)
+        monkeypatch.setattr(extensions, "find",
+                            lambda name: ext if name == "tv" else None)
         access = server.session.access
-        access.sign_in("10.0.0.7", "FlashDevice/1.0 Den", "GoogleTV")           # paired before codes were each one's
-        access.sign_in("10.0.0.8", "FlashDevice/1.0 Wrist", "watchOS")          # no extension here claims it
-        code = web.command(server.session, {"name": "device-pair", "arg": "tv"})["code"]
+        # paired before codes were each one's
+        access.sign_in("10.0.0.7", "FlashDevice/1.0 Den", "GoogleTV")
+        # no extension here claims it
+        access.sign_in("10.0.0.8", "FlashDevice/1.0 Wrist", "watchOS")
+        code = web.command(server.session,
+                           {"name": "device-pair", "arg": "tv"})["code"]
 
         page = web.command(server.session, {"name": "devices"})
         [group] = page["groups"]
-        assert group["label"] == "TV" and group["connect"] == ["Open Flash on the TV.", "Type the code."]  # nosec B101
+        assert group["label"] == "TV" and group["connect"] == [
+            "Open Flash on the TV.",
+            "Type the code.",
+        ]  # nosec B101
         assert group["code"]["code"] == code  # nosec B101
         assert [b["device"] for b in group["devices"]] == ["Den"]  # nosec B101
         assert [b["device"] for b in page["other"]] == ["Wrist"]  # nosec B101
@@ -751,25 +773,48 @@ class TestPairing:
 
         folder = tmp_path / "bad"
         folder.mkdir()
-        (folder / "flash-extension.json").write_text(json.dumps({
-            "name": "bad", "device": {"label": "X", "app": "file:///etc/passwd"}}), encoding="utf-8")
+        (folder / "flash-extension.json").write_text(
+            json.dumps(
+                {
+                    "name": "bad",
+                    "device": {"label": "X", "app": "file:///etc/passwd"},
+                }
+            ),
+            encoding="utf-8",
+        )
         with pytest.raises(extensions.ExtensionError, match="web address"):
             extensions.load(folder)
 
-    def test_a_message_from_the_tv_tells_the_model_where_and_what_was_on(self, server, tmp_path, monkeypatch):
+    def test_a_message_from_the_tv_tells_the_model_where_and_what_was_on(
+        self, server, tmp_path, monkeypatch
+    ):
         from flash import asked_on, extensions
 
         folder = tmp_path / "tv"
         folder.mkdir()
-        (folder / "flash-extension.json").write_text(json.dumps({
-            "name": "tv", "device": {"label": "TV", "matches": ["GoogleTV"],
-                                     "prompt": "This TV is the one they are talking to."}}), encoding="utf-8")
+        (folder / "flash-extension.json").write_text(
+            json.dumps(
+                {
+                    "name": "tv",
+                    "device": {
+                        "label": "TV",
+                        "matches": ["GoogleTV"],
+                        "prompt": "This TV is the one they are talking to.",
+                    },
+                }
+            ),
+            encoding="utf-8",
+        )
         ext = extensions.load(folder)
         monkeypatch.setattr(extensions, "installed", lambda: [ext])
-        monkeypatch.setattr(extensions, "find", lambda name: ext if name == "tv" else None)
-        monkeypatch.setattr(asked_on, "screens_dir", lambda: tmp_path / "screens")
+        monkeypatch.setattr(extensions, "find",
+                            lambda name: ext if name == "tv" else None)
+        monkeypatch.setattr(asked_on, "screens_dir",
+                            lambda: tmp_path / "screens")
         monkeypatch.setattr(web, "model_sees_images", lambda host, model: True)
-        key = server.session.access.sign_in("10.0.0.9", "FlashDevice/1.0 Living room", "GoogleTV", "tv")
+        key = server.session.access.sign_in("10.0.0.9",
+                                            "FlashDevice/1.0 Living room",
+                                            "GoogleTV", "tv")
         FakeClient.scripts = [[part("A detective story."), part(done=True)],
                               [part("Two hours."), part(done=True)]]
         tv = {"X-Flash-Device": key, "User-Agent": "FlashDevice/1.0 GoogleTV"}
@@ -777,31 +822,45 @@ class TestPairing:
 
         status, body = request(server, "POST", "/api/send", {
             "text": "what is this movie about", "voice": True,
-            "screen": {"app": "Netflix", "playing": {"title": "Knives Out", "state": "playing"},
+            "screen": {"app": "Netflix",
+                       "playing": {"title": "Knives Out", "state": "playing"},
                        "picture": base64.b64encode(jpeg).decode()},
         }, headers=tv, token=False)
         assert status == 200  # nosec B101
         chat = server.session.chat(json.loads(body)["chat"])
-        wait_for(lambda: not (chat.busy or chat.queued) and len(FakeClient.requests) == 1)
+        wait_for(lambda: not (chat.busy or chat.queued)
+                 and len(FakeClient.requests) == 1)
 
         sent = FakeClient.requests[0]["messages"][-1]
         assert sent["content"].startswith("=== Asked on the TV ===")  # nosec B101
-        assert 'Said out loud to Flash on the TV ("Living room")' in sent["content"]  # nosec B101
+        assert (
+            'Said out loud to Flash on the TV ("Living room")'
+            in sent["content"]
+        )  # nosec B101
         assert "This TV is the one they are talking to." in sent["content"]  # nosec B101
         assert '- Playing: "Knives Out" (playing)' in sent["content"]  # nosec B101
         assert sent["content"].endswith("what is this movie about")  # nosec B101
         device = server.session.access.about(key)["id"]
         assert sent["images"] == [str(tmp_path / "screens" / f"{device}.jpg")]  # nosec B101
         # the chat shows only what was said
-        assert [e["text"] for e in chat.log if e["type"] == "user"] == ["what is this movie about"]  # nosec B101
-        assert extensions.environment(ext, chat.id)["FLASH_TURN_DEVICE_KIND"] == "tv"  # nosec B101
+        assert [e["text"] for e in chat.log
+                if e["type"] == "user"] == ["what is this movie about"]  # nosec B101
+        assert (
+            extensions.environment(ext, chat.id)["FLASH_TURN_DEVICE_KIND"]
+            == "tv"
+        )  # nosec B101
 
-        # the next message has a picture of its own, if any: the last one's is gone
-        request(server, "POST", "/api/send", {"chat": chat.id, "text": "how long is it", "voice": True},
+        # the next message has a picture of its own, if any: the last one's is
+        # gone
+        request(server, "POST", "/api/send",
+                {"chat": chat.id, "text": "how long is it", "voice": True},
                 headers=tv, token=False)
-        wait_for(lambda: not (chat.busy or chat.queued) and len(FakeClient.requests) == 2)
-        earlier = [m for m in FakeClient.requests[1]["messages"] if m.get("role") == "user"]
-        assert all("images" not in m and "screen" not in m for m in earlier)  # nosec B101
+        wait_for(lambda: not (chat.busy or chat.queued)
+                 and len(FakeClient.requests) == 2)
+        earlier = [m for m in FakeClient.requests[1]["messages"]
+                   if m.get("role") == "user"]
+        assert all("images" not in m and "screen" not in m
+                   for m in earlier)  # nosec B101
         assert "Knives Out" in earlier[0]["content"]  # nosec B101  (in words, it stays)
 
     def test_the_server_can_be_stopped(self, monkeypatch):
@@ -809,7 +868,8 @@ class TestPairing:
         stopped = []
         session.stop_server = lambda: stopped.append(True)
         monkeypatch.setattr(web, "RESTART_DELAY", 0)
-        assert web.command(session, {"name": "server-stop"}) == {"stopping": True}  # nosec B101
+        assert web.command(session,
+                           {"name": "server-stop"}) == {"stopping": True}  # nosec B101
         deadline = time.time() + 2
         while not stopped and time.time() < deadline:
             time.sleep(0.02)
@@ -821,13 +881,17 @@ class TestPairing:
         session.new_chat().busy = True
         with pytest.raises(ValueError, match="still being written"):
             web.command(session, {"name": "server-stop"})
-        assert web.command(session, {"name": "server-stop", "force": True}) == {"stopping": True}  # nosec B101
+        assert web.command(session,
+                           {"name": "server-stop",
+                            "force": True}) == {"stopping": True}  # nosec B101
 
     def test_only_flash_sets_a_timer(self):
         with pytest.raises(ValueError, match="Ask Flash"):
-            web.command(web.Session(), {"name": "clock-act", "arg": "timer", "length": "5m"})
+            web.command(web.Session(),
+                        {"name": "clock-act", "arg": "timer", "length": "5m"})
         with pytest.raises(ValueError, match="Ask Flash"):
-            web.command(web.Session(), {"name": "clock-act", "arg": "alarm", "at": "7:00"})
+            web.command(web.Session(),
+                        {"name": "clock-act", "arg": "alarm", "at": "7:00"})
 
     def test_no_code_no_pairing(self, server):
         assert request(server, "POST", "/api/pair", {"code": "000000"},
@@ -5934,7 +5998,8 @@ def test_a_chat_for_a_small_screen_leaves_out_what_it_cannot_show():
     big = "x" * 20000
     summary = {"id": "c1", "title": "T", "partial": big, "log": [
         {"type": "user", "text": "hi"},
-        {"type": "tool", "label": "Looked at the screen", "result": big, "images": ["data:image/png;base64," + big]},
+        {"type": "tool", "label": "Looked at the screen", "result": big,
+         "images": ["data:image/png;base64," + big]},
         {"type": "assistant", "text": big},
         {"type": "ask", "id": "a1", "question": "Go?", "extra": big},
     ]}
@@ -5945,21 +6010,22 @@ def test_a_chat_for_a_small_screen_leaves_out_what_it_cannot_show():
     assert len(log[2]["text"]) == _web.SMALL_TEXT + 1
     assert log[3] == {"type": "ask", "id": "a1", "question": "Go?"}
     assert len(small["partial"]) == _web.SMALL_TEXT + 1
-    assert summary["log"][1]["result"] == big      # the chat itself is untouched
-
+    # the chat itself is untouched
+    assert summary["log"][1]["result"] == big
 
 
 def test_a_paired_device_says_what_it_is():
     from flash import web
 
     access = web.Access()
-    watch = access.sign_in("10.0.0.2", "FlashDevice/1.0 My watch", "watchOS")
-    robot = access.sign_in("10.0.0.3", "FlashDevice/1 Flash Bot", "FlashBot/0.1")
+    access.sign_in("10.0.0.2", "FlashDevice/1.0 My watch", "watchOS")
+    access.sign_in("10.0.0.3", "FlashDevice/1 Flash Bot", "FlashBot/0.1")
     # Paired before Flash asked: it says what it is on its next request.
     old = access.sign_in("10.0.0.4", "FlashDevice/1 Desk")
     access.browser(old, "10.0.0.4", "FlashDevice/1 FlashBot/0.1")
     kinds = {b["device"]: b["product"] for b in access.listing("", set())}
-    assert kinds == {"My watch": "watch", "Flash Bot": "robot", "Desk": "robot"}  # nosec B101
+    assert kinds == {"My watch": "watch", "Flash Bot": "robot",
+                     "Desk": "robot"}  # nosec B101
     assert web.device_kind("") == "device"  # nosec B101
     assert web.device_kind("GoogleTV") == "tv"  # nosec B101
 
@@ -5984,16 +6050,22 @@ class TestChatsWorkingWithChats:
                 said = str(last.get("content") or "")
                 asked.append(said)
                 if last.get("role") == "tool":
-                    return iter([part("Started it; I'll report back."), part(done=True)])
+                    return iter([part("Started it; I'll report back."),
+                                 part(done=True)])
                 if said.startswith("[From the chat"):
                     if "again" in said:
-                        return iter([part("Second answer: 7 files."), part(done=True)])
-                    return iter([part("Built it: 3 warnings, no errors."), part(done=True)])
+                        return iter([part("Second answer: 7 files."),
+                                     part(done=True)])
+                    return iter([part("Built it: 3 warnings, no errors."),
+                                 part(done=True)])
                 if "answered" in said:
-                    return iter([part("The build chat says: 3 warnings."), part(done=True)])
+                    return iter([part("The build chat says: 3 warnings."),
+                                 part(done=True)])
                 return iter([
-                    part(calls=[call("start_chat", task="build the firmware and report",
-                                     title="Firmware build", model="other-model")]),
+                    part(calls=[call("start_chat",
+                                     task="build the firmware and report",
+                                     title="Firmware build",
+                                     model="other-model")]),
                     part(done=True),
                 ])
 
@@ -6006,19 +6078,23 @@ class TestChatsWorkingWithChats:
         chat.title = "Robot work"
 
         run(session, chat, "get the firmware built")
-        wait_for(lambda: any(e["type"] == "assistant" and "3 warnings" in e["text"]
+        wait_for(lambda: any(e["type"] == "assistant"
+                             and "3 warnings" in e["text"]
                              for e in chat.log))
 
         helper = next(c for c in session.chats.values() if c.id != chat.id)
-        assert helper.title == "Firmware build" and helper.model == "other-model"
+        assert (helper.title == "Firmware build"
+                and helper.model == "other-model")
         # The helper was handed the task as from the first chat, and shows it.
         handed = [e["text"] for e in helper.log if e["type"] == "user"]
         assert handed and handed[0].startswith("[From the chat 'Robot work'")
         assert "build the firmware" in handed[0]
         # The first chat was woken with the helper's answer, not by a user.
         woke = [m for m in answering if "answered" in m]
-        assert woke and "Built it: 3 warnings" in woke[0] and helper.id in woke[0]
-        assert [e["text"] for e in chat.log if e["type"] == "user"] == ["get the firmware built"]
+        assert (woke and "Built it: 3 warnings" in woke[0]
+                and helper.id in woke[0])
+        assert [e["text"] for e in chat.log
+                if e["type"] == "user"] == ["get the firmware built"]
 
     def test_message_and_read_another_chat(self, answering):
         session = web.Session()
@@ -6031,37 +6107,50 @@ class TestChatsWorkingWithChats:
         wait_for(lambda: not (chat.busy or chat.queued))
 
         said = web.read_chat(session, chat, {"chat": "firmware"})
-        assert "'Firmware build'" in said and "idle" in said and "3 warnings" in said
+        assert ("'Firmware build'" in said and "idle" in said
+                and "3 warnings" in said)
         assert "Firmware build" in web.read_chat(session, chat, {})
 
-        out = web.message_chat(session, chat, {"chat": helper.id, "text": "count them again"})
+        out = web.message_chat(session, chat,
+                               {"chat": helper.id, "text": "count them again"})
         assert out.startswith("Sent to 'Firmware build'")
-        wait_for(lambda: any("Second answer" in str(e.get("text")) for e in helper.log))
+        wait_for(lambda: any("Second answer" in str(e.get("text"))
+                             for e in helper.log))
 
-        assert web.message_chat(session, chat, {"chat": chat.id, "text": "x"}).startswith("Error")
-        assert web.message_chat(session, chat, {"chat": "nope", "text": "x"}).startswith("Error")
-        assert web.read_chat(session, chat, {"chat": "nope"}).startswith("Error")
+        assert web.message_chat(session, chat,
+                                {"chat": chat.id,
+                                 "text": "x"}).startswith("Error")
+        assert web.message_chat(session, chat,
+                                {"chat": "nope",
+                                 "text": "x"}).startswith("Error")
+        assert web.read_chat(session, chat,
+                             {"chat": "nope"}).startswith("Error")
         assert web.start_chat(session, chat, {"task": " "}).startswith("Error")
 
     def test_the_tools_are_offered_in_every_chat(self):
-        names = {t["function"]["name"] for t in web.chat_tools(web.Chat(id="x"))}
+        names = {t["function"]["name"]
+                 for t in web.chat_tools(web.Chat(id="x"))}
         assert {"start_chat", "message_chat", "read_chat"} <= names
 
 
 class TestDevicesOnTheDesk:
-    """With more than one robot: a signal for one reaches only it (pages still see all), and the one marked as on
-    the desk is the one voice mode here talks through."""
+    """With more than one robot: a signal for one reaches only it (pages still
+    see all), and the one marked as on the desk is the one voice mode here
+    talks through."""
 
     def test_a_signal_to_one_device_reaches_only_it(self):
         session = web.Session()
         try:
             agent = f"{web.DEVICE_AGENT}1 FlashBot/0.1"
-            desk = session.access.sign_in("10.0.0.2", agent, "FlashDevice/1 FlashBot/0.1")
-            room = session.access.sign_in("10.0.0.3", agent, "FlashDevice/1 FlashBot/0.1")
+            desk = session.access.sign_in("10.0.0.2", agent,
+                                          "FlashDevice/1 FlashBot/0.1")
+            room = session.access.sign_in("10.0.0.3", agent,
+                                          "FlashDevice/1 FlashBot/0.1")
             page = session.access.sign_in("127.0.0.1", "Mozilla/5.0")
             queues = {k: session.hub.subscribe(k) for k in (desk, room, page)}
             desk_id = session.access.about(desk)["id"]
-            session.hub.publish({"type": "extension-signal", "signal": "say", "to": desk_id})
+            session.hub.publish({"type": "extension-signal", "signal": "say",
+                                 "to": desk_id})
             got = {k: not q.empty() for k, q in queues.items()}
             assert got == {desk: True, room: False, page: True}  # nosec B101
 
@@ -6071,21 +6160,28 @@ class TestDevicesOnTheDesk:
             room_id = session.access.about(room)["id"]
             session.access.set_desk(room_id, True)  # one desk robot at most
             assert session.access.desk("robot") == room_id  # nosec B101
-            listed = {b["id"]: b["desk"] for b in session.access.listing(page, set())}
+            listed = {
+                b["id"]: b["desk"] for b in session.access.listing(page, set())
+            }
             assert listed[room_id] and not listed[desk_id]  # nosec B101
         finally:
             session.close()
 
 
 class TestSwitchingModels:
-    """switch_model: "switch to Fable 5.2, write it, then go back": asked first, unless UltraAuto."""
+    """switch_model: "switch to Fable 5.2, write it, then go back": asked
+    first, unless UltraAuto."""
 
-    LISTED = ["claude-fable-5-2", "claude-opus-5-5", "llama3:latest", "@ext/fast"]
+    LISTED = ["claude-fable-5-2", "claude-opus-5-5", "llama3:latest",
+              "@ext/fast"]
 
     def test_names_as_the_menu_shows_them(self):
-        assert web.find_model("Fable 5.2", self.LISTED) == "claude-fable-5-2"  # nosec B101
-        assert web.find_model("opus 5.5", self.LISTED) == "claude-opus-5-5"  # nosec B101
-        assert web.find_model("llama3", self.LISTED) == "llama3:latest"  # nosec B101
+        assert web.find_model("Fable 5.2",
+                              self.LISTED) == "claude-fable-5-2"  # nosec B101
+        assert web.find_model("opus 5.5",
+                              self.LISTED) == "claude-opus-5-5"  # nosec B101
+        assert web.find_model("llama3",
+                              self.LISTED) == "llama3:latest"  # nosec B101
         assert web.find_model("gpt", self.LISTED) == ""  # nosec B101
 
     def test_asked_first_unless_ultra(self, monkeypatch):
@@ -6098,29 +6194,42 @@ class TestSwitchingModels:
             monkeypatch.setattr(web, "list_models", lambda ai: self.LISTED)
             asked = []
             monkeypatch.setattr(flash_tools, "ultra_auto", lambda: False)
-            monkeypatch.setattr(flash_tools, "_user_allows", lambda q, **k: asked.append(q) or False)
-            said = web.switch_model(session, chat, {"model": "Fable 5.2"}, None)
-            assert "said no" in said and chat.model == "claude-opus-5-5" and asked  # nosec B101
-            monkeypatch.setattr(flash_tools, "_user_allows", lambda q, **k: True)
-            assert "Switched" in web.switch_model(session, chat, {"model": "Fable 5.2"}, None)  # nosec B101
+            monkeypatch.setattr(flash_tools, "_user_allows", lambda q,
+                                **k: asked.append(q) or False)
+            said = web.switch_model(session, chat, {"model": "Fable 5.2"},
+                                    None)
+            assert ("said no" in said and chat.model == "claude-opus-5-5"
+                    and asked)  # nosec B101
+            monkeypatch.setattr(flash_tools, "_user_allows", lambda q,
+                                **k: True)
+            assert "Switched" in web.switch_model(
+                session, chat, {"model": "Fable 5.2"}, None
+            )  # nosec B101
             assert chat.model == "claude-fable-5-2"  # nosec B101
             # UltraAuto: no asking at all.
             monkeypatch.setattr(flash_tools, "ultra_auto", lambda: True)
-            monkeypatch.setattr(flash_tools, "_user_allows", lambda q, **k: pytest.fail("asked in UltraAuto"))
+            monkeypatch.setattr(flash_tools, "_user_allows", lambda q,
+                                **k: pytest.fail("asked in UltraAuto"))
             web.switch_model(session, chat, {"model": "opus 5.5"}, None)
             assert chat.model == "claude-opus-5-5"  # nosec B101
-            assert "no model called" in web.switch_model(session, chat, {"model": "gpt-9"}, None)  # nosec B101
+            assert "no model called" in web.switch_model(
+                session, chat, {"model": "gpt-9"}, None
+            )  # nosec B101
         finally:
             session.close()
 
 
 def test_url_prints_the_running_links(tmp_path, monkeypatch):
-    import json, os
+    import json
+    import os
+
     from flash import web
-    monkeypatch.setattr(web, "_running_path", lambda: tmp_path / "running.json")
+    monkeypatch.setattr(web, "_running_path",
+                        lambda: tmp_path / "running.json")
     assert web.running_links() is None
     (tmp_path / "running.json").write_text(json.dumps(
-        {"pid": os.getpid(), "url": "http://127.0.0.1:8080/?token=t", "network_url": "http://192.168.1.4:8080/?token=t"}))
+        {"pid": os.getpid(), "url": "http://127.0.0.1:8080/?token=t",
+         "network_url": "http://192.168.1.4:8080/?token=t"}))
     assert web.running_links()["network_url"].startswith("http://192.168")
     assert web.print_links()
 

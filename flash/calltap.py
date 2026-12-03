@@ -51,7 +51,8 @@ def usable() -> bool:
 
     if platform.system() != "Darwin" or _mac_version() < (14, 2):
         return False
-    if voice._setting(SETTING, "tap").lower() == "loopback":  # pylint: disable=W0212
+    if voice._setting(SETTING,
+                      "tap").lower() == "loopback":  # pylint: disable=W0212
         return False
     return _target().exists() or bool(shutil.which("swiftc"))
 
@@ -59,7 +60,8 @@ def usable() -> bool:
 def _target() -> Path:
     from . import paths
 
-    tag = hashlib.sha1(SOURCE.read_bytes()).hexdigest()[:10]
+    tag = hashlib.sha1(SOURCE.read_bytes(),
+                       usedforsecurity=False).hexdigest()[:10]
     return paths.FLASH_DIR / "bin" / f"flash-call-tap-{tag}"
 
 
@@ -75,14 +77,17 @@ def build() -> Path:
         if not target.exists():
             swiftc = shutil.which("swiftc")
             if not swiftc:
-                raise TapError("hearing calls this way needs Xcode's command line tools: xcode-select --install")
+                raise TapError("hearing calls this way needs Xcode's command "
+                               "line tools: xcode-select --install")
             target.parent.mkdir(parents=True, exist_ok=True)
             done = subprocess.run(  # nosec B603 -- swiftc on our own source
                 [swiftc, "-O", str(SOURCE), "-o", str(target)],
-                capture_output=True, text=True, timeout=BUILD_SECONDS, check=False)
+                capture_output=True, text=True, timeout=BUILD_SECONDS,
+                check=False)
             if done.returncode != 0 or not target.exists():
                 raise TapError("couldn't build the call listener: "
-                               + (done.stderr.strip().splitlines() or ["swiftc failed"])[-1])
+                               + (done.stderr.strip().splitlines()
+                                  or ["swiftc failed"])[-1])
         _built = target
         return target
 
@@ -98,7 +103,8 @@ class Tap:
         self._done = False
         self._proc = subprocess.Popen(  # nosec B603 -- our own helper
             [str(build()), str(rate), str(os.getpid())],
-            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE)
         threading.Thread(target=self._pump, daemon=True).start()
         # It says straight away when macOS won't let it listen.
         time.sleep(0.4)
@@ -107,7 +113,11 @@ class Tap:
 
     def _why(self) -> str:
         try:
-            said = (self._proc.stderr.read() or b"").decode("utf-8", "replace").strip()
+            said = (
+                (self._proc.stderr.read() or b"")
+                .decode("utf-8", "replace")
+                .strip()
+            )
         except (OSError, ValueError):
             said = ""
         return said or "the call listener stopped"
@@ -115,7 +125,8 @@ class Tap:
     def _pump(self) -> None:
         out = self._proc.stdout
         while True:
-            chunk = out.read1(8192) if hasattr(out, "read1") else out.read(8192)
+            chunk = out.read1(8192) if hasattr(out,
+                                               "read1") else out.read(8192)
             if not chunk:
                 break
             with self._cond:

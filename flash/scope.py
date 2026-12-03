@@ -21,14 +21,18 @@ _ONLY = re.compile(
     r"|\b(?:touch|edit|change|modify)\s+(?:only|nothing\s+(?:but|except))\s+(?P<what2>(?:[^.;!?\n]|\.(?=\S))+)"
     r"|\blimit\s+(?:yourself|the\s+changes?|edits?)\s+to\s+(?P<what3>(?:[^.;!?\n]|\.(?=\S))+)",
     re.I)
-# "don't touch Y", "do not edit Y", "leave Y alone", "without touching Y", "never change Y"
+# "don't touch Y", "do not edit Y", "leave Y alone", "without touching Y",
+# "never change Y"
 _NEVER = re.compile(
     r"\b(?:don'?t|do\s+not|never|without)\s+(?:touch|touching|edit|editing|change|changing|modify|modifying)\s+"
     r"(?P<what>(?:[^.;!?\n]|\.(?=\S))+)"
     r"|\bleave\s+(?P<what2>[^;!?\n]+?)\s+(?:alone|as\s+(?:it\s+is|is))",
     re.I)
-# what a file or folder looks like in a sentence: a path, a name with an extension, or a glob
-_PATHISH = re.compile(r"`([^`]+)`|((?:[\w.*~-]+/)+[\w.*-]*|[\w*-]+\.[A-Za-z0-9*]{1,8}\b|\*[\w.*-]+)")
+# what a file or folder looks like in a sentence: a path, a name with an
+# extension, or a glob
+_PATHISH = re.compile(
+    r"`([^`]+)`|((?:[\w.*~-]+/)+[\w.*-]*|[\w*-]+\.[A-Za-z0-9*]{1,8}\b|\*[\w.*-]+)"
+)
 
 _only: list[str] = []
 _never: list[str] = []
@@ -48,7 +52,8 @@ def parse(text: str) -> tuple[list[str], list[str]]:
 
     only, never = [], []
     for m in _ONLY.finditer(text or ""):
-        only += _paths(m.group("what") or m.group("what2") or m.group("what3") or "")
+        only += _paths(m.group("what") or m.group("what2") or m.group("what3")
+                       or "")
     for m in _NEVER.finditer(text or ""):
         never += _paths(m.group("what") or m.group("what2") or "")
     return only, never
@@ -83,23 +88,34 @@ def _matches(path: str, pattern: str) -> bool:
         pat = pat[2:]
     folder = pat.rstrip("/")
     if pat.endswith("/") or (Path(folder).is_dir() and "*" not in folder):
-        return rel == folder or rel.startswith(folder + "/") or ("/" + folder + "/") in "/" + rel
+        return (rel == folder or rel.startswith(folder + "/")
+                or ("/" + folder + "/") in "/" + rel)
     if "*" in pat:
-        return fnmatch.fnmatch(rel, pat) or fnmatch.fnmatch(full.name, pat) or fnmatch.fnmatch(rel, "*/" + pat)
-    return rel == pat or rel.endswith("/" + pat) or full.as_posix() == pat or ("/" not in pat and full.name == pat)
+        return (
+            fnmatch.fnmatch(rel, pat)
+            or fnmatch.fnmatch(full.name, pat)
+            or fnmatch.fnmatch(rel, "*/" + pat)
+        )
+    return (rel == pat or rel.endswith("/" + pat) or full.as_posix() == pat
+            or ("/" not in pat and full.name == pat))
 
 
 def check(path: str) -> Optional[str]:
-    """None when PATH may be written this turn; otherwise what the model is told instead."""
+    """None when PATH may be written this turn; otherwise what the model is
+    told instead."""
 
     if not path:
         return None
     for p in _never:
         if _matches(path, p):
-            return (f"Not written: the user said not to touch {p} this time. Leave {path} as it is; "
-                    "if the change truly needs it, stop and ask the user first.")
+            return (f"Not written: the user said not to touch {p} this time. "
+                    f"Leave {path} as it is; "
+                    "if the change truly needs it, stop and ask the user "
+                    "first.")
     if _only and not any(_matches(path, p) for p in _only):
         allowed = ", ".join(_only)
-        return (f"Not written: the user asked for changes only in {allowed}, and {path} is outside that. "
-                "Do it inside those files, or stop and ask the user whether you may change this one too.")
+        return (f"Not written: the user asked for changes only in {allowed}, "
+                f"and {path} is outside that. "
+                "Do it inside those files, or stop and ask the user whether "
+                "you may change this one too.")
     return None

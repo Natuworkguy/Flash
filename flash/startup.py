@@ -43,6 +43,7 @@ def _rgb(colour: tuple[int, int, int], ground: bool) -> str:
     r, g, b = colour
     if _truecolor():
         return f"\033[{48 if ground else 38};2;{r};{g};{b}m"
+
     # The 256-colour cube's nearest, for terminals without truecolour.
     def level(v: int) -> int:
         return 0 if v < 48 else 1 if v < 115 else (v - 35) // 40
@@ -210,7 +211,7 @@ class Loader:
                 return
             self._done.wait(1 / FPS)
 
-    def start(self) -> "Loader":
+    def start(self) -> Loader:
         self._thread.start()
         atexit.register(self.stop)
         return self
@@ -219,7 +220,10 @@ class Loader:
         """Gone, and the terminal as it was. Whether it was ever shown."""
 
         self._done.set()
-        if self._thread.is_alive() and self._thread is not threading.current_thread():
+        if (
+            self._thread.is_alive()
+            and self._thread is not threading.current_thread()
+        ):
             self._thread.join(timeout=1.0)
         with self._lock:
             shown, self._shown = self._shown, False

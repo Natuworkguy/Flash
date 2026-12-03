@@ -13,8 +13,9 @@ import os
 import shutil
 import subprocess  # nosec B404
 import sys
+from collections.abc import Callable
 from pathlib import Path
-from typing import Callable, Optional
+from typing import Optional
 
 DATA = Path.home() / ".flash"
 
@@ -98,7 +99,8 @@ def _remove_package(say: Callable[[str], None]) -> None:
         say("Flash will be removed in a moment, once this window is "
             "done with it.")
         return
-    done = subprocess.run(command, capture_output=True, text=True,  # nosec B603
+    done = subprocess.run(command, capture_output=True,
+                          text=True,  # nosec B603
                           check=False)
     if done.returncode == 0:
         say("Removed the flash command.")

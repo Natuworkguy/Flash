@@ -35,7 +35,11 @@ def parse_time(text) -> str:
     found = TIME_RE.match(text)
     if not found:
         raise ValueError("a time of day, as 7:30 or 7:30am")
-    hour, minute, half = int(found.group(1)), int(found.group(2) or 0), found.group(3)
+    hour, minute, half = (
+        int(found.group(1)),
+        int(found.group(2) or 0),
+        found.group(3),
+    )
     if half:
         if not 1 <= hour <= 12:
             raise ValueError("a time of day, as 7:30 or 7:30am")
@@ -52,7 +56,7 @@ def due(at: str, sent: str, now: float | None = None) -> bool:
 
     if not at:
         return False
-    when = datetime.fromtimestamp(time.time() if now is None else now)
+    when = datetime.fromtimestamp(time.time() if now is None else now)  # noqa: DTZ006
     hour, minute = (int(x) for x in at.split(":"))
     start = when.replace(hour=hour, minute=minute, second=0, microsecond=0)
     return (sent != when.strftime("%Y-%m-%d") and start <= when
@@ -60,7 +64,8 @@ def due(at: str, sent: str, now: float | None = None) -> bool:
 
 
 def today(now: float | None = None) -> str:
-    return datetime.fromtimestamp(time.time() if now is None else now).strftime("%Y-%m-%d")
+    return datetime.fromtimestamp(time.time() if now is None  # noqa: DTZ006
+                                  else now).strftime("%Y-%m-%d")
 
 
 # --- What the user left unfinished -----------------------------------------
@@ -81,11 +86,16 @@ def open_chat_steps(now: float | None = None) -> list[str]:
             if isinstance(event, dict) and event.get("type") == "plan":
                 plan = event.get("steps") or []
                 break
-        left = [s.get("text", "") for s in plan or [] if isinstance(s, dict) and s.get("status") != "done"]
+        left = [
+            s.get("text", "")
+            for s in plan or []
+            if isinstance(s, dict) and s.get("status") != "done"
+        ]
         if not left:
             continue
         title = saved.get("title") or "A chat"
-        out.append(f'Chat "{title}": {len(left)} of {len(plan)} steps left, next: {left[0]}')
+        out.append(f'Chat "{title}": {len(left)} of {len(plan)} steps left, '
+                   f'next: {left[0]}')
     return out
 
 
@@ -101,18 +111,22 @@ def open_reminders(now: float | None = None) -> list[str]:
         found = reminders.reminders()
     except Exception:  # noqa: BLE001 - Reminders not allowed, or not there: none
         return []
-    end = datetime.fromtimestamp(time.time() if now is None else now).replace(hour=23, minute=59)
+    end = datetime.fromtimestamp(time.time() if now is None  # noqa: DTZ006
+                                 else now).replace(hour=23, minute=59)
     out = []
     for r in found:
         due_at = str(r.get("due") or "")
         try:
-            when = datetime.fromisoformat(due_at).replace(tzinfo=None) if due_at else None
+            when = (datetime.fromisoformat(due_at).replace(tzinfo=None)
+                    if due_at else None)
         except ValueError:
             when = None
         if when is not None and when > end:
             continue
-        late = " (overdue)" if when is not None and when.date() < end.date() else ""
-        out.append(f"Reminder: {r.get('title') or r.get('name') or 'untitled'}{late}")
+        late = (" (overdue)" if when is not None and when.date() < end.date()
+                else "")
+        out.append("Reminder: "
+                   f"{r.get('title') or r.get('name') or 'untitled'}{late}")
     return out
 
 
@@ -124,11 +138,15 @@ def open_spark_work() -> list[str]:
     out = []
     with_hires = sparks.hires()
     if with_hires:
-        out.append(f"{len(with_hires)} proposal{'s' if len(with_hires) != 1 else ''} from your sparks waiting for your yes or no")
+        out.append(f"{len(with_hires)} "
+                   f"proposal{'s' if len(with_hires) != 1 else ''} from your "
+                   "sparks waiting for your yes or no")
     for spark in sparks.all_sparks():
-        jobs = [item for item in spark.inbox if item.get("job") and item.get("from") == "the user"]
+        jobs = [item for item in spark.inbox if item.get("job")
+                and item.get("from") == "the user"]
         for job in jobs[:3]:
-            out.append(f"{spark.name} has not finished what you gave it: {str(job.get('text'))[:120]}")
+            out.append(f"{spark.name} has not finished what you gave it: "
+                       f"{str(job.get('text'))[:120]}")
     return out
 
 
@@ -160,9 +178,14 @@ NO_TASKS = (
 
 
 def note(with_tasks: bool, now: float | None = None) -> str:
-    when = datetime.fromtimestamp(time.time() if now is None else now).strftime("%A %d %B, %H:%M")
+    when = datetime.fromtimestamp(time.time() if now is None  # noqa: DTZ006
+                                  else now).strftime("%A %d %B, %H:%M")
     tasks = ""
     if with_tasks:
         lines = unfinished(now)
-        tasks = TASKS.format(lines="\n".join(f"- {line}" for line in lines)) if lines else NO_TASKS
+        tasks = (
+            TASKS.format(lines="\n".join(f"- {line}" for line in lines))
+            if lines
+            else NO_TASKS
+        )
     return NOTE.format(when=when, tasks=tasks)

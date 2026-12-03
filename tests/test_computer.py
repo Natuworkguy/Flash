@@ -669,9 +669,12 @@ def test_apple_cash_says_what_was_sent(monkeypatch, ran, messages):
         db.execute("ALTER TABLE message ADD COLUMN payload_data BLOB")
         app = ("com.apple.messages.MSMessageExtensionBalloonPlugin:0000000000:"
                "com.apple.PassbookUIService.PeerPaymentMessagesExtension")
-        db.execute("INSERT INTO message VALUES (5, ?, 0, 0, ?, NULL, 0, 1, 0, ?, ?)",
-                   (760_000_000 * 10**9, "\ufffc", app, b"bplist00..$25.00..\xff"))
-        db.execute("INSERT INTO message VALUES (6, ?, 0, 0, ?, NULL, 0, 1, 0, NULL, NULL)",
+        db.execute("INSERT INTO message VALUES (5, ?, 0, 0, ?, NULL, 0, 1, 0, "
+                   "?, ?)",
+                   (760_000_000 * 10**9, "\ufffc", app,
+                    b"bplist00..$25.00..\xff"))
+        db.execute("INSERT INTO message VALUES (6, ?, 0, 0, ?, NULL, 0, 1, 0, "
+                   "NULL, NULL)",
                    (760_000_100 * 10**9, "Paid with \uf8ff Pay \ufffd"))
         db.execute("INSERT INTO chat_message_join VALUES (1, 5), (1, 6)")
 

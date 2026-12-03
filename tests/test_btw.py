@@ -168,8 +168,13 @@ class TestTheWeb:
         said = [e.get("text") for e in chat.log]
         assert "what is slow?" not in said
         # The model hears of it, as an aside, from its next step on.
-        asides = [m["content"] for m in chat.messages if btw.ASIDE_NOTE in str(m.get("content"))]
-        assert len(asides) == 1 and "what is slow?" in asides[0] and "the cache" in asides[0]
+        asides = [m["content"] for m in chat.messages
+                  if btw.ASIDE_NOTE in str(m.get("content"))]
+        assert (
+            len(asides) == 1
+            and "what is slow?" in asides[0]
+            and "the cache" in asides[0]
+        )
 
     def test_asked_between_turns_goes_with_the_next_message(self):
         FakeClient.scripts = [[part("Blue.")]]
@@ -179,7 +184,8 @@ class TestTheWeb:
         session.btw(chat, "which colour did we pick?")
         wait_for(lambda: any(e.get("done") for e in drain()))
         wait_for(lambda: chat.messages)
-        assert btw.ASIDE_NOTE in chat.messages[-1]["content"] and "Blue." in chat.messages[-1]["content"]
+        assert (btw.ASIDE_NOTE in chat.messages[-1]["content"]
+                and "Blue." in chat.messages[-1]["content"])
 
     def test_the_route(self):
         FakeClient.scripts = [[part("Yes.")]]

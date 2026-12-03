@@ -243,7 +243,8 @@ class TestKeysInTheLoop:
 
 class TestCtrlOAgain:
     def test_a_second_press_cuts_it_short_again(self, monkeypatch):
-        out = Console(file=io.StringIO(), width=120, force_terminal=True, height=60)
+        out = Console(file=io.StringIO(), width=120, force_terminal=True,
+                      height=60)
         monkeypatch.setattr(theme, "console", out)
         monkeypatch.setattr(theme, "_collapsed", [("Bash(ls)", "a\nb\nc")])
         monkeypatch.setattr(theme, "_expanded_rows", 0)
@@ -259,7 +260,8 @@ class TestCtrlOAgain:
         assert theme._expanded_rows == 5
 
     def test_anything_printed_since_keeps_the_block(self, monkeypatch):
-        out = Console(file=io.StringIO(), width=120, force_terminal=True, height=60)
+        out = Console(file=io.StringIO(), width=120, force_terminal=True,
+                      height=60)
         monkeypatch.setattr(theme, "console", out)
         monkeypatch.setattr(theme, "_collapsed", [("Bash(ls)", "a")])
         monkeypatch.setattr(theme, "_expanded_rows", 0)

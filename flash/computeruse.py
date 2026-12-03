@@ -945,7 +945,7 @@ elif do == "steps":
         elif "s" in s:
             post(cg.CGEventCreateScrollWheelEvent2(None, 1, 2, s["s"][0], s["s"][1], 0))
 print(json.dumps(where()))
-"""
+"""  # noqa: E501
 
 # Reads the keyboard's own state until the stop keys are down (Escape
 # with Control and Option), then prints "stop". Gone when Flash is.
@@ -1088,7 +1088,8 @@ def _win(command: dict) -> dict:
                 if up:
                     user32.mouse_event(0x800, 0, 0, (up * 120) & 0xFFFFFFFF, 0)
                 if side:
-                    user32.mouse_event(0x1000, 0, 0, (-side * 120) & 0xFFFFFFFF, 0)
+                    user32.mouse_event(0x1000, 0, 0,
+                                       (-side * 120) & 0xFFFFFFFF, 0)
     return {}
 
 
@@ -1206,7 +1207,8 @@ def _linux(command: dict) -> dict:
             if "w" in s:
                 argv += ["sleep", f"{s['w']:.3f}"]
             elif "m" in s:
-                argv += ["mousemove", str(round(s["m"][0])), str(round(s["m"][1]))]
+                argv += ["mousemove", str(round(s["m"][0])),
+                         str(round(s["m"][1]))]
             elif "d" in s:
                 argv += ["mousedown", names[s["d"]]]
             elif "u" in s:
@@ -1215,7 +1217,8 @@ def _linux(command: dict) -> dict:
                 argv += ["type", "--delay", "0", "--", s["t"]]
             elif "s" in s:
                 up, side = s["s"]
-                button = "4" if up > 0 else "5" if up < 0 else "6" if side > 0 else "7"
+                button = ("4" if up > 0 else "5" if up < 0 else "6" if side > 0
+                          else "7")
                 argv += ["click", button]
         _run(argv)
     return {}
@@ -1275,7 +1278,12 @@ def human() -> bool:
 
     from .notify import _saved
 
-    return _saved(HUMAN_SETTING).strip().lower() not in ("0", "off", "false", "no")
+    return _saved(HUMAN_SETTING).strip().lower() not in (
+        "0",
+        "off",
+        "false",
+        "no",
+    )
 
 
 def set_human(on: bool) -> None:

@@ -71,7 +71,8 @@ def test_a_quiet_line_is_flashs_to_decide_about_and_ends_only_at_the_limit():
     def model(messages):
         asked.append(messages)
         # Says hello once, then chooses to wait in silence.
-        return "Hi, Flash here for Sam." if len(asked) == 1 else calls.STAY_SILENT
+        return ("Hi, Flash here for Sam." if len(asked) == 1
+                else calls.STAY_SILENT)
 
     calls.talk(call, line, "Sam", model)
     assert line.said == ["Hi, Flash here for Sam."]  # nosec B101  (the marker is never said)
@@ -85,9 +86,12 @@ def test_a_quiet_line_is_flashs_to_decide_about_and_ends_only_at_the_limit():
 def test_flash_can_check_in_on_a_quiet_line_then_hang_up():
     call = calls.Call(who="John", number="1", goal="ask", incoming=True)
     line = FakeLine(["", "", "Sorry, I'm back."])
-    replies = iter(["Hi John, Flash here for Sam.", "Are you still there?", "No problem. Bye! [hang up]"])
+    replies = iter(["Hi John, Flash here for Sam.", "Are you still there?",
+                    "No problem. Bye! [hang up]"])
     calls.talk(call, line, "Sam", lambda m: next(replies))
-    assert line.said == ["Hi John, Flash here for Sam.", "Are you still there?", "No problem. Bye!"]  # nosec B101
+    assert line.said == ["Hi John, Flash here for Sam.",
+                         "Are you still there?",
+                         "No problem. Bye!"]  # nosec B101
     assert call.ended == "the call was done"  # nosec B101
 
 
@@ -114,7 +118,9 @@ def test_what_is_missing_is_said_with_the_command(monkeypatch):
 def phone_actions():
     for tool in tools.available_tools():
         if tool["function"]["name"] == "phone_call":
-            return tool["function"]["parameters"]["properties"]["action"]["enum"]
+            return tool["function"]["parameters"]["properties"]["action"][
+                "enum"
+            ]
     return None
 
 
@@ -133,7 +139,8 @@ def test_hanging_up_in_any_mode(monkeypatch):
     monkeypatch.setattr(tools, "ultra_auto", lambda: False)
     monkeypatch.setattr(calls.computer, "system", lambda: "mac")
     pressed = []
-    monkeypatch.setattr(calls, "_press", lambda names, want="": pressed.append(names) or "ok")
+    monkeypatch.setattr(calls, "_press", lambda names,
+                        want="": pressed.append(names) or "ok")
     # Flash's own call: it stops talking, and the call ends.
     monkeypatch.setattr(calls, "halt", lambda owner="": True)
     assert tools.phone_call("hang_up") == "Ended the call Flash was on."
@@ -1018,19 +1025,24 @@ class HoldingLine(FakeLine):
 
 def _on_the_line(monkeypatch, line):
     shown = []
-    monkeypatch.setattr(calls, "tool_call", lambda entry: shown.append(entry) or True)
+    monkeypatch.setattr(calls, "tool_call",
+                        lambda entry: shown.append(entry) or True)
     monkeypatch.setattr(calls, "_owner", "")
     monkeypatch.setattr(calls, "_line", line)
     from flash import notify
     pinged = []
-    monkeypatch.setattr(notify, "notify", lambda title, text: pinged.append((title, text)))
+    monkeypatch.setattr(notify, "notify", lambda title,
+                        text: pinged.append((title, text)))
     return shown, pinged
 
 
-def test_flash_pings_the_user_to_join_and_they_take_over_and_hand_back(monkeypatch):
+def test_flash_pings_the_user_to_join_and_they_take_over_and_hand_back(
+    monkeypatch,
+):
     line = HoldingLine([])
     shown, pinged = _on_the_line(monkeypatch, line)
-    script = iter(["Can I talk to Sam directly?", "TAKE", "So, about that invoice.", "BACK", "Great, thanks."])
+    script = iter(["Can I talk to Sam directly?", "TAKE",
+                   "So, about that invoice.", "BACK", "Great, thanks."])
 
     def hear(longest=calls.QUIET_SECONDS, stopping=lambda: False):
         said = next(script, "")
@@ -1043,8 +1055,10 @@ def test_flash_pings_the_user_to_join_and_they_take_over_and_hand_back(monkeypat
         return said
 
     line.hear = hear
-    call = calls.Call(who="Alex", number="", goal="sort out the invoice", incoming=True)
-    replies = iter(["Hi Alex, Flash here for Sam.", "Sure, let me get Sam, one moment. [get the user]",
+    call = calls.Call(who="Alex", number="", goal="sort out the invoice",
+                      incoming=True)
+    replies = iter(["Hi Alex, Flash here for Sam.",
+                    "Sure, let me get Sam, one moment. [get the user]",
                     "Thanks Alex, Sam has it from here. Goodbye! [hang up]"])
     asked = []
 
@@ -1054,8 +1068,13 @@ def test_flash_pings_the_user_to_join_and_they_take_over_and_hand_back(monkeypat
 
     calls.talk(call, line, "Sam", model)
     assert pinged and pinged[0][0] == "Join the call"  # nosec B101
-    assert [e.get("state") for e in shown if e.get("state")] == ["join", "taken", "back"]  # nosec B101
-    # The marker is never said aloud; what they said while Sam had the call is kept.
+    assert [e.get("state") for e in shown if e.get("state")] == [
+        "join",
+        "taken",
+        "back",
+    ]  # nosec B101
+    # The marker is never said aloud; what they said while Sam had the call is
+    # kept.
     assert line.said[1] == "Sure, let me get Sam, one moment."  # nosec B101
     assert ("Alex", "So, about that invoice.") in call.lines  # nosec B101
     # Handed back, Flash is told Sam was on the line, and goes on from there.
@@ -1070,8 +1089,10 @@ def test_flash_goes_back_on_when_the_user_does_not_join(monkeypatch):
     shown, _ = _on_the_line(monkeypatch, line)
     monkeypatch.setattr(calls, "JOIN_WAIT", 0.0)
     call = calls.Call(who="Alex", number="", goal="hi", incoming=True)
-    replies = iter(["Hi, Flash here for Sam.", "One moment, I'll get Sam. [get the user]",
-                    "Sorry, Sam can't come to the phone right now. Can I take a message? [hang up]"])
+    replies = iter(["Hi, Flash here for Sam.",
+                    "One moment, I'll get Sam. [get the user]",
+                    "Sorry, Sam can't come to the phone right now. Can I take "
+                    "a message? [hang up]"])
     asked = []
 
     def model(messages):
@@ -1080,5 +1101,6 @@ def test_flash_goes_back_on_when_the_user_does_not_join(monkeypatch):
 
     calls.talk(call, line, "Sam", model)
     assert "join-missed" in [e.get("state") for e in shown]  # nosec B101
-    assert any("can't come to the phone" in m["content"] for m in asked[-1] if m["role"] == "system")  # nosec B101
+    assert any("can't come to the phone" in m["content"] for m in asked[-1]
+               if m["role"] == "system")  # nosec B101
     assert line.said[-1].startswith("Sorry, Sam can't come")  # nosec B101

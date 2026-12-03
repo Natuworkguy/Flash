@@ -181,8 +181,6 @@ def _run_quiet(command: list[str]) -> None:
         pass
 
 
-
-
 def _host_os() -> str:
     if os.name == "nt":
         return "windows"

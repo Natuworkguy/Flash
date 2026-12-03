@@ -43,7 +43,8 @@ class Group:
     label: str = ""
     files: dict[str, Optional[bytes]] = field(default_factory=dict)
     at: float = field(default_factory=time.time)
-    # Which of FILES a shell command changed rather than an edit tool, for the time machine to say.
+    # Which of FILES a shell command changed rather than an edit tool, for the
+    # time machine to say.
     by_shell: set = field(default_factory=set)
     # Files that changed but were too big to snapshot.
     skipped: list[str] = field(default_factory=list)
@@ -117,7 +118,8 @@ def record(path: Path) -> None:
 
 
 def _put(key: str, before: Optional[bytes], shell: bool = False) -> None:
-    """Keep BEFORE as how KEY looked before this turn, unless the turn already has it."""
+    """Keep BEFORE as how KEY looked before this turn, unless the turn already
+    has it."""
 
     group = _current()
     if key in group.files or key in group.skipped:
@@ -137,18 +139,25 @@ def _put(key: str, before: Optional[bytes], shell: bool = False) -> None:
 # again when a file changes, so a second command in the same folder costs a
 # walk of the tree, not a read of it.
 
-SKIP_DIRS = {".git", ".hg", ".svn", "node_modules", "__pycache__", ".venv", "venv", "env", ".tox", ".mypy_cache",
-             ".pytest_cache", ".ruff_cache", ".next", ".nuxt", ".cache", ".gradle", ".idea", "target", "Pods",
+SKIP_DIRS = {".git", ".hg", ".svn", "node_modules", "__pycache__", ".venv",
+             "venv", "env", ".tox", ".mypy_cache",
+             ".pytest_cache", ".ruff_cache", ".next", ".nuxt", ".cache",
+             ".gradle", ".idea", "target", "Pods",
              "DerivedData", ".terraform", "site-packages"}
-WATCH_FILES = 5000              # more files than this in the folder: only the paths the command names are watched
-WATCH_BYTES = 80_000_000        # and copies kept at most, over every folder watched this session
-_copies: dict[str, tuple[int, int, bytes]] = {}     # path -> (mtime_ns, size, bytes)
+# more files than this in the folder: only the paths the command names are
+# watched
+WATCH_FILES = 5000
+# and copies kept at most, over every folder watched this session
+WATCH_BYTES = 80_000_000
+# path -> (mtime_ns, size, bytes)
+_copies: dict[str, tuple[int, int, bytes]] = {}
 _copied = [0]
 _copy_lock = threading.Lock()
 
 
 def _walk(root: Path, limit: int) -> Optional[dict[str, tuple[int, int]]]:
-    """Every file under ROOT as {path: (mtime_ns, size)}, or None past LIMIT files."""
+    """Every file under ROOT as {path: (mtime_ns, size)}, or None past LIMIT
+    files."""
 
     seen: dict[str, tuple[int, int]] = {}
     try:
@@ -158,7 +167,8 @@ def _walk(root: Path, limit: int) -> Optional[dict[str, tuple[int, int]]]:
     except OSError:
         return {}
     for here, dirs, files in os.walk(root):
-        dirs[:] = [d for d in dirs if d not in SKIP_DIRS and not d.endswith(".egg-info")]
+        dirs[:] = [d for d in dirs if d not in SKIP_DIRS
+                   and not d.endswith(".egg-info")]
         for name in files:
             path = os.path.join(here, name)
             try:
@@ -196,7 +206,8 @@ def _copy(path: str, stamp: tuple[int, int]) -> Optional[bytes]:
 
 
 def _named(command: str, cwd: Path) -> list[Path]:
-    """Files and folders COMMAND names that exist, or that a redirection writes to."""
+    """Files and folders COMMAND names that exist, or that a redirection writes
+    to."""
 
     try:
         words = shlex.split(command, posix=os.name != "nt")
@@ -204,28 +215,36 @@ def _named(command: str, cwd: Path) -> list[Path]:
         words = command.split()
     found = []
     for i, w in enumerate(words):
-        if w.startswith("-") or len(w) > 400 or any(ch in w for ch in "*?$`|;&"):
+        if (
+            w.startswith("-")
+            or len(w) > 400
+            or any(ch in w for ch in "*?$`|;&")
+        ):
             continue
         target = w.lstrip(">")
         if not target or target in (".", ".."):
             continue
         p = Path(os.path.expanduser(target))
         p = p if p.is_absolute() else cwd / p
-        writes = w.startswith(">") or (i and words[i - 1] in (">", ">>", "tee", "-o", "--output"))
+        writes = w.startswith(">") or (
+            i and words[i - 1] in (">", ">>", "tee", "-o", "--output")
+        )
         if p.exists() or (writes and p.parent.is_dir()):
             found.append(p)
     return found
 
 
 class ShellWatch:
-    """What one shell command changes: open it before the command runs, finish() after."""
+    """What one shell command changes: open it before the command runs,
+    finish() after."""
 
     def __init__(self, command: str, cwd: Optional[str] = None):
         self.roots: list[Path] = []
         self.before: dict[str, tuple[int, int]] = {}
         here = Path(cwd or os.getcwd()).resolve()
         home = Path.home().resolve()
-        # the home folder or the root is too much to walk: only what the command names
+        # the home folder or the root is too much to walk: only what the
+        # command names
         if here not in (home, Path(here.anchor)):
             tree = _walk(here, WATCH_FILES)
             if tree is not None:
@@ -233,7 +252,8 @@ class ShellWatch:
                 self.before.update(tree)
         for p in _named(command, here):
             p = p.resolve() if p.exists() else p
-            if any(str(p).startswith(str(r) + os.sep) or p == r for r in self.roots):
+            if any(str(p).startswith(str(r) + os.sep) or p == r
+                   for r in self.roots):
                 continue
             if p.exists():
                 tree = _walk(p, WATCH_FILES // 5)
@@ -245,7 +265,8 @@ class ShellWatch:
             _copy(path, stamp)
 
     def finish(self) -> list[str]:
-        """Record every file the command changed, made or deleted, as it was before. The paths, for the record."""
+        """Record every file the command changed, made or deleted, as it was
+        before. The paths, for the record."""
 
         after: dict[str, tuple[int, int]] = {}
         for root in self.roots:
@@ -256,14 +277,15 @@ class ShellWatch:
             if after.get(path) != stamp:
                 kept = _copies.get(path)
                 if kept and kept[:2] == stamp:
-                    _put(path, kept[2], shell=True)
+                    # shell= says a command made the change, not a subprocess
+                    _put(path, kept[2], shell=True)  # nosec B604
                 else:
                     group = _current()
                     if path not in group.files and path not in group.skipped:
                         group.skipped.append(path)
                 changed.append(path)
         for path in after.keys() - self.before.keys():
-            _put(path, ABSENT, shell=True)
+            _put(path, ABSENT, shell=True)  # nosec B604
             changed.append(path)
         for path in changed:  # keep the copies in step for the next command
             if path in after:
@@ -274,7 +296,8 @@ class ShellWatch:
 # ----- the time machine -------------------------------------------------
 
 def history() -> list[dict]:
-    """Every turn that changed files, oldest first: its label, when, and each file and what undoing does to it."""
+    """Every turn that changed files, oldest first: its label, when, and each
+    file and what undoing does to it."""
 
     out = []
     for i, group in enumerate(_groups):
@@ -284,15 +307,20 @@ def history() -> list[dict]:
         for key, before in group.files.items():
             now = Path(key).exists()
             files.append({"path": key, "name": Path(key).name,
-                          "change": "made" if before is ABSENT else ("deleted" if not now else "changed"),
+                          "change": "made" if before is ABSENT
+                          else ("deleted" if not now else "changed"),
                           "shell": key in group.by_shell})
-        files += [{"path": k, "name": Path(k).name, "change": "too big to keep", "shell": k in group.by_shell} for k in group.skipped]
-        out.append({"index": i, "label": group.label, "at": round(group.at), "files": files})
+        files += [{"path": k, "name": Path(k).name,
+                   "change": "too big to keep",
+                   "shell": k in group.by_shell} for k in group.skipped]
+        out.append({"index": i, "label": group.label, "at": round(group.at),
+                    "files": files})
     return out
 
 
 def undo_to(index: int) -> str:
-    """Put every file back as it was before turn INDEX (from history), undoing the later turns first."""
+    """Put every file back as it was before turn INDEX (from history), undoing
+    the later turns first."""
 
     if not 0 <= index < len(_groups):
         return "That point is no longer in the history."

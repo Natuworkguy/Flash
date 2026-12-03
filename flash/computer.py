@@ -648,10 +648,13 @@ def _device_hint(name: str) -> str:
     if key not in xcode.APPS and key not in xcode.WATCH_APPS:
         return ""
     if not xcode.available():
-        return (f". {name} is an iPhone and Apple Watch app, not a Mac one. Opening it on "
-                "the user's iPhone or Watch needs Xcode on this Mac (from the App Store), "
+        return (f". {name} is an iPhone and Apple Watch app, not a Mac one. "
+                "Opening it on "
+                "the user's iPhone or Watch needs Xcode on this Mac (from the "
+                "App Store), "
                 "with the device paired in it.")
-    return (f". {name} is an iPhone and Apple Watch app, not a Mac one: open it on the "
+    return (f". {name} is an iPhone and Apple Watch app, not a Mac one: open "
+            "it on the "
             "user's device with the xcode tool, action open_app, app "
             f"{name}, target the device (\"watch\" for their Apple Watch, "
             "\"iphone\" for their iPhone).")
@@ -1088,7 +1091,8 @@ def _recent(db, where: str, limit: int) -> list:
     have = {r[1] for r in db.execute("PRAGMA table_info(message)")}
     app = "m.balloon_bundle_id" if "balloon_bundle_id" in have else "NULL"
     payload = "m.payload_data" if "payload_data" in have else "NULL"
-    return db.execute(_RECENT.format(where=where, app=app, payload=payload),  # nosec B608
+    return db.execute(_RECENT.format(where=where, app=app,
+                                     payload=payload),  # nosec B608
                       (limit,)).fetchall()
 
 

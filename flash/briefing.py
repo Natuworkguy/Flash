@@ -68,7 +68,12 @@ KINDS = {
 def _clip(text: str, most: int, one_line: bool = False) -> str:
     # Apple's logo (" Cash") only draws in Apple's fonts, and a character
     # that couldn't be read shows as a question mark in a diamond.
-    text = str(text or "").replace("\uf8ff", "Apple").replace("\ufffd", "").strip()
+    text = (
+        str(text or "")
+        .replace("\uf8ff", "Apple")
+        .replace("\ufffd", "")
+        .strip()
+    )
     if one_line:
         text = " ".join(text.split())
     return text if len(text) <= most else text[:most - 1].rstrip() + "…"
@@ -128,7 +133,12 @@ def trash_dismissed_email() -> bool:
     """Whether dismissing an email's card also moves the email to its
     account's trash. Off unless switched on in Settings, Email."""
 
-    return (os.getenv(TRASH_SETTING) or "").strip().lower() in ("on", "1", "true", "yes")
+    return (os.getenv(TRASH_SETTING) or "").strip().lower() in (
+        "on",
+        "1",
+        "true",
+        "yes",
+    )
 
 
 def set_trash_dismissed_email(on: bool) -> bool:
@@ -162,7 +172,8 @@ def _trash_emails(card_ids: Iterable[str]) -> list[str]:
         try:
             mail.trash(uid, account)
         except Exception as e:  # noqa: BLE001
-            note("email", f"Could not move a dismissed email to the trash: {e}")
+            note("email",
+                 f"Could not move a dismissed email to the trash: {e}")
 
     for account, uid in wanted:
         threading.Thread(target=run, args=(account, uid), daemon=True).start()
@@ -226,7 +237,7 @@ def mark_seen(card_ids: Iterable[str]) -> None:
     for listener in list(_on_seen):
         try:
             listener()
-        except Exception:  # noqa: BLE001 -- a page that is gone
+        except Exception:  # noqa: BLE001, S110 -- a page that is gone
             pass
 
 
@@ -252,7 +263,8 @@ def read_out(session: Any = None, now: Optional[float] = None) -> str:
     if not shown:
         lines = ["Nothing new: the briefing is empty."]
     else:
-        lines = [f"{len(shown)} item{'s' if len(shown) != 1 else ''}, newest first:"]
+        lines = [f"{len(shown)} item{'s' if len(shown) != 1 else ''}, newest "
+                 "first:"]
         for c in shown:
             body = " ".join(str(c.get("body") or "").split())
             body = body if len(body) <= 400 else body[:399] + "..."
@@ -261,8 +273,10 @@ def read_out(session: Any = None, now: Optional[float] = None) -> str:
                 when = briefing_view.when(c)
             except Exception:  # noqa: BLE001
                 when = ""
-            lines.append(f"- [{c.get('label', '')}{who}{', ' + when if when else ''}] "
-                         f"{c.get('title', '')}" + (f": {body}" if body else ""))
+            lines.append(
+                f"- [{c.get('label', '')}{who}{', ' + when if when else ''}] "
+                f"{c.get('title', '')}" + (f": {body}" if body else "")
+            )
     if problems:
         lines.append("Could not look at: " + "; ".join(problems))
     return "\n".join(lines)

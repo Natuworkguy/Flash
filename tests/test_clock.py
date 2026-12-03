@@ -17,14 +17,19 @@ def home(tmp_path, monkeypatch):
     yield tmp_path
 
 
-@pytest.mark.parametrize("said,secs", [("10m", 600), ("1h30m", 5400), ("90s", 90), ("10 minutes", 600),
-                                       ("1:30", 90), ("1:02:00", 3720), ("5", 300), ("1 hour and 5 min", 3900)])
+@pytest.mark.parametrize("said,secs", [("10m", 600), ("1h30m", 5400),
+                                       ("90s", 90), ("10 minutes", 600),
+                                       ("1:30", 90), ("1:02:00", 3720),
+                                       ("5", 300), ("1 hour and 5 min", 3900)])
 def test_lengths(said, secs):
     assert clock.parse_length(said) == secs
 
 
-@pytest.mark.parametrize("said,hm", [("7", (7, 0)), ("7:30", (7, 30)), ("7.30am", (7, 30)), ("6:45 pm", (18, 45)),
-                                     ("18:00", (18, 0)), ("12am", (0, 0)), ("noon", (12, 0))])
+@pytest.mark.parametrize("said,hm", [("7", (7, 0)), ("7:30", (7, 30)),
+                                     ("7.30am", (7, 30)),
+                                     ("6:45 pm", (18, 45)),
+                                     ("18:00", (18, 0)), ("12am", (0, 0)),
+                                     ("noon", (12, 0))])
 def test_times(said, hm):
     assert clock.parse_time_of_day(said) == hm
 
@@ -64,20 +69,24 @@ def test_pause_resume_and_more_time(monkeypatch):
     monkeypatch.setattr(clock.time, "time", lambda: 500.0)
     clock.resume(t["id"])
     clock.add_time(t["id"], 60)
-    assert clock.state(now=500.0)["items"][0]["remaining"] == pytest.approx(150)
+    assert clock.state(now=500.0)["items"][0]["remaining"] == pytest.approx(
+        150
+    )
 
 
 def test_alarm_comes_round_on_its_days():
-    monday_6 = datetime(2026, 11, 23, 6, 0).timestamp()          # a Monday
+    monday_6 = datetime(2026, 11, 23, 6, 0).timestamp()  # noqa: DTZ001  (a Monday)
     a = clock.add_alarm("6:45", "Gym", "weekdays", now=monday_6)
-    assert datetime.fromtimestamp(a["next"]).strftime("%a %H:%M") == "Mon 06:45"
-    friday_7 = datetime(2026, 11, 27, 7, 0).timestamp()
+    rings = datetime.fromtimestamp(a["next"])  # noqa: DTZ006
+    assert rings.strftime("%a %H:%M") == "Mon 06:45"
+    friday_7 = datetime(2026, 11, 27, 7, 0).timestamp()  # noqa: DTZ001
     nxt = clock._next_alarm(6, 45, a["days"], friday_7)
-    assert datetime.fromtimestamp(nxt).strftime("%a %H:%M") == "Mon 06:45"
+    rings = datetime.fromtimestamp(nxt)  # noqa: DTZ006
+    assert rings.strftime("%a %H:%M") == "Mon 06:45"
 
 
 def test_snooze_then_ring_again(monkeypatch):
-    now = datetime(2026, 11, 23, 6, 0).timestamp()
+    now = datetime(2026, 11, 23, 6, 0).timestamp()  # noqa: DTZ001
     a = clock.add_alarm("6:01", now=now)
     assert clock.tick(now=now + 61)
     monkeypatch.setattr(clock.time, "time", lambda: now + 70)
@@ -85,7 +94,8 @@ def test_snooze_then_ring_again(monkeypatch):
     assert clock.tick(now=now + 70 + 8 * 60) == []
     assert clock.tick(now=now + 70 + 9 * 60 + 1)
     clock.stop(a["id"])
-    assert clock.state()["items"][0]["on"] is False      # it rang once, so it is done
+    # it rang once, so it is done
+    assert clock.state()["items"][0]["on"] is False
 
 
 def test_left_ringing_too_long_is_missed():

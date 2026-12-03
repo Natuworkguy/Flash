@@ -40,8 +40,17 @@ import ollama
 
 from . import agent as subagents
 from . import (
-    audit, checkins, cron, loop, paths, pings, presence, providers, sources,
-    timesense, triggers,
+    audit,
+    checkins,
+    cron,
+    loop,
+    paths,
+    pings,
+    presence,
+    providers,
+    sources,
+    timesense,
+    triggers,
 )
 from .models import full_name, installed_names
 from .paths import ENV_PATH, FLASH_DIR
@@ -262,8 +271,11 @@ GOOD_MORNING_TOOL = {
         "parameters": {
             "type": "object",
             "properties": {
-                "at": {"type": "string", "description": "A time of day, as 7:30 or 7:30am; '' or off for none."},
-                "tasks": {"type": "boolean", "description": "Include what they left unfinished."},
+                "at": {"type": "string",
+                       "description": "A time of day, as 7:30 or 7:30am; '' "
+                                      "or off for none."},
+                "tasks": {"type": "boolean",
+                          "description": "Include what they left unfinished."},
             },
             "required": ["at"],
         },
@@ -284,7 +296,8 @@ def _good_morning(spark: "Spark"):
         if not done.morning:
             return "Good mornings are off."
         return (f"Set: a good morning every day at {done.morning}"
-                + (", with what they left unfinished." if done.morning_tasks else "."))
+                + (", with what they left unfinished." if done.morning_tasks
+                   else "."))
     return set_it
 
 
@@ -658,7 +671,8 @@ class Spark:
     # MORNING_TASKS (on by default for a lead). The day it last said it.
     morning: str = ""
     morning_tasks: bool = False
-    # The shape it is drawn as: round, diamond, square or gem; "" for one picked by its id.
+    # The shape it is drawn as: round, diamond, square or gem; "" for one
+    # picked by its id.
     shape: str = ""
     morning_sent: str = ""
     # When the answer being made now was started, or 0; and what it is
@@ -3502,11 +3516,17 @@ def update(key: str, **changes) -> Spark:
                 spark.morning = mornings.parse_time(changes["morning"])
             except ValueError as exc:
                 raise SparkError(f"Good morning at: {exc}.") from None
-            if spark.morning and "morning_tasks" not in changes and not before.get("morning"):
+            if (
+                spark.morning
+                and "morning_tasks" not in changes
+                and not before.get("morning")
+            ):
                 # a lead says what is left to do unless told not to
                 spark.morning_tasks = bool(reports_of(spark))
         if "morning_tasks" in changes:
-            spark.morning_tasks = str(changes["morning_tasks"]).strip().lower() not in ("", "0", "false", "no", "off")
+            spark.morning_tasks = str(
+                changes["morning_tasks"]
+            ).strip().lower() not in ("", "0", "false", "no", "off")
         if "voice" in changes:
             spark.voice = str(changes["voice"] or "").strip()[:120]
         if "pitch" in changes:
@@ -3523,7 +3543,8 @@ def update(key: str, **changes) -> Spark:
         if "shape" in changes:
             shape = str(changes["shape"] or "").strip().lower()
             if shape not in ("", *SHAPES):
-                raise SparkError(f"A spark's shape is one of {', '.join(SHAPES)}.")
+                raise SparkError("A spark's shape is one of "
+                                 f"{', '.join(SHAPES)}.")
             spark.shape = shape
         if "name" in changes:
             name = " ".join(str(changes["name"] or "").split())[:NAME_CHARS]
@@ -3541,7 +3562,8 @@ def update(key: str, **changes) -> Spark:
         name: {"from": before.get(name), "to": after.get(name)}
         for name in ("name", "title", "goal", "boundaries", "every", "at",
                      "project", "more_projects", "watch", "events", "model",
-                     "fallbacks", "colour", "morning", "morning_tasks", "shape")
+                     "fallbacks", "colour", "morning", "morning_tasks",
+                     "shape")
         if before.get(name) != after.get(name)
     }
     if changed:
@@ -5060,7 +5082,8 @@ def _pause(seconds: float, stopping: Optional[Callable[[], bool]]) -> None:
     while True:
         if stopping is not None and stopping():
             raise Stopped()
-        # the time left, read once: it can run out between the check and the sleep
+        # the time left, read once: it can run out between the check and the
+        # sleep
         left = until - time.monotonic()
         if left <= 0:
             return
@@ -5373,7 +5396,8 @@ def _work(
 
     def steer(convo: list) -> None:
         for change in steering() if steering is not None else []:
-            convo.append({"role": "user", "content": f"{STEER_NOTE}\n{change}"})
+            convo.append({"role": "user",
+                          "content": f"{STEER_NOTE}\n{change}"})
 
     def after(convo: list, _calls: list) -> None:
         # Frames a tool attached (watch_youtube), for the model to see.
@@ -5455,7 +5479,7 @@ def next_time(at: float, every: str) -> float:
     import calendar
     from datetime import datetime, timedelta
 
-    when = datetime.fromtimestamp(at)
+    when = datetime.fromtimestamp(at)  # noqa: DTZ006
     if every == "day":
         return (when + timedelta(days=1)).timestamp()
     if every == "week":
@@ -5471,7 +5495,7 @@ def next_time(at: float, every: str) -> float:
 def _when_words(at: float) -> str:
     from datetime import datetime
 
-    return datetime.fromtimestamp(at).strftime("%a %d %b %Y, %H:%M")
+    return datetime.fromtimestamp(at).strftime("%a %d %b %Y, %H:%M")  # noqa: DTZ006
 
 
 def remind_self(key: str, action: str = "list", text: str = "",
@@ -5520,7 +5544,8 @@ def remind_self(key: str, action: str = "list", text: str = "",
         return "No reminders set."
     return "\n".join(
         f"{r['id']}: {_when_words(r['at'])}"
-        + (f", every {r['every']}" if r.get("every") else "") + f": {r['text']}"
+        + (f", every {r['every']}" if r.get("every")
+           else "") + f": {r['text']}"
         for r in sorted(spark.reminders, key=lambda r: r.get("at", 0)))
 
 
@@ -5606,10 +5631,13 @@ def mornings_due(now: Optional[float] = None) -> list[Spark]:
         return []
     out = []
     for spark in all_sparks():
-        if spark.paused or not mornings.due(spark.morning, spark.morning_sent, now):
+        if spark.paused or not mornings.due(
+            spark.morning, spark.morning_sent, now
+        ):
             continue
         day = mornings.today(now)
-        out.append(_edit(spark.id, lambda s, day=day: setattr(s, "morning_sent", day)))
+        out.append(_edit(spark.id, lambda s,
+                         day=day: setattr(s, "morning_sent", day)))
     return out
 
 
@@ -5635,7 +5663,8 @@ def fire_mornings(now: Optional[float] = None, client=None,
                 teamchat.answer(room, asked, client)
             # (with nothing of Flash open, the desktop is how they hear of it)
             with contextlib.suppress(Exception):
-                notify.desktop(f"{spark.name} says good morning", "Open Flash to read it.")
+                notify.desktop(f"{spark.name} says good morning",
+                               "Open Flash to read it.")
 
         start(target=run, daemon=True).start()
     return said
@@ -6011,7 +6040,8 @@ def _shift(spark_id: str, client=None) -> Optional[Report]:
                 else contextlib.nullcontext():
             text = _work(
                 spark, messages, own,
-                [KEEP_NOTES_TOOL, WAIT_FOR_EVENTS_TOOL, REMIND_SELF_TOOL, GOOD_MORNING_TOOL,
+                [KEEP_NOTES_TOOL, WAIT_FOR_EVENTS_TOOL, REMIND_SELF_TOOL,
+                 GOOD_MORNING_TOOL,
                  HAND_OFF_TOOL,
                  ASK_SPARK_TOOL,
                  # Not offered at all with calls switched off.
@@ -6464,7 +6494,8 @@ class ChatKit:
 
     schemas = [
         KEEP_NOTES_TOOL, HAND_OFF_TOOL, ASK_SPARK_TOOL, TAKE_ON_TOOL,
-        MAKE_DOCUMENT_TOOL, REMIND_SELF_TOOL, GOOD_MORNING_TOOL, *PROPOSAL_TOOLS, *CHAT_TOOLS,
+        MAKE_DOCUMENT_TOOL, REMIND_SELF_TOOL, GOOD_MORNING_TOOL,
+        *PROPOSAL_TOOLS, *CHAT_TOOLS,
     ]
 
     def __init__(self, spark: Spark, chat: str = "") -> None:
@@ -6479,7 +6510,7 @@ class ChatKit:
         self.tools: dict[str, Callable[[dict], str]] = {
             "keep_notes": _keeping_notes(self.notes),
             "remind_self": _reminding(spark),
-        "good_morning": _good_morning(spark),
+            "good_morning": _good_morning(spark),
             "learn": self._learn,
             "set_goal": self._set_goal,
             "set_schedule": self._set_schedule,
@@ -7266,7 +7297,8 @@ def _keep(
 
             with contextlib.suppress(OSError):
                 dreams.tick()
-            # Flows: started by their triggers, each step handed on as the one before it reports.
+            # Flows: started by their triggers, each step handed on as the one
+            # before it reports.
             from . import flows
 
             with contextlib.suppress(OSError, flows.FlowError, SparkError):

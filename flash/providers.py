@@ -309,7 +309,8 @@ def _ask_models(provider: str) -> list[dict]:
 
 
 def _saved_models() -> dict:
-    """The last lists, kept on disk, so the menu has them at once after a restart."""
+    """The last lists, kept on disk, so the menu has them at once after a
+    restart."""
 
     from . import workspace
 
@@ -345,7 +346,8 @@ def provider_models(provider: str, wait: bool = True) -> list[dict]:
         if kept is None:
             disk = _saved_models().get(provider)
             if disk:
-                kept = (0.0, disk)          # known, but old: shown, and asked again
+                # known, but old: shown, and asked again
+                kept = (0.0, disk)
                 _models[provider] = kept
         fresh = kept is not None and now - kept[0] < MODELS_SECONDS
         asking = provider in _asking
@@ -353,13 +355,15 @@ def provider_models(provider: str, wait: bool = True) -> list[dict]:
             _asking.add(provider)
     if kept is not None:
         if not fresh and not asking:
-            threading.Thread(target=_refresh, args=(provider,), daemon=True).start()
+            threading.Thread(target=_refresh, args=(provider,),
+                             daemon=True).start()
         return kept[1]
     if not wait:
         with _models_lock:
             if provider not in _asking:
                 _asking.add(provider)
-                threading.Thread(target=_refresh, args=(provider,), daemon=True).start()
+                threading.Thread(target=_refresh, args=(provider,),
+                                 daemon=True).start()
         return []
     with _models_lock:
         _asking.add(provider)
@@ -395,7 +399,8 @@ def every_model() -> list[str]:
         for f in found:
             if not lists[f.name] and f.name not in _asking:
                 lists[f.name] = provider_models(f.name, wait=False)
-    return [name_of(f.name, str(e["name"])) for f in found for e in lists[f.name]]
+    return [name_of(f.name,
+                    str(e["name"])) for f in found for e in lists[f.name]]
 
 
 def loading() -> list[dict]:
@@ -404,7 +409,8 @@ def loading() -> list[dict]:
     again over a list already shown."""
 
     with _models_lock:
-        return [{"provider": name, "first": not (_models.get(name) or (0, []))[1]}
+        return [{"provider": name,
+                 "first": not (_models.get(name) or (0, []))[1]}
                 for name in sorted(_asking)]
 
 

@@ -30,8 +30,10 @@ HISTORY_CHARS = 24_000
 WORKING_CHARS = 2_000
 
 ASIDE_NOTE = (
-    "[While you worked, the user asked this on the side and got the answer below, given without tools. It is not a "
-    "new request and needs no reply; take it into account if it bears on the work, and correct the answer later if "
+    "[While you worked, the user asked this on the side and got the answer "
+    "below, given without tools. It is not a "
+    "new request and needs no reply; take it into account if it bears on the "
+    "work, and correct the answer later if "
     "your work shows it was wrong.]"
 )
 
@@ -39,7 +41,8 @@ ASIDE_NOTE = (
 def aside(question: str, answer: str) -> str:
     """What the working model is told about a side question and its answer."""
 
-    return f"{ASIDE_NOTE}\nAsked: {question.strip()}\nAnswered: {(answer or '(no answer)').strip()}"
+    return (f"{ASIDE_NOTE}\nAsked: {question.strip()}\nAnswered: "
+            f"{(answer or '(no answer)').strip()}")
 
 
 USAGE = "Ask something after /btw, like /btw what does this function return?"

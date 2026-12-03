@@ -341,27 +341,33 @@ def _quiz(given: Any, pid: str) -> Optional[dict]:
 
 
 def _say(given: Any, pid: str) -> Optional[dict]:
-    """A phrase to say aloud, judged by how it sounds: {text, lang (BCP 47), translation, hint}, or None."""
+    """A phrase to say aloud, judged by how it sounds: {text, lang (BCP 47),
+    translation, hint}, or None."""
 
     if not given:
         return None
     if not isinstance(given, dict) or not str(given.get("text") or "").strip():
-        raise TutorError(f"{pid}: say is {{text, lang}}: the phrase, and its language like fr-FR.")
-    return {"text": " ".join(str(given["text"]).split())[:200], "lang": str(given.get("lang") or "en-US").strip()[:12],
-            "translation": str(given.get("translation") or "").strip()[:200], "hint": str(given.get("hint") or "").strip()[:200]}
+        raise TutorError(f"{pid}: say is {{text, lang}}: the phrase, and its "
+                         "language like fr-FR.")
+    return {"text": " ".join(str(given["text"]).split())[:200],
+            "lang": str(given.get("lang") or "en-US").strip()[:12],
+            "translation": str(given.get("translation") or "").strip()[:200],
+            "hint": str(given.get("hint") or "").strip()[:200]}
 
 
 SAID_WELL = 75   # a phrase said this well (of 100) counts as known
 
 
-def spoken(subject: str, pid: str, score: int, now: Optional[float] = None) -> dict:
+def spoken(subject: str, pid: str, score: int,
+           now: Optional[float] = None) -> dict:
     """A say step, said: its score from the sound, measured like any answer."""
 
     prop = _subject(_load(), subject)["props"].get(_key(pid))
     if not prop or not prop.get("say"):
         raise TutorError(f"{pid} is not a phrase to say.")
     right = int(score) >= SAID_WELL
-    return {"right": right, "score": int(score), "measured": measure(subject, pid, right, now)}
+    return {"right": right, "score": int(score),
+            "measured": measure(subject, pid, right, now)}
 
 
 def _blank(given: Any, pid: str) -> Optional[dict]:

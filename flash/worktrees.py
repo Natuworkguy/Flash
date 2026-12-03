@@ -66,11 +66,13 @@ def repo_of(folder: str) -> Optional[str]:
     if not folder or not os.path.isdir(folder):
         return None
     try:
-        common = _git(folder, "rev-parse", "--path-format=absolute", "--git-common-dir").strip()
+        common = _git(folder, "rev-parse", "--path-format=absolute",
+                      "--git-common-dir").strip()
     except WorktreeError:
         return None
     common_path = Path(common)
-    return str(common_path.parent if common_path.name == ".git" else common_path)
+    return str(common_path.parent if common_path.name == ".git"
+               else common_path)
 
 
 def listing(folder: str) -> list[dict]:
@@ -83,7 +85,8 @@ def listing(folder: str) -> list[dict]:
         raise WorktreeError("that folder is not in a git repository")
     found: list[dict] = []
     item: dict = {}
-    for line in _git(main, "worktree", "list", "--porcelain").splitlines() + [""]:
+    for line in _git(main, "worktree", "list",
+                     "--porcelain").splitlines() + [""]:
         if not line:
             if item.get("path"):
                 found.append(item)
@@ -108,7 +111,9 @@ def changed(path: str) -> int:
     """How many files are changed, added or removed in the checkout at PATH."""
 
     try:
-        return len([ln for ln in _git(path, "status", "--porcelain").splitlines() if ln.strip()])
+        return len([ln for ln in _git(path, "status",
+                                      "--porcelain").splitlines()
+                    if ln.strip()])
     except WorktreeError:
         return 0
 
@@ -125,14 +130,16 @@ def create(folder: str, name: str, base: str = "") -> dict:
     main = repo_of(folder)
     if main is None:
         raise WorktreeError("that folder is not in a git repository")
-    if not _git(main, "rev-parse", "--verify", "-q", "HEAD", check=False).strip():
-        raise WorktreeError("the repository has no commits yet: commit once, then make a worktree")
+    if not _git(main, "rev-parse", "--verify", "-q", "HEAD",
+                check=False).strip():
+        raise WorktreeError("the repository has no commits yet: commit once, "
+                            "then make a worktree")
     slug = _slug(name)
     taken = set(_git(main, "branch", "--format=%(refname:short)").split())
     branch, n = slug, 2
     while branch in taken:
         branch, n = f"{slug}-{n}", n + 1
-    tag = hashlib.sha1(main.encode()).hexdigest()[:6]
+    tag = hashlib.sha1(main.encode(), usedforsecurity=False).hexdigest()[:6]
     place = home() / f"{Path(main).name}-{tag}" / branch
     place.parent.mkdir(parents=True, exist_ok=True)
     start = base.strip() or "HEAD"
@@ -140,21 +147,26 @@ def create(folder: str, name: str, base: str = "") -> dict:
     # No upstream, and a push remote that is not there: a bare `git push`
     # from this branch publishes nothing.
     _git(main, "config", f"branch.{branch}.pushRemote", NOWHERE)
-    return {"path": str(place), "branch": branch, "main": False, "private": True, "changed": 0}
+    return {"path": str(place), "branch": branch, "main": False,
+            "private": True, "changed": 0}
 
 
 def find(folder: str, path: str) -> dict:
     for wt in listing(folder):
         if os.path.realpath(wt["path"]) == os.path.realpath(path):
             return wt
-    raise WorktreeError("that worktree is not part of this repository any more")
+    raise WorktreeError(
+        "that worktree is not part of this repository any more"
+    )
 
 
 def is_private(folder: str) -> bool:
     """Whether FOLDER is in a worktree Flash made."""
 
     try:
-        return os.path.realpath(folder).startswith(os.path.realpath(home()) + os.sep)
+        return os.path.realpath(folder).startswith(
+            os.path.realpath(home()) + os.sep
+        )
     except (OSError, ValueError):
         return False
 
@@ -173,12 +185,14 @@ def merge(folder: str, path: str) -> str:
         raise WorktreeError("that is the main checkout")
     main = repo_of(folder) or folder
     if changed(main):
-        raise WorktreeError("the main checkout has changes of its own: commit or stash them first")
+        raise WorktreeError("the main checkout has changes of its own: commit "
+                            "or stash them first")
     if changed(wt["path"]):
         _git(wt["path"], "add", "-A")
         _git(wt["path"], "commit", "-q", "-m", f"Work on {wt['branch']}")
     target = _git(main, "rev-parse", "--abbrev-ref", "HEAD").strip()
-    ahead = _git(main, "rev-list", "--count", f"{target}..{wt['branch']}").strip()
+    ahead = _git(main, "rev-list", "--count",
+                 f"{target}..{wt['branch']}").strip()
     if ahead == "0":
         return f"{target} already has everything from {wt['branch']}."
     done = subprocess.run(  # nosec B603 B607 -- git with fixed arguments
@@ -186,9 +200,12 @@ def merge(folder: str, path: str) -> str:
         capture_output=True, text=True, timeout=TIMEOUT, check=False)
     if done.returncode != 0:
         _git(main, "merge", "--abort", check=False)
-        raise WorktreeError(f"{wt['branch']} does not merge cleanly into {target}: "
-                            f"resolve it in the worktree (merge {target} there first), then try again")
-    return f"Merged {ahead} commit{'s' if ahead != '1' else ''} from {wt['branch']} into {target}. Nothing was pushed."
+        raise WorktreeError(f"{wt['branch']} does not merge cleanly into "
+                            f"{target}: "
+                            f"resolve it in the worktree (merge {target} "
+                            "there first), then try again")
+    return (f"Merged {ahead} commit{'s' if ahead != '1' else ''} from "
+            f"{wt['branch']} into {target}. Nothing was pushed.")
 
 
 def remove(folder: str, path: str, force: bool = False) -> str:
@@ -199,32 +216,44 @@ def remove(folder: str, path: str, force: bool = False) -> str:
     if wt["main"]:
         raise WorktreeError("the main checkout is not removed from here")
     if not force and changed(wt["path"]):
-        raise WorktreeError(f"{wt['branch'] or 'it'} has {wt['changed']} changed files: merge it first, or remove it anyway")
+        raise WorktreeError(f"{wt['branch'] or 'it'} has {wt['changed']} "
+                            "changed files: merge it first, or remove it "
+                            "anyway")
     main = repo_of(folder) or folder
-    _git(main, "worktree", "remove", *(["--force"] if force else []), wt["path"])
+    _git(main, "worktree", "remove", *(["--force"] if force else []),
+         wt["path"])
     kept = ""
     if wt["branch"] and wt.get("private"):
-        if _git(main, "branch", "-d" if not force else "-D", wt["branch"], check=False) == "":
-            kept = f" The branch {wt['branch']} is kept, since its work is not merged."
-    return f"Removed the worktree{' for ' + wt['branch'] if wt['branch'] else ''}.{kept}"
+        if _git(main, "branch", "-d" if not force else "-D", wt["branch"],
+                check=False) == "":
+            kept = (f" The branch {wt['branch']} is kept, since its work is "
+                    "not merged.")
+    return ("Removed the "
+            f"worktree{' for ' + wt['branch'] if wt['branch'] else ''}.{kept}")
 
 
 def describe(path: str) -> str:
     """For the model: where it is working, and the rules of a private
     worktree."""
 
-    branch = _git(path, "rev-parse", "--abbrev-ref", "HEAD", check=False).strip() or "a detached commit"
+    branch = _git(path, "rev-parse", "--abbrev-ref", "HEAD",
+                  check=False).strip() or "a detached commit"
     main = repo_of(path) or "?"
     lines = [
         "=== Worktree ===",
-        f"This chat works in a git worktree at {path}, on the branch {branch}: a checkout of its own of "
-        f"the repository whose main checkout is {main}. Relative paths start here. Change and run things "
+        f"This chat works in a git worktree at {path}, on the branch "
+        f"{branch}: a checkout of its own of "
+        f"the repository whose main checkout is {main}. Relative paths start "
+        "here. Change and run things "
         "here only; the main checkout is not this chat's to touch.",
     ]
     if is_private(path):
         lines.append(
-            "The branch is private to this computer. Commit here when a piece of work is done, with plain "
-            "messages that say what changed, but never push it, never set an upstream, and never open a pull "
-            "request: the user brings the work over with Merge in the worktree menu, and publishes it "
+            "The branch is private to this computer. Commit here when a piece "
+            "of work is done, with plain "
+            "messages that say what changed, but never push it, never set an "
+            "upstream, and never open a pull "
+            "request: the user brings the work over with Merge in the "
+            "worktree menu, and publishes it "
             "themselves if they want to.")
     return "\n".join(lines)

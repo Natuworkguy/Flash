@@ -7,7 +7,8 @@ def test_import_takes_a_json_list(tmp_path):
     from flash import memory
 
     path = tmp_path / "m.md"
-    added, known = memory.import_memory('["Likes tea", "Lives in Leeds", "likes tea"]', path)
+    added, known = memory.import_memory('["Likes tea", "Lives in Leeds", '
+                                        '"likes tea"]', path)
     assert added == ["Likes tea", "Lives in Leeds"] and known == 0
 
 
@@ -29,8 +30,10 @@ def test_import_from_a_file_and_from_stdin(tmp_path):
     path = tmp_path / "m.md"
     src = tmp_path / "export.txt"
     src.write_text("- Works on Flash\n- Uses UTC-5\n", encoding="utf-8")
-    assert memory.import_from(str(src), path)[0] == ["Works on Flash", "Uses UTC-5"]
-    assert memory.import_from("-", path, stdin=io.StringIO("Prefers dark mode\n"))[0] == [
+    assert memory.import_from(str(src), path)[0] == ["Works on Flash",
+                                                     "Uses UTC-5"]
+    assert memory.import_from("-", path,
+                              stdin=io.StringIO("Prefers dark mode\n"))[0] == [
         "Prefers dark mode"]
     assert len(memory.list_memory(path)) == 3
 

@@ -451,9 +451,12 @@ def share_code(name: str) -> str:
     found = find(_check_name(name))
     if found is None:
         raise SkillError(f"No skill called {name!r}.")
-    packed = json.dumps({"n": found.name, "d": found.description, "b": found.body},
+    packed = json.dumps({"n": found.name, "d": found.description,
+                         "b": found.body},
                         ensure_ascii=False, separators=(",", ":")).encode()
-    return CODE_PREFIX + base64.urlsafe_b64encode(zlib.compress(packed, 9)).decode().rstrip("=")
+    return CODE_PREFIX + base64.urlsafe_b64encode(
+        zlib.compress(packed, 9)
+    ).decode().rstrip("=")
 
 
 def read_code(code: str) -> dict:
@@ -466,15 +469,19 @@ def read_code(code: str) -> dict:
         raise SkillError(f"that is not a skill code: one starts {CODE_PREFIX}")
     data = text[at + len(CODE_PREFIX):]
     try:
-        raw = zlib.decompress(base64.urlsafe_b64decode(data + "=" * (-len(data) % 4)),
-                              bufsize=64 * 1024)
+        raw = zlib.decompress(
+            base64.urlsafe_b64decode(data + "=" * (-len(data) % 4)),
+            bufsize=64 * 1024,
+        )
         got = json.loads(raw.decode())
         name, description, body = got["n"], got["d"], got["b"]
     except (ValueError, KeyError, TypeError, zlib.error):
-        raise SkillError("that skill code is damaged or cut short; copy all of it") from None
+        raise SkillError("that skill code is damaged or cut short; copy all "
+                         "of it") from None
     if not all(isinstance(x, str) for x in (name, description, body)):
         raise SkillError("that skill code is damaged; copy all of it")
-    return {"name": _check_name(name), "description": _description(description), "content": body}
+    return {"name": _check_name(name),
+            "description": _description(description), "content": body}
 
 
 def add_from_code(code: str, name: str = "", replace: bool = False) -> str:
@@ -486,10 +493,13 @@ def add_from_code(code: str, name: str = "", replace: bool = False) -> str:
     name = _check_name(name) if name else got["name"]
     existing = find(name, guides=False)
     if existing is not None and not replace:
-        raise SkillError(f"you already have a skill called {name}: add it under another name, or replace yours")
-    _write(Skill(name=name, description=got["description"], body=got["content"], managed=False,
+        raise SkillError(f"you already have a skill called {name}: add it "
+                         "under another name, or replace yours")
+    _write(Skill(name=name, description=got["description"],
+                 body=got["content"], managed=False,
                  path=skills_dir() / name, by="you"))
-    return f"{'Replaced' if existing else 'Added'} skill {name}: {got['description']}"
+    return (f"{'Replaced' if existing else 'Added'} skill {name}: "
+            f"{got['description']}")
 
 
 def remove(name: str) -> bool:

@@ -527,8 +527,10 @@ def test_the_copy_key_works_only_in_developer_mode():
     keys = page.index("window.addEventListener(\"keydown\", (e) => {\n"
                       "  const mod = e.ctrlKey || e.metaKey;")
     alt = page.index("if (e.altKey && !mod) {", keys)
-    line = 'if (k === "KeyJ" && e.shiftKey && devOn()) { e.preventDefault(); ' \
-        'copyChatFile(); return; }'
+    line = (
+        'if (k === "KeyJ" && e.shiftKey && devOn()) { e.preventDefault(); '
+        "copyChatFile(); return; }"
+    )
     assert page.index(line, alt) > alt  # nosec B101
     # Alt Shift J is nobody else's: no other key in the page uses KeyJ.
     assert page.count('"KeyJ"') == 1  # nosec B101

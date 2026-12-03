@@ -1,2 +1,5 @@
 [flake8]
-extend-ignore = D
+# Line length is ruff's to check (see pyproject.toml), at the same 79.
+# Ruff does not count a trailing noqa or nosec comment against a line,
+# while flake8 does, so the two would disagree on those lines.
+extend-ignore = D, E501

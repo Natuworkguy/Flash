@@ -1,4 +1,5 @@
-"""Maps: places, what is near them and routes, from recorded OpenStreetMap answers."""
+"""Maps: places, what is near them and routes, from recorded OpenStreetMap
+answers."""
 
 import json
 
@@ -17,16 +18,31 @@ def osm(monkeypatch, tmp_path):
             q = (params or {}).get("q", "")
             if "nowhere" in q:
                 return []
-            return [{"name": q.split(",")[0], "lat": "48.8583", "lon": "2.2945", "display_name": f"{q}, Paris, France", "type": "tower"}]
+            return [{"name": q.split(",")[0], "lat": "48.8583",
+                     "lon": "2.2945", "display_name": f"{q}, Paris, France",
+                     "type": "tower"}]
         if "overpass" in url:
             return {"elements": [
-                {"lat": 48.8590, "lon": 2.2950, "tags": {"name": "Cafe Far", "opening_hours": "Mo-Su 08:00-20:00"}},
+                {"lat": 48.8590, "lon": 2.2950,
+                 "tags": {"name": "Cafe Far",
+                          "opening_hours": "Mo-Su 08:00-20:00"}},
                 {"lat": 48.8584, "lon": 2.2946, "tags": {"name": "Cafe Near"}},
                 {"lat": 48.8585, "lon": 2.2947, "tags": {}},
             ]}
         if "/route/" in url:
-            return {"code": "Ok", "routes": [{"distance": 3800, "duration": 3000, "geometry": {"coordinates": [[2.29, 48.85], [2.33, 48.86]]},
-                                              "legs": [{"distance": 3800, "duration": 3000}]}]}
+            return {
+                "code": "Ok",
+                "routes": [
+                    {
+                        "distance": 3800,
+                        "duration": 3000,
+                        "geometry": {
+                            "coordinates": [[2.29, 48.85], [2.33, 48.86]]
+                        },
+                        "legs": [{"distance": 3800, "duration": 3000}],
+                    }
+                ],
+            }
         raise AssertionError(url)
 
     monkeypatch.setattr(maps, "_get", get)
@@ -51,7 +67,9 @@ def test_a_lat_lng_needs_no_lookup(osm):
 def test_nearby_is_closest_first_and_skips_the_nameless(osm):
     said = maps.run("nearby", what="cafe", near="Eiffel Tower", radius=500)
     assert said.index("Cafe Near") < said.index("Cafe Far")
-    assert 'amenity="cafe"' in osm[-1][2].decode().replace("%3D", "=").replace("%22", '"')
+    assert 'amenity="cafe"' in osm[-1][2].decode().replace("%3D", "=").replace(
+        "%22", '"'
+    )
     places = block_of(said)["places"]
     assert places[0]["home"] and len(places) == 3
 
@@ -63,7 +81,9 @@ def test_route_times_each_leg(osm):
 
 
 def test_errors_are_said_plainly(osm):
-    assert maps.run("find", query="nowhere at all").startswith("Error: no place called")
+    assert maps.run("find", query="nowhere at all").startswith(
+        "Error: no place called"
+    )
     assert maps.run("route", places=["one"]).startswith("Error:")
 
 
@@ -73,7 +93,9 @@ def test_it_is_a_tool():
 
 
 def test_a_map_reads_in_the_terminal_and_aloud():
-    text = '```ui\n{"type": "map", "title": "Walk", "route": {"mode": "walking", "summary": "4 km · 50 min"}, "places": [{"name": "A", "lat": 1, "lng": 2}]}\n```'
+    text = ('```ui\n{"type": "map", "title": "Walk", "route": {"mode": '
+            '"walking", "summary": "4 km · 50 min"}, "places": [{"name": "A", '
+            '"lat": 1, "lng": 2}]}\n```')
     assert "openstreetmap.org/?mlat=1.0&mlon=2.0" in visuals.for_terminal(text)
     assert "4 km · 50 min" in visuals.plain(text)
 
@@ -87,7 +109,8 @@ def test_tiles_come_through_flash_named_and_kept(monkeypatch, tmp_path):
 
     def opened(req, timeout=0):
         asked.append(req)
-        return SimpleNamespace(read=lambda n: b"PNG", __enter__=lambda s: s, __exit__=lambda *a: None)
+        return SimpleNamespace(read=lambda n: b"PNG", __enter__=lambda s: s,
+                               __exit__=lambda *a: None)
 
     class Open:
         def __init__(self, req, timeout=0):

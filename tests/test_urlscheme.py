@@ -110,7 +110,13 @@ def test_open_finds_the_running_web_ui_or_starts_one(monkeypatch):
 
     opened, served = [], []
     monkeypatch.setattr(web.webbrowser, "open", opened.append)
-    monkeypatch.setattr(web, "serve", lambda **kw: served.append({k: v for k, v in kw.items() if k != "opener"}))
+    monkeypatch.setattr(
+        web,
+        "serve",
+        lambda **kw: served.append(
+            {k: v for k, v in kw.items() if k != "opener"}
+        ),
+    )
 
     web.open_ui()
     assert opened == [] and served == [
@@ -148,7 +154,8 @@ def test_a_mac_registers_links_by_making_the_flash_app(monkeypatch):
 
     made = []
     monkeypatch.setattr(urlscheme, "_host_os", lambda: "macos")
-    monkeypatch.setattr(launcher, "install", lambda: made.append(1) or "Added Flash.")
+    monkeypatch.setattr(launcher, "install",
+                        lambda: made.append(1) or "Added Flash.")
     said = urlscheme.register()
     assert made and "opens flash:// links" in said
 
@@ -157,7 +164,8 @@ def test_a_link_opened_with_web_waits_in_the_web_ui(monkeypatch):
     from flash import web
 
     opened = []
-    monkeypatch.setattr(web, "running_url", lambda: "http://127.0.0.1:8765/?token=t")
+    monkeypatch.setattr(web, "running_url",
+                        lambda: "http://127.0.0.1:8765/?token=t")
     monkeypatch.setattr(web.webbrowser, "open", opened.append)
     web.open_ui(prompt="Plan my week & tidy it")
     assert opened == ["http://127.0.0.1:8765/?token=t#prompt=Plan%20my%20week%20%26%20tidy%20it"]

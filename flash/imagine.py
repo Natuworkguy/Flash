@@ -22,9 +22,11 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Optional
 
-SIZES = {"square": (1024, 1024), "portrait": (832, 1216), "landscape": (1216, 832), "wide": (1344, 768),
+SIZES = {"square": (1024, 1024), "portrait": (832, 1216),
+         "landscape": (1216, 832), "wide": (1344, 768),
          "story": (768, 1344), "banner": (1536, 640)}
-KNOWN = ("z-image", "flux", "sdxl", "stable-diffusion", "qwen-image", "hidream", "image-turbo", "sana")
+KNOWN = ("z-image", "flux", "sdxl", "stable-diffusion", "qwen-image",
+         "hidream", "image-turbo", "sana")
 SETTING = "FLASH_IMAGE_MODEL"
 MOST = 4
 
@@ -42,7 +44,8 @@ def folder() -> Path:
 
 
 def _name(prompt: str, suffix: str = ".png") -> Path:
-    slug = re.sub(r"[^a-z0-9]+", "-", prompt.lower()).strip("-")[:48] or "image"
+    slug = re.sub(r"[^a-z0-9]+", "-",
+                  prompt.lower()).strip("-")[:48] or "image"
     stamp = time.strftime("%Y%m%d-%H%M%S")
     path = folder() / f"{slug}-{stamp}{suffix}"
     n = 2
@@ -53,14 +56,16 @@ def _name(prompt: str, suffix: str = ".png") -> Path:
 
 
 def size_of(size: str) -> tuple[int, int]:
-    """'square', 'portrait', ... or '1024x768', as (width, height), each a multiple of 16 from 256 to 2048."""
+    """'square', 'portrait', ... or '1024x768', as (width, height), each a
+    multiple of 16 from 256 to 2048."""
 
     size = str(size or "square").strip().lower()
     if size in SIZES:
         return SIZES[size]
     m = re.fullmatch(r"(\d{3,4})\s*[x×*]\s*(\d{3,4})", size)
     if not m:
-        raise ImageError("size is square, portrait, landscape, wide, story, banner, or WIDTHxHEIGHT")
+        raise ImageError("size is square, portrait, landscape, wide, story, "
+                         "banner, or WIDTHxHEIGHT")
     fit = lambda v: max(256, min(2048, int(v) // 16 * 16))  # noqa: E731
     return fit(m.group(1)), fit(m.group(2))
 
@@ -70,7 +75,10 @@ def models(client: Any) -> list[str]:
 
     try:
         listed = client.list()
-        names = [getattr(m, "model", None) or m.get("model") or m.get("name") for m in (getattr(listed, "models", None) or listed.get("models", []))]
+        names = [getattr(m, "model",
+                         None) or m.get("model") or m.get("name")
+                 for m in (getattr(listed, "models",
+                                   None) or listed.get("models", []))]
     except Exception:  # noqa: BLE001  (no server, or an old one)
         names = []
     found = [n for n in names if n and any(k in n.lower() for k in KNOWN)]
@@ -80,9 +88,12 @@ def models(client: Any) -> list[str]:
     return found
 
 
-def make(prompt: str, size: str = "square", steps: Optional[int] = None, model: str = "", edit: str = "",
-         count: int = 1, client: Any = None, progress: Optional[Callable[[str], None]] = None) -> list[Path]:
-    """COUNT pictures of PROMPT (or EDIT, a picture's path, changed as PROMPT says), saved; their paths."""
+def make(prompt: str, size: str = "square", steps: Optional[int] = None,
+         model: str = "", edit: str = "",
+         count: int = 1, client: Any = None,
+         progress: Optional[Callable[[str], None]] = None) -> list[Path]:
+    """COUNT pictures of PROMPT (or EDIT, a picture's path, changed as PROMPT
+    says), saved; their paths."""
 
     prompt = " ".join(str(prompt or "").split())
     if not prompt:
@@ -93,8 +104,10 @@ def make(prompt: str, size: str = "square", steps: Optional[int] = None, model: 
         client = ai._client()  # pylint: disable=W0212
     model = model or next(iter(models(client)), "")
     if not model:
-        raise ImageError("no image model in Ollama yet: pull one, e.g. `ollama pull x/z-image-turbo` (fast) or "
-                         "`ollama pull x/flux2-klein` (edits pictures too), then ask again")
+        raise ImageError("no image model in Ollama yet: pull one, e.g. "
+                         "`ollama pull x/z-image-turbo` (fast) or "
+                         "`ollama pull x/flux2-klein` (edits pictures too), "
+                         "then ask again")
     width, height = size_of(size)
     source = None
     if edit:
@@ -106,17 +119,27 @@ def make(prompt: str, size: str = "square", steps: Optional[int] = None, model: 
     for n in range(max(1, min(int(count or 1), MOST))):
         image = ""
         try:
-            parts = client.generate(model=model, prompt=prompt, width=width, height=height, steps=steps,
-                                    images=[str(source)] if source else None, stream=True)
+            parts = client.generate(model=model, prompt=prompt, width=width,
+                                    height=height, steps=steps,
+                                    images=[str(source)] if source else None,
+                                    stream=True)
             for part in parts:
-                done, total = getattr(part, "completed", None), getattr(part, "total", None)
-                if done and total and (done == total or done % max(1, total // 4) == 0):
+                done, total = (
+                    getattr(part, "completed", None),
+                    getattr(part, "total", None),
+                )
+                if (
+                    done
+                    and total
+                    and (done == total or done % max(1, total // 4) == 0)
+                ):
                     say(f"picture {n + 1}: step {done} of {total}")
                 image = getattr(part, "image", None) or image
         except Exception as exc:  # noqa: BLE001
             raise ImageError(f"{model} could not make it: {exc}") from None
         if not image:
-            raise ImageError(f"{model} sent no picture back; is it an image model?")
+            raise ImageError(f"{model} sent no picture back; is it an image "
+                             "model?")
         path = _name(prompt)
         path.write_bytes(base64.b64decode(image))
         made.append(path)
@@ -132,14 +155,16 @@ def remove_background(path: str) -> Path:
     try:
         from rembg import remove  # type: ignore
     except ImportError:
-        raise ImageError("cutting out backgrounds needs rembg: pip install rembg (about 170 MB of model, once)") from None
+        raise ImageError("cutting out backgrounds needs rembg: pip install "
+                         "rembg (about 170 MB of model, once)") from None
     out = _name(source.stem + " cut out")
     out.write_bytes(remove(source.read_bytes()))
     return out
 
 
 def upscale(path: str, factor: int = 2) -> Path:
-    """PATH made FACTOR times bigger (2 to 4), resampled and sharpened a little."""
+    """PATH made FACTOR times bigger (2 to 4), resampled and sharpened a
+    little."""
 
     from PIL import Image, ImageFilter
 
@@ -148,8 +173,11 @@ def upscale(path: str, factor: int = 2) -> Path:
         raise ImageError(f"no picture at {source}")
     factor = max(2, min(int(factor or 2), 4))
     with Image.open(source) as im:
-        big = im.resize((im.width * factor, im.height * factor), Image.Resampling.LANCZOS)
-        big = big.filter(ImageFilter.UnsharpMask(radius=1.2, percent=60, threshold=2))
+        big = im.resize((im.width * factor, im.height * factor),
+                        Image.Resampling.LANCZOS)
+        big = big.filter(
+            ImageFilter.UnsharpMask(radius=1.2, percent=60, threshold=2)
+        )
         out = _name(f"{source.stem} x{factor}")
         big.save(out)
     return out

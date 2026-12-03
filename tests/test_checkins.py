@@ -8,7 +8,7 @@ from flash import checkins, notify, sparks, teamchat, tools
 
 
 def at(hour, minute=0):
-    return dt.datetime(2026, 11, 10, hour, minute).timestamp()
+    return dt.datetime(2026, 11, 10, hour, minute).timestamp()  # noqa: DTZ001
 
 
 @pytest.mark.parametrize("said, span", [

@@ -70,7 +70,8 @@ _STAGE = re.compile(r"\*(?:laughs?|chuckles?|sighs?|smiles?|grins?)\*"
 # that face right there as the reply is said. Hidden and unsaid by Flash,
 # like its own cues, but only for an installed extension's name, so
 # "[note:x]" in a reply is left as it was.
-_DEVICE = re.compile(r"\[([a-z][a-z0-9_]{0,40}):([a-z][a-z0-9_-]{0,40})\][ \t]*",
+_DEVICE = re.compile(r"\[([a-z][a-z0-9_]{0,40}):([a-z][a-z0-9_-]{0,40})\][ "
+                     r"\t]*",
                      re.IGNORECASE)
 
 

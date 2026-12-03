@@ -26,8 +26,9 @@ a tool attached, a message the user sent to steer the turn).
 from __future__ import annotations
 
 import os
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Any, Callable, Optional
+from typing import Any, Optional
 
 DEFAULT_ROUNDS = 50
 EMPTY_RETRIES = 2
@@ -179,7 +180,8 @@ def run(
                     result.used.append(name)
             if watch is not None:
                 watch.saw(name, args, output)
-            messages.append({"role": "tool", "content": trim(str(output), name),
+            messages.append({"role": "tool",
+                             "content": trim(str(output), name),
                              "tool_name": name})
         if after_round is not None:
             after_round(messages, reply.calls)

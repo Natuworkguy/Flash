@@ -25,14 +25,16 @@ import sys
 import threading
 import time
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable, Optional
+from typing import Optional
 
 from . import worktrees
 
 USAGE = ("Usage: /fleet [how many, or model, model]: the task. "
-         "/fleet fix the login bug runs three; /fleet 4: ... or /fleet a, b: ...")
+         "/fleet fix the login bug runs three; /fleet 4: ... or /fleet a, b: "
+         "...")
 DEFAULT = 3
 MOST = 6
 CHECK_TIMEOUT = 600
@@ -75,7 +77,8 @@ def parse(text: str, model: str) -> tuple[list[str], str]:
         raise ValueError(USAGE)
     models = models or [model] * DEFAULT
     if not all(models):
-        raise ValueError("Pick a model first (/model), or name them: /fleet a, b: the task")
+        raise ValueError("Pick a model first (/model), or name them: /fleet "
+                         "a, b: the task")
     if not 2 <= len(models) <= MOST:
         raise ValueError(f"A fleet is 2 to {MOST} chats.")
     return models, text
@@ -119,7 +122,7 @@ class Member:
 
 
 def _launch(member: Member, log: Path) -> subprocess.Popen:
-    out = open(log, "w", encoding="utf-8")  # noqa: SIM115  (the child's)
+    out = open(log, "w", encoding="utf-8")  # the child's
     try:
         return subprocess.Popen(  # nosec B603 -- this Python running Flash
             [sys.executable, "-m", "flash.fleet_worker", member.spec],
@@ -142,24 +145,29 @@ class Fleet:
         self.members: list[Member] = []
 
     @classmethod
-    def start(cls, folder: str, task: str, models: list[str], sandbox: bool = False,
-              launch: Callable[[Member, Path], subprocess.Popen] = _launch) -> "Fleet":
+    def start(cls, folder: str, task: str, models: list[str],
+              sandbox: bool = False,
+              launch: Callable[[Member, Path],
+                               subprocess.Popen] = _launch) -> Fleet:
         main = worktrees.repo_of(folder)
         if main is None:
-            raise worktrees.WorktreeError("a fleet works in a git repository: this folder is not in one")
+            raise worktrees.WorktreeError("a fleet works in a git repository: "
+                                          "this folder is not in one")
         base = worktrees._git(main, "rev-parse", "HEAD").strip()
         place = home() / uuid.uuid4().hex[:8]
         place.mkdir(parents=True, exist_ok=True)
         fleet = cls(main, task, base, place)
         others = len(models) - 1
-        prompt = FLEET_PROMPT.format(others=others, s="" if others == 1 else "s")
+        prompt = FLEET_PROMPT.format(others=others,
+                                     s="" if others == 1 else "s")
         try:
             for n, model in enumerate(models, 1):
                 made = worktrees.create(main, f"fleet {fleet.id} {n}")
                 spec = place / f"{n}.json"
                 spec.write_text(json.dumps({
                     "task": task, "prompt": prompt, "model": model,
-                    "path": made["path"], "status": str(place / f"{n}.status.json"),
+                    "path": made["path"],
+                    "status": str(place / f"{n}.status.json"),
                     "sandbox": sandbox,
                 }), encoding="utf-8")
                 member = Member(n=n, model=model, path=made["path"],
@@ -179,7 +187,11 @@ class Fleet:
             if m.state != RUNNING:
                 continue
             try:
-                said = json.loads(Path(self.place / f"{m.n}.status.json").read_text(encoding="utf-8"))
+                said = json.loads(
+                    Path(self.place / f"{m.n}.status.json").read_text(
+                        encoding="utf-8"
+                    )
+                )
             except (OSError, ValueError):
                 said = {}
             for key in ("state", "activity", "steps", "result", "rounds"):
@@ -194,7 +206,12 @@ class Fleet:
 
     def _last_words(self, m: Member) -> str:
         try:
-            lines = (self.place / f"{m.n}.log").read_text(encoding="utf-8").strip().splitlines()
+            lines = (
+                (self.place / f"{m.n}.log")
+                .read_text(encoding="utf-8")
+                .strip()
+                .splitlines()
+            )
         except OSError:
             lines = []
         return lines[-1][:300] if lines else "no word why"
@@ -233,7 +250,8 @@ class Fleet:
                 continue
             self._stage(m)
             m.files, m.added, m.removed = [], 0, 0
-            for line in worktrees._git(m.path, "diff", "--cached", "--numstat", self.base,
+            for line in worktrees._git(m.path, "diff", "--cached", "--numstat",
+                                       self.base,
                                        check=False).splitlines():
                 parts = line.split("\t")
                 if len(parts) != 3:
@@ -245,7 +263,8 @@ class Fleet:
     def diff(self, n: int) -> str:
         m = self.member(n)
         self._stage(m)
-        return worktrees._git(m.path, "diff", "--cached", "--stat", "--patch", self.base, check=False)
+        return worktrees._git(m.path, "diff", "--cached", "--stat", "--patch",
+                              self.base, check=False)
 
     def run_check(self, command: str) -> None:
         """COMMAND (the tests, a build) run in every worktree at once."""
@@ -253,17 +272,21 @@ class Fleet:
         def one(m: Member) -> None:
             try:
                 done = subprocess.run(  # nosec B602 -- the user's own command
-                    command, shell=True, cwd=m.path, capture_output=True, text=True,
+                    command, shell=True, cwd=m.path, capture_output=True,
+                    text=True,
                     timeout=CHECK_TIMEOUT, check=False)
                 m.check = done.returncode == 0
                 said = (done.stdout + done.stderr).strip().splitlines()
                 m.check_said = said[-1][:200] if said else ""
             except subprocess.TimeoutExpired:
-                m.check, m.check_said = False, f"took over {CHECK_TIMEOUT // 60} minutes"
+                m.check, m.check_said = False, ("took over "
+                                                f"{CHECK_TIMEOUT // 60} "
+                                                "minutes")
             except OSError as exc:
                 m.check, m.check_said = False, str(exc)
 
-        threads = [threading.Thread(target=one, args=(m,)) for m in self.members
+        threads = [threading.Thread(target=one,
+                                    args=(m,)) for m in self.members
                    if os.path.isdir(m.path)]
         for thread in threads:
             thread.start()
@@ -274,7 +297,8 @@ class Fleet:
         for m in self.members:
             if m.n == n:
                 return m
-        raise ValueError(f"There is no chat {n}: pick 1 to {len(self.members)}.")
+        raise ValueError(f"There is no chat {n}: pick 1 to "
+                         f"{len(self.members)}.")
 
     # Keeping one.
 

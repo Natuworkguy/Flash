@@ -162,7 +162,8 @@ def report(now: Optional[float] = None) -> str:
         lines.append("Through Xcode (the xcode tool opens apps on these, "
                      "with target their name and action open_app):")
         for d in reachable:
-            lines.append(f"- {d['name']} ({d['model'] or d['os']}, {d['os']}): "
+            lines.append(f"- {d['name']} ({d['model'] or d['os']}, "
+                         f"{d['os']}): "
                          f"{d['connected'] or 'not connected'}")
     seen = watch()
     if seen:

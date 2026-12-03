@@ -1,14 +1,19 @@
-"""Flows: work that takes several sparks, in order, with your say where it matters.
+"""Flows: work that takes several sparks, in order, with your say where it
+matters.
 
-A flow is a trigger and steps. The trigger is a schedule ("mon 9:00", "daily", any spark schedule) or none, for a
-flow run by hand. A step is a spark and what to do, or an approval: a stop for the user's yes or no. Each step runs
-once the steps it comes after are done: steps with nothing between them run side by side, so "Ada summarises the
-issues" and "Grace collects the numbers" run together, and "Linus writes the report" waits for both and is handed
-what they said. An approval step holds the flow until the user answers; a no ends the run there.
+A flow is a trigger and steps. The trigger is a schedule ("mon 9:00", "daily",
+any spark schedule) or none, for a flow run by hand. A step is a spark and what
+to do, or an approval: a stop for the user's yes or no. Each step runs once the
+steps it comes after are done: steps with nothing between them run side by
+side, so "Ada summarises the issues" and "Grace collects the numbers" run
+together, and "Linus writes the report" waits for both and is handed what they
+said. An approval step holds the flow until the user answers; a no ends the run
+there.
 
-A step is handed to its spark as a job (as take_on does), with the reports of the steps before it; it is done when
-the spark files its next report. Each flow keeps its last runs, step by step, for the page to draw.
-Kept in ~/.flash/flows.json.
+A step is handed to its spark as a job (as take_on does), with the reports of
+the steps before it; it is done when the spark files its next report. Each flow
+keeps its last runs, step by step, for the page to draw. Kept in
+~/.flash/flows.json.
 """
 
 from __future__ import annotations
@@ -25,7 +30,8 @@ MAX_FLOWS = 50
 MAX_STEPS = 16
 MAX_RUNS = 10
 TASK_CHARS = 1200
-HANDED_CHARS = 2500       # how much of an earlier step's report the next is handed
+# how much of an earlier step's report the next is handed
+HANDED_CHARS = 2500
 STEP_HOURS = 6            # a spark step not done in this long has failed
 _lock = threading.RLock()
 
@@ -45,7 +51,11 @@ def _read() -> list[dict]:
         data = json.loads(_path().read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return []
-    return [f for f in data if isinstance(f, dict)] if isinstance(data, list) else []
+    return (
+        [f for f in data if isinstance(f, dict)]
+        if isinstance(data, list)
+        else []
+    )
 
 
 def _write(flows: list[dict]) -> None:
@@ -80,8 +90,9 @@ def _spark_id(key: str) -> str:
 
 
 def _steps(raw: Any) -> list[dict]:
-    """Steps as given: a list of {spark, task, after} or {approval: "question"}; AFTER names earlier steps by
-    number (1 is the first) or id. Left out, a step comes after the one before it."""
+    """Steps as given: a list of {spark, task, after} or {approval:
+    "question"}; AFTER names earlier steps by number (1 is the first) or id.
+    Left out, a step comes after the one before it."""
     if not isinstance(raw, list) or not raw:
         raise FlowError("A flow needs at least one step.")
     if len(raw) > MAX_STEPS:
@@ -89,7 +100,8 @@ def _steps(raw: Any) -> list[dict]:
     out: list[dict] = []
     for i, s in enumerate(raw):
         if not isinstance(s, dict):
-            raise FlowError("Each step is an object: {spark, task} or {approval}.")
+            raise FlowError("Each step is an object: {spark, task} or "
+                            "{approval}.")
         sid = str(s.get("id") or f"s{i + 1}")
         after_raw = s.get("after")
         if after_raw is None:
@@ -103,15 +115,20 @@ def _steps(raw: Any) -> list[dict]:
                 elif any(o["id"] == a for o in out):
                     after.append(a)
                 elif a:
-                    raise FlowError(f"Step {i + 1} comes after {a!r}, which is not an earlier step.")
+                    raise FlowError(f"Step {i + 1} comes after {a!r}, which "
+                                    "is not an earlier step.")
         if s.get("approval") is not None and not s.get("spark"):
-            ask = str(s.get("approval") or s.get("task") or "Carry on?").strip()[:300]
-            out.append({"id": sid, "kind": "approval", "task": ask, "after": after})
+            ask = str(s.get("approval") or s.get("task")
+                      or "Carry on?").strip()[:300]
+            out.append({"id": sid, "kind": "approval", "task": ask,
+                        "after": after})
             continue
         task = str(s.get("task") or "").strip()[:TASK_CHARS]
         if not task:
             raise FlowError(f"Step {i + 1} needs a task: what its spark does.")
-        out.append({"id": sid, "kind": "spark", "spark": _spark_id(str(s.get("spark") or "")), "task": task, "after": after})
+        out.append({"id": sid, "kind": "spark",
+                    "spark": _spark_id(str(s.get("spark") or "")),
+                    "task": task, "after": after})
     return out
 
 
@@ -132,7 +149,8 @@ def create(name: str, steps: Any, trigger: Any = "") -> dict:
     name = " ".join(str(name or "").split())[:60]
     if not name:
         raise FlowError("A flow needs a name.")
-    flow = {"id": uuid.uuid4().hex[:8], "name": name, "trigger": _trigger(trigger), "steps": _steps(steps),
+    flow = {"id": uuid.uuid4().hex[:8], "name": name,
+            "trigger": _trigger(trigger), "steps": _steps(steps),
             "created": time.time(), "next": 0.0, "paused": False, "runs": []}
     with _lock:
         flows = _read()
@@ -146,10 +164,12 @@ def create(name: str, steps: Any, trigger: Any = "") -> dict:
     return flow
 
 
-def update(key: str, name: Any = None, steps: Any = None, trigger: Any = None, paused: Any = None) -> dict:
+def update(key: str, name: Any = None, steps: Any = None, trigger: Any = None,
+           paused: Any = None) -> dict:
     with _lock:
         flows = _read()
-        flow = next((f for f in flows if f["id"] == key or f["name"].lower() == str(key).lower()), None)
+        flow = next((f for f in flows if f["id"] == key
+                     or f["name"].lower() == str(key).lower()), None)
         if flow is None:
             raise FlowError(f"No flow called {key!r}.")
         if name is not None and str(name).strip():
@@ -168,7 +188,9 @@ def update(key: str, name: Any = None, steps: Any = None, trigger: Any = None, p
 def remove(key: str) -> bool:
     with _lock:
         flows = _read()
-        kept = [f for f in flows if not (f["id"] == key or f["name"].lower() == str(key).lower())]
+        kept = [f for f in flows
+                if not (f["id"] == key
+                        or f["name"].lower() == str(key).lower())]
         if len(kept) == len(flows):
             return False
         _write(kept)
@@ -181,41 +203,54 @@ def _next(flow: dict, after: float) -> float:
     t = flow.get("trigger") or {}
     if not t.get("text"):
         return 0.0
-    return sparks.next_shift(types.SimpleNamespace(at=t.get("at") or "", every=int(t.get("every") or 0) or 1440), after)
+    return sparks.next_shift(
+        types.SimpleNamespace(
+            at=t.get("at") or "", every=int(t.get("every") or 0) or 1440
+        ),
+        after,
+    )
 
 
 # ----- running one -----
 def start(key: str, now: Optional[float] = None, why: str = "by hand") -> dict:
-    """A new run of the flow KEY. Its first steps are handed out on the next tick (at once here)."""
+    """A new run of the flow KEY. Its first steps are handed out on the next
+    tick (at once here)."""
     now = time.time() if now is None else now
     with _lock:
         flows = _read()
-        flow = next((f for f in flows if f["id"] == key or f["name"].lower() == str(key).lower()), None)
+        flow = next((f for f in flows if f["id"] == key
+                     or f["name"].lower() == str(key).lower()), None)
         if flow is None:
             raise FlowError(f"No flow called {key!r}.")
         if any(r["state"] == "running" for r in flow["runs"]):
             raise FlowError(f"{flow['name']} is already running.")
-        run = {"id": uuid.uuid4().hex[:6], "started": now, "why": why, "state": "running", "ended": 0.0,
-               "steps": {s["id"]: {"state": "waiting", "at": 0.0, "done": 0.0, "output": ""} for s in flow["steps"]}}
+        run = {"id": uuid.uuid4().hex[:6], "started": now, "why": why,
+               "state": "running", "ended": 0.0,
+               "steps": {s["id"]: {"state": "waiting", "at": 0.0, "done": 0.0,
+                                   "output": ""} for s in flow["steps"]}}
         flow["runs"] = (flow["runs"] + [run])[-MAX_RUNS:]
         _write(flows)
     tick(now)
     return _run_now(flow["id"], run["id"])
 
 
-def answer(key: str, step_id: str, yes: bool, now: Optional[float] = None) -> dict:
+def answer(key: str, step_id: str, yes: bool,
+           now: Optional[float] = None) -> dict:
     """The user's answer to an approval step of the flow KEY's running run."""
     now = time.time() if now is None else now
     with _lock:
         flows = _read()
-        flow = next((f for f in flows if f["id"] == key or f["name"].lower() == str(key).lower()), None)
+        flow = next((f for f in flows if f["id"] == key
+                     or f["name"].lower() == str(key).lower()), None)
         if flow is None:
             raise FlowError(f"No flow called {key!r}.")
-        run = next((r for r in reversed(flow["runs"]) if r["state"] == "running"), None)
+        run = next((r for r in reversed(flow["runs"])
+                    if r["state"] == "running"), None)
         st = run and run["steps"].get(step_id)
         if not st or st["state"] != "asking":
             raise FlowError("That step is not waiting for an answer.")
-        st.update(state="done" if yes else "refused", done=now, output="Approved." if yes else "Not approved.")
+        st.update(state="done" if yes else "refused", done=now,
+                  output="Approved." if yes else "Not approved.")
         _write(flows)
     tick(now)
     return _run_now(flow["id"], run["id"])
@@ -241,7 +276,8 @@ def stop(key: str, now: Optional[float] = None) -> bool:
 
 
 def _handed(flow: dict, run: dict, step: dict) -> str:
-    """The job a spark step is given: its task, the flow it is part of, and what the steps before it found."""
+    """The job a spark step is given: its task, the flow it is part of, and
+    what the steps before it found."""
     before = []
     # An approval passes on what came before it: the work the user said yes to.
     todo, seen = list(step["after"]), set()
@@ -257,14 +293,19 @@ def _handed(flow: dict, run: dict, step: dict) -> str:
         out = run["steps"].get(sid, {}).get("output", "")
         if prev and out:
             before.append(f"- {prev['task'][:80]}:\n{out[:HANDED_CHARS]}")
-    head = f"(Step of the flow \"{flow['name']}\". Do this, then report what you did and found, in full: the next " \
-           "steps are handed your report.)\n"
-    return head + step["task"] + ("\n\nWhat the steps before this one found:\n" + "\n".join(before) if before else "")
+    head = (
+        f'(Step of the flow "{flow["name"]}". Do this, then report what you did and found, in full: the next '  # noqa: E501
+        "steps are handed your report.)\n"
+    )
+    return (head + step["task"] + ("\n\nWhat the steps before this one "
+                                   "found:\n" + "\n".join(before) if before
+                                   else ""))
 
 
 def tick(now: Optional[float] = None) -> list[str]:
-    """Flows due by their trigger started; running steps checked for their spark's report; steps whose turn has
-    come handed out; finished runs closed. What happened, for the log."""
+    """Flows due by their trigger started; running steps checked for their
+    spark's report; steps whose turn has come handed out; finished runs closed.
+    What happened, for the log."""
     from . import notify, sparks
 
     now = time.time() if now is None else now
@@ -279,7 +320,11 @@ def tick(now: Optional[float] = None) -> list[str]:
         changed = False
         for flow in flows:
             # due by its trigger
-            if flow.get("next") and flow["next"] <= now and not flow.get("paused"):
+            if (
+                flow.get("next")
+                and flow["next"] <= now
+                and not flow.get("paused")
+            ):
                 flow["next"] = _next(flow, now)
                 changed = True
                 if not any(r["state"] == "running" for r in flow["runs"]):
@@ -288,19 +333,37 @@ def tick(now: Optional[float] = None) -> list[str]:
                 if run["state"] != "running":
                     continue
                 for step in flow["steps"]:
-                    st = run["steps"].setdefault(step["id"], {"state": "waiting", "at": 0.0, "done": 0.0, "output": ""})
+                    st = run["steps"].setdefault(
+                        step["id"],
+                        {
+                            "state": "waiting",
+                            "at": 0.0,
+                            "done": 0.0,
+                            "output": "",
+                        },
+                    )
                     if st["state"] == "working":
                         spark = sparks.find(step["spark"])
-                        rep = next((r for r in (spark.reports if spark else []) if r.at > st["at"] and not r.approval), None)
+                        rep = next((r for r in (spark.reports if spark else [])
+                                    if r.at > st["at"] and not r.approval),
+                                   None)
                         if rep is not None:
-                            st.update(state="failed" if rep.failed else "done", done=rep.at, output=rep.text[:6000])
+                            st.update(state="failed" if rep.failed else "done",
+                                      done=rep.at, output=rep.text[:6000])
                             changed = True
-                        elif spark is None or now - st["at"] > STEP_HOURS * 3600:
-                            st.update(state="failed", done=now, output="Its spark did not report in time." if spark else "Its spark is gone.")
+                        elif (spark is None
+                              or now - st["at"] > STEP_HOURS * 3600):
+                            st.update(state="failed", done=now,
+                                      output="Its spark did not report in "
+                                             "time." if spark
+                                      else "Its spark is gone.")
                             changed = True
                     if st["state"] != "waiting":
                         continue
-                    before = [run["steps"].get(a, {}).get("state") for a in step["after"]]
+                    before = [
+                        run["steps"].get(a, {}).get("state")
+                        for a in step["after"]
+                    ]
                     if any(b in ("failed", "refused") for b in before):
                         st.update(state="skipped", done=now)
                         changed = True
@@ -311,13 +374,17 @@ def tick(now: Optional[float] = None) -> list[str]:
                             chats.append((flow, run["id"], step))
                         else:
                             st.update(state="working", at=now)
-                            gives.append((step["spark"], _handed(flow, run, step)))
+                            gives.append((step["spark"],
+                                          _handed(flow, run, step)))
                         changed = True
-                states = [run["steps"][s["id"]]["state"] for s in flow["steps"]]
-                if all(s in ("done", "failed", "refused", "skipped") for s in states):
+                states = [run["steps"][s["id"]]["state"]
+                          for s in flow["steps"]]
+                if all(s in ("done", "failed", "refused",
+                             "skipped") for s in states):
                     ok = all(s == "done" for s in states)
                     run.update(state="done" if ok else "failed", ended=now)
-                    said.append(f"{flow['name']}: {'finished' if ok else 'stopped short'}")
+                    said.append(f"{flow['name']}: "
+                                f"{'finished' if ok else 'stopped short'}")
                     changed = True
         if changed:
             _write(flows)
@@ -329,7 +396,7 @@ def tick(now: Optional[float] = None) -> list[str]:
     for name, ask in asks:
         try:
             notify.desktop(f"{name} needs your yes", ask[:160])
-        except Exception:  # noqa: BLE001 - no desktop to notify: the page shows it
+        except Exception:  # noqa: BLE001, S110 - no desktop to notify: the page shows it
             pass
     for flow, run_id, step in chats:
         _ask_in_chat(flow, run_id, step)
@@ -367,13 +434,22 @@ def _ask_in_chat(flow: dict, run_id: str, step: dict) -> None:
 
 
 def summary(flow: dict) -> dict:
-    """A flow for the page: its steps with their spark's name, colour and shape, and its latest run."""
+    """A flow for the page: its steps with their spark's name, colour and
+    shape, and its latest run."""
     from . import sparks
 
     def spark_of(sid):
         s = sparks.find(sid)
-        return {"name": s.name, "colour": s.colour, "shape": getattr(s, "shape", ""), "id": s.id} if s else {"name": "(gone)", "colour": "#888", "id": sid}
-    steps = [{**s, **({"who": spark_of(s["spark"])} if s["kind"] == "spark" else {})} for s in flow["steps"]]
+        return {"name": s.name, "colour": s.colour,
+                "shape": getattr(s, "shape", ""),
+                "id": s.id} if s else {"name": "(gone)", "colour": "#888",
+                                       "id": sid}
+    steps = [{**s,
+              **({"who": spark_of(s["spark"])} if s["kind"] == "spark"
+                 else {})} for s in flow["steps"]]
     last = flow["runs"][-1] if flow["runs"] else None
-    return {"id": flow["id"], "name": flow["name"], "trigger": flow["trigger"].get("text") or "", "paused": flow.get("paused", False),
-            "next": flow.get("next") or 0, "steps": steps, "last": last, "runs": len(flow["runs"])}
+    return {"id": flow["id"], "name": flow["name"],
+            "trigger": flow["trigger"].get("text") or "",
+            "paused": flow.get("paused", False),
+            "next": flow.get("next") or 0, "steps": steps, "last": last,
+            "runs": len(flow["runs"])}

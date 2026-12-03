@@ -1,9 +1,11 @@
-"""The mouse and keys as a person works them: curves, Fitts's law, overshoot, a typist's rhythm."""
+"""The mouse and keys as a person works them: curves, Fitts's law, overshoot, a
+typist's rhythm."""
 
 import math
 import random
 
-from flash import computeruse, humanmotion as hm
+from flash import computeruse
+from flash import humanmotion as hm
 
 
 def _points(steps):
@@ -17,7 +19,11 @@ def test_a_reach_ends_on_the_target_along_a_curve():
     assert pts[-1] == [700, 400]
     # not a straight line: somewhere along it, well off the chord
     (x0, y0), (x1, y1) = (100, 100), (700, 400)
-    off = max(abs((x1 - x0) * (y0 - y) - (x0 - x) * (y1 - y0)) / math.hypot(x1 - x0, y1 - y0) for x, y in pts)
+    off = max(
+        abs((x1 - x0) * (y0 - y) - (x0 - x) * (y1 - y0))
+        / math.hypot(x1 - x0, y1 - y0)
+        for x, y in pts
+    )
     assert off > 5
 
 
@@ -30,10 +36,12 @@ def test_farther_and_smaller_targets_take_longer():
 
 
 def test_slow_at_both_ends_quick_in_the_middle():
-    pts = _points(hm._reach((0, 0), (1000, 0), 1.0, random.Random(2), bend=0.0))
+    pts = _points(hm._reach((0, 0), (1000, 0), 1.0, random.Random(2),
+                            bend=0.0))
     gaps = [math.dist(a, b) for a, b in zip(pts, pts[1:])]
     third = len(gaps) // 3
-    assert max(gaps[third:2 * third]) > 3 * max(gaps[:5]) and max(gaps[third:2 * third]) > 3 * max(gaps[-5:])
+    assert (max(gaps[third:2 * third]) > 3 * max(gaps[:5])
+            and max(gaps[third:2 * third]) > 3 * max(gaps[-5:]))
 
 
 def test_long_reaches_sometimes_overshoot_and_come_back():
@@ -50,7 +58,8 @@ def test_a_click_rests_first_and_holds_the_button_a_moment():
     steps = hm.click((0, 0), (300, 200), random.Random(4), count=2)
     downs = [i for i, s in enumerate(steps) if "d" in s]
     assert len(downs) == 2 and [steps[i]["n"] for i in downs] == [1, 2]
-    assert steps[downs[0] - 1]["w"] >= 0.06 and steps[downs[0] + 1]["w"] >= 0.065
+    assert (steps[downs[0] - 1]["w"] >= 0.06
+            and steps[downs[0] + 1]["w"] >= 0.065)
 
 
 def test_typing_has_a_typists_rhythm():
@@ -75,8 +84,10 @@ def test_a_click_is_played_as_steps_and_ends_where_it_was_asked(monkeypatch):
     monkeypatch.setattr(computeruse, "human", lambda: True)
     monkeypatch.setattr(computeruse, "fast", lambda: False)
     monkeypatch.setattr(computeruse, "pointer", lambda: (10.0, 10.0))
-    monkeypatch.setattr(computeruse, "_send", lambda kind, cmd: sent.append(cmd) or {})
-    monkeypatch.setattr(computeruse, "_shot", {"size": (1000, 800), "scale": 1.0})
+    monkeypatch.setattr(computeruse, "_send", lambda kind,
+                        cmd: sent.append(cmd) or {})
+    monkeypatch.setattr(computeruse, "_shot",
+                        {"size": (1000, 800), "scale": 1.0})
     assert computeruse._act("left_click", {"x": 500, "y": 400}) == "Clicked."
     assert all(c["do"] == "steps" for c in sent)
     steps = [s for c in sent for s in c["steps"]]

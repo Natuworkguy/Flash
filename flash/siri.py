@@ -9,8 +9,8 @@ running, and asks it for each line as audio.
 
 The voices are the ones downloaded under System Settings, Accessibility,
 Spoken Content, System Voice, Manage Voices. Only those installed are
-offered. To listen, Siri itself cannot be used, but the speech recognition under it can: see
-apple_listen.py.
+offered. To listen, Siri itself cannot be used, but the speech recognition
+under it can: see apple_listen.py.
 """
 
 from __future__ import annotations

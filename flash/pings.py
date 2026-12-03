@@ -94,7 +94,8 @@ def ping(spark: Any, text: str, where: str, team: str = "",
     progress.tell("mention", **said)
     # And in the briefing, for when it was missed.
     with contextlib.suppress(Exception):
-        briefing.notice("ping", f"{spark.name} in a thread" if where == "thread"
+        briefing.notice("ping",
+                        f"{spark.name} in a thread" if where == "thread"
                         else f"{spark.name} mentioned you", said["text"],
                         spark=spark.id, who=spark.name, colour=spark.colour,
                         team=team, where=where)

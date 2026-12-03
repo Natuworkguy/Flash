@@ -21,8 +21,9 @@ import re
 import threading
 import time
 import uuid
+from collections.abc import Callable
 from datetime import datetime, timedelta
-from typing import Any, Callable, Optional
+from typing import Any, Optional
 
 from . import paths
 
@@ -50,7 +51,11 @@ def _load() -> list[dict]:
         data = json.loads(_file().read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return []
-    return [x for x in data if isinstance(x, dict)] if isinstance(data, list) else []
+    return (
+        [x for x in data if isinstance(x, dict)]
+        if isinstance(data, list)
+        else []
+    )
 
 
 def _save(items: list[dict]) -> None:
@@ -61,7 +66,8 @@ def _save(items: list[dict]) -> None:
     tmp.replace(path)
 
 
-# ---------------------------------------------------------------- reading what people say
+# ---------------------------------------------------------------- reading what
+# people say
 
 _UNITS = {"h": 3600, "hr": 3600, "hrs": 3600, "hour": 3600, "hours": 3600,
           "m": 60, "min": 60, "mins": 60, "minute": 60, "minutes": 60,
@@ -83,7 +89,8 @@ def parse_length(text: Any) -> float:
             parts.insert(0, 0)
         return float(parts[0] * 3600 + parts[1] * 60 + parts[2])
     total, found = 0.0, False
-    for amount, unit in re.findall(r"(\d+(?:\.\d+)?)\s*([a-z]+)", s.replace("and", " ")):
+    for amount, unit in re.findall(r"(\d+(?:\.\d+)?)\s*([a-z]+)",
+                                   s.replace("and", " ")):
         if unit not in _UNITS:
             raise ClockError(f"Can't read {text!r} as a length.")
         total += float(amount) * _UNITS[unit]
@@ -104,7 +111,8 @@ def parse_time_of_day(text: Any) -> tuple[int, int]:
         return 0, 0
     m = re.fullmatch(r"(\d{1,2})(?::(\d{2}))?\s*(am|pm|a|p)?", s)
     if not m:
-        raise ClockError(f"Can't read {text!r} as a time. Say '7:30', '6:45pm' or '18:00'.")
+        raise ClockError(f"Can't read {text!r} as a time. Say '7:30', "
+                         "'6:45pm' or '18:00'.")
     h, mi, half = int(m.group(1)), int(m.group(2) or 0), m.group(3)
     if half:
         if not 1 <= h <= 12:
@@ -138,12 +146,14 @@ def parse_days(text: Any) -> list[str]:
                     out.append(d)
                 break
     if not out:
-        raise ClockError(f"Can't read {text!r} as days. Say 'weekdays' or 'mon,wed'.")
+        raise ClockError(f"Can't read {text!r} as days. Say 'weekdays' or "
+                         "'mon,wed'.")
     return [d for d in DAYS if d in out]
 
 
-def _next_alarm(hour: int, minute: int, days: list[str], after: float) -> float:
-    base = datetime.fromtimestamp(after)
+def _next_alarm(hour: int, minute: int, days: list[str],
+                after: float) -> float:
+    base = datetime.fromtimestamp(after)  # noqa: DTZ006
     for add in range(0, 8):
         day = base + timedelta(days=add)
         at = day.replace(hour=hour, minute=minute, second=0, microsecond=0)
@@ -155,15 +165,23 @@ def _next_alarm(hour: int, minute: int, days: list[str], after: float) -> float:
     return (base + timedelta(days=1)).timestamp()
 
 
-# ---------------------------------------------------------------- setting and changing
+# ---------------------------------------------------------------- setting and
+# changing
 
-def add_timer(length: Any, label: str = "", now: Optional[float] = None) -> dict:
+def add_timer(length: Any, label: str = "",
+              now: Optional[float] = None) -> dict:
     now = time.time() if now is None else now
-    seconds = parse_length(length) if not isinstance(length, (int, float)) else float(length)
+    seconds = (
+        parse_length(length)
+        if not isinstance(length, (int, float))
+        else float(length)
+    )
     if not 1 <= seconds <= 7 * 86400:
         raise ClockError("A timer runs from a second to a week.")
-    item = {"id": "t" + uuid.uuid4().hex[:6], "kind": "timer", "label": str(label or "").strip()[:80],
-            "length": seconds, "ends": now + seconds, "left": None, "made": now,
+    item = {"id": "t" + uuid.uuid4().hex[:6], "kind": "timer",
+            "label": str(label or "").strip()[:80],
+            "length": seconds, "ends": now + seconds, "left": None,
+            "made": now,
             "ringing": None}
     with _lock:
         items = _load()
@@ -173,13 +191,16 @@ def add_timer(length: Any, label: str = "", now: Optional[float] = None) -> dict
     return item
 
 
-def add_alarm(at: Any, label: str = "", days: Any = "", now: Optional[float] = None) -> dict:
+def add_alarm(at: Any, label: str = "", days: Any = "",
+              now: Optional[float] = None) -> dict:
     now = time.time() if now is None else now
     h, m = parse_time_of_day(at)
     every = parse_days(days)
-    item = {"id": "a" + uuid.uuid4().hex[:6], "kind": "alarm", "label": str(label or "").strip()[:80],
+    item = {"id": "a" + uuid.uuid4().hex[:6], "kind": "alarm",
+            "label": str(label or "").strip()[:80],
             "hour": h, "minute": m, "days": every, "on": True,
-            "next": _next_alarm(h, m, every, now), "ringing": None, "snoozed": None}
+            "next": _next_alarm(h, m, every, now), "ringing": None,
+            "snoozed": None}
     with _lock:
         items = _load()
         items.append(item)
@@ -188,7 +209,8 @@ def add_alarm(at: Any, label: str = "", days: Any = "", now: Optional[float] = N
     return item
 
 
-def _edit(item_id: str, change: Callable[[dict, float], Optional[bool]]) -> dict:
+def _edit(item_id: str,
+          change: Callable[[dict, float], Optional[bool]]) -> dict:
     now = time.time()
     with _lock:
         items = _load()
@@ -285,7 +307,8 @@ def toggle(item_id: str, on: bool) -> dict:
     return _edit(item_id, change)
 
 
-# ---------------------------------------------------------------- what the page and the watch show
+# ---------------------------------------------------------------- what the
+# page and the watch show
 
 def _due(it: dict) -> Optional[float]:
     if it["kind"] == "timer":
@@ -299,9 +322,17 @@ def describe(it: dict, now: Optional[float] = None) -> dict:
     now = time.time() if now is None else now
     out = dict(it)
     if it["kind"] == "timer":
-        left = it["left"] if it["left"] is not None else max(0.0, it["ends"] - now)
+        left = (
+            it["left"]
+            if it["left"] is not None
+            else max(0.0, it["ends"] - now)
+        )
         out["remaining"] = 0.0 if it["ringing"] else left
-        out["progress"] = 1.0 if it["ringing"] else max(0.0, min(1.0, 1 - left / max(1.0, it["length"])))
+        out["progress"] = (
+            1.0
+            if it["ringing"]
+            else max(0.0, min(1.0, 1 - left / max(1.0, it["length"])))
+        )
         out["paused"] = it["left"] is not None
         out["title"] = it["label"] or f"{_length_words(it['length'])} timer"
     else:
@@ -322,8 +353,10 @@ def state(now: Optional[float] = None) -> dict:
     now = time.time() if now is None else now
     with _lock:
         items = [describe(it, now) for it in _load()]
-    items.sort(key=lambda d: (d["ringing"] is None, d["due"] is None, d["due"] or 0))
-    return {"now": now, "items": items, "ringing": [d for d in items if d["ringing"] is not None]}
+    items.sort(key=lambda d: (d["ringing"] is None, d["due"] is None,
+                              d["due"] or 0))
+    return {"now": now, "items": items,
+            "ringing": [d for d in items if d["ringing"] is not None]}
 
 
 def _length_words(seconds: float) -> str:
@@ -384,17 +417,22 @@ def tick(now: Optional[float] = None) -> list[dict]:
                     it["snoozed"] = None
                 rang.append(it)
                 changed = True
-            elif it.get("ringing") is not None and now - it["ringing"] > RING_LIMIT:
+            elif (it.get("ringing") is not None
+                  and now - it["ringing"] > RING_LIMIT):
                 missed.append(dict(it))
                 it["ringing"] = None
                 if it["kind"] == "alarm":
                     if it["days"]:
-                        it["next"] = _next_alarm(it["hour"], it["minute"], it["days"], now)
+                        it["next"] = _next_alarm(
+                            it["hour"], it["minute"], it["days"], now
+                        )
                     else:
                         it["on"] = False
                 changed = True
         if missed:
-            items = [it for it in items if not (it["kind"] == "timer" and it["id"] in {m["id"] for m in missed})]
+            items = [it for it in items
+                     if not (it["kind"] == "timer"
+                             and it["id"] in {m["id"] for m in missed})]
         if changed:
             _save(items)
     for it in rang:
@@ -402,7 +440,9 @@ def tick(now: Optional[float] = None) -> list[dict]:
     for it in missed:
         with contextlib.suppress(Exception):
             from . import briefing
-            briefing.notice("notify", "Missed", describe(it, now)["title"] + " rang for ten minutes.")
+            briefing.notice("notify", "Missed",
+                            describe(it,
+                                     now)["title"] + " rang for ten minutes.")
     if rang or missed:
         _changed()
         _ring_sound()
@@ -411,7 +451,8 @@ def tick(now: Optional[float] = None) -> list[dict]:
 
 def _announce(it: dict) -> None:
     title = describe(it)["title"]
-    body = "Time's up." if it["kind"] == "timer" else f"It's {it['hour']:02d}:{it['minute']:02d}."
+    body = "Time's up." if it["kind"] == "timer" else ("It's "
+                                                       f"{it['hour']:02d}:{it['minute']:02d}.")
     with contextlib.suppress(Exception):
         from .notify import desktop
         desktop(title, body)
@@ -467,20 +508,24 @@ def _ensure() -> None:
     _thread.start()
 
 
-# ---------------------------------------------------------------- the tool Flash uses
+# ---------------------------------------------------------------- the tool
+# Flash uses
 
 def words(d: dict) -> str:
     if d["kind"] == "timer":
         if d["ringing"]:
             return f"{d['id']}: {d['title']}, ringing now"
         left = _length_words(d["remaining"])
-        return f"{d['id']}: {d['title']}, {left} left" + (" (paused)" if d["paused"] else "")
+        return f"{d['id']}: {d['title']}, {left} left" + (
+            " (paused)" if d["paused"] else ""
+        )
     when = "ringing now" if d["ringing"] else (
         "off" if not d.get("on") else f"{d['time']} {d['repeat'].lower()}")
     return f"{d['id']}: {d['title']} at {d['time']}, {when}"
 
 
-def tool(action: str = "list", length: str = "", at: str = "", days: str = "", label: str = "",
+def tool(action: str = "list", length: str = "", at: str = "", days: str = "",
+         label: str = "",
          id: str = "", minutes: float = SNOOZE_MINUTES, **_: Any) -> str:
     """The clock tool's work, as text for the model."""
 
@@ -497,15 +542,19 @@ def tool(action: str = "list", length: str = "", at: str = "", days: str = "", l
             return f"Stopped {id}."
         if action == "snooze":
             snooze(id, float(minutes or SNOOZE_MINUTES))
-            return f"Snoozed {id} for {int(float(minutes or SNOOZE_MINUTES))} minutes."
+            return (f"Snoozed {id} for "
+                    f"{int(float(minutes or SNOOZE_MINUTES))} minutes.")
         if action == "pause":
             return "Paused " + words(describe(pause(id)))
         if action == "resume":
             return "Resumed " + words(describe(resume(id)))
         if action == "add_time":
-            return "Added. " + words(describe(add_time(id, parse_length(length or "1m"))))
+            return "Added. " + words(
+                describe(add_time(id, parse_length(length or "1m")))
+            )
         if action in ("on", "off"):
-            return ("On. " if action == "on" else "Off. ") + words(describe(toggle(id, action == "on")))
+            return ("On. " if action == "on"
+                    else "Off. ") + words(describe(toggle(id, action == "on")))
         st = state()
         if not st["items"]:
             return "No timers or alarms set."
@@ -530,17 +579,29 @@ SCHEMA = {
             "type": "object",
             "properties": {
                 "action": {"type": "string",
-                           "enum": ["timer", "alarm", "list", "cancel", "stop", "snooze", "pause", "resume",
+                           "enum": ["timer", "alarm", "list", "cancel", "stop",
+                                    "snooze", "pause", "resume",
                                     "add_time", "on", "off"]},
-                "length": {"type": "string", "description": "For a timer or add_time: '10m', '1h30m', '90s'."},
-                "at": {"type": "string", "description": "For an alarm: '7:30', '6:45pm', '18:00'."},
+                "length": {"type": "string",
+                           "description": "For a timer or add_time: '10m', "
+                                          "'1h30m', '90s'."},
+                "at": {"type": "string",
+                       "description": "For an alarm: '7:30', '6:45pm', "
+                                      "'18:00'."},
                 "days": {"type": "string",
-                         "description": "For an alarm that repeats: 'weekdays', 'weekends', 'every day', "
+                         "description": "For an alarm that repeats: "
+                                        "'weekdays', 'weekends', 'every day', "
                                         "'mon,wed,fri'. Leave out for once."},
-                "label": {"type": "string", "description": "What it's for: 'Pasta', 'Gym'."},
-                "id": {"type": "string", "description": "Which one, for cancel, stop, snooze, pause, resume, "
-                                                        "add_time, on, off (from list)."},
-                "minutes": {"type": "number", "description": "Snooze length, 9 if left out."},
+                "label": {"type": "string",
+                          "description": "What it's for: 'Pasta', 'Gym'."},
+                "id": {"type": "string", "description": "Which one, for "
+                                                        "cancel, stop, "
+                                                        "snooze, pause, "
+                                                        "resume, "
+                                                        "add_time, on, off "
+                                                        "(from list)."},
+                "minutes": {"type": "number",
+                            "description": "Snooze length, 9 if left out."},
             },
             "required": ["action"],
         },

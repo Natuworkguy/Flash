@@ -116,12 +116,15 @@ COMMANDS = [
                 "chats (/recall <words>; on|off, update, clear)"),
     ("/import-memories", "save the facts in a file to memory "
      "(/import-memories <file>)"),
-    ("/skills", "procedures Flash has learned (/skills show|remove|code <name>, /skills add <code>)"),
+    ("/skills",
+     "procedures Flash has learned (/skills show|remove|code <name>, /skills "
+     "add <code>)"),
     ("/plan", "show the checklist the model is working through"),
     ("/agents", "watch sub-agents work live (/agents <id> for one)"),
     ("/rules", "standing rules: list, /rules allow|ask|never <command>, "
                "/rules allow|ask|never files <folder>, /rules remove N"),
-    ("/tasks", "background tasks: list, /tasks <id> for one's output, /tasks stop <id>"),
+    ("/tasks",
+     "background tasks: list, /tasks <id> for one's output, /tasks stop <id>"),
     ("/sparks", "agents that keep working on a goal (new, chat <name>)"),
     ("/call", "a voice call with a spark: /call <name>; /call take to "
               "take over a call from another Flash; /call incoming "
@@ -1628,7 +1631,8 @@ def print_at_prompt(show: Callable[[], None]) -> None:
     in the background: it can wait for the prompt)."""
 
     app = _session.app if _session is not None else None
-    if app is not None and getattr(app, "loop", None) is not None and app.is_running:
+    if app is not None and getattr(app, "loop",
+                                   None) is not None and app.is_running:
         print_above(show)
         return
     with _held_lock:

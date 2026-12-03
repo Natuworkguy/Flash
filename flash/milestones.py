@@ -79,9 +79,11 @@ def measure(folder: str) -> Optional[dict]:
     if not count.isdigit():
         return None
     tags = _git(folder, "tag", "--sort=-creatordate")
-    first = _git(folder, "log", "--reverse", "--format=%ct", "--max-parents=0", "HEAD")
+    first = _git(folder, "log", "--reverse", "--format=%ct", "--max-parents=0",
+                 "HEAD")
     born = first.split()[0] if first else ""
-    return {"commits": int(count), "tag": tags.split("\n")[0].strip() if tags else "",
+    return {"commits": int(count),
+            "tag": tags.split("\n")[0].strip() if tags else "",
             "born": int(born) if born.isdigit() else 0}
 
 
@@ -99,9 +101,12 @@ def news(seen: Optional[dict], now: dict, at: float) -> tuple[list[str], dict]:
     if seen is None:
         return [], keep
     said = []
-    passed = [c for c in COMMITS if int(seen.get("commits", 0)) < c <= now["commits"]]
+    passed = [
+        c for c in COMMITS if int(seen.get("commits", 0)) < c <= now["commits"]
+    ]
     if passed:
-        said.append(f"the repository just passed {_number(passed[-1])} commits "
+        said.append(f"the repository just passed {_number(passed[-1])} "
+                    "commits "
                     f"({_number(now['commits'])} now)")
     if now["tag"] and now["tag"] != seen.get("tag", ""):
         said.append(f"a new release was tagged: {now['tag']}")
@@ -151,7 +156,8 @@ def tick(now: Optional[float] = None, client=None, start=threading.Thread,
         lines, kept[key] = news(kept.get(key), found, at)
         if not lines:
             continue
-        lead = next((s for s in teamchat._leads(team.id) if not s.paused), None)  # pylint: disable=protected-access
+        lead = next((s for s in teamchat._leads(team.id) if not s.paused),
+                    None)  # pylint: disable=protected-access
         if lead is None:
             continue
         what = "; and ".join(lines)
@@ -161,7 +167,8 @@ def tick(now: Optional[float] = None, client=None, start=threading.Thread,
         def run(team_id=team.id, lead=lead, what=what, name=name) -> None:
             with contextlib.suppress(Exception):
                 note = teamchat.say(team_id, NOTE.format(
-                    lead=f"@{lead.handle.lstrip('@') or lead.id}", project=name or "the project",
+                    lead=f"@{lead.handle.lstrip('@') or lead.id}",
+                    project=name or "the project",
                     what=what), hidden=True)
                 teamchat.answer(team_id, note, client)
 

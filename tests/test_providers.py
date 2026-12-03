@@ -375,7 +375,9 @@ class TestFallbacksAndAuto:
             == "small:2b"
 
 
-def test_a_kept_model_list_comes_back_at_once_and_is_asked_again_behind(monkeypatch):
+def test_a_kept_model_list_comes_back_at_once_and_is_asked_again_behind(
+    monkeypatch,
+):
     import time as _time
 
     from flash import providers
@@ -391,16 +393,21 @@ def test_a_kept_model_list_comes_back_at_once_and_is_asked_again_behind(monkeypa
     monkeypatch.setattr(providers, "_saved_models", lambda: {})
     monkeypatch.setattr(providers, "MODELS_SECONDS", 0)
     providers.forget_models()
-    assert providers.provider_models("p") == [{"name": "m1"}]          # nothing kept: waited for, once
+    # nothing kept: waited for, once
+    assert providers.provider_models("p") == [{"name": "m1"}]
     started = _time.monotonic()
-    assert providers.provider_models("p") == [{"name": "m1"}]          # kept: at once, though old
+    # kept: at once, though old
+    assert providers.provider_models("p") == [{"name": "m1"}]
     assert _time.monotonic() - started < 0.1
     _time.sleep(0.4)
-    assert providers.provider_models("p")[0]["name"] == "m2"            # asked again behind the scenes
+    # asked again behind the scenes
+    assert providers.provider_models("p")[0]["name"] == "m2"
     providers.forget_models()
 
 
-def test_a_slow_provider_shows_as_loading_and_never_holds_up_the_list(echo, monkeypatch):
+def test_a_slow_provider_shows_as_loading_and_never_holds_up_the_list(
+    echo, monkeypatch
+):
     import threading
     import time
 
@@ -416,7 +423,8 @@ def test_a_slow_provider_shows_as_loading_and_never_holds_up_the_list(echo, monk
     began = time.monotonic()
     assert providers.every_model() == []  # nosec B101
     assert time.monotonic() - began < 1  # nosec B101
-    assert providers.loading() == [{"provider": "echo", "first": True}]  # nosec B101
+    assert providers.loading() == [{"provider": "echo",
+                                    "first": True}]  # nosec B101
     gate.set()
     for _ in range(100):
         if not providers.loading():
@@ -429,17 +437,29 @@ def test_a_slow_provider_shows_as_loading_and_never_holds_up_the_list(echo, monk
 def test_a_crashed_provider_says_its_error_not_traceback():
     from flash.providers import _what_failed
 
-    trace = ('Traceback (most recent call last):\n  File "provider.py", line 9, in <module>\n'
-             '    main()\nTypeError: Messages.stream() got an unexpected keyword argument \'fallbacks\'\n')
+    trace = ('Traceback (most recent call last):\n  File "provider.py", line '
+             '9, in <module>\n'
+             '    main()\nTypeError: Messages.stream() got an unexpected '
+             'keyword argument \'fallbacks\'\n')
     assert _what_failed(trace) == (  # nosec B101
-        "TypeError: Messages.stream() got an unexpected keyword argument 'fallbacks'")
+        "TypeError: Messages.stream() got an unexpected keyword argument "
+        "'fallbacks'")
     assert _what_failed("  no key set \n") == "no key set"  # nosec B101
 
 
 def test_a_model_written_another_way_keeps_what_it_can_do(monkeypatch):
-    # The list says opus-5.5 can see; picked as opus-5-5 or claude-opus-5-5, it still can.
-    listed = [{"name": "opus-5.5", "capabilities": ["completion", "tools", "vision"]}]
-    monkeypatch.setattr(providers, "provider_models", lambda provider, wait=True: listed)
-    for picked in ("@claude/opus-5.5", "@claude/opus-5-5", "@claude/claude-opus-5-5", "@claude/Opus-5.5"):
-        assert "vision" in providers.show_payload(picked)["capabilities"], picked
-    assert "vision" not in providers.show_payload("@claude/haiku-9")["capabilities"]
+    # The list says opus-5.5 can see; picked as opus-5-5 or claude-opus-5-5, it
+    # still can.
+    listed = [{"name": "opus-5.5",
+               "capabilities": ["completion", "tools", "vision"]}]
+    monkeypatch.setattr(providers, "provider_models", lambda provider,
+                        wait=True: listed)
+    for picked in ("@claude/opus-5.5", "@claude/opus-5-5",
+                   "@claude/claude-opus-5-5", "@claude/Opus-5.5"):
+        assert "vision" in providers.show_payload(picked)["capabilities"], (
+            picked
+        )
+    assert (
+        "vision"
+        not in providers.show_payload("@claude/haiku-9")["capabilities"]
+    )

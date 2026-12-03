@@ -105,14 +105,14 @@ def test_the_round_ends_with_a_mark():
 def test_server_serves_the_page_state_and_keys():
     url = tether.start()
     try:
-        page = urllib.request.urlopen(url, timeout=5).read().decode()
+        page = urllib.request.urlopen(url, timeout=5).read().decode()  # nosec B310
         assert "<title>Tether</title>" in page
         body = json.dumps({"keys": ["ArrowUp"], "ready": False}).encode()
         req = urllib.request.Request(
             url + "keys?as=you", data=body, method="POST"
         )
-        assert urllib.request.urlopen(req, timeout=5).status == 204
-        raw = urllib.request.urlopen(url + "state", timeout=5).read()
+        assert urllib.request.urlopen(req, timeout=5).status == 204  # nosec B310
+        raw = urllib.request.urlopen(url + "state", timeout=5).read()  # nosec B310
         state = json.loads(raw)
         assert state["players"]["you"]["here"] is True
         assert state["marks"] == list(tether.MARKS)
@@ -134,7 +134,9 @@ def test_the_page_carries_its_own_reflex_and_rules():
     page = tether.PAGE.read_text(encoding="utf-8")
     assert '<meta name="flash-game"' in page
     assert '<meta name="flash-invite" content="/">' in page
-    reflex = page.split('<script type="text/flash-reflex">')[1].split("</script>")[0]
+    reflex = page.split('<script type="text/flash-reflex">')[1].split(
+        "</script>"
+    )[0]
     for colour in ("#ff5a36", "#2f6bff", "#d7ff3a", "#141210"):
         assert colour in reflex
     for word in ("P.go", "P.near", "P.stay", "P.follow", "P.dodge", "M.seen"):

@@ -432,17 +432,22 @@ def _device(entry: Any, name: str) -> Device:
     matches = entry.get("matches") or []
     if isinstance(matches, str):
         matches = [matches]
-    if not isinstance(matches, list) or not all(isinstance(m, str) and m.strip() for m in matches):
+    if not isinstance(matches, list) or not all(
+        isinstance(m, str) and m.strip() for m in matches
+    ):
         raise ExtensionError('"device": "matches" has to be a list of words')
     steps = entry.get("connect") or []
     if isinstance(steps, str):
         steps = [steps]
-    if not isinstance(steps, list) or not all(isinstance(t, str) for t in steps):
+    if not isinstance(steps,
+                      list) or not all(isinstance(t, str) for t in steps):
         raise ExtensionError('"device": "connect" has to be a list of steps')
     if len(steps) > MAX_DEVICE_STEPS:
-        raise ExtensionError(f'"device": at most {MAX_DEVICE_STEPS} steps to connect')
+        raise ExtensionError(f'"device": at most {MAX_DEVICE_STEPS} steps to '
+                             'connect')
     if any(len(t) > DEVICE_STEP_CHARS for t in steps):
-        raise ExtensionError(f'"device": a step is at most {DEVICE_STEP_CHARS} characters')
+        raise ExtensionError('"device": a step is at most '
+                             f'{DEVICE_STEP_CHARS} characters')
     app = _text(entry.get("app"), "device.app")
     if app and not app.startswith(("https://", "http://")):
         raise ExtensionError('"device": "app" has to be a web address')
@@ -450,7 +455,8 @@ def _device(entry: Any, name: str) -> Device:
     if len(prompt) > MAX_DEVICE_PROMPT_CHARS:
         raise ExtensionError(f'"device": "prompt" is at most '
                              f'{MAX_DEVICE_PROMPT_CHARS} characters')
-    return Device(label=label[:40], matches=[m.strip()[:40] for m in matches][:6],
+    return Device(label=label[:40],
+                  matches=[m.strip()[:40] for m in matches][:6],
                   connect=[t.strip() for t in steps if t.strip()], app=app,
                   icon=_text(entry.get("icon"), "device.icon")[:24],
                   prompt=prompt)
@@ -507,7 +513,8 @@ class Extension:
 
         lines = []
         if self.device:
-            lines.append(f"devices: {self.device.label}, on the Devices page with a pairing code of its own")
+            lines.append(f"devices: {self.device.label}, on the Devices page "
+                         "with a pairing code of its own")
             if self.device.prompt:
                 lines.append(
                     f"device prompt: {len(self.device.prompt)} characters "
@@ -1947,25 +1954,30 @@ def inbox_items() -> list[tuple[Extension, list[dict]]]:
         if extension.inbox is None:
             continue
         try:
-            out = _run_bytes(extension, extension.inbox.run, b'{"event": "list"}',
-                             extension.inbox.timeout, f"{extension.name}'s inbox")
+            out = _run_bytes(extension, extension.inbox.run,
+                             b'{"event": "list"}',
+                             extension.inbox.timeout,
+                             f"{extension.name}'s inbox")
             items = json.loads(out.decode("utf-8", "replace") or "[]")
         except (ExtensionError, ValueError):
             continue
         if isinstance(items, dict):
             items = [items]
         if isinstance(items, list):
-            found.append((extension, [i for i in items if isinstance(i, dict)]))
+            found.append((extension,
+                          [i for i in items if isinstance(i, dict)]))
     return found
 
 
-def inbox_answer(extension: Extension, item_id: str, yes: bool, why: str = "") -> None:
+def inbox_answer(extension: Extension, item_id: str, yes: bool,
+                 why: str = "") -> None:
     """Tell EXTENSION's inbox program the user's answer to ITEM_ID."""
 
     if extension.inbox is None:
         return
     _run_bytes(extension, extension.inbox.run,
-               json.dumps({"event": "answer", "id": item_id, "yes": bool(yes), "why": why}).encode(),
+               json.dumps({"event": "answer", "id": item_id, "yes": bool(yes),
+                           "why": why}).encode(),
                extension.inbox.timeout, f"{extension.name}'s inbox")
 
 
@@ -2293,7 +2305,8 @@ def asks(extension: Extension) -> set[str]:
     wants |= {f"speech:{s.name}" for s in extension.speech}
     wants |= {f"tunnel:{t.name}" for t in extension.tunnels}
     for flag, on in (("events", extension.events), ("voice", extension.voice),
-                     ("briefing", extension.briefing), ("inbox", extension.inbox),
+                     ("briefing", extension.briefing),
+                     ("inbox", extension.inbox),
                      ("system one", extension.system_one),
                      ("network", extension.network)):
         if on:

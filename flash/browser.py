@@ -1447,7 +1447,7 @@ _LIVE_START = """async (args) => {
   if (!window.__flashPlay) { const r = await going; return r.error || "It did not start."; }
   window.__flashPlay.promise = going;
   return "";
-}"""
+}"""  # noqa: E501
 
 _LIVE_LOOK = """async ([ms, plan, policy, say, stop]) => {
   const P = window.__flashPlay;
@@ -1467,7 +1467,7 @@ _LIVE_LOOK = """async ([ms, plan, policy, say, stop]) => {
   return { done: false, problem, frames: P.api.frame, t: +P.api.t.toFixed(1), title: document.title,
     log: P.fresh.splice(0), said: P.said.splice(0), memory: memory.slice(0, 2500), plan: P.api.plan,
     actions: P.actions(), threw: P.threw() };
-}"""
+}"""  # noqa: E501
 
 
 def _game_card() -> dict:
@@ -1480,14 +1480,17 @@ def _game_card() -> dict:
     if not is_open():
         return {}
     try:
-        return _session.page.evaluate("""() => {
+        return (
+            _session.page.evaluate("""() => {
           const meta = (n) => document.querySelector(`meta[name="${n}"]`)?.content?.trim() || "";
           const invite = meta("flash-invite");
           let link = "";
           if (invite) { try { const u = new URL(invite, location.href); link = u.href; } catch { link = ""; } }
           const reflex = document.querySelector('script[type="text/flash-reflex"]')?.textContent?.trim() || "";
           return { about: meta("flash-game").slice(0, 3000), invite: link, reflex: reflex.slice(0, 20000) };
-        }""") or {}
+        }""")  # noqa: E501
+            or {}
+        )
     except Exception:  # noqa: BLE001
         return {}
 

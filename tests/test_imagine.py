@@ -1,4 +1,5 @@
-"""Pictures: made by an image model in Ollama, edited, cut out and made bigger."""
+"""Pictures: made by an image model in Ollama, edited, cut out and made
+bigger."""
 
 import base64
 import io
@@ -21,12 +22,14 @@ class Ollama:
         self.names, self.asked = names, []
 
     def list(self):
-        return SimpleNamespace(models=[SimpleNamespace(model=n) for n in self.names])
+        return SimpleNamespace(models=[SimpleNamespace(model=n)
+                                       for n in self.names])
 
     def generate(self, **kw):
         self.asked.append(kw)
         yield SimpleNamespace(completed=4, total=8, image=None)
-        yield SimpleNamespace(completed=8, total=8, image=base64.b64encode(png()).decode())
+        yield SimpleNamespace(completed=8, total=8,
+                              image=base64.b64encode(png()).decode())
 
 
 @pytest.fixture(autouse=True)
@@ -37,9 +40,14 @@ def where(monkeypatch, tmp_path):
 
 def test_a_picture_is_made_by_the_image_model_and_saved():
     client = Ollama()
-    made = imagine.make("A red fox in snow at dawn", "portrait", client=client, count=2)
-    assert len(made) == 2 and made[0] != made[1] and made[0].name.startswith("a-red-fox-in-snow-at-dawn")
-    assert client.asked[0]["model"] == "x/z-image-turbo:latest" and (client.asked[0]["width"], client.asked[0]["height"]) == (832, 1216)
+    made = imagine.make("A red fox in snow at dawn", "portrait", client=client,
+                        count=2)
+    assert (len(made) == 2 and made[0] != made[1]
+            and made[0].name.startswith("a-red-fox-in-snow-at-dawn"))
+    assert client.asked[0]["model"] == "x/z-image-turbo:latest" and (
+        client.asked[0]["width"],
+        client.asked[0]["height"],
+    ) == (832, 1216)
     assert Image.open(made[0]).size == (8, 8)
 
 
@@ -70,5 +78,7 @@ def test_upscale_makes_it_bigger(where):
 
 
 def test_the_tool_says_errors_plainly():
-    assert tools.image_tool("edit", prompt="night").startswith("Error: edit needs the picture's path")
+    assert tools.image_tool("edit",
+                            prompt="night").startswith("Error: edit needs the "
+                                                       "picture's path")
     assert tools.image_tool("paint").startswith("Error: action is")

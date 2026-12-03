@@ -4,9 +4,16 @@ from flash import scope, tools
 
 
 def test_reads_only_and_never():
-    assert scope.parse("only change web.py and cli.py please") == (["web.py", "cli.py"], [])
-    assert scope.parse("Fix the bug but don't touch the README.md or tests/") == ([], ["README.md", "tests/"])
-    assert scope.parse("leave `flash/ai.py` alone, just edit flash/web/*.html") == (["flash/web/*.html"], ["flash/ai.py"])
+    assert scope.parse("only change web.py and cli.py please") == (
+        ["web.py", "cli.py"],
+        [],
+    )
+    assert scope.parse(
+        "Fix the bug but don't touch the README.md or tests/"
+    ) == ([], ["README.md", "tests/"])
+    assert scope.parse(
+        "leave `flash/ai.py` alone, just edit flash/web/*.html"
+    ) == (["flash/web/*.html"], ["flash/ai.py"])
     assert scope.parse("make the button blue") == ([], [])
 
 
@@ -29,7 +36,9 @@ def test_write_outside_is_refused(tmp_path, monkeypatch):
         out = tools.run_tool(("write", {"path": "other.txt", "content": "x"}))
         assert out.startswith("Not written")
         assert not (tmp_path / "other.txt").exists()
-        assert tools._out_of_scope("write", {"path": "notes.txt", "content": "hi"}) is None
+        assert tools._out_of_scope("write",
+                                   {"path": "notes.txt",
+                                    "content": "hi"}) is None
         assert tools._out_of_scope("read", {"path": "other.txt"}) is None
     finally:
         scope.clear()

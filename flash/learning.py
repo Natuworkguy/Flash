@@ -111,23 +111,29 @@ line each, nothing the project's memory below already says."""
 PROJECT_TASK = " And save what it taught you about this project in the " \
     "project's memory."
 
-# Said by the user, a decision or a standing preference is worth keeping at once, not ten messages later: the
-# next turn may already be in a new session.
+# Said by the user, a decision or a standing preference is worth keeping at
+# once, not ten messages later: the next turn may already be in a new session.
 import re as _re  # noqa: E402
 
 DECIDED = _re.compile(
-    r"\b(let'?s (go|stick) with|we'?ll (go with|use)|(i|we) (decided|chose|picked|went with)|decided (to|on)|"
-    r"from now on|going forward|always (use|do|write|keep|put|call|ask)|never (use|do|write|put|call|again)|"
-    r"don'?t ever|stop (doing|using|adding)|i (prefer|want you to|like it when|hate it when)|"
-    r"(use|call it|name it) .{1,40} instead|stick to|the rule is|make sure (you|to) always)\b", _re.I)
+    r"\b(let'?s (go|stick) with|we'?ll (go with|use)|(i|we) "
+    r"(decided|chose|picked|went with)|decided (to|on)|"
+    r"from now on|going forward|always (use|do|write|keep|put|call|ask)|never "
+    r"(use|do|write|put|call|again)|"
+    r"don'?t ever|stop (doing|using|adding)|i (prefer|want you to|like it "
+    r"when|hate it when)|"
+    r"(use|call it|name it) .{1,40} instead|stick to|the rule is|make sure "
+    r"(you|to) always)\b", _re.I)
 
-DECISION_GUIDE = """The user just stated a decision or a standing preference. Keep it now, so it is never asked again: the decision as one short line that starts with "Decided:" and ends with the reason when they gave one, in the project's memory (remember with project true) when it is about the project, else in plain memory. If an older line says the opposite, correct that line instead of adding a second one. Save nothing for a choice that only held for this one task."""
+DECISION_GUIDE = """The user just stated a decision or a standing preference. Keep it now, so it is never asked again: the decision as one short line that starts with "Decided:" and ends with the reason when they gave one, in the project's memory (remember with project true) when it is about the project, else in plain memory. If an older line says the opposite, correct that line instead of adding a second one. Save nothing for a choice that only held for this one task."""  # noqa: E501
 
 
 def decided(text: str) -> bool:
-    """Whether TEXT, the user's words, states a decision or a standing preference."""
+    """Whether TEXT, the user's words, states a decision or a standing
+    preference."""
 
     return bool(DECIDED.search(text or ""))
+
 
 PROFILE_TASK = " Then, only if the conversation showed something lasting " \
     "about the user that the profile misses or gets wrong, update that " \
@@ -255,7 +261,8 @@ class Review:
     # Whether it may rewrite the user profile (flash/usermodel.py), which
     # it does alongside memory while the setting is on.
     profile: bool = False
-    # Started because the user stated a decision or a standing preference: kept at once.
+    # Started because the user stated a decision or a standing preference: kept
+    # at once.
     decision: bool = False
     actions: list[str] = field(default_factory=list)
     reply: str = ""
@@ -414,7 +421,8 @@ def review_messages(review: Review, messages: list[dict]) -> list[dict]:
                 + (PROJECT_TASK if review.memory and review.project
                    else "")
                 + (PROFILE_TASK if review.profile else "")
-                + (" First of all, keep the decision or preference the user just stated." if review.decision else "")
+                + (" First of all, keep the decision or preference the user "
+                   "just stated." if review.decision else "")
             ),
         },
     ]
@@ -503,6 +511,7 @@ def _review(review: Review, messages: list[dict], host: str, model: str):
         client = providers.client(host)
         tools = _schemas(_allowed(review))
         chat = review_messages(review, messages)
+
         def ask(convo: list, with_tools: bool) -> loop.Reply:
             reply, calls = _stream(client, model, convo,
                                    tools if with_tools else None)
@@ -583,7 +592,8 @@ def after_turn(
 
         due_skills = bool(skill_every) and _state.tool_calls >= skill_every
         due_memory = bool(memory_every) and _state.turns >= memory_every
-        asked = next((m.get("content") for m in reversed(messages) if m.get("role") == "user"
+        asked = next((m.get("content") for m in reversed(messages)
+                      if m.get("role") == "user"
                       and isinstance(m.get("content"), str)), "")
         due_decision = bool(memory_every) and decided(asked)
         due_memory = due_memory or due_decision

@@ -957,7 +957,8 @@ def _provider_read(account: dict, uid: str) -> dict:
 
 
 # What servers call the trash, when the server does not mark it \Trash itself.
-TRASH_NAMES = ("Trash", "[Gmail]/Trash", "[Google Mail]/Trash", "Deleted Items", "Deleted Messages", "Deleted",
+TRASH_NAMES = ("Trash", "[Gmail]/Trash", "[Google Mail]/Trash",
+               "Deleted Items", "Deleted Messages", "Deleted",
                "INBOX.Trash", "Bin", "[Gmail]/Bin")
 
 
@@ -974,8 +975,14 @@ def _marked_folder(box: imaplib.IMAP4, flag: str, usual: tuple) -> str:
         return ""
     names = []
     for line in data or []:
-        text = line.decode("utf-8", "replace") if isinstance(line, bytes) else str(line or "")
-        found = re.match(r'\((?P<flags>[^)]*)\)\s+(?:"[^"]*"|NIL)\s+(?P<name>.+)$', text)
+        text = (
+            line.decode("utf-8", "replace")
+            if isinstance(line, bytes)
+            else str(line or "")
+        )
+        found = re.match(
+            r'\((?P<flags>[^)]*)\)\s+(?:"[^"]*"|NIL)\s+(?P<name>.+)$', text
+        )
         if not found:
             continue
         name = found.group("name").strip()
@@ -1007,7 +1014,8 @@ def trash(uid: str, account: str = "", folder: str = "INBOX") -> str:
     try:
         bin_name = _trash_folder(box)
         if not bin_name:
-            raise MailError(f"{account['address']} has no trash folder Flash can find.")
+            raise MailError(f"{account['address']} has no trash folder Flash "
+                            "can find.")
         quoted = '"' + folder.replace("\\", "\\\\").replace('"', '\\"') + '"'
         status, _ = box.select(quoted)
         if status != "OK":
@@ -1023,7 +1031,9 @@ def trash(uid: str, account: str = "", folder: str = "INBOX") -> str:
         if status != "OK":
             raise MailError(f"Moving message {uid} to {bin_name} failed.")
     except imaplib.IMAP4.error as e:
-        raise MailError(f"Moving message {uid} to the trash failed: {_said(e)}") from None
+        raise MailError(
+            f"Moving message {uid} to the trash failed: {_said(e)}"
+        ) from None
     finally:
         _close(box)
     return bin_name

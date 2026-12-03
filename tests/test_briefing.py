@@ -391,7 +391,8 @@ def test_reading_something_has_the_dot_looked_at_again(monkeypatch):
 def test_flash_reads_the_briefing_out_and_marks_it_read(monkeypatch):
     from flash import briefing, tools
 
-    fake = [{"id": "spark:1", "label": "Spark report", "title": "Repo Watch", "body": "CI is green again.", "at": 1}]
+    fake = [{"id": "spark:1", "label": "Spark report", "title": "Repo Watch",
+             "body": "CI is green again.", "at": 1}]
     monkeypatch.setattr(briefing, "cards", lambda *a, **k: list(fake))
     heard = []
     briefing.on_seen(lambda: heard.append(True))
@@ -415,7 +416,8 @@ class _Now:
 
 def test_dismissed_emails_go_to_the_trash_only_when_switched_on(monkeypatch):
     trashed = []
-    monkeypatch.setattr(mail, "trash", lambda uid, account="": trashed.append((account, uid)) or "Trash")
+    monkeypatch.setattr(mail, "trash", lambda uid,
+                        account="": trashed.append((account, uid)) or "Trash")
     monkeypatch.setattr(briefing.threading, "Thread", _Now)
     monkeypatch.delenv(briefing.TRASH_SETTING, raising=False)
     assert briefing.trash_dismissed_email() is False  # nosec B101  (off by default)
@@ -423,7 +425,8 @@ def test_dismissed_emails_go_to_the_trash_only_when_switched_on(monkeypatch):
     assert trashed == []  # nosec B101
 
     monkeypatch.setenv(briefing.TRASH_SETTING, "on")
-    briefing.dismiss(["email:me@example.com:42", "wait:w1", "email:bad"], now=NOW)
+    briefing.dismiss(["email:me@example.com:42", "wait:w1", "email:bad"],
+                     now=NOW)
     assert trashed == [("me@example.com", "42")]  # nosec B101
 
 

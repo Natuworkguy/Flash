@@ -29,15 +29,15 @@ import os
 import re
 import secrets
 import shlex
-import socket
 import shutil
+import socket
 import subprocess  # nosec B404
 import sys
 import threading
 import time
 import urllib.error
-import urllib.request
 import urllib.parse
+import urllib.request
 import uuid
 import webbrowser
 from collections import Counter, deque
@@ -58,7 +58,6 @@ import segno
 from rich.text import Text
 
 from . import agent as subagents
-from . import btw as btw_side
 from . import (
     asked_on,
     background,
@@ -84,8 +83,8 @@ from . import (
     learning,
     livedocs,
     llamacpp,
-    loop,
     loaders,
+    loop,
     meeting,
     memory,
     modelchain,
@@ -117,6 +116,7 @@ from . import (
     worknotes,
     workspace,
 )
+from . import btw as btw_side
 from .emojis import EMOJIS
 from .models import full_name
 from .presets import asks_yes_or_no
@@ -240,7 +240,8 @@ color:#f5f4ee;display:grid;place-items:center;height:100vh;margin:0">
 
 STATIC = {"orbit.woff2": "font/woff2", "logo-icon.svg": "image/svg+xml"}
 
-# Flash's own colour picker, opened in place of the system's by every colour field.
+# Flash's own colour picker, opened in place of the system's by every colour
+# field.
 STATIC["colour.js"] = "text/javascript; charset=utf-8"
 
 # Newsreader, the face the agent writes in: its replies and the
@@ -499,7 +500,8 @@ class Chat:
     # {"id", "text", "mode"}. A "steer" one goes to the model at the
     # running turn's next step; a "queue" one becomes the next turn.
     pending: list[dict] = field(default_factory=list)
-    # Side questions answered while a turn ran, for the model at its next step: (question, answer).
+    # Side questions answered while a turn ran, for the model at its next step:
+    # (question, answer).
     asides: list = field(default_factory=list)
     stop: threading.Event = field(default_factory=threading.Event)
     # The turn running now came from voice mode: its reply is heard, so
@@ -886,7 +888,8 @@ class Access:
         room. One of each kind at most."""
 
         with self._lock:
-            found = [b for b in self._browsers.values() if b["id"] == browser_id]
+            found = [b for b in self._browsers.values()
+                     if b["id"] == browser_id]
             if not found:
                 return False
             kind = device_kind(found[0].get("product", ""))
@@ -903,7 +906,9 @@ class Access:
 
         with self._lock:
             for b in self._browsers.values():
-                if b.get("desk") and (not kind or device_kind(b.get("product", "")) == kind):
+                if b.get("desk") and (
+                    not kind or device_kind(b.get("product", "")) == kind
+                ):
                     return b["id"]
         return ""
 
@@ -1028,7 +1033,8 @@ class Pairing:
 
     def _prune(self) -> None:
         now = time.time()
-        for ext in [e for e, c in self._codes.items() if not c[0] or now > c[1]]:
+        for ext in [e for e,
+                    c in self._codes.items() if not c[0] or now > c[1]]:
             del self._codes[ext]
 
     def waiting(self) -> bool:
@@ -1043,7 +1049,8 @@ class Pairing:
 
         with self._lock:
             self._prune()
-            return {e: {"code": c[0], "expires": c[1]} for e, c in self._codes.items()}
+            return {e: {"code": c[0], "expires": c[1]} for e,
+                    c in self._codes.items()}
 
     def announce(self, port: int) -> None:
         """While a code is waiting, say once a second, to this network
@@ -1438,12 +1445,16 @@ class Session:
 
     # Chats ---------------------------------------------------------
 
-
     def _device_id(self, key: str) -> str:
         """The id of the paired device holding KEY, or "" for a page."""
 
         found = self.access.about(key)
-        return found.get("id", "") if DEVICE_AGENT in found.get("agent", "") else ""
+        return (
+            found.get("id", "")
+            if DEVICE_AGENT in found.get("agent", "")
+            else ""
+        )
+
     def new_chat(self, project: str = "", spark: str = "") -> Chat:
         if project and workspace.project(project) is None:
             raise KeyError(project)
@@ -1923,7 +1934,8 @@ class Session:
                 chat = self.chats.get(chat_id)
                 if chat is None or chat.busy or chat.queued:
                     continue
-                if not (subagents.unseen(self.owned(chat_id)) or chat_id in ended):
+                if not (subagents.unseen(self.owned(chat_id))
+                        or chat_id in ended):
                     continue
                 if self.wakes.get(chat_id, 0) >= MAX_WAKES_IN_A_ROW:
                     continue
@@ -2349,8 +2361,9 @@ class Session:
         pending list instead: MODE "steer" hands it to the model at the
         running turn's next step, "now" stops the running turn and makes
         it the next one, and anything else makes it the next turn after
-        those already waiting. WAKE is a turn nobody typed: a sub-agent finished, and the
-        model is woken to report back. It never waits in line.
+        those already waiting. WAKE is a turn nobody typed: a sub-agent
+        finished, and the model is woken to report back. It never waits in
+        line.
         """
 
         text = text.strip()
@@ -2426,7 +2439,8 @@ class Session:
 
         if wake:
             self.started.pop(chat.id, None)
-            self.emit(chat, note_card or {"type": "note", "text": note or WAKE_TEXT})
+            self.emit(chat,
+                      note_card or {"type": "note", "text": note or WAKE_TEXT})
             return
         self.wakes[chat.id] = 0
         if chat.title == "New chat":
@@ -2500,12 +2514,15 @@ class Session:
                 say(done=True, error=f"{exc.__class__.__name__}: {exc}")
                 return
             say(done=True)
-            # The working model hears of it: at its next step while a turn runs, else with the next message.
+            # The working model hears of it: at its next step while a turn
+            # runs, else with the next message.
             with self._lock:
                 if chat.busy or chat.queued:
                     chat.asides.append((question, said))
                 else:
-                    chat.messages.append(ai._message("user", side.aside(question, said)))
+                    chat.messages.append(
+                        ai._message("user", side.aside(question, said))
+                    )
 
         say(question=question)
         threading.Thread(target=answer, daemon=True).start()
@@ -2966,7 +2983,8 @@ class Session:
         })
 
     def take_asides(self, chat: Chat) -> list:
-        """Side questions answered since the model's last step, taken off the list."""
+        """Side questions answered since the model's last step, taken off the
+        list."""
 
         with self._lock:
             taken, chat.asides = chat.asides, []
@@ -3567,8 +3585,11 @@ SWITCH_MODEL_TOOL = {
         "parameters": {
             "type": "object",
             "properties": {
-                "model": {"type": "string", "description": "The model, as named in the model menu (\"Fable 5.2\")."},
-                "why": {"type": "string", "description": "A few words: what it is for."},
+                "model": {"type": "string",
+                          "description": "The model, as named in the model "
+                                         "menu (\"Fable 5.2\")."},
+                "why": {"type": "string",
+                        "description": "A few words: what it is for."},
             },
             "required": ["model"],
         },
@@ -3589,7 +3610,10 @@ def find_model(asked: str, listed: list[str]) -> str:
     want = _model_key(asked)
     if not want:
         return ""
-    keys = {name: _model_key(name.split(":")[0].split("/")[-1].removeprefix("@")) for name in listed}
+    keys = {
+        name: _model_key(name.split(":")[0].split("/")[-1].removeprefix("@"))
+        for name in listed
+    }
     for name, key in keys.items():
         if key == want or _model_key(name) == want:
             return name
@@ -3614,15 +3638,25 @@ def switch_model(session: "Session", chat: Chat, args: dict, ai_mod) -> str:
         return f"Already on {model}."
     why = " ".join(str(args.get("why") or "").split())[:120]
     if not flash_tools.ultra_auto() and not flash_tools._user_allows(
-            f"Switch this chat to {model}" + (f" ({why})" if why else "") + "?"):
-        return f"The user said no: this chat stays on {chat_model(chat) or 'its model'}."
+        f"Switch this chat to {model}" + (f" ({why})" if why else "") + "?"
+    ):
+        return ("The user said no: this chat stays on "
+                f"{chat_model(chat) or 'its model'}.")
     before = chat_model(chat)
     chat.model = model
-    session.emit(chat, {"type": "note", "text": f"Switched to {model}" + (f": {why}" if why else "") + "."})
+    session.emit(
+        chat,
+        {
+            "type": "note",
+            "text": f"Switched to {model}" + (f": {why}" if why else "") + ".",
+        },
+    )
     session.hub.publish({"type": "chats", "chat": chat.id})
     session.save(chat)
-    return (f"Switched from {before or 'the default'} to {model}. Your next step runs on it. "
-            "Switch back with switch_model when that part is done, if the user asked.")
+    return (f"Switched from {before or 'the default'} to {model}. Your next "
+            "step runs on it. "
+            "Switch back with switch_model when that part is done, if the "
+            "user asked.")
 
 
 def chat_tools(chat: Chat) -> list[dict]:
@@ -5149,9 +5183,11 @@ def _respond(
                 messages.append(ai._message(
                     "user", f"{STEER_NOTE}\n{said}", shown_files or None,
                 ))
-            # And what they asked on the side meanwhile, with the answer they got.
+            # And what they asked on the side meanwhile, with the answer they
+            # got.
             for question, said in session.take_asides(chat):
-                messages.append(ai._message("user", btw_side.aside(question, said)))
+                messages.append(ai._message("user",
+                                            btw_side.aside(question, said)))
 
         # The one agent loop (loop.py): an empty reply is asked for
         # again, changed code is checked, and at the round limit the
@@ -5193,9 +5229,11 @@ def _respond(
         chat.messages.extend(ai._worth_keeping(convo, keep_from))
         if reply.content:
             chat.messages.append(ai._message("assistant", reply.content))
-    # Side questions answered after the turn's last step: kept for the next one.
+    # Side questions answered after the turn's last step: kept for the next
+    # one.
     for question, said in session.take_asides(chat):
-        chat.messages.append(ai._message("user", btw_side.aside(question, said)))
+        chat.messages.append(ai._message("user",
+                                         btw_side.aside(question, said)))
 
     if not nothing:
         session.emit(chat, {
@@ -5521,7 +5559,7 @@ MODEL_SIZES: dict[str, int] = {}
 def _quietly(job) -> None:
     try:
         job()
-    except Exception:  # noqa: BLE001  (a warm-up; the menu asks again)
+    except Exception:  # noqa: BLE001, S110  (a warm-up; the menu asks again)
         pass
 
 
@@ -5704,7 +5742,8 @@ def voice_models(session: "Session") -> dict:
                 # An extension's: nothing to download or delete.
                 "extension": voice.is_extension(c.name),
                 # This Mac's own (Siri's): the same.
-                "system": voice.siri.is_siri(c.name) or voice.apple_listen.is_apple(c.name),
+                "system": voice.siri.is_siri(c.name)
+                or voice.apple_listen.is_apple(c.name),
                 "installed": getattr(voice, installed)(c.name),
                 "current": c.name == in_use,
                 # A Phonon or Kokoro voice or a Moonshine model, with
@@ -5852,7 +5891,9 @@ def self_update(session: Session, name: str, quiet: bool = False) -> dict:
         if new.name != have.name:
             raise extensions.ExtensionError(
                 f"it is now called {new.name!r}")
-        if extensions.tree_digest(checkout) == extensions.tree_digest(have.path):
+        if extensions.tree_digest(checkout) == extensions.tree_digest(
+            have.path
+        ):
             extensions.discard(checkout)
             return {"status": "current", "name": have.name,
                     "version": have.version}
@@ -6147,14 +6188,18 @@ def command(session: Session, body: dict, browser: str = "") -> dict:
         # Only Flash sets a timer or an alarm (its clock tool, when asked):
         # the page and devices change and stop the ones it set.
         if arg in ("timer", "alarm"):
-            raise ValueError("Ask Flash to set it: “set a timer for 10 minutes”.")
+            raise ValueError("Ask Flash to set it: “set a timer for 10 "
+                             "minutes”.")
         try:
             if arg in ("cancel", "stop", "pause", "resume"):
                 getattr(clock, arg)(str(body.get("id") or ""))
             elif arg == "snooze":
-                clock.snooze(str(body.get("id") or ""), float(body.get("minutes") or clock.SNOOZE_MINUTES))
+                clock.snooze(str(body.get("id") or ""),
+                             float(body.get("minutes")
+                                   or clock.SNOOZE_MINUTES))
             elif arg == "add_time":
-                clock.add_time(str(body.get("id") or ""), clock.parse_length(body.get("length") or "1m"))
+                clock.add_time(str(body.get("id") or ""),
+                               clock.parse_length(body.get("length") or "1m"))
             elif arg in ("on", "off"):
                 clock.toggle(str(body.get("id") or ""), arg == "on")
             else:
@@ -6278,8 +6323,10 @@ def command(session: Session, body: dict, browser: str = "") -> dict:
             models, prompt = compare.parse(arg)
         except ValueError as exc:
             raise ValueError(str(exc)) from None
-        history = list(session.chat(chat_id).messages) if chat_id in session.chats else []
-        return compare.run(ai._client(), models, prompt, ai._chat_options(), history=history)
+        history = (list(session.chat(chat_id).messages)
+                   if chat_id in session.chats else [])
+        return compare.run(ai._client(), models, prompt, ai._chat_options(),
+                           history=history)
 
     if name.startswith("course"):
         return _course_command(session, name, arg, body)
@@ -6293,7 +6340,8 @@ def command(session: Session, body: dict, browser: str = "") -> dict:
         return _worktree_command(session, name, arg, chat_id, body)
 
     if name == "compare-keep":
-        # Carry on the chat from one side: its answer kept as the reply, and its model the chat's from now on.
+        # Carry on the chat from one side: its answer kept as the reply, and
+        # its model the chat's from now on.
         from . import compare
 
         prompt, answer, model = compare.keep(arg, str(body.get("side") or "a"))
@@ -6593,8 +6641,10 @@ def command(session: Session, body: dict, browser: str = "") -> dict:
         stop = getattr(session, "stop_server", None)
         if stop is None:
             raise ValueError("This Flash can't be stopped from here.")
-        if not body.get("force") and any(c.busy or c.queued for c in session.chats.values()):
-            raise ValueError("A reply is still being written. Stop it first, or stop anyway.")
+        if not body.get("force") and any(c.busy or c.queued
+                                         for c in session.chats.values()):
+            raise ValueError("A reply is still being written. Stop it first, "
+                             "or stop anyway.")
         session.hub.publish({"type": "server-stopping"})
         threading.Timer(RESTART_DELAY, stop).start()
         return {"stopping": True}
@@ -6674,12 +6724,15 @@ def command(session: Session, body: dict, browser: str = "") -> dict:
     if name == "skill-add-code":
         # A skill someone gave as a code, saved as one of the user's.
         try:
-            message = skills.add_from_code(str(body.get("code") or ""), name=arg or "",
+            message = skills.add_from_code(str(body.get("code") or ""),
+                                           name=arg or "",
                                            replace=bool(body.get("replace")))
         except (skills.SkillError, OSError) as exc:
             raise ValueError(str(exc)) from None
         learning.refresh()
-        return {"message": message, "name": skills.read_code(str(body.get("code") or ""))["name"] if not arg else arg}
+        return {"message": message,
+                "name": skills.read_code(str(body.get("code") or ""))["name"]
+                if not arg else arg}
 
     if name in ("skill-save", "skill-delete"):
         found = skills.find(arg)
@@ -7073,7 +7126,8 @@ def command(session: Session, body: dict, browser: str = "") -> dict:
         except extensions.ExtensionError as exc:
             raise ValueError(str(exc)) from None
         values = extensions.shown_values(ext)
-        # Said at once, so a device showing it (a robot's eye colour) changes as you pick it.
+        # Said at once, so a device showing it (a robot's eye colour) changes
+        # as you pick it.
         setting = str(body.get("id") or "")
         if session is not None:
             session.hub.publish({"type": "extension-setting", "name": ext.name,
@@ -7121,11 +7175,21 @@ def command(session: Session, body: dict, browser: str = "") -> dict:
             # every one listening otherwise.
             to = session.access.desk("robot") if session is not None else ""
         if session is not None:
-            session.hub.publish({"type": "extension-signal", "name": ext.name,
-                                 "signal": signal, "data": data,
-                                 **({"from": sender.get("id", "")} if sender.get("id") and
-                                    DEVICE_AGENT in sender.get("agent", "") else {}),
-                                 **({"to": to} if to else {})})
+            session.hub.publish(
+                {
+                    "type": "extension-signal",
+                    "name": ext.name,
+                    "signal": signal,
+                    "data": data,
+                    **(
+                        {"from": sender.get("id", "")}
+                        if sender.get("id")
+                        and DEVICE_AGENT in sender.get("agent", "")
+                        else {}
+                    ),
+                    **({"to": to} if to else {}),
+                }
+            )
         return {}
 
     if name == "extension-remove":
@@ -7217,7 +7281,8 @@ def command(session: Session, body: dict, browser: str = "") -> dict:
         ), "remember": remembering()}
 
     if name == "shortcut-window":
-        # Settings > General: the Flash shortcut opens Flash as an app of its own, or in the browser.
+        # Settings > General: the Flash shortcut opens Flash as an app of its
+        # own, or in the browser.
         if arg in ("app", "browser"):
             ai.set_config_var(WINDOW_SETTING, "1" if arg == "app" else "0")
             from . import launcher
@@ -7226,7 +7291,7 @@ def command(session: Session, body: dict, browser: str = "") -> dict:
                 try:
                     if launcher.place().exists():
                         launcher.install()
-                except Exception:  # noqa: BLE001 -- the setting is saved either way
+                except Exception:  # noqa: BLE001, S110 -- the setting is saved either way
                     pass
             threading.Thread(target=remake, daemon=True).start()
         return {"window": opens_in_window(), "mac": sys.platform == "darwin"}
@@ -7803,7 +7868,8 @@ def command(session: Session, body: dict, browser: str = "") -> dict:
     if name in ("inbox-yes", "inbox-no"):
         from . import inbox
 
-        said = inbox.answer(arg, name == "inbox-yes", str(body.get("why") or ""))
+        said = inbox.answer(arg, name == "inbox-yes",
+                            str(body.get("why") or ""))
         session.hub.publish({"type": "sparks"})
         return {"said": said, "items": inbox.items()}
 
@@ -7813,18 +7879,24 @@ def command(session: Session, body: dict, browser: str = "") -> dict:
 
         item = body.get("item") if isinstance(body.get("item"), dict) else {}
         try:
-            got = inbox.notify(str(item.get("from") or item.get("label") or "Extension"),
-                               str(item.get("title") or ""), str(item.get("body") or ""),
-                               id=str(item.get("id") or ""), url=str(item.get("url") or ""),
-                               ask=bool(item.get("ask")), detail=str(item.get("detail") or ""),
-                               colour=str(item.get("colour") or item.get("color") or ""))
+            got = inbox.notify(str(item.get("from") or item.get("label")
+                                   or "Extension"),
+                               str(item.get("title") or ""),
+                               str(item.get("body") or ""),
+                               id=str(item.get("id") or ""),
+                               url=str(item.get("url") or ""),
+                               ask=bool(item.get("ask")),
+                               detail=str(item.get("detail") or ""),
+                               colour=str(item.get("colour")
+                                          or item.get("color") or ""))
         except ValueError as exc:
             return {"error": str(exc)}
         session.hub.publish({"type": "sparks"})
         return {"id": got}
 
     if name == "inbox-answer":
-        # From an extension's page: the user's answer to one it asked, or null while it waits
+        # From an extension's page: the user's answer to one it asked, or null
+        # while it waits
         from . import inbox
 
         return {"answer": inbox.answer_of(str(body.get("from") or ""), arg)}
@@ -7839,7 +7911,8 @@ def command(session: Session, body: dict, browser: str = "") -> dict:
         return {"items": inbox.items()}
 
     if name == "setup-status":
-        # The first run's checklist: what is set up already, so it only asks for the rest.
+        # The first run's checklist: what is set up already, so it only asks
+        # for the rest.
         from . import calendars, mail
 
         kept = " \n".join(memory.list_memory()).lower()
@@ -7847,7 +7920,8 @@ def command(session: Session, body: dict, browser: str = "") -> dict:
             "model": bool(ai.Config.model),
             "you": "the user's name is" in kept or "name:" in kept,
             "mail": mail.configured(),
-            "calendar": calendars.google_connected() or bool(calendars.feeds()) or calendars.apple_connected(),
+            "calendar": calendars.google_connected() or bool(calendars.feeds())
+            or calendars.apple_connected(),
             "files": "documents are in" in kept or "files are in" in kept,
             "phone": bool(session.lan or session.tunnel.url),
         }
@@ -7859,10 +7933,13 @@ def command(session: Session, body: dict, browser: str = "") -> dict:
             said.append(memory.add_memory(f"The user's name is {who}."))
         how = " ".join(str(body.get("style") or "").split())[:200]
         if how:
-            said.append(memory.add_memory(f"How the user likes answers: {how}."))
+            said.append(
+                memory.add_memory(f"How the user likes answers: {how}.")
+            )
         where = " ".join(str(body.get("folder") or "").split())[:300]
         if where:
-            said.append(memory.add_memory(f"The user's documents are in {where}."))
+            said.append(memory.add_memory("The user's documents are in "
+                                          f"{where}."))
         return {"saved": len(said)}
 
     if name == "setup-engines":
@@ -7953,7 +8030,8 @@ def command(session: Session, body: dict, browser: str = "") -> dict:
             raise ValueError("Say which point to go back to.") from None
         message = checkpoint.undo_to(index)
         if chat_id in session.chats:
-            session.emit(session.chat(chat_id), {"type": "note", "text": message})
+            session.emit(session.chat(chat_id),
+                         {"type": "note", "text": message})
         return {"message": message, "turns": checkpoint.history()}
 
     if name == "undo":
@@ -8184,17 +8262,24 @@ def _worktree_command(session: "Session", name: str, arg: str,
     try:
         if name == "worktrees":
             listed = worktrees.listing(base)
-            current = chat.worktree if chat.worktree and os.path.isdir(chat.worktree) else ""
+            current = (chat.worktree if chat.worktree
+                       and os.path.isdir(chat.worktree) else "")
             for wt in listed:
-                wt["current"] = (os.path.realpath(wt["path"]) == os.path.realpath(current)) if current else wt["main"]
+                wt["current"] = (
+                    (os.path.realpath(wt["path"]) == os.path.realpath(current))
+                    if current
+                    else wt["main"]
+                )
             return {"worktrees": listed, "repo": worktrees.repo_of(base)}
         if chat.busy or chat.queued:
             raise ValueError("Wait for the reply to finish first.")
         said = ""
         if name == "worktree-new":
-            made = worktrees.create(base, arg or body.get("label") or chat.title)
+            made = worktrees.create(base,
+                                    arg or body.get("label") or chat.title)
             chat.worktree = made["path"]
-            said = f"This chat now works in its own worktree, on the branch {made['branch']}."
+            said = ("This chat now works in its own worktree, on the branch "
+                    f"{made['branch']}.")
         elif name == "worktree-use":
             if not arg:
                 chat.worktree = ""
@@ -8202,7 +8287,8 @@ def _worktree_command(session: "Session", name: str, arg: str,
             else:
                 picked = worktrees.find(base, arg)
                 chat.worktree = "" if picked["main"] else picked["path"]
-                said = (f"This chat now works in the worktree on {picked['branch']}." if chat.worktree
+                said = ("This chat now works in the worktree on "
+                        f"{picked['branch']}." if chat.worktree
                         else "This chat works in the main checkout again.")
         elif name == "worktree-merge":
             said = worktrees.merge(base, arg or chat.worktree)
@@ -8210,7 +8296,9 @@ def _worktree_command(session: "Session", name: str, arg: str,
             path = arg or chat.worktree
             said = worktrees.remove(base, path, force=bool(body.get("force")))
             for other in session.chats.values():
-                if other.worktree and os.path.realpath(other.worktree) == os.path.realpath(path):
+                if other.worktree and os.path.realpath(
+                    other.worktree
+                ) == os.path.realpath(path):
                     other.worktree = ""
         else:
             raise ValueError("no such worktree step")
@@ -8238,7 +8326,8 @@ def _meeting_post(session: "Session", path: str, body: dict) -> dict:
             if project and workspace.project(project) is None:
                 project = ""
             chat = session.new_chat(project=project)
-            chat.title = f"Meeting, {started.began:%b} {started.began.day} {started.began:%H:%M}"
+            chat.title = (f"Meeting, {started.began:%b} {started.began.day} "
+                          f"{started.began:%H:%M}")
             chat.auto_title = chat.title
             session.hub.publish({"type": "chats", "chat": chat.id})
             started.chat = chat.id
@@ -8266,8 +8355,10 @@ def _meeting_post(session: "Session", path: str, body: dict) -> dict:
                 if asked:
                     heard["asked"] = [ask["ask"] for ask in asked]
                 elif found.notes_due() and not (chat.busy or chat.queued):
-                    session.send(chat, meeting.NOTES_ASK.format(cid=found.notes_id()),
-                                 wake=True, note="Bringing the live notes up to date")
+                    session.send(chat,
+                                 meeting.NOTES_ASK.format(cid=found.notes_id()),
+                                 wake=True,
+                                 note="Bringing the live notes up to date")
             return heard
         if what == "ask":
             # Typed in the meeting bar, for when saying it aloud is not
@@ -8677,7 +8768,8 @@ def _spark_command(name: str, arg: str, body: dict) -> dict:
                       "watch": "watch", "model": "model",
                       "title": "title", "colour": "colour",
                       "voice": "voice", "pitch": "pitch",
-                      "morning": "morning", "morning_tasks": "morning_tasks", "shape": "shape"}
+                      "morning": "morning", "morning_tasks": "morning_tasks",
+                      "shape": "shape"}
             changes = {
                 field: str(body[key])
                 for key, field in fields.items() if key in body
@@ -9069,12 +9161,19 @@ class Handler(BaseHTTPRequestHandler):
                        download=query.get("download", [""])[0] == "1",
                        design=query.get("design", [""])[0] == "1")
         elif url.path.startswith("/api/tile/"):
-            # The map's tiles, through Flash: named and kept, as the tile servers ask.
+            # The map's tiles, through Flash: named and kept, as the tile
+            # servers ask.
             from . import maps
 
             try:
-                z, x, y = (int(p) for p in url.path.removeprefix("/api/tile/").removesuffix(".png").split("/"))
-                self._send(HTTPStatus.OK, maps.tile(z, x, y), "image/png", {"Cache-Control": "private, max-age=604800"})
+                z, x, y = (
+                    int(p)
+                    for p in url.path.removeprefix("/api/tile/")
+                    .removesuffix(".png")
+                    .split("/")
+                )
+                self._send(HTTPStatus.OK, maps.tile(z, x, y), "image/png",
+                           {"Cache-Control": "private, max-age=604800"})
             except (ValueError, maps.MapsError):
                 self._send(HTTPStatus.NOT_FOUND, b"", "image/png")
         elif url.path == "/api/geocode":
@@ -9089,9 +9188,13 @@ class Handler(BaseHTTPRequestHandler):
             from . import maps
 
             try:
-                points = [tuple(float(x) for x in p.split(",")[:2])
-                          for p in query.get("points", [""])[0].split(";") if p]
-                self._json(maps.line(points, query.get("mode", ["driving"])[0]))
+                points = [
+                    tuple(float(x) for x in p.split(",")[:2])
+                    for p in query.get("points", [""])[0].split(";")
+                    if p
+                ]
+                self._json(maps.line(points,
+                                     query.get("mode", ["driving"])[0]))
             except (ValueError, maps.MapsError) as exc:
                 self._json({"error": str(exc)}, HTTPStatus.NOT_FOUND)
         elif url.path == "/api/structure":
@@ -9249,7 +9352,8 @@ class Handler(BaseHTTPRequestHandler):
             return {"chat": chat.id, **sent}
 
         if path == "/api/pronounce":
-            # A phrase said aloud, judged by its sound; a tutor's say step is measured with it.
+            # A phrase said aloud, judged by its sound; a tutor's say step is
+            # measured with it.
             from . import pronounce, tutor
 
             def flash_says(word: str) -> bytes:
@@ -9258,12 +9362,20 @@ class Handler(BaseHTTPRequestHandler):
 
             try:
                 pcm = base64.b64decode(str(body.get("audio") or ""))
-                said = pronounce.assess(str(body.get("text") or ""), str(body.get("lang") or "en-US"), pcm, flash_says)
+                said = pronounce.assess(str(body.get("text") or ""),
+                                        str(body.get("lang") or "en-US"), pcm,
+                                        flash_says)
             except pronounce.PronounceError as exc:
                 raise ValueError(str(exc)) from None
             if body.get("subject") and body.get("id"):
-                said["measured"] = tutor.spoken(str(body["subject"]), str(body["id"]), said["score"])
-                session.hub.publish({"type": "course-changed", "subject": tutor._key(str(body["subject"]))})
+                said["measured"] = tutor.spoken(str(body["subject"]),
+                                                str(body["id"]), said["score"])
+                session.hub.publish(
+                    {
+                        "type": "course-changed",
+                        "subject": tutor._key(str(body["subject"])),
+                    }
+                )
             return said
 
         if path == "/api/btw":
@@ -9665,8 +9777,10 @@ class Server(ThreadingHTTPServer):
         self.session = session
         self.session.lan = lan
         self.lan = lan
-        # Extensions' models asked for now, in the background, so the model menu has them when first opened.
-        threading.Thread(target=lambda: _quietly(providers.every_model), daemon=True).start()
+        # Extensions' models asked for now, in the background, so the model
+        # menu has them when first opened.
+        threading.Thread(target=lambda: _quietly(providers.every_model),
+                         daemon=True).start()
         # A LAN switch in progress: the server that replaces this one,
         # once it is listening, and whether to leave the session open.
         self.swapping = False
@@ -9954,7 +10068,9 @@ def _listen(
                 style=DIM))
     try:
         server = Server(port, session=session, lan=lan)
-        os.environ[URL_ENV] = f"http://127.0.0.1:{getattr(server, 'port', port)}"
+        os.environ[URL_ENV] = (
+            f"http://127.0.0.1:{getattr(server, 'port', port)}"
+        )
         # The token, for extension programs only (their tools and buttons
         # call Flash's API with it), not for every command run: Access
         # took it out of the environment as it started.
@@ -10110,7 +10226,8 @@ def _attach(server: "Server", standalone: bool) -> None:
     session.port = server.port
     # Stopped from the page or `flash --stop`: serving ends (the whole
     # process, for `flash --web`; just the web UI beside a terminal chat).
-    session.stop_server = (lambda: server.shutdown()) if standalone else stop_background
+    session.stop_server = ((lambda: server.shutdown()) if standalone
+                           else stop_background)
     session.switch_lan = lambda on: threading.Timer(
         SWITCH_DELAY, _switch_lan, (server, on),
     ).start()
@@ -10183,7 +10300,8 @@ def running_links() -> Optional[dict]:
         return None
     if not found.get("url"):
         return None
-    return {"url": str(found["url"]), "network_url": str(found.get("network_url") or "")}
+    return {"url": str(found["url"]),
+            "network_url": str(found.get("network_url") or "")}
 
 
 def print_links() -> bool:
@@ -10192,7 +10310,8 @@ def print_links() -> bool:
 
     found = running_links()
     if found is None:
-        console.print(Text("No Flash web UI is running here. Start one with flash --web.", style=DIM))
+        console.print(Text("No Flash web UI is running here. Start one with "
+                           "flash --web.", style=DIM))
         return False
     line = Text("Flash web UI at ", style=DIM)
     line.append(found["url"], style=f"bold {ACCENT}")
@@ -10201,10 +10320,12 @@ def print_links() -> bool:
         phone = Text("On your network: ", style=DIM)
         phone.append(found["network_url"], style=f"bold {ACCENT}")
         console.print(phone)
-        console.print(Text(qr_text(found["network_url"]), no_wrap=True, overflow="ignore"))
+        console.print(Text(qr_text(found["network_url"]), no_wrap=True,
+                           overflow="ignore"))
         console.print(Text("Scan it with your phone's camera.", style=DIM))
     else:
-        console.print(Text("Only this computer can reach it. Start it with flash --web --lan for a phone.",
+        console.print(Text("Only this computer can reach it. Start it with "
+                           "flash --web --lan for a phone.",
                            style=DIM))
     return True
 
@@ -10217,7 +10338,8 @@ def stop_running(timeout: float = 10.0) -> tuple:
     import signal
     import urllib.error
     import urllib.request
-    from urllib.parse import parse_qs, urlparse as parse
+    from urllib.parse import parse_qs
+    from urllib.parse import urlparse as parse
 
     path = _running_path()
     try:
@@ -10246,7 +10368,8 @@ def stop_running(timeout: float = 10.0) -> tuple:
             f"{where.scheme}://{where.netloc}/api/command",
             json.dumps({"name": "server-stop", "force": True}).encode(),
             {"Content-Type": "application/json", "X-Flash-Token": token})
-        urllib.request.urlopen(ask, timeout=5).read()  # nosec B310 -- this computer's own Flash
+        urllib.request.urlopen(ask,
+                               timeout=5).read()  # nosec B310 -- this computer's own Flash
     except (OSError, urllib.error.URLError, ValueError):
         pass
     until = time.time() + timeout
@@ -10294,7 +10417,8 @@ APP_BROWSERS = {
                 r"%ProgramFiles%\Google\Chrome\Application\chrome.exe",
                 r"%LocalAppData%\Google\Chrome\Application\chrome.exe",
                 r"%ProgramFiles%\BraveSoftware\Brave-Browser\Application\brave.exe"],
-    "linux": ["google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "microsoft-edge",
+    "linux": ["google-chrome", "google-chrome-stable", "chromium",
+              "chromium-browser", "microsoft-edge",
               "brave-browser"],
 }
 
@@ -10303,7 +10427,8 @@ def opens_in_window() -> bool:
     """Whether the Flash shortcut opens Flash as an app of its own (the
     setting), not a browser tab."""
 
-    # A Mac has the Flash app for it; elsewhere a browser's app window, when asked for.
+    # A Mac has the Flash app for it; elsewhere a browser's app window, when
+    # asked for.
     default = "1" if sys.platform == "darwin" else "0"
     return (os.environ.get(WINDOW_SETTING) or default).strip() != "0"
 
@@ -10316,12 +10441,16 @@ def open_page(url: str) -> None:
     if opens_in_window() and sys.platform != "darwin":
         kind = "windows" if os.name == "nt" else "linux"
         for found in APP_BROWSERS[kind]:
-            path = os.path.expandvars(found) if kind == "windows" else shutil.which(found)
+            path = (os.path.expandvars(found) if kind == "windows"
+                    else shutil.which(found))
             if path and os.path.exists(path):
                 try:
-                    subprocess.Popen([path, f"--app={url}", "--window-size=1280,860"],  # nosec B603
-                                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                     stderr=subprocess.DEVNULL, start_new_session=True)
+                    subprocess.Popen([path, f"--app={url}",
+                                      "--window-size=1280,860"],  # nosec B603
+                                     stdin=subprocess.DEVNULL,
+                                     stdout=subprocess.DEVNULL,
+                                     stderr=subprocess.DEVNULL,
+                                     start_new_session=True)
                     return
                 except OSError:
                     continue
@@ -10341,7 +10470,8 @@ def open_ui(port: int = DEFAULT_PORT, lan: bool = False,
         console.print(Text("Opening Flash.", style=DIM))
         open_page(url + tail)
         return
-    serve(port=port, open_browser=True, lan=lan, opener=open_page, **({"tail": tail} if tail else {}))
+    serve(port=port, open_browser=True, lan=lan, opener=open_page,
+          **({"tail": tail} if tail else {}))
 
 
 def serve(

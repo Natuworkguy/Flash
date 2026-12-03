@@ -41,14 +41,14 @@ from . import (
     humanvoice,
     interrupt,
     learning,
-    loop,
     loaders,
+    loop,
     memory,
     pings,
     plan,
     progress,
-    scope,
     providers,
+    scope,
     serif,
     showcase,
     skills,
@@ -86,7 +86,6 @@ from .repl_input import (
     arm_exit,
     carry,
     is_shell_line,
-    print_above,
     read_line,
     screen_redrawn,
     screen_size,
@@ -103,7 +102,6 @@ from .sysprompt import (
     model_sees_images,
 )
 from .theme import (
-    forget_expanded,
     ACCENT,
     ACCENT_ANSI,
     BRANCH,
@@ -126,6 +124,7 @@ from .theme import (
     console,
     current_dock,
     expand_collapsed,
+    forget_expanded,
     glimmer,
     loader_frame,
     tool_line,
@@ -2120,7 +2119,10 @@ def _announce_wake() -> None:
     from . import bgtasks
 
     for task in bgtasks.unseen(""):
-        verb = {"done": "finished", "failed": f"failed (exit {task.code})"}.get(task.status, task.status)
+        verb = {
+            "done": "finished",
+            "failed": f"failed (exit {task.code})",
+        }.get(task.status, task.status)
         tool_line(f"Background task {task.id} {verb}: {task.label()}")
 
 
@@ -2181,7 +2183,8 @@ def _skills_command(arg: str) -> None:
 
     if action in ("code", "share") and name:
         try:
-            console.print(Text(f"Give this code whole; /skills add <code> adds it:", style=DIM))
+            console.print(Text("Give this code whole; /skills add <code> "
+                               "adds it:", style=DIM))
             console.print(skills.share_code(name), soft_wrap=True)
         except skills.SkillError as exc:
             warn(str(exc))
@@ -2196,7 +2199,8 @@ def _skills_command(arg: str) -> None:
         return
 
     if action:
-        warn("Usage: /skills [show | remove | improve | history | code <name> | "
+        warn("Usage: /skills [show | remove | improve | history | code <name> "
+             "| "
              "add <code> | restore <name> <version>]")
         return
 
@@ -3228,7 +3232,7 @@ def _computer_use_command(words: list[str]) -> None:
             "The mouse moves along curves at a hand's speed, pausing before "
             "each click, and keys come in a typist's rhythm."
             if words[1] == "on" else
-            "The mouse jumps straight to each point and text is typed at once.",
+            "The mouse jumps straight to each point and text is typed at once.",  # noqa: E501
             style=DIM))
         return
     if words[:1] == ["fast"] and words[1:] in (["on"], ["off"]):
@@ -5312,7 +5316,8 @@ def _fleet_view(fleet) -> "Any":
             fleets.STOPPED: (CROSS, WARN),
         }.get(m.state, (frame, ACCENT))
         head = Text(f"{mark} ", style=style)
-        head.append(m.activity if m.state == fleets.RUNNING else m.state.capitalize(),
+        head.append(m.activity if m.state == fleets.RUNNING
+                    else m.state.capitalize(),
                     style="bold")
         clock = f"{int(m.elapsed) // 60}:{int(m.elapsed) % 60:02d}"
         head.append(f"  {clock}", style=DIM)
@@ -5326,7 +5331,8 @@ def _fleet_view(fleet) -> "Any":
             rows.append(Text(m.summary[:width * 2 - 8], style=DIM))
         cards.append(Panel(Group(*rows), width=width, border_style=DIM,
                            title=Text(f" {m.n} ", style=f"bold {ACCENT}"),
-                           title_align="left", subtitle=Text(f" {m.model} ", style=DIM),
+                           title_align="left",
+                           subtitle=Text(f" {m.model} ", style=DIM),
                            subtitle_align="right", height=8))
     hint = Text("  Ctrl+C stops them all", style=DIM)
     return Group(Columns(cards, padding=(0, 1)), hint)
@@ -5346,10 +5352,12 @@ def _fleet_board(fleet) -> None:
     for m in fleet.members:
         check = Text("")
         if m.check is not None:
-            check = Text(TICK if m.check else CROSS, style=ACCENT if m.check else ERROR)
+            check = Text(TICK if m.check else CROSS,
+                         style=ACCENT if m.check else ERROR)
         lines = Text(f"+{m.added}", style="#3fb950")
         lines.append(f" -{m.removed}", style=ERROR)
-        table.add_row(Text(str(m.n), style=f"bold {ACCENT}"), m.model, str(len(m.files)),
+        table.add_row(Text(str(m.n), style=f"bold {ACCENT}"), m.model,
+                      str(len(m.files)),
                       lines, check, Text(m.summary or m.state, style=DIM))
     console.print(table)
 
@@ -5373,8 +5381,10 @@ def _fleet_command(arg: str) -> None:
     if not Config.no_command_confirmation:
         walled = sandbox.available()
         where = " in the sandbox" if walled else ""
-        if not confirm(f"{len(models)} chats will change files and run commands{where} "
-                       "in worktrees of their own without asking you. Start them?"):
+        if not confirm(f"{len(models)} chats will change files and run "
+                       f"commands{where} "
+                       "in worktrees of their own without asking you. Start "
+                       "them?"):
             return
     try:
         fleet = fleets.Fleet.start(os.getcwd(), task, models, sandbox=walled)
@@ -5391,45 +5401,62 @@ def _fleet_command(arg: str) -> None:
             live.update(_fleet_view(fleet))
     except KeyboardInterrupt:
         fleet.stop()
-        console.print(Text("  Stopped. What they did so far is kept to compare.", style=DIM))
+        console.print(Text("  Stopped. What they did so far is kept to "
+                           "compare.", style=DIM))
 
     _fleet_board(fleet)
     console.print(Text(
-        "  A number merges that one and deletes the rest. d 2 shows its diff, r 2 what it "
-        "said, c pytest -q runs a check in each, keep leaves them all, drop deletes them all.",
+        "  A number merges that one and deletes the rest. d 2 shows its diff, "
+        "r 2 what it "
+        "said, c pytest -q runs a check in each, keep leaves them all, drop "
+        "deletes them all.",
         style=DIM))
     while True:
         try:
-            said = console.input(Text("  Which one? ", style=f"bold {ACCENT}")).strip()
+            said = console.input(Text("  Which one? ",
+                                      style=f"bold {ACCENT}")).strip()
         except (KeyboardInterrupt, EOFError):
             said = "keep"
         word, _, rest = said.partition(" ")
         word, rest = word.lower(), rest.strip()
         try:
             if word.isdigit():
-                console.print(Text(f"  {fleet.merge(int(word))}", style=f"bold {ACCENT}"))
+                console.print(Text(f"  {fleet.merge(int(word))}",
+                                   style=f"bold {ACCENT}"))
                 return
             if word in ("d", "diff") and rest.isdigit():
                 patch = fleet.diff(int(rest))
-                console.print(Syntax(patch, "diff", theme="ansi_dark", background_color="default")
-                              if patch.strip() else Text("  No changes.", style=DIM))
+                console.print(
+                    Syntax(
+                        patch,
+                        "diff",
+                        theme="ansi_dark",
+                        background_color="default",
+                    )
+                    if patch.strip()
+                    else Text("  No changes.", style=DIM)
+                )
             elif word in ("r", "read") and rest.isdigit():
-                console.print(Markdown(fleet.member(int(rest)).result or "(nothing)"))
+                console.print(Markdown(fleet.member(int(rest)).result
+                                       or "(nothing)"))
             elif word in ("c", "check") and rest:
                 with console.status(f"Running {rest} in each", spinner="dots"):
                     fleet.run_check(rest)
                 _fleet_board(fleet)
             elif word == "keep":
                 for m in fleet.members:
-                    console.print(Text(f"  {m.n}  {m.branch}  {m.path}", style=DIM))
-                console.print(Text("  Kept: each is a worktree on its own branch.", style=DIM))
+                    console.print(Text(f"  {m.n}  {m.branch}  {m.path}",
+                                       style=DIM))
+                console.print(Text("  Kept: each is a worktree on its own "
+                                   "branch.", style=DIM))
                 return
             elif word in ("drop", "none"):
                 fleet.discard()
                 console.print(Text("  Deleted them all.", style=DIM))
                 return
             else:
-                console.print(Text("  A number, d N, r N, c COMMAND, keep or drop.", style=DIM))
+                console.print(Text("  A number, d N, r N, c COMMAND, keep or "
+                                   "drop.", style=DIM))
         except (ValueError, worktrees.WorktreeError) as exc:
             warn(f"  {exc}")
 
@@ -7531,8 +7558,8 @@ def _import_memories(source: str) -> bool:
     if not added and not known:
         warn("No facts found in it: one a line, or a JSON list.")
         return False
-    said = f"Saved {len(added)} new " + ("memory" if len(added) == 1
-                                          else "memories")
+    noun = "memory" if len(added) == 1 else "memories"
+    said = f"Saved {len(added)} new {noun}"
     if known:
         said += f"; {known} already saved"
     console.print(Text(said + ".", style=DIM))
@@ -8061,7 +8088,8 @@ def _main() -> None:
                 if said:
                     from . import btw as side
 
-                    messages.append(_message("user", side.aside(asked_aside, said)))
+                    messages.append(_message("user",
+                                             side.aside(asked_aside, said)))
                 continue
 
             if uin == "/resume" or uin.startswith("/resume "):
@@ -8343,21 +8371,33 @@ def _main() -> None:
                 continue
 
             if uin == "/history":
-                # the time machine: each turn that changed files, and /undo to N to go back to before one
+                # the time machine: each turn that changed files, and /undo to
+                # N to go back to before one
                 turns = checkpoint.history()
                 if not turns:
-                    console.print(Text("Nothing Flash changed this session is waiting to be undone.", style=DIM))
+                    console.print(Text("Nothing Flash changed this session is "
+                                       "waiting to be undone.", style=DIM))
                 for t in turns:
-                    files = ", ".join(("+" if f["change"] == "made" else "-" if f["change"] == "deleted" else "~") + f["name"]
-                                      + (" (command)" if f["shell"] else "") for f in t["files"][:8])
-                    console.print(Text(f"  {t['index']}  {t['label'] or 'a turn'}: {files}", style=DIM))
+                    files = ", ".join(("+" if f["change"] == "made" else "-"
+                                       if f["change"] == "deleted"
+                                       else "~") + f["name"]
+                                      + (" (command)" if f["shell"] else "")
+                                      for f in t["files"][:8])
+                    console.print(Text(f"  {t['index']}  "
+                                       f"{t['label'] or 'a turn'}: {files}",
+                                       style=DIM))
                 if turns:
-                    console.print(Text("  /undo to N goes back to before turn N.", style=DIM))
+                    console.print(Text("  /undo to N goes back to before turn "
+                                       "N.", style=DIM))
                 continue
 
             if uin.startswith("/undo to "):
                 try:
-                    console.print(Text(checkpoint.undo_to(int(uin.split()[-1])), style=DIM))
+                    console.print(
+                        Text(
+                            checkpoint.undo_to(int(uin.split()[-1])), style=DIM
+                        )
+                    )
                 except ValueError:
                     warn("Say which turn: /undo to N, with N from /history.")
                 continue
@@ -8684,7 +8724,9 @@ def _main() -> None:
                 # local of that name shadows it for the whole of main(),
                 # including code that runs before this.
                 output = run_tool((name, call_args))
-                tool_outputs.append(f"{name}:\n{trim_tool_output(output, name)}")
+                tool_outputs.append(
+                    f"{name}:\n{trim_tool_output(output, name)}"
+                )
                 return output
 
             def after(convo: list, calls: list) -> None:
@@ -8701,7 +8743,8 @@ def _main() -> None:
                 tool_images = take_pending_images()
                 if tool_images:
                     sent_tool_images = saw_images[0] = True
-                    convo.append(_message("user", TOOL_IMAGE_NOTE, tool_images))
+                    convo.append(_message("user", TOOL_IMAGE_NOTE,
+                                          tool_images))
                 # Whatever the user sent to steer this turn, read before
                 # the model decides its next step.
                 for said in steers(dock):
@@ -8710,15 +8753,17 @@ def _main() -> None:
                 with asides_lock:
                     taken, asides[:] = list(asides), []
                 for question, said in taken:
-                    from . import btw as side
+                    from . import btw as side_note
 
-                    convo.append(_message("user", side.aside(question, said)))
+                    convo.append(_message("user",
+                                          side_note.aside(question, said)))
 
             # The one agent loop (loop.py): changed code is checked before
             # the turn ends, and at the round limit the steps the model
             # asked for still run, then it answers from what they found.
             done = loop.run(
-                tool_messages, ask=ask, call=call, rounds=Config.max_tool_rounds,
+                tool_messages, ask=ask, call=call,
+                rounds=Config.max_tool_rounds,
                 first=loop.Reply(content=final, thinking=thinking, calls=[
                     _tool_call_name_args(c) for c in tool_calls]),
                 after_round=after, retries=0,

@@ -71,7 +71,8 @@ def test_a_report_is_sent_back_once_to_cite():
 
 
 def test_a_second_uncited_answer_stands():
-    replies = iter([loop.Reply(content="Up 12%."), loop.Reply(content="Up 13%.")])
+    replies = iter([loop.Reply(content="Up 12%."),
+                    loop.Reply(content="Up 13%.")])
     done = loop.run([{"role": "user", "content": "go"}],
                     ask=lambda m, t: next(replies), call=lambda n, a: "",
                     check_code=False, review=sources.nudge)

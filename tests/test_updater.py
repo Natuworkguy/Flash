@@ -361,10 +361,13 @@ def test_windows_handoff_only_restores_voice_after_a_good_install(
     assert "if ($code -eq 0) {" in script  # nosec B101
 
 
-def test_an_update_keeps_to_the_branch_it_was_installed_from(monkeypatch, tmp_path):
+def test_an_update_keeps_to_the_branch_it_was_installed_from(
+    monkeypatch, tmp_path
+):
     monkeypatch.setattr(updater, "INSTALLED", tmp_path / "install.json")
     updater.record("dev", "abc123")
-    assert updater.installed() == {"branch": "dev", "commit": "abc123"}  # nosec B101
+    assert updater.installed() == {"branch": "dev",
+                                   "commit": "abc123"}  # nosec B101
     _fake_posix(monkeypatch)
     cloned = []
 
@@ -376,14 +379,17 @@ def test_an_update_keeps_to_the_branch_it_was_installed_from(monkeypatch, tmp_pa
     monkeypatch.setattr(updater, "_cloned_commit", lambda _folder: "def456")
     ok, _ = perform_update()
     assert ok  # nosec B101
-    assert cloned[0][:6] == ["git", "clone", "--depth", "1", "--branch", "dev"]  # nosec B101
-    assert updater.installed() == {"branch": "dev", "commit": "def456"}  # nosec B101
+    assert cloned[0][:6] == ["git", "clone", "--depth", "1", "--branch",
+                             "dev"]  # nosec B101
+    assert updater.installed() == {"branch": "dev",
+                                   "commit": "def456"}  # nosec B101
 
 
 def test_nothing_recorded_is_the_released_branch(monkeypatch, tmp_path):
     monkeypatch.setattr(updater, "INSTALLED", tmp_path / "missing.json")
     assert updater.installed()["branch"] == "main"  # nosec B101
-    (tmp_path / "bom.json").write_bytes(b'\xef\xbb\xbf{"branch": "dev", "commit": "x"}')
+    (tmp_path / "bom.json").write_bytes(b'\xef\xbb\xbf{"branch": "dev", '
+                                        b'"commit": "x"}')
     monkeypatch.setattr(updater, "INSTALLED", tmp_path / "bom.json")
     assert updater.installed()["branch"] == "dev"  # nosec B101 -- as Windows PowerShell writes it
 

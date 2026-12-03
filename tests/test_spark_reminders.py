@@ -55,7 +55,8 @@ def test_cancel_takes_one_off(maya):
     now = _at("2026-11-10T12:00")
     sparks.remind_self("maya", "add", "check in", "in 1d", now=now)
     rid = sparks.find("maya").reminders[0]["id"]
-    assert sparks.remind_self("maya", "cancel", reminder_id=rid) == f"Cancelled {rid}."
+    assert sparks.remind_self("maya", "cancel",
+                              reminder_id=rid) == f"Cancelled {rid}."
     assert sparks.find("maya").reminders == []
 
 
@@ -94,7 +95,8 @@ def test_a_due_birthday_is_said_in_its_chat_and_comes_round_next_year(maya):
 def test_a_once_reminder_fires_once(maya):
     now = time.time()
     sparks.remind_self("maya", "add", "say good luck", "in 1h", now=now)
-    fired = sparks.fire_reminders(now=now + 3601, client=FakeClient([_reply("Good luck!")]),
+    fired = sparks.fire_reminders(now=now + 3601,
+                                  client=FakeClient([_reply("Good luck!")]),
                                   start=Now)
     assert len(fired) == 1
     assert sparks.find("maya").reminders == []

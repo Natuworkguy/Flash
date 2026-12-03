@@ -721,12 +721,13 @@ def _rows(db: sqlite3.Connection, words: list[str], who: str,
     columns = ("i.id, i.source, i.at, i.who, i.title, i.text, i.lines, "
                "i.open, i.ref")
     if words and _words_on():
-        sql = (f"SELECT {columns} FROM words "
+        # Fixed SQL pieces; every value is a ? parameter.
+        sql = (f"SELECT {columns} FROM words "  # nosec B608
                "JOIN items i ON i.n = words.rowid "
                f"WHERE words MATCH ? AND {' AND '.join(where)} "
                "ORDER BY bm25(words, 2.0, 1.0, 3.0, 1.0) LIMIT ?")
         return db.execute(sql, [_fts(words), *args, CANDIDATES]).fetchall()
-    sql = (f"SELECT {columns} FROM items i WHERE {' AND '.join(where)} "
+    sql = (f"SELECT {columns} FROM items i WHERE {' AND '.join(where)} "  # nosec B608
            "ORDER BY i.at DESC LIMIT ?")
     return db.execute(sql, [*args, CANDIDATES * (1 if not words else 20)]
                       ).fetchall()

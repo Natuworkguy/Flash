@@ -1088,7 +1088,8 @@ def test_its_own_shift_still_goes_up_to_its_lead(studio):
 def test_both_managers_are_answered_when_both_handed_work(studio):
     _hand("engine manager", "test runner", "Run the renderer tests.")
     _hand("flash manager", "test runner", "Run the web UI tests.")
-    client = FakeClient([_reply("Renderer 12 pass, web UI 48 pass (from the test run).")])
+    client = FakeClient([_reply("Renderer 12 pass, web UI 48 pass (from the "
+                                "test run).")])
 
     sparks.shift(sparks.find("test runner").id, client=client)
 
@@ -1133,7 +1134,8 @@ def test_the_answer_waits_through_an_approval(studio, monkeypatch):
     assert _inbox("flash manager", "answer") == []
 
     sparks.answer_step(runner, True)
-    sparks.shift(runner, client=FakeClient([_reply("48 pass (from the test run).")]))
+    sparks.shift(runner,
+                 client=FakeClient([_reply("48 pass (from the test run).")]))
 
     assert ran == ["make test"]
     assert [a["text"] for a in _inbox("flash manager", "answer")] == [

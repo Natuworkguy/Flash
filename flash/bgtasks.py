@@ -57,17 +57,21 @@ class Task:
     log: str = ""
     pid: int = 0
     read_to: int = 0          # how much of the log the model has read
-    delivered: bool = False   # its ending told to its owner (or it was stopped)
+    # its ending told to its owner (or it was stopped)
+    delivered: bool = False
 
     def seconds(self) -> float:
         return (self.ended or time.time()) - self.started
 
     def label(self) -> str:
-        return self.description or (self.command if len(self.command) <= 80 else self.command[:77] + "...")
+        return self.description or (self.command if len(self.command) <= 80
+                                    else self.command[:77] + "...")
 
     def row(self) -> dict:
-        return {"id": self.id, "command": self.command, "description": self.description, "owner": self.owner,
-                "status": self.status, "code": self.code, "seconds": round(self.seconds()), "pid": self.pid,
+        return {"id": self.id, "command": self.command,
+                "description": self.description, "owner": self.owner,
+                "status": self.status, "code": self.code,
+                "seconds": round(self.seconds()), "pid": self.pid,
                 "background": True}
 
 
@@ -86,27 +90,36 @@ def _clock(seconds: float) -> str:
     return f"{seconds // 3600}h {seconds % 3600 // 60}m"
 
 
-def start(args: Union[str, list[str]], *, shell: bool, command: str, owner: str = "",
-          description: str = "", env: Optional[dict] = None, cwd: Optional[str] = None) -> Task:
+def start(args: Union[str, list[str]], *, shell: bool, command: str,
+          owner: str = "",
+          description: str = "", env: Optional[dict] = None,
+          cwd: Optional[str] = None) -> Task:
     """Start ARGS on its own, its output (both streams) to its log, and
     return at once."""
 
     with _lock:
-        running = [t for t in _tasks.values() if t.owner == owner and t.status == RUNNING]
+        running = [t for t in _tasks.values() if t.owner == owner
+                   and t.status == RUNNING]
     if len(running) >= MAX_RUNNING:
-        raise RuntimeError(f"{len(running)} background tasks are running already; stop one first "
+        raise RuntimeError(f"{len(running)} background tasks are running "
+                           "already; stop one first "
                            f"(task_stop) or wait for one to end.")
     task = Task(id="b" + uuid.uuid4().hex[:7], command=command, owner=owner,
-                description=" ".join(str(description or "").split())[:120], cwd=cwd or os.getcwd())
+                description=" ".join(str(description or "").split())[:120],
+                cwd=cwd or os.getcwd())
     folder = log_dir()
     folder.mkdir(parents=True, exist_ok=True)
     task.log = str(folder / f"{task.id}.log")
-    out = open(task.log, "wb")  # noqa: SIM115 -- handed to the process, closed when it ends
-    group = ({"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt"
+    # handed to the process, closed when it ends
+    out = open(task.log, "wb")
+    group = ({"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP}
+             if os.name == "nt"
              else {"start_new_session": True})
     try:
-        proc = subprocess.Popen(args, shell=shell, stdin=subprocess.DEVNULL, stdout=out,  # nosec B602 B603
-                                stderr=subprocess.STDOUT, env=env, cwd=task.cwd, **group)
+        proc = subprocess.Popen(args, shell=shell, stdin=subprocess.DEVNULL,
+                                stdout=out,  # nosec B602 B603
+                                stderr=subprocess.STDOUT, env=env,
+                                cwd=task.cwd, **group)
     except OSError:
         out.close()
         raise
@@ -118,7 +131,8 @@ def start(args: Union[str, list[str]], *, shell: bool, command: str, owner: str 
     with _lock:
         _tasks[task.id] = task
         _procs[task.id] = proc
-    threading.Thread(target=_watch, args=(task.id, proc, out), daemon=True).start()
+    threading.Thread(target=_watch, args=(task.id, proc, out),
+                     daemon=True).start()
     return task
 
 
@@ -148,7 +162,8 @@ def for_owner(owner: Optional[str] = None) -> list[Task]:
     """Tasks of OWNER (all with None), oldest first."""
 
     with _lock:
-        return [t for t in _tasks.values() if owner is None or t.owner == owner]
+        return [t for t in _tasks.values() if owner is None
+                or t.owner == owner]
 
 
 def running() -> list[Task]:
@@ -172,7 +187,8 @@ def _read(task: Task, start_at: int, most: int) -> tuple[str, int]:
     return text, size
 
 
-def output(task_id: str, everything: bool = False, most: int = TAIL_CHARS) -> str:
+def output(task_id: str, everything: bool = False,
+           most: int = TAIL_CHARS) -> str:
     """What TASK printed since the model last read it (or all of it, up
     to its last MOST characters), with where it stands."""
 
@@ -188,9 +204,12 @@ def output(task_id: str, everything: bool = False, most: int = TAIL_CHARS) -> st
 
 def _state(task: Task) -> str:
     if task.status == RUNNING:
-        return f"Task {task.id} ({task.label()}) is running, {_clock(task.seconds())} so far."
-    how = {DONE: "finished", FAILED: f"failed (exit {task.code})", STOPPED: "was stopped"}[task.status]
-    return f"Task {task.id} ({task.label()}) {how} after {_clock(task.seconds())}."
+        return (f"Task {task.id} ({task.label()}) is running, "
+                f"{_clock(task.seconds())} so far.")
+    how = {DONE: "finished", FAILED: f"failed (exit {task.code})",
+           STOPPED: "was stopped"}[task.status]
+    return (f"Task {task.id} ({task.label()}) {how} after "
+            f"{_clock(task.seconds())}.")
 
 
 def stop(task_id: str, told: bool = True) -> str:
@@ -212,7 +231,8 @@ def stop(task_id: str, told: bool = True) -> str:
         proc.wait(timeout=STOP_GRACE + 2)
     except subprocess.TimeoutExpired:
         pass
-    return f"Stopped task {task.id} ({task.label()}) after {_clock(task.seconds())}."
+    return (f"Stopped task {task.id} ({task.label()}) after "
+            f"{_clock(task.seconds())}.")
 
 
 def stop_pid(pid: int) -> bool:
@@ -237,7 +257,8 @@ def stop_all() -> int:
 def _end_tree(proc: subprocess.Popen) -> None:
     try:
         if os.name == "nt":
-            subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)],  # nosec B603 B607
+            subprocess.run(["taskkill", "/F", "/T", "/PID",
+                            str(proc.pid)],  # nosec B603 B607
                            capture_output=True, check=False)
             return
         os.killpg(proc.pid, signal.SIGTERM)
@@ -253,7 +274,8 @@ def unseen(owner: Optional[str] = None) -> list[Task]:
     """Tasks of OWNER that ended on their own, not yet told to it."""
 
     with _lock:
-        return [t for t in _tasks.values() if t.status != RUNNING and not t.delivered
+        return [t for t in _tasks.values() if t.status != RUNNING
+                and not t.delivered
                 and (owner is None or t.owner == owner)]
 
 
@@ -267,8 +289,11 @@ def notices(owner: Optional[str] = None) -> tuple[str, list[str]]:
     parts = []
     for task in ended:
         tail, _ = _read(task, task.read_to, NOTICE_TAIL)
-        parts.append(_state(task) + (f" Its last output:\n{tail.rstrip()}" if tail.strip() else " It printed nothing more."))
-    head = "(Background tasks you started ended:)" if len(ended) > 1 else "(A background task you started ended:)"
+        parts.append(_state(task) + (f" Its last output:\n{tail.rstrip()}"
+                                     if tail.strip()
+                                     else " It printed nothing more."))
+    head = ("(Background tasks you started ended:)" if len(ended) > 1
+            else "(A background task you started ended:)")
     return head + "\n" + "\n\n".join(parts), [t.id for t in ended]
 
 
@@ -277,7 +302,9 @@ def mark_delivered(task_ids: list[str]) -> None:
         for task_id in task_ids:
             if task_id in _tasks:
                 _tasks[task_id].delivered = True
-                _tasks[task_id].read_to = max(_tasks[task_id].read_to, _size(_tasks[task_id]))
+                _tasks[task_id].read_to = max(
+                    _tasks[task_id].read_to, _size(_tasks[task_id])
+                )
 
 
 def _size(task: Task) -> int:
@@ -291,8 +318,11 @@ def listing(owner: Optional[str] = None) -> str:
     tasks = for_owner(owner)
     if not tasks:
         return "No background tasks."
-    return "\n".join(f"{t.id}  {t.status:8}  {_clock(t.seconds()):>8}  {t.label()}" for t in tasks)
+    return "\n".join(f"{t.id}  {t.status:8}  {_clock(t.seconds()):>8}  "
+                     f"{t.label()}" for t in tasks)
 
 
-WAKE_NOTE = ("(The user has not written anything new. You were woken because a background task you "
-             "started ended; say what came of it, and carry on with what it was for.)")
+WAKE_NOTE = ("(The user has not written anything new. You were woken because "
+             "a background task you "
+             "started ended; say what came of it, and carry on with what it "
+             "was for.)")

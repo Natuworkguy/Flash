@@ -202,7 +202,8 @@ def storyboard_urls(spec: str, limit: int = MAX_SHEETS) -> list[str]:
     ]
 
 
-def read_video(vid: str, want_frames: bool = True, transcript_chars: int = MAX_TRANSCRIPT_CHARS) -> Video:
+def read_video(vid: str, want_frames: bool = True,
+               transcript_chars: int = MAX_TRANSCRIPT_CHARS) -> Video:
     """Fetch everything we can about one video. Raises on a page that
     cannot be loaded at all; missing captions or frames are noted."""
 

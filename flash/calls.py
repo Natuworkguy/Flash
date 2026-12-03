@@ -140,7 +140,8 @@ def set_monitor(on: Optional[bool] = None,
 
 SWITCH = "SwitchAudioSource"
 INSTALL = "brew install blackhole-2ch blackhole-16ch switchaudio-osx"
-# With the call heard through a tap (calltap.py), the speakers' loopback is not needed.
+# With the call heard through a tap (calltap.py), the speakers' loopback is not
+# needed.
 INSTALL_TAPPED = "brew install blackhole-2ch switchaudio-osx"
 
 # How long a call may last, how long Flash waits for a word before it
@@ -514,7 +515,8 @@ def open_setup(command: str) -> bool:
         return _setup_opened
     script = f'tell application "Terminal" to do script "{command}"'
     with contextlib.suppress(Exception):
-        computer._run(["osascript", "-e", script, "-e",  # pylint: disable=W0212
+        computer._run(["osascript", "-e", script,
+                       "-e",  # pylint: disable=W0212
                        'tell application "Terminal" to activate'], timeout=10)
         _setup_opened = True
     return _setup_opened
@@ -610,7 +612,8 @@ def _routed():
     global _speakers
 
     tapped = _start_tap() is not None
-    routes = [("input", to_call())] + ([] if tapped else [("output", from_call())])
+    routes = [("input",
+               to_call())] + ([] if tapped else [("output", from_call())])
     try:
         for kind, name in routes:
             was = _switch(kind, name)
@@ -708,11 +711,16 @@ def live() -> dict:
     with _lock:
         line = _line
         on = _owner is not None
-    return {"live": on, "talking": line is not None,
-            "mic": bool(line is not None and getattr(line, "mic", None)),
-            "paused": bool(line is not None and line._paused()),
-            "taken": bool(line is not None and getattr(line, "taken", False)),
-            "asking": bool(line is not None and getattr(line, "asking_since", 0.0))}
+    return {
+        "live": on,
+        "talking": line is not None,
+        "mic": bool(line is not None and getattr(line, "mic", None)),
+        "paused": bool(line is not None and line._paused()),
+        "taken": bool(line is not None and getattr(line, "taken", False)),
+        "asking": bool(
+            line is not None and getattr(line, "asking_since", 0.0)
+        ),
+    }
 
 
 def set_paused(on: bool, owner: str = "") -> dict:
@@ -1453,7 +1461,8 @@ def _instructions(call: Call, user: str, greeted: str = "") -> str:
         f"talking to someone else, or asked you to hold on, reply with only "
         f"{STAY_SILENT} and you say nothing and keep listening.\n"
         f"- When the line goes quiet you are told how long. Decide: check in "
-        f"briefly (\"Are you still there?\"), keep waiting with {STAY_SILENT}, "
+        "briefly (\"Are you still there?\"), keep waiting with "
+        f"{STAY_SILENT}, "
         f"or, if the call is clearly over, say a short goodbye and end with "
         f"{HANG_UP}.\n"
         f"- Once the goal is done, or they say goodbye, say a short goodbye "
@@ -1472,30 +1481,40 @@ def _ask_user_to_join(call: Call, line, user: str) -> None:
     from . import notify
 
     who = call.who or "the other side"
-    why = call.lines[-2][1] if len(call.lines) >= 2 and call.lines[-2][0] != "Flash" else ""
+    why = (call.lines[-2][1] if len(call.lines) >= 2
+           and call.lines[-2][0] != "Flash" else "")
     line.asking_since = time.monotonic()
     line.pause(True)
     tool_call({"state": "join", "with": call.who, "why": why})
     with contextlib.suppress(Exception):
-        notify.notify("Join the call", f"{who} wants to talk to you. Flash is holding the line.")
+        notify.notify(
+            "Join the call",
+            f"{who} wants to talk to you. Flash is holding the line.",
+        )
 
 
 def _join_due(line) -> bool:
     since = getattr(line, "asking_since", 0.0)
-    return bool(since) and not getattr(line, "taken", False) and time.monotonic() - since >= JOIN_WAIT
+    return (
+        bool(since)
+        and not getattr(line, "taken", False)
+        and time.monotonic() - since >= JOIN_WAIT
+    )
 
 
 def _join_timed_out(call: Call, line, user: str) -> bool:
     """The user was asked to join and has not: Flash goes back on."""
 
     since = getattr(line, "asking_since", 0.0)
-    if not since or getattr(line, "taken", False) or time.monotonic() - since < JOIN_WAIT:
+    if not since or getattr(line, "taken",
+                            False) or time.monotonic() - since < JOIN_WAIT:
         return False
     line.asking_since = 0.0
     line.pause(False)
     tool_call({"state": "join-missed"})
     first = _first_name(user) or "the user"
-    call.lines.append((NOTE, f"{first} did not come to the phone. Tell them {first} can't come to the phone "
+    call.lines.append((NOTE, f"{first} did not come to the phone. Tell them "
+                             f"{first} can't come to the phone "
                              "right now, and offer to pass a message on."))
     return True
 
@@ -1590,8 +1609,10 @@ def talk(call: Call, line: Line, user: str, ask: Callable[[list[dict]], str],
         if getattr(line, "handed_back", False):
             line.handed_back = False
             first = _first_name(user) or "the user"
-            call.lines.append((NOTE, f"{first} was on the line themselves for a while and has handed the call back "
-                                     "to you; what they said is not in this record. Carry on from where it is, "
+            call.lines.append((NOTE, f"{first} was on the line themselves for "
+                                     "a while and has handed the call back "
+                                     "to you; what they said is not in this "
+                                     "record. Carry on from where it is, "
                                      "briefly."))
         if held() and _join_timed_out(call, line, user):
             continue
@@ -1646,7 +1667,9 @@ def talk(call: Call, line: Line, user: str, ask: Callable[[list[dict]], str],
             if quiet_for >= SILENCE_LIMIT:
                 call.ended = "the line stayed quiet"
                 break
-            call.lines.append((NOTE, f"Nobody has said anything for {int(quiet_for)} seconds."))
+            call.lines.append((NOTE,
+                               "Nobody has said anything for "
+                               f"{int(quiet_for)} seconds."))
             continue
         quiet_for = 0.0
         call.say(call.who or "Them", heard)
@@ -1825,7 +1848,8 @@ def joins_by_itself() -> bool:
 
     from . import calltap
 
-    return computer.system() == "mac" and calltap.usable() and bool(shutil.which(SWITCH))
+    return (computer.system() == "mac" and calltap.usable()
+            and bool(shutil.which(SWITCH)))
 
 
 def summary(call: Call, path: Path) -> str:

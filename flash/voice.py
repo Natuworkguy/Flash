@@ -134,7 +134,11 @@ def wake_model() -> str:
     first."""
 
     name = vosk_model()
-    if not is_moonshine(name) and not is_extension(name) and not apple_listen.is_apple(name):
+    if (
+        not is_moonshine(name)
+        and not is_extension(name)
+        and not apple_listen.is_apple(name)
+    ):
         return name
     for choice in LISTENING:
         if not is_moonshine(choice.name) and listening_installed(
@@ -479,9 +483,11 @@ def offered(kind: str) -> tuple[Choice, ...]:
 
 
 def apple_choices() -> list[Choice]:
-    """This Mac's own speech recognition, on a Mac that can build its helper; nothing to download."""
+    """This Mac's own speech recognition, on a Mac that can build its helper;
+    nothing to download."""
 
-    return [Choice(apple_listen.NAME, 0, apple_listen.LABEL)] if apple_listen.available() else []
+    return [Choice(apple_listen.NAME, 0,
+                   apple_listen.LABEL)] if apple_listen.available() else []
 
 
 def engine_of(name: str) -> str:
@@ -511,7 +517,8 @@ def engine_label(name: str) -> str:
         return f"From the {engine_of(name)} extension"
     # The voices to speak with, ranked: the best, and the second best.
     ranked = {"Phonon": "Phonon, the best", "Kokoro": "Kokoro, second best",
-              "Siri": "Siri, built into this Mac", "Apple": "Apple, built into this Mac"}
+              "Siri": "Siri, built into this Mac",
+              "Apple": "Apple, built into this Mac"}
     return ranked.get(engine_of(name), engine_of(name))
 
 
@@ -1009,7 +1016,8 @@ def remove_model(kind: str, name: str) -> None:
             f"{name} belongs to macOS: remove it in System Settings, "
             "Accessibility, Spoken Content, System Voice, Manage Voices.")
     if apple_listen.is_apple(name):
-        raise ValueError("This Mac's speech recognition belongs to macOS: there is nothing to remove.")
+        raise ValueError("This Mac's speech recognition belongs to macOS: "
+                         "there is nothing to remove.")
     (remove_listening if kind == "listening" else remove_voice)(name)
 
 
@@ -1338,7 +1346,8 @@ def _hearing(live: bool = True):
 
     if apple_listen.is_apple(vosk_model()):
         if not apple_listen.available():
-            return None, "This Mac's speech recognition needs a Mac with Xcode's command line tools."
+            return None, ("This Mac's speech recognition needs a Mac with "
+                          "Xcode's command line tools.")
         return apple_listen.AppleHearing(), ""
 
     if is_extension(vosk_model()):
@@ -2311,7 +2320,9 @@ def hear_wake(stream: str, pcm: bytes, end: bool = False) -> tuple[bool, str]:
         found = _wake.get(stream)
         heard = _wake_audio.setdefault(stream, bytearray())
         heard += pcm
-        del heard[:max(0, len(heard) - int(WAKE_CONFIRM_SECONDS * SAMPLE_RATE * 2))]
+        del heard[
+            : max(0, len(heard) - int(WAKE_CONFIRM_SECONDS * SAMPLE_RATE * 2))
+        ]
         recent = bytes(heard)
     phrases = wake_phrases()
     if found is not None and found[3] != phrases:

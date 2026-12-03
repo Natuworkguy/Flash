@@ -33,9 +33,8 @@ from rich.markdown import Markdown
 from rich.text import Text
 
 from . import agent as subagents
-from . import browser as page_devtools
-from . import sources as _sources
 from . import (
+    bgtasks,
     checkpoint,
     computer,
     computeruse,
@@ -62,9 +61,10 @@ from . import (
     triggers,
     visuals,
     xcode,
-    bgtasks,
     youtube,
 )
+from . import browser as page_devtools
+from . import sources as _sources
 from .browser import (
     ACTIONS,
     MAX_ELEMENTS,
@@ -446,32 +446,48 @@ def trim_tool_output(text: str, name: str = "") -> str:
     )
 
 
-def flash_icons_tool(action: str = "get", names: str = "", format: str = "html", **style_args) -> str:
+def flash_icons_tool(action: str = "get", names: str = "",
+                     format: str = "html", **style_args) -> str:
     """Flash Icons: get them, list them, or read and change their style."""
 
     from . import icons
 
-    wanted = [n.strip() for n in re.split(r"[,\n]+", str(names or "")) if n.strip()]
+    wanted = [n.strip() for n in re.split(r"[,\n]+",
+                                          str(names or "")) if n.strip()]
     try:
         if action == "list":
-            return "\n".join(f"{cat}: {', '.join(keys)}" for cat, keys in icons.catalogue().items())
+            return "\n".join(f"{cat}: {', '.join(keys)}" for cat,
+                             keys in icons.catalogue().items())
         if action == "reset":
-            return "Back to Flash's own icon style: " + icons.describe(icons.reset_style()) + "."
+            return (
+                "Back to Flash's own icon style: "
+                + icons.describe(icons.reset_style())
+                + "."
+            )
         if action == "style":
-            changes = {k: v for k, v in style_args.items() if k in icons.DEFAULT_STYLE and v not in (None, "")}
+            changes = {k: v for k,
+                       v in style_args.items() if k in icons.DEFAULT_STYLE
+                       and v not in (None, "")}
             now = icons.set_style(changes) if changes else icons.style()
-            return (("Saved. " if changes else "") + "Icon style: " + icons.describe(now) + ". "
-                    + "Every icon you make follows it; pages made before keep the stylesheet they were made with "
-                    "until it is replaced with the new one (action get, format css).")
+            return (("Saved. " if changes
+                     else "") + "Icon style: " + icons.describe(now) + ". "
+                    + "Every icon you make follows it; pages made before keep "
+                      "the stylesheet they were made with "
+                    "until it is replaced with the new one (action get, "
+                    "format css).")
         if action == "preview":
             page = icons.FLASH_DIR / "icons-preview.html"
             page.parent.mkdir(parents=True, exist_ok=True)
-            page.write_text(icons.preview_page(wanted or None), encoding="utf-8")
-            return (f"Wrote a preview of {'those icons' if wanted else 'every icon'} in the current style to {page}. "
+            page.write_text(icons.preview_page(wanted or None),
+                            encoding="utf-8")
+            return ("Wrote a preview of "
+                    f"{'those icons' if wanted else 'every icon'} in the "
+                    f"current style to {page}. "
                     "Show it with send_html.")
         if action == "get":
             if not wanted:
-                return "Error: name the icons to get, comma-separated. action list shows them."
+                return ("Error: name the icons to get, comma-separated. "
+                        "action list shows them.")
             return icons.pack(wanted, (format or "html").lower())
         return "Error: action is get, list, style, preview or reset."
     except icons.IconError as exc:
@@ -522,7 +538,8 @@ def more_output(chars: Any = 0) -> str:
         want = int(chars or 0)
     except (TypeError, ValueError):
         want = 0
-    want = max(output_limit() * 4 if want <= 0 else want, MAX_TOOL_OUTPUT_CHARS)
+    want = max(output_limit() * 4 if want <= 0 else want,
+               MAX_TOOL_OUTPUT_CHARS)
     _output.limit = min(MOST_OUTPUT_CHARS, want)
     tool_line(f"MoreOutput({_output.limit:,} characters)")
     cut = getattr(_output, "cut", None)
@@ -709,7 +726,8 @@ def running_shells() -> list[dict]:
             for pid, (owner, command, started) in _running_info.items()
         ]
     # and the background tasks, which run on past their turns
-    rows += [{"pid": t.pid, "owner": t.owner, "command": t.command, "seconds": round(t.seconds()),
+    rows += [{"pid": t.pid, "owner": t.owner, "command": t.command,
+              "seconds": round(t.seconds()),
               "background": True, "task": t.id} for t in bgtasks.running()]
     return sorted(rows, key=lambda r: -r["seconds"])
 
@@ -798,8 +816,12 @@ def task_output_tool(task_id: str = "", everything: Any = False) -> str:
     tool_line(f"TaskOutput({task_id})")
     task = bgtasks.get(task_id)
     if task is None or task.owner != owner:
-        return f"No background task {task_id!r} of yours. " + bgtasks.listing(owner)
-    said = bgtasks.output(task_id, everything is True or str(everything).lower() == "true")
+        return f"No background task {task_id!r} of yours. " + bgtasks.listing(
+            owner
+        )
+    said = bgtasks.output(task_id,
+                          everything is True
+                          or str(everything).lower() == "true")
     return trim_tool_output(said, "task_output")
 
 
@@ -828,10 +850,16 @@ def shell_tool(command: str, timeout=None, is_user=False,
     seconds = _shell_timeout(timeout)
     from . import worktrees
 
-    if not is_user and worktrees.publishes(command) and worktrees.is_private(os.getcwd()):
+    if (
+        not is_user
+        and worktrees.publishes(command)
+        and worktrees.is_private(os.getcwd())
+    ):
         tool_line(f"Bash({command})")
-        result = ("Error: not run. This chat works in a private worktree: its branch stays on this computer, "
-                  "and pushing it or opening a pull request is the user's to do. Commit here instead, and tell "
+        result = ("Error: not run. This chat works in a private worktree: its "
+                  "branch stays on this computer, "
+                  "and pushing it or opening a pull request is the user's to "
+                  "do. Commit here instead, and tell "
                   "the user it is ready to merge.")
         tool_result(result, style=ERROR)
         return result
@@ -839,7 +867,11 @@ def shell_tool(command: str, timeout=None, is_user=False,
         sandbox).strip().lower() in ("true", "yes", "1"))
 
     if not is_user:
-        background = background is True or str(background).strip().lower() in ("true", "yes", "1")
+        background = background is True or str(background).strip().lower() in (
+            "true",
+            "yes",
+            "1",
+        )
         suffix = " in the background" if background else "" \
             if seconds == DEFAULT_SHELL_TIMEOUT \
             else f" (timeout {seconds}s)"
@@ -934,13 +966,17 @@ def shell_tool(command: str, timeout=None, is_user=False,
         # Set aside to run on: an id now, its output to a log, its chat
         # told when it ends (bgtasks).
         try:
-            task = bgtasks.start(args, shell=shell, command=command, env=env,
-                                 owner=getattr(_owner, "name", ""), description=description)
+            # Running the user's shell command is what this tool is for.
+            task = bgtasks.start(args, shell=shell, command=command, env=env,  # nosec B604
+                                 owner=getattr(_owner, "name", ""),
+                                 description=description)
         except (RuntimeError, OSError) as exc:
             tool_result(f"Error: {exc}", style=ERROR)
             return f"Error: {exc}"
-        said = (f"Started background task {task.id}. It runs on while you carry on; you are told "
-                f"when it ends. task_output reads what it printed (what is new since you last "
+        said = (f"Started background task {task.id}. It runs on while you "
+                "carry on; you are told "
+                f"when it ends. task_output reads what it printed (what is "
+                f"new since you last "
                 f"looked), task_stop ends it.")
         tool_result(f"Running in the background as {task.id}", style=DIM)
         return said
@@ -959,7 +995,8 @@ def shell_tool(command: str, timeout=None, is_user=False,
             if returncode:
                 return f"(exit {returncode})"
             return ""
-        # What the command changes is kept as it was, so /undo and the time machine can put it back.
+        # What the command changes is kept as it was, so /undo and the time
+        # machine can put it back.
         try:
             watch = checkpoint.ShellWatch(command)
         except Exception:  # noqa: BLE001  (never in the way of the command)
@@ -972,7 +1009,7 @@ def shell_tool(command: str, timeout=None, is_user=False,
             if watch is not None:
                 try:
                     watch.finish()
-                except Exception:  # noqa: BLE001
+                except Exception:  # noqa: BLE001, S110
                     pass
     except subprocess.TimeoutExpired:
         message = (
@@ -1106,7 +1143,8 @@ def grep_tool(
         return result
 
     try:
-        regex = re.compile(pattern, re.IGNORECASE if _truthy(case_insensitive) else 0)
+        regex = re.compile(pattern,
+                           re.IGNORECASE if _truthy(case_insensitive) else 0)
     except re.error as exc:
         result = f"Error: invalid regex: {exc}"
         tool_result(result, style=ERROR)
@@ -2336,45 +2374,63 @@ def skill_view(name: str, path: str = "") -> str:
     return result
 
 
-def image_tool(action: str = "create", prompt: str = "", path: str = "", size: str = "square", steps: Any = None,
+def image_tool(action: str = "create", prompt: str = "", path: str = "",
+               size: str = "square", steps: Any = None,
                count: Any = 1, model: str = "", factor: Any = 2) -> str:
-    """Make pictures with an image model, change one, cut its background away, or make it bigger (flash/imagine.py)."""
+    """Make pictures with an image model, change one, cut its background away,
+    or make it bigger (flash/imagine.py)."""
 
     from . import imagine
 
     action = str(action or "create").strip().lower()
-    tool_line(f"Image({action}{': ' + prompt[:60] if prompt else ''}{' ' + path if path and not prompt else ''})")
+    tool_line(
+        f"Image({action}{': ' + prompt[:60] if prompt else ''}{' ' + path if path and not prompt else ''})"  # noqa: E501
+    )
     try:
         if action in ("create", "edit"):
             if action == "edit" and not path:
                 raise imagine.ImageError("edit needs the picture's path")
-            made = imagine.make(prompt, size, int(steps) if steps else None, model, path if action == "edit" else "",
-                                int(count or 1), progress=lambda said: tool_result(said, style=DIM))
+            made = imagine.make(
+                prompt,
+                size,
+                int(steps) if steps else None,
+                model,
+                path if action == "edit" else "",
+                int(count or 1),
+                progress=lambda said: tool_result(said, style=DIM),
+            )
         elif action == "remove_background":
             made = [imagine.remove_background(path)]
         elif action == "upscale":
             made = [imagine.upscale(path, int(factor or 2))]
         else:
-            raise imagine.ImageError("action is create, edit, remove_background or upscale")
+            raise imagine.ImageError("action is create, edit, "
+                                     "remove_background or upscale")
     except imagine.ImageError as exc:
         result = f"Error: {exc}"
         tool_result(result, style=ERROR)
         return result
     for p in made:
         tool_file(str(p))
-    result = "Made, and shown to the user:\n" + "\n".join(str(p) for p in made) + \
-        "\nLook at it with view_image before saying it is right; edit it with action edit and this path."
+    result = (
+        "Made, and shown to the user:\n"
+        + "\n".join(str(p) for p in made)
+        + "\nLook at it with view_image before saying it is right; edit it with action edit and this path."  # noqa: E501
+    )
     tool_result(f"{len(made)} picture{'s' if len(made) > 1 else ''}")
     return result
 
 
-def table_tool(action: str = "", path: str = "", name: str = "", sheet: str = "", sql: str = "") -> str:
+def table_tool(action: str = "", path: str = "", name: str = "",
+               sheet: str = "", sql: str = "") -> str:
     """Spreadsheets kept as tables: import, query, list, export, remove."""
 
     from . import tables
 
     action = str(action or "").strip().lower()
-    tool_line(f"Table({action}{' ' + (name or Path(path).name if (name or path) else '')})")
+    tool_line(
+        f"Table({action}{' ' + (name or Path(path).name if (name or path) else '')})"  # noqa: E501
+    )
     try:
         if action == "import":
             if not path:
@@ -2385,24 +2441,34 @@ def table_tool(action: str = "", path: str = "", name: str = "", sheet: str = ""
             return said
         if action == "query":
             cols, rows, more = tables.query(sql)
-            tool_result(f"{len(rows)}{'+' if more else ''} row{'s' if len(rows) != 1 else ''}")
-            return tables.markdown(cols, rows, more) if cols else "The query gave nothing back."
+            tool_result(f"{len(rows)}{'+' if more else ''} "
+                        f"row{'s' if len(rows) != 1 else ''}")
+            return tables.markdown(cols, rows,
+                                   more) if cols else ("The query gave "
+                                                       "nothing back.")
         if action == "list":
             found = tables.listing()
             if not found:
                 return "No tables yet: import a spreadsheet first."
-            return "\n".join(f"{t['name']}: {t['rows']:,} rows from {t['source']} ({t['what']}), imported "
-                             f"{t['imported']}. Columns: " + ", ".join(f"{c['name']} {c['type']}" for c in t['columns'])
-                             for t in found)
+            return "\n".join(
+                f"{t['name']}: {t['rows']:,} rows from {t['source']} ({t['what']}), imported "  # noqa: E501
+                f"{t['imported']}. Columns: "
+                + ", ".join(f"{c['name']} {c['type']}" for c in t["columns"])
+                for t in found
+            )
         if action == "export":
             if not (name and path):
-                return "export needs name (the table) and path (the CSV to write)."
+                return ("export needs name (the table) and path (the CSV to "
+                        "write).")
             return f"Wrote {name} to {tables.export(name, path)}."
         if action == "remove":
             if not name:
                 return "remove needs name."
-            return f"Forgot table {tables.table_name(name)}; the file it came from is as it was." \
-                if tables.drop(name) else f"There is no table {name}."
+            return (
+                f"Forgot table {tables.table_name(name)}; the file it came from is as it was."  # noqa: E501
+                if tables.drop(name)
+                else f"There is no table {name}."
+            )
         return "action is import, query, list, export or remove."
     except tables.TableError as exc:
         return f"Error: {exc}"
@@ -2410,14 +2476,21 @@ def table_tool(action: str = "", path: str = "", name: str = "", sheet: str = ""
         return f"Error: could not read that file: {exc}"
 
 
-def digest_tool(source: str = "", question: str = "", fresh: Any = False) -> str:
-    """Something too big to read at once, read in full part by part and mapped (flash/digest.py)."""
+def digest_tool(source: str = "", question: str = "",
+                fresh: Any = False) -> str:
+    """Something too big to read at once, read in full part by part and mapped
+    (flash/digest.py)."""
 
     from . import digest
 
     tool_line(f"Digest({source}{': ' + question[:50] if question else ''})")
     try:
-        result = digest.digest(source, question, progress=lambda said: tool_result(said, style=DIM), fresh=_truthy(fresh))
+        result = digest.digest(
+            source,
+            question,
+            progress=lambda said: tool_result(said, style=DIM),
+            fresh=_truthy(fresh),
+        )
     except digest.DigestError as exc:
         result = f"Error: {exc}"
         tool_result(result, style=ERROR)
@@ -2427,7 +2500,8 @@ def digest_tool(source: str = "", question: str = "", fresh: Any = False) -> str
 
 
 def meetings_tool(query: str = "", limit: Any = 10) -> str:
-    """Meetings recorded in Flash, newest first, or those that talked about QUERY (flash/meeting.py)."""
+    """Meetings recorded in Flash, newest first, or those that talked about
+    QUERY (flash/meeting.py)."""
 
     from . import meeting
 
@@ -2438,52 +2512,71 @@ def meetings_tool(query: str = "", limit: Any = 10) -> str:
         n = 10
     found = meeting.past(str(query or ""), n)
     if not found:
-        result = "No meetings found" + (f" that talk about {query}." if query else " yet.")
+        result = "No meetings found" + (f" that talk about {query}." if query
+                                        else " yet.")
         tool_result(result)
         return result
     parts = []
     for item in found:
-        lines = [f"- {item['title']} ({item['length']}), transcript: {item['path']}"]
+        lines = [f"- {item['title']} ({item['length']}), transcript: "
+                 f"{item['path']}"]
         if item.get("matches"):
             lines += [f"    {line}" for line in item["matches"]]
         elif item["opening"]:
             lines.append(f"    Opens: {item['opening']}")
         parts.append("\n".join(lines))
     tool_result(f"{len(found)} meeting{'s' if len(found) != 1 else ''}")
-    return ("\n".join(parts) + "\n\nRead a transcript with read for the whole of it; "
+    return ("\n".join(parts) + "\n\nRead a transcript with read for the whole "
+                               "of it; "
             "the chat each was written up in can be found with past chats.")
 
 
-def maps_tool(action: str = "", query: str = "", near: str = "", what: str = "", places: Any = None, mode: str = "driving",
+def maps_tool(action: str = "", query: str = "", near: str = "",
+              what: str = "", places: Any = None, mode: str = "driving",
               radius: Any = 1500, limit: Any = 8) -> str:
-    """Places, what is near them, and routes, from OpenStreetMap (flash/maps.py)."""
+    """Places, what is near them, and routes, from OpenStreetMap
+    (flash/maps.py)."""
 
     from . import maps
 
-    tool_line(f"Maps({(action or '').strip()}{': ' + str(query or what or places or '')[:60] if (query or what or places) else ''})")
-    result = maps.run(action, query=query, near=near, what=what, places=places, mode=mode, radius=radius, limit=limit)
-    tool_result(result.split("\n", 1)[0][:120], style=ERROR if result.startswith("Error") else None)
+    tool_line(
+        f"Maps({(action or '').strip()}{': ' + str(query or what or places or '')[:60] if (query or what or places) else ''})"  # noqa: E501
+    )
+    result = maps.run(action, query=query, near=near, what=what, places=places,
+                      mode=mode, radius=radius, limit=limit)
+    tool_result(result.split("\n", 1)[0][:120],
+                style=ERROR if result.startswith("Error") else None)
     return result
 
 
-def science_tool(action: str = "", query: str = "", id: str = "", source: str = "all", limit: Any = None, full: Any = False,
-                 status: str = "", style: str = "bibtex", sort: str = "relevance", sequence: Any = False, activity: Any = True) -> str:
-    """The research databases: papers, trials, compounds, proteins, citations (flash/science.py)."""
+def science_tool(action: str = "", query: str = "", id: str = "",
+                 source: str = "all", limit: Any = None, full: Any = False,
+                 status: str = "", style: str = "bibtex",
+                 sort: str = "relevance", sequence: Any = False,
+                 activity: Any = True) -> str:
+    """The research databases: papers, trials, compounds, proteins, citations
+    (flash/science.py)."""
 
     from . import science
 
     what = (query or id or "").strip()
-    tool_line(f"Science({(action or '').strip()}{': ' + what[:60] if what else ''})")
-    result = science.run(action, query=query, id=id, source=source, limit=limit, full=full, status=status, style=style,
+    tool_line(
+        f"Science({(action or '').strip()}{': ' + what[:60] if what else ''})"
+    )
+    result = science.run(action, query=query, id=id, source=source,
+                         limit=limit, full=full, status=status, style=style,
                          sort=sort, sequence=sequence, activity=activity)
     first = result.split("\n", 1)[0]
-    tool_result(first[:120], style=ERROR if result.startswith("Error") else None)
+    tool_result(first[:120],
+                style=ERROR if result.startswith("Error") else None)
     return result
 
 
-def flows_tool(action: str = "list", name: str = "", steps: Any = None, trigger: Any = None,
+def flows_tool(action: str = "list", name: str = "", steps: Any = None,
+               trigger: Any = None,
                step: str = "", yes: Any = None) -> str:
-    """Flows: several sparks in order, side by side, with the user's yes where it matters."""
+    """Flows: several sparks in order, side by side, with the user's yes where
+    it matters."""
 
     from . import flows
 
@@ -2498,21 +2591,32 @@ def flows_tool(action: str = "list", name: str = "", steps: Any = None, trigger:
             for f in found:
                 sm = flows.summary(f)
                 last = sm["last"]
-                out.append(f"{f['name']} ({sm['trigger'] or 'run by hand'}): " + " -> ".join(
-                    (s["who"]["name"] + ": " + s["task"][:50]) if s["kind"] == "spark" else f"[approval] {s['task'][:50]}"
-                    for s in sm["steps"]) + (f". Last run: {last['state']}" if last else ""))
+                out.append(
+                    f"{f['name']} ({sm['trigger'] or 'run by hand'}): "
+                    + " -> ".join(
+                        (s["who"]["name"] + ": " + s["task"][:50])
+                        if s["kind"] == "spark"
+                        else f"[approval] {s['task'][:50]}"
+                        for s in sm["steps"]
+                    )
+                    + (f". Last run: {last['state']}" if last else "")
+                )
             return "\n".join(out)
         if act == "create":
             f = flows.create(name, steps, trigger or "")
             return (f"Made the flow {f['name']}, {len(f['steps'])} steps, "
-                    + (f"on schedule ({f['trigger']['text']})." if f["trigger"]["text"] else "run by hand (run starts it).")
+                    + (f"on schedule ({f['trigger']['text']})."
+                       if f["trigger"]["text"]
+                       else "run by hand (run starts it).")
                     + " It shows on the Sparks page.")
         if act == "update":
             f = flows.update(name, steps=steps, trigger=trigger)
             return f"Changed {f['name']}."
         if act == "run":
             run = flows.start(name)
-            return f"Started {name}: " + ", ".join(f"{k} {v['state']}" for k, v in run.get("steps", {}).items())
+            return f"Started {name}: " + ", ".join(
+                f"{k} {v['state']}" for k, v in run.get("steps", {}).items()
+            )
         if act == "answer":
             run = flows.answer(name, step, _truthy(yes))
             return f"Answered. The run is {run.get('state')}."
@@ -2522,8 +2626,13 @@ def flows_tool(action: str = "list", name: str = "", steps: Any = None, trigger:
             flows.update(name, paused=act == "pause")
             return f"{'Paused' if act == 'pause' else 'Resumed'} {name}."
         if act == "delete":
-            return "Deleted." if flows.remove(name) else f"No flow called {name!r}."
-        return "Error: action is list, create, update, run, answer, stop, pause, resume or delete."
+            return (
+                "Deleted."
+                if flows.remove(name)
+                else f"No flow called {name!r}."
+            )
+        return ("Error: action is list, create, update, run, answer, stop, "
+                "pause, resume or delete.")
     except flows.FlowError as exc:
         return f"Error: {exc}"
 
@@ -2545,8 +2654,10 @@ def skill_manage_tool(
         # A skill as a code to give someone, or one added from a code.
         try:
             if act == "share":
-                result = (f"The code for {name} (give it whole; it is added with skill_manage add, or "
-                          f"Add from code on the Skills page):\n{skills.share_code(name)}")
+                result = (f"The code for {name} (give it whole; it is added "
+                          "with skill_manage add, or "
+                          "Add from code on the Skills "
+                          f"page):\n{skills.share_code(name)}")
             else:
                 result = skills.add_from_code(content or "", name=name or "")
                 learning.refresh()
@@ -3095,7 +3206,9 @@ def _tool_pictures(output: str) -> str:
         found = json.loads(output)
     except ValueError:
         return output
-    if not isinstance(found, dict) or not isinstance(found.get("images"), list):
+    if not isinstance(found, dict) or not isinstance(
+        found.get("images"), list
+    ):
         return output
     if found["images"] and not model_sees_images(OLLAMA_HOST, MODEL_NAME):
         unseen = found.get("unseen")
@@ -3112,7 +3225,8 @@ def _tool_pictures(output: str) -> str:
             continue
     text = str(found.get("text") or "")
     return (text + ("\n" if text else "")
-            + (f"({shown} picture{'s' if shown != 1 else ''} attached)" if shown else "")).strip() or "(no output)"
+            + (f"({shown} picture{'s' if shown != 1 else ''} attached)"
+               if shown else "")).strip() or "(no output)"
 
 
 def _connector_tool(name: str, args: dict) -> Optional[str]:
@@ -4399,7 +4513,8 @@ XCODE_TOOLS: list[dict[str, Any]] = [
                 "a simulator or on a real iPhone, iPad or Watch paired with "
                 "it. Also how Flash opens apps on the user's own iPhone or "
                 "Apple Watch (\"open Wallet on my watch\": open_app, app "
-                "Wallet, target watch); the computer tool only opens Mac apps. Work the way a developer does: status (Xcode, the "
+                "Wallet, target watch); the computer tool only opens Mac "
+                "apps. Work the way a developer does: status (Xcode, the "
                 "simulators, the paired devices), schemes (of a project), "
                 "build or test (errors and warnings come back with file and "
                 "line: fix them and build again), run (builds if a project "
@@ -4412,7 +4527,8 @@ XCODE_TOOLS: list[dict[str, Any]] = [
                 "devices_window (Xcode's device window), show (a simulator or "
                 "a plugged-in device on screen in Device Hub, where the "
                 "computer tool can see and tap it), open_app (a built-in app "
-                "by name, like Wallet or Settings, or any by bundle id). After "
+                "by name, like Wallet or Settings, or any by bundle id). "
+                "After "
                 "a change, run it and look at a screenshot before saying it "
                 "works. When asked to show how to do something on an iPhone "
                 "(\"show me how to use Wallet tap to pay\"): show the device "
@@ -4425,19 +4541,53 @@ XCODE_TOOLS: list[dict[str, Any]] = [
                 "type": "object",
                 "properties": {
                     "action": {"type": "string", "enum": list(xcode.ACTIONS)},
-                    "project": {"type": "string", "description": "The .xcodeproj, .xcworkspace, or the folder holding one (or a Swift package)."},
-                    "scheme": {"type": "string", "description": "The scheme to build; schemes lists them."},
-                    "target": {"type": "string", "description": "A simulator or device: its name, part of it, or its id; watch, iphone or ipad for the user's own one. Empty: the booted simulator, else the newest iPhone."},
-                    "configuration": {"type": "string", "description": "Debug (default) or Release."},
-                    "bundle_id": {"type": "string", "description": "The app's bundle id, for run, stop and logs without a build (found from the last build otherwise)."},
-                    "console_seconds": {"type": "integer", "description": "With run: watch the app's console output this long (1 to 120)."},
-                    "args": {"type": "array", "items": {"type": "string"}, "description": "With run: launch arguments."},
-                    "process": {"type": "string", "description": "For logs, crashes and backtrace: the app's process name (the last built app's by default)."},
-                    "minutes": {"type": "number", "description": "For logs: how far back (default 2)."},
-                    "contains": {"type": "string", "description": "For logs: only lines containing this."},
-                    "url": {"type": "string", "description": "For open_url: a link or deep link."},
-                    "app": {"type": "string", "description": "For open_app: Wallet, Settings, Safari, Photos, Maps... or a bundle id."},
-                    "mode": {"type": "string", "enum": ["light", "dark"], "description": "For appearance."},
+                    "project": {"type": "string",
+                                "description": "The .xcodeproj, .xcworkspace, "
+                                               "or the folder holding one (or "
+                                               "a Swift package)."},
+                    "scheme": {"type": "string",
+                               "description": "The scheme to build; schemes "
+                                              "lists them."},
+                    "target": {"type": "string",
+                               "description": "A simulator or device: its "
+                                              "name, part of it, or its id; "
+                                              "watch, iphone or ipad for the "
+                                              "user's own one. Empty: the "
+                                              "booted simulator, else the "
+                                              "newest iPhone."},
+                    "configuration": {"type": "string",
+                                      "description": "Debug (default) or "
+                                                     "Release."},
+                    "bundle_id": {"type": "string",
+                                  "description": "The app's bundle id, for "
+                                                 "run, stop and logs without "
+                                                 "a build (found from the "
+                                                 "last build otherwise)."},
+                    "console_seconds": {"type": "integer",
+                                        "description": "With run: watch the "
+                                                       "app's console output "
+                                                       "this long (1 to 120)."},  # noqa: E501
+                    "args": {"type": "array", "items": {"type": "string"},
+                             "description": "With run: launch arguments."},
+                    "process": {"type": "string",
+                                "description": "For logs, crashes and "
+                                               "backtrace: the app's process "
+                                               "name (the last built app's by "
+                                               "default)."},
+                    "minutes": {"type": "number",
+                                "description": "For logs: how far back "
+                                               "(default 2)."},
+                    "contains": {"type": "string",
+                                 "description": "For logs: only lines "
+                                                "containing this."},
+                    "url": {"type": "string",
+                            "description": "For open_url: a link or deep link."},  # noqa: E501
+                    "app": {"type": "string",
+                            "description": "For open_app: Wallet, Settings, "
+                                           "Safari, Photos, Maps... or a "
+                                           "bundle id."},
+                    "mode": {"type": "string", "enum": ["light", "dark"],
+                             "description": "For appearance."},
                 },
                 "required": ["action"],
             },
@@ -5672,18 +5822,25 @@ def _show_model(model_path: Path, label: str) -> str:
 _XCODE_LAST: dict[str, str] = {}
 
 
-def xcode_tool(action: str, project: str = "", scheme: str = "", target: str = "",
-               configuration: str = "Debug", bundle_id: str = "", console_seconds: Any = 0,
-               args: Any = None, process: str = "", minutes: Any = 2, contains: str = "",
+def xcode_tool(action: str, project: str = "", scheme: str = "",
+               target: str = "",
+               configuration: str = "Debug", bundle_id: str = "",
+               console_seconds: Any = 0,
+               args: Any = None, process: str = "", minutes: Any = 2,
+               contains: str = "",
                url: str = "", mode: str = "", app: str = "") -> str:
     """Build, run and debug an app with Xcode, a simulator or a device."""
 
     action = str(action or "").strip().lower()
-    tool_line(f"Xcode({action}{' ' + scheme if scheme else ''}{' on ' + target if target else ''})")
+    tool_line(
+        f"Xcode({action}{' ' + scheme if scheme else ''}{' on ' + target if target else ''})"  # noqa: E501
+    )
     if action not in xcode.ACTIONS:
-        return f"Unknown action {action!r}. One of: {', '.join(xcode.ACTIONS)}."
+        return (f"Unknown action {action!r}. One of: "
+                f"{', '.join(xcode.ACTIONS)}.")
     if computer.system() != "mac" or not xcode.available():
-        return "Xcode is not on this computer: it needs a Mac with Xcode installed (not only the command line tools)."
+        return ("Xcode is not on this computer: it needs a Mac with Xcode "
+                "installed (not only the command line tools).")
     x, last = xcode.Xcode(), _XCODE_LAST
     configuration = configuration or "Debug"
     try:
@@ -5703,11 +5860,14 @@ def xcode_tool(action: str, project: str = "", scheme: str = "", target: str = "
         where = x.target(target or last.get("target", ""))
         if action in ("build", "test"):
             if not (project and scheme):
-                return "build and test need project and scheme (schemes lists them)."
-            result = x.build(project, scheme, where, configuration, test=action == "test")
+                return ("build and test need project and scheme (schemes "
+                        "lists them).")
+            result = x.build(project, scheme, where, configuration,
+                             test=action == "test")
             if result.get("app"):
                 last.update(project=project, scheme=scheme, app=result["app"],
-                            bundle=x.bundle_id(result["app"]), process=Path(result["app"]).stem,
+                            bundle=x.bundle_id(result["app"]),
+                            process=Path(result["app"]).stem,
                             target=where.get("udid") or where.get("id", ""))
             return xcode.describe(result)
         if action == "boot":
@@ -5719,20 +5879,31 @@ def xcode_tool(action: str, project: str = "", scheme: str = "", target: str = "
                 if not result["ok"]:
                     return xcode.describe(result)
                 app = result.get("app", "")
-                last.update(project=project, scheme=scheme, app=app, bundle=x.bundle_id(app),
-                            process=Path(app).stem, target=where.get("udid") or where.get("id", ""))
+                last.update(project=project, scheme=scheme, app=app,
+                            bundle=x.bundle_id(app),
+                            process=Path(app).stem,
+                            target=where.get("udid") or where.get("id", ""))
             elif last.get("app") and not bundle_id:
                 app = last["app"]
             bundle = bundle_id or last.get("bundle", "")
             if not bundle:
-                return "Which app? Give project and scheme to build it, or bundle_id for one already installed."
+                return ("Which app? Give project and scheme to build it, or "
+                        "bundle_id for one already installed.")
             secs = max(0, min(120, int(float(console_seconds or 0))))
-            said = x.install_and_launch(where, app, bundle, secs, args if isinstance(args, list) else None)
+            said = x.install_and_launch(
+                where,
+                app,
+                bundle,
+                secs,
+                args if isinstance(args, list) else None,
+            )
             head = f"Running {bundle} on {where['name']}."
-            return head + (f"\nConsole ({secs} s):\n{said[-6000:]}" if secs else (f" {said}" if said else ""))
+            return head + (f"\nConsole ({secs} s):\n{said[-6000:]}" if secs
+                           else (f" {said}" if said else ""))
         if action == "stop":
             bundle = bundle_id or last.get("bundle", "")
-            return x.stop(where, bundle) if bundle else "Which app? Give bundle_id."
+            return x.stop(where,
+                          bundle) if bundle else "Which app? Give bundle_id."
         if action == "logs":
             name = process or last.get("process", "")
             if not name:
@@ -5741,9 +5912,14 @@ def xcode_tool(action: str, project: str = "", scheme: str = "", target: str = "
         if action == "show":
             return x.show(where)
         if action == "open_app":
-            return x.open_app(where, app) if app else "open_app needs app: its name, like Wallet, or bundle id."
+            return x.open_app(where,
+                              app) if app else ("open_app needs app: its "
+                                                "name, like Wallet, or bundle "
+                                                "id.")
         if action == "screenshot":
-            path = str(Path(SCRATCH_DIR) / f"{where['kind']}-{int(time.time())}.png")
+            path = str(
+                Path(SCRATCH_DIR) / f"{where['kind']}-{int(time.time())}.png"
+            )
             x.screenshot(where, path)
             return view_image(path)
         if action == "open_url":
@@ -6370,10 +6546,12 @@ def _elsewhere_hint(device: str) -> str:
     tv = words & {"tv", "tvs", "television", "telly", "screen"}
     if tv:
         try:
-            if extensions.find_tool("tv_remote", frozenset(FUNCTIONS)) is not None:
-                return (" The TV is reached with the tv_remote tool (Flash for "
+            if extensions.find_tool("tv_remote",
+                                    frozenset(FUNCTIONS)) is not None:
+                return (" The TV is reached with the tv_remote tool (Flash "
+                        "for "
                         "TV): use that.")
-        except Exception:  # noqa: BLE001
+        except Exception:  # noqa: BLE001, S110
             pass
     return ""
 
@@ -7386,7 +7564,9 @@ def interact(
 GAMES = {
     "flash-dash": Path(__file__).parent / "games" / "dash.html",
     # The same level with secrets in it: glitches that help, found by play.
-    "flash-dash-glitched": Path(__file__).parent / "games" / "dash-glitched.html",
+    "flash-dash-glitched": Path(__file__).parent
+    / "games"
+    / "dash-glitched.html",
 }
 
 
@@ -7694,7 +7874,8 @@ def play_music(query: str = "", service: str = "youtube",
     return result
 
 
-CALENDAR_ACTIONS = ("list", "add", "update", "delete", "calendars", "find_time", "invite")
+CALENDAR_ACTIONS = ("list", "add", "update", "delete", "calendars",
+                    "find_time", "invite")
 
 
 def calendar_tool(action: str = "list", start: str = "", end: str = "",
@@ -7752,23 +7933,45 @@ def calendar_tool(action: str = "list", start: str = "", end: str = "",
             result = "Added: " + calendars.describe(made)
         elif action == "find_time":
             problems = []
-            slots = calendars.free_slots(minutes, start, end, day_start or "09:00", day_end or "18:00",
-                                         _truthy(weekends), busy, their_calendars, problems=problems)
+            slots = calendars.free_slots(minutes, start, end,
+                                         day_start or "09:00",
+                                         day_end or "18:00",
+                                         _truthy(weekends), busy,
+                                         their_calendars, problems=problems)
             if not slots:
-                result = "No free time that long in those hours. Try a longer stretch, other hours, or a shorter meeting."
+                result = ("No free time that long in those hours. Try a "
+                          "longer stretch, other hours, or a shorter meeting.")
             else:
                 said = [f"{a:%a %b %d, %H:%M}-{b:%H:%M}" for a, b in slots]
-                result = ("Free in every calendar given:\n" + "\n".join(f"- {s} (start {a.isoformat()})" for s, (a, _) in zip(said, slots))
-                          + "\n\nOffer them as a choices block (the user's click answers you), then invite with the one picked:\n```ui\n"
-                          + json.dumps({"type": "choices", "prompt": f"Which time for {title or 'it'}?", "options": [f"Book {s}" for s in said[:5]]})
-                          + "\n```")
+                result = (
+                    "Free in every calendar given:\n"
+                    + "\n".join(
+                        f"- {s} (start {a.isoformat()})"
+                        for s, (a, _) in zip(said, slots)
+                    )
+                    + "\n\nOffer them as a choices block (the user's click answers you), then invite with the one picked:\n```ui\n"  # noqa: E501
+                    + json.dumps(
+                        {
+                            "type": "choices",
+                            "prompt": f"Which time for {title or 'it'}?",
+                            "options": [f"Book {s}" for s in said[:5]],
+                        }
+                    )
+                    + "\n```"
+                )
             result += "".join(f"\n(Could not read: {p})" for p in problems)
         elif action == "invite":
-            people = attendees if isinstance(attendees, list) else [a for a in str(attendees or "").split(",") if a.strip()]
+            people = (
+                attendees
+                if isinstance(attendees, list)
+                else [a for a in str(attendees or "").split(",") if a.strip()]
+            )
             if not ultra_auto() and not _user_allows(
-                    f"Add {title!r} at {start} and invite {', '.join(map(str, people)) or 'no one'}?"):
+                    f"Add {title!r} at {start} and invite "
+                    f"{', '.join(map(str, people)) or 'no one'}?"):
                 return "The user said no to sending the invitation."
-            made, how = calendars.invite(title, start, end, people, where, notes, calendar)
+            made, how = calendars.invite(title, start, end, people, where,
+                                         notes, calendar)
             result = "Booked: " + calendars.describe(made) + "\n" + how
         elif action == "update":
             made = calendars.update(
@@ -8256,7 +8459,9 @@ tools: list[dict[str, Any]] = [
                     },
                     "description": {
                         "type": "string",
-                        "description": "With background: a few words for what it is (\"dev server\", \"full test run\").",
+                        "description": "With background: a few words for what "
+                                       "it is (\"dev server\", \"full test "
+                                       "run\").",
                     },
                 },
                 "required": ["command"],
@@ -8275,8 +8480,13 @@ tools: list[dict[str, Any]] = [
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "task_id": {"type": "string", "description": "The id shell gave when it started it."},
-                    "everything": {"type": "boolean", "description": "All of it (its last 4000 characters), not only what is new."},
+                    "task_id": {"type": "string",
+                                "description": "The id shell gave when it "
+                                               "started it."},
+                    "everything": {"type": "boolean",
+                                   "description": "All of it (its last 4000 "
+                                                  "characters), not only what "
+                                                  "is new."},
                 },
             },
         },
@@ -8288,7 +8498,8 @@ tools: list[dict[str, Any]] = [
             "description": "End a background task, and all it started.",
             "parameters": {
                 "type": "object",
-                "properties": {"task_id": {"type": "string", "description": "The task's id."}},
+                "properties": {"task_id": {"type": "string",
+                                           "description": "The task's id."}},
                 "required": ["task_id"],
             },
         },
@@ -10074,16 +10285,28 @@ tools: list[dict[str, Any]] = [
                         "Where to add it: flash, google, "
                         "google:<calendar id>, apple, or "
                         "apple:<calendar name>.")},
-                    "minutes": {"type": "integer", "description": "find_time: how long the meeting is (default 30)."},
+                    "minutes": {"type": "integer",
+                                "description": "find_time: how long the "
+                                               "meeting is (default 30)."},
                     "attendees": {"type": "array", "items": {"type": "string"},
-                                  "description": "invite: the email addresses to invite."},
-                    "busy": {"type": "array", "items": {"type": "string"}, "description": (
-                        "find_time: times others said they are busy, each 'start/end' in ISO 8601.")},
-                    "their_calendars": {"type": "array", "items": {"type": "string"}, "description": (
-                        "find_time: others' calendar or free/busy addresses (iCal), to find a time free for them too.")},
-                    "day_start": {"type": "string", "description": "find_time: earliest time of day, HH:MM (default 09:00)."},
-                    "day_end": {"type": "string", "description": "find_time: latest end, HH:MM (default 18:00)."},
-                    "weekends": {"type": "boolean", "description": "find_time: weekends count too."},
+                                  "description": "invite: the email addresses "
+                                                 "to invite."},
+                    "busy": {"type": "array", "items": {"type": "string"},
+                             "description": (
+                        "find_time: times others said they are busy, each "
+                        "'start/end' in ISO 8601.")},
+                    "their_calendars": {"type": "array", "items": {"type": "string"}, "description": (  # noqa: E501
+                        "find_time: others' calendar or free/busy addresses "
+                        "(iCal), to find a time free for them too.")},
+                    "day_start": {"type": "string",
+                                  "description": "find_time: earliest time of "
+                                                 "day, HH:MM (default 09:00)."},  # noqa: E501
+                    "day_end": {"type": "string",
+                                "description": "find_time: latest end, HH:MM "
+                                               "(default 18:00)."},
+                    "weekends": {"type": "boolean",
+                                 "description": "find_time: weekends count "
+                                                "too."},
                 },
                 "required": ["action"],
             },
@@ -10264,9 +10487,14 @@ tools: list[dict[str, Any]] = [
                                         "aloud, judged by how it sounds."),
                                     "properties": {
                                         "text": {"type": "string"},
-                                        "lang": {"type": "string", "description": "BCP 47, like fr-FR."},
+                                        "lang": {"type": "string",
+                                                 "description": "BCP 47, like "
+                                                                "fr-FR."},
                                         "translation": {"type": "string"},
-                                        "hint": {"type": "string", "description": "The sound that trips learners up."},
+                                        "hint": {"type": "string",
+                                                 "description": "The sound "
+                                                                "that trips "
+                                                                "learners up."},  # noqa: E501
                                     },
                                     "required": ["text", "lang"]},
                                 "order": {
@@ -10478,8 +10706,10 @@ tools: list[dict[str, Any]] = [
                 "(and restart_keys): it retries, keeping api.memory, so the "
                 "policy can learn where it died. open_page('flash-dash') "
                 "opens a practice level like a rhythm runner: spikes, "
-                "blocks, pads, rings and a ship. open_page('flash-dash-glitched') "
-                "opens the same level with secrets hidden in it that make it easier. "
+                "blocks, pads, rings and a ship. "
+                "open_page('flash-dash-glitched') "
+                "opens the same level with secrets hidden in it that make it "
+                "easier. "
                 "Live, you play with your head as well as your hands: "
                 "give look_every and the reflex plays on in the page "
                 "between your calls instead of stopping. Each call is you "
@@ -10765,34 +10995,68 @@ tools: list[dict[str, Any]] = [
         "function": {
             "name": "flash_icons",
             "description": (
-                "Flash Icons: Flash's own animated icon set, for every website "
-                "and app you build. Use these, never emoji, an icon font or an "
+                "Flash Icons: Flash's own animated icon set, for every "
+                "website "
+                "and app you build. Use these, never emoji, an icon font or "
+                "an "
                 "icon CDN, unless the user asks for something else. "
                 "action \"get\" gives the icons named (as inline SVG with the "
-                "one stylesheet they need, or a React module); paste them into "
-                "the page. action \"list\" shows every icon by kind. Each moves "
+                "one stylesheet they need, or a React module); paste them "
+                "into "
+                "the page. action \"list\" shows every icon by kind. Each "
+                "moves "
                 "a little when pointed at (an arrow nudges, a bell rings, a "
                 "check draws itself). action \"style\" reads or changes the "
-                "user's icon style, which every icon you make follows: when they "
+                "user's icon style, which every icon you make follows: when "
+                "they "
                 "ask for thicker, rounder, filled, bigger, calmer, bouncier, "
-                "faster or still icons, set it, then action \"preview\" to show "
+                "faster or still icons, set it, then action \"preview\" to "
+                "show "
                 "them all in it, and update the pages you made with the new "
                 "stylesheet. action \"reset\" goes back to Flash's own style."
             ),
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "action": {"type": "string", "enum": ["get", "list", "style", "preview", "reset"]},
-                    "names": {"type": "string", "description": "For get and preview: icon names, comma-separated (home, search, arrow-right, bell, heart, ...). Common names work too (x, cog, trash-can)."},
-                    "format": {"type": "string", "enum": ["html", "react", "css"], "description": "For get: html (default), react, or css (the stylesheet alone)."},
-                    "stroke": {"type": "number", "description": "For style: line width at 24 px, 0.5 to 4 (default 1.75)."},
+                    "action": {"type": "string",
+                               "enum": ["get", "list", "style", "preview",
+                                        "reset"]},
+                    "names": {"type": "string",
+                              "description": "For get and preview: icon "
+                                             "names, comma-separated (home, "
+                                             "search, arrow-right, bell, "
+                                             "heart, ...). Common names work "
+                                             "too (x, cog, trash-can)."},
+                    "format": {"type": "string",
+                               "enum": ["html", "react", "css"],
+                               "description": "For get: html (default), "
+                                              "react, or css (the stylesheet "
+                                              "alone)."},
+                    "stroke": {"type": "number",
+                               "description": "For style: line width at 24 "
+                                              "px, 0.5 to 4 (default 1.75)."},
                     "corners": {"type": "string", "enum": ["round", "square"]},
-                    "variant": {"type": "string", "enum": ["line", "duotone"], "description": "duotone puts a soft fill behind the lines."},
-                    "size": {"type": "string", "description": "Any CSS length, like 1.5em (default) or 24px."},
-                    "color": {"type": "string", "description": "A CSS colour, or currentColor (default) to follow the text."},
-                    "motion": {"type": "string", "enum": ["lively", "subtle", "none"]},
-                    "trigger": {"type": "string", "enum": ["hover", "load", "loop"], "description": "When they move: hover (pointed at or focused; default), load (once, as they appear) or loop (all the time)."},
-                    "speed": {"type": "integer", "description": "Milliseconds for one motion, 100 to 5000 (default 600)."},
+                    "variant": {"type": "string", "enum": ["line", "duotone"],
+                                "description": "duotone puts a soft fill "
+                                               "behind the lines."},
+                    "size": {"type": "string",
+                             "description": "Any CSS length, like 1.5em "
+                                            "(default) or 24px."},
+                    "color": {"type": "string",
+                              "description": "A CSS colour, or currentColor "
+                                             "(default) to follow the text."},
+                    "motion": {"type": "string",
+                               "enum": ["lively", "subtle", "none"]},
+                    "trigger": {"type": "string",
+                                "enum": ["hover", "load", "loop"],
+                                "description": "When they move: hover "
+                                               "(pointed at or focused; "
+                                               "default), load (once, as they "
+                                               "appear) or loop (all the "
+                                               "time)."},
+                    "speed": {"type": "integer",
+                              "description": "Milliseconds for one motion, "
+                                             "100 to 5000 (default 600)."},
                 },
                 "required": ["action"],
             },
@@ -11390,23 +11654,44 @@ tools: list[dict[str, Any]] = [
         "function": {
             "name": "image",
             "description": (
-                "Pictures on this computer. create: a picture from a prompt with an image model in Ollama (a full "
-                "description works best: subject, setting, light, style, camera); edit: change a picture at path as "
-                "the prompt says (make it night, change the outfit, the same character in a new pose), for keeping a "
-                "character the same across pictures; remove_background: the subject cut out as a transparent PNG; "
-                "upscale: twice to four times bigger. Each is shown to the user and saved under ~/.flash/images."
+                "Pictures on this computer. create: a picture from a prompt "
+                "with an image model in Ollama (a full "
+                "description works best: subject, setting, light, style, "
+                "camera); edit: change a picture at path as "
+                "the prompt says (make it night, change the outfit, the same "
+                "character in a new pose), for keeping a "
+                "character the same across pictures; remove_background: the "
+                "subject cut out as a transparent PNG; "
+                "upscale: twice to four times bigger. Each is shown to the "
+                "user and saved under ~/.flash/images."
             ),
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "action": {"type": "string", "enum": ["create", "edit", "remove_background", "upscale"]},
-                    "prompt": {"type": "string", "description": "create and edit: what to make, or what to change."},
-                    "path": {"type": "string", "description": "edit, remove_background, upscale: the picture."},
-                    "size": {"type": "string", "description": "square, portrait, landscape, wide, story, banner, or WIDTHxHEIGHT."},
-                    "steps": {"type": "integer", "description": "Diffusion steps: fewer is faster, more is finer."},
-                    "count": {"type": "integer", "description": "create: how many to pick from (1 to 4)."},
-                    "model": {"type": "string", "description": "An image model in Ollama, if not the usual one."},
-                    "factor": {"type": "integer", "description": "upscale: 2, 3 or 4."},
+                    "action": {"type": "string",
+                               "enum": ["create", "edit", "remove_background",
+                                        "upscale"]},
+                    "prompt": {"type": "string",
+                               "description": "create and edit: what to make, "
+                                              "or what to change."},
+                    "path": {"type": "string",
+                             "description": "edit, remove_background, "
+                                            "upscale: the picture."},
+                    "size": {"type": "string",
+                             "description": "square, portrait, landscape, "
+                                            "wide, story, banner, or "
+                                            "WIDTHxHEIGHT."},
+                    "steps": {"type": "integer",
+                              "description": "Diffusion steps: fewer is "
+                                             "faster, more is finer."},
+                    "count": {"type": "integer",
+                              "description": "create: how many to pick from "
+                                             "(1 to 4)."},
+                    "model": {"type": "string",
+                              "description": "An image model in Ollama, if "
+                                             "not the usual one."},
+                    "factor": {"type": "integer",
+                               "description": "upscale: 2, 3 or 4."},
                 },
                 "required": ["action"],
             },
@@ -11417,15 +11702,22 @@ tools: list[dict[str, Any]] = [
         "function": {
             "name": "meetings",
             "description": (
-                "The meetings recorded in Flash: newest first, or with query, the ones that talked about it, with the "
-                "lines that did and where each transcript is. Use it for questions about a past meeting (what was "
-                "decided, who said they would do what, when something came up), then read the transcript."
+                "The meetings recorded in Flash: newest first, or with query, "
+                "the ones that talked about it, with the "
+                "lines that did and where each transcript is. Use it for "
+                "questions about a past meeting (what was "
+                "decided, who said they would do what, when something came "
+                "up), then read the transcript."
             ),
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "query": {"type": "string", "description": "Words the meeting talked about; empty for the latest."},
-                    "limit": {"type": "integer", "description": "How many meetings, 10 if not given."},
+                    "query": {"type": "string",
+                              "description": "Words the meeting talked about; "
+                                             "empty for the latest."},
+                    "limit": {"type": "integer",
+                              "description": "How many meetings, 10 if not "
+                                             "given."},
                 },
             },
         },
@@ -11435,19 +11727,30 @@ tools: list[dict[str, Any]] = [
         "function": {
             "name": "digest",
             "description": (
-                "Read something too big to read at once, all of it: a long PDF or Word file, a big text or log file, "
-                "a whole folder or repository, a long YouTube video, or an audio or video recording. It is read in "
-                "parts, each summed up with where it is (pages, lines, files, times), then mapped: an overview, where "
-                "everything is, and with question, what it says about that and where. Use it first for anything over "
-                "a few hundred lines or a long video, then read the exact parts it points to before quoting. Kept, so "
+                "Read something too big to read at once, all of it: a long "
+                "PDF or Word file, a big text or log file, "
+                "a whole folder or repository, a long YouTube video, or an "
+                "audio or video recording. It is read in "
+                "parts, each summed up with where it is (pages, lines, files, "
+                "times), then mapped: an overview, where "
+                "everything is, and with question, what it says about that "
+                "and where. Use it first for anything over "
+                "a few hundred lines or a long video, then read the exact "
+                "parts it points to before quoting. Kept, so "
                 "asking again is instant; fresh=true reads it again."
             ),
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "source": {"type": "string", "description": "A file or folder path, or a YouTube link."},
-                    "question": {"type": "string", "description": "What the user wants from it, if anything in particular."},
-                    "fresh": {"type": "boolean", "description": "Read it again instead of using the kept digest."},
+                    "source": {"type": "string",
+                               "description": "A file or folder path, or a "
+                                              "YouTube link."},
+                    "question": {"type": "string",
+                                 "description": "What the user wants from it, "
+                                                "if anything in particular."},
+                    "fresh": {"type": "boolean",
+                              "description": "Read it again instead of using "
+                                             "the kept digest."},
                 },
                 "required": ["source"],
             },
@@ -11458,23 +11761,40 @@ tools: list[dict[str, Any]] = [
         "function": {
             "name": "table",
             "description": (
-                "Spreadsheets as tables to answer questions from. import: read a CSV, TSV, Excel .xlsx or JSON file "
-                "(sheet for one sheet of a workbook), find its header under any title rows, tidy it (trim, drop empty "
-                "rows and columns and duplicates) and type each column (numbers, money, percents, dates, yes/no, "
-                "text), kept under name; the file is not changed. Say what was imported and tidied. query: SQLite "
-                "SQL over the kept tables, read-only (SELECT; sums, group by, joins across tables); answer from the "
-                "rows it gives, never estimate. list: the tables kept, with their columns. export: a table written "
-                "out as a clean CSV at path. remove: forget a table (the file stays). For a question about a "
+                "Spreadsheets as tables to answer questions from. import: "
+                "read a CSV, TSV, Excel .xlsx or JSON file "
+                "(sheet for one sheet of a workbook), find its header under "
+                "any title rows, tidy it (trim, drop empty "
+                "rows and columns and duplicates) and type each column "
+                "(numbers, money, percents, dates, yes/no, "
+                "text), kept under name; the file is not changed. Say what "
+                "was imported and tidied. query: SQLite "
+                "SQL over the kept tables, read-only (SELECT; sums, group by, "
+                "joins across tables); answer from the "
+                "rows it gives, never estimate. list: the tables kept, with "
+                "their columns. export: a table written "
+                "out as a clean CSV at path. remove: forget a table (the file "
+                "stays). For a question about a "
                 "spreadsheet the user gives, import it first, then query it."
             ),
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "action": {"type": "string", "enum": ["import", "query", "list", "export", "remove"]},
-                    "path": {"type": "string", "description": "For import, the file; for export, where to write the CSV."},
-                    "name": {"type": "string", "description": "The table's name (import names it after the file if not given)."},
-                    "sheet": {"type": "string", "description": "For import from a workbook: which sheet (the first by default)."},
-                    "sql": {"type": "string", "description": "For query: one SELECT statement."},
+                    "action": {"type": "string",
+                               "enum": ["import", "query", "list", "export",
+                                        "remove"]},
+                    "path": {"type": "string",
+                             "description": "For import, the file; for "
+                                            "export, where to write the CSV."},
+                    "name": {"type": "string",
+                             "description": "The table's name (import names "
+                                            "it after the file if not given)."},  # noqa: E501
+                    "sheet": {"type": "string",
+                              "description": "For import from a workbook: "
+                                             "which sheet (the first by "
+                                             "default)."},
+                    "sql": {"type": "string",
+                            "description": "For query: one SELECT statement."},
                 },
                 "required": ["action"],
             },
@@ -11485,23 +11805,40 @@ tools: list[dict[str, Any]] = [
         "function": {
             "name": "maps",
             "description": (
-                "Maps, from OpenStreetMap: find (a place, an address or 'lat,lng', with its coordinates), nearby (places of a "
-                "kind, like cafe, pharmacy, ev charger, supermarket, hotel, or a name like Lidl, within radius metres of near, "
-                "closest first, with hours and phone where known), route (the way through places in order, by driving, "
-                "walking or cycling, with distance and time per leg). Each result ends with a map block to put in the reply. "
-                "Use it for anything about where things are, how far, or how long it takes to get there."
+                "Maps, from OpenStreetMap: find (a place, an address or "
+                "'lat,lng', with its coordinates), nearby (places of a "
+                "kind, like cafe, pharmacy, ev charger, supermarket, hotel, "
+                "or a name like Lidl, within radius metres of near, "
+                "closest first, with hours and phone where known), route (the "
+                "way through places in order, by driving, "
+                "walking or cycling, with distance and time per leg). Each "
+                "result ends with a map block to put in the reply. "
+                "Use it for anything about where things are, how far, or how "
+                "long it takes to get there."
             ),
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "action": {"type": "string", "enum": ["find", "nearby", "route"]},
-                    "query": {"type": "string", "description": "find: the place or address."},
-                    "what": {"type": "string", "description": "nearby: the kind of place, or a name."},
-                    "near": {"type": "string", "description": "nearby: the place to search around."},
-                    "places": {"type": "array", "items": {"type": "string"}, "description": "route: two to twelve places, in order."},
-                    "mode": {"type": "string", "enum": ["driving", "walking", "cycling"]},
-                    "radius": {"type": "integer", "description": "nearby: metres, 100 to 20000 (default 1500)."},
-                    "limit": {"type": "integer", "description": "How many results."},
+                    "action": {"type": "string",
+                               "enum": ["find", "nearby", "route"]},
+                    "query": {"type": "string",
+                              "description": "find: the place or address."},
+                    "what": {"type": "string",
+                             "description": "nearby: the kind of place, or a "
+                                            "name."},
+                    "near": {"type": "string",
+                             "description": "nearby: the place to search "
+                                            "around."},
+                    "places": {"type": "array", "items": {"type": "string"},
+                               "description": "route: two to twelve places, "
+                                              "in order."},
+                    "mode": {"type": "string",
+                             "enum": ["driving", "walking", "cycling"]},
+                    "radius": {"type": "integer",
+                               "description": "nearby: metres, 100 to 20000 "
+                                              "(default 1500)."},
+                    "limit": {"type": "integer",
+                              "description": "How many results."},
                 },
                 "required": ["action"],
             },
@@ -11512,30 +11849,65 @@ tools: list[dict[str, Any]] = [
         "function": {
             "name": "science",
             "description": (
-                "Research databases, for science questions: the literature, trials, compounds and proteins, all with links. "
-                "Actions: papers (search PubMed, Europe PMC, preprints from bioRxiv and medRxiv, and arXiv; source all|pubmed|"
-                "europepmc|preprints|arxiv; sort relevance|date), paper (one paper by PMID, PMCID, DOI or arXiv id; full=true "
-                "for its open-access full text), related (papers most like one), cite (a citation by DOI, PMID or arXiv id; "
-                "style bibtex|apa|vancouver|...), trials (ClinicalTrials.gov; status recruiting|completed|active|...), trial (one "
-                "by NCT number: design, arms, outcomes, eligibility), compound (a drug or molecule by name, SMILES, PubChem CID "
-                "or ChEMBL id: properties, rule of five, potency on targets), protein (UniProt by gene, protein name or "
-                "accession: function, location, disease, structures; sequence=true for its FASTA). Prefer it to web_search for "
-                "anything scientific or medical; read the paper before quoting it, and say when evidence is a preprint."
+                "Research databases, for science questions: the literature, "
+                "trials, compounds and proteins, all with links. "
+                "Actions: papers (search PubMed, Europe PMC, preprints from "
+                "bioRxiv and medRxiv, and arXiv; source all|pubmed|"
+                "europepmc|preprints|arxiv; sort relevance|date), paper (one "
+                "paper by PMID, PMCID, DOI or arXiv id; full=true "
+                "for its open-access full text), related (papers most like "
+                "one), cite (a citation by DOI, PMID or arXiv id; "
+                "style bibtex|apa|vancouver|...), trials (ClinicalTrials.gov; "
+                "status recruiting|completed|active|...), trial (one "
+                "by NCT number: design, arms, outcomes, eligibility), "
+                "compound (a drug or molecule by name, SMILES, PubChem CID "
+                "or ChEMBL id: properties, rule of five, potency on targets), "
+                "protein (UniProt by gene, protein name or "
+                "accession: function, location, disease, structures; "
+                "sequence=true for its FASTA). Prefer it to web_search for "
+                "anything scientific or medical; read the paper before "
+                "quoting it, and say when evidence is a preprint."
             ),
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "action": {"type": "string", "enum": ["papers", "paper", "related", "cite", "trials", "trial", "compound", "protein"]},
-                    "query": {"type": "string", "description": "What to search for, or a compound or protein to look up."},
-                    "id": {"type": "string", "description": "A PMID, PMCID, DOI, arXiv id, NCT number, CID, ChEMBL id or UniProt accession."},
-                    "source": {"type": "string", "enum": ["all", "pubmed", "europepmc", "preprints", "arxiv"]},
-                    "limit": {"type": "integer", "description": "How many results (1 to 25)."},
-                    "full": {"type": "boolean", "description": "paper: include the open-access full text."},
-                    "status": {"type": "string", "description": "trials: recruiting, completed, active, not yet recruiting, terminated, withdrawn, suspended."},
-                    "style": {"type": "string", "description": "cite: bibtex (default), apa, vancouver, harvard-cite-them-right, nature, ..."},
+                    "action": {"type": "string",
+                               "enum": ["papers", "paper", "related", "cite",
+                                        "trials", "trial", "compound",
+                                        "protein"]},
+                    "query": {"type": "string",
+                              "description": "What to search for, or a "
+                                             "compound or protein to look up."},  # noqa: E501
+                    "id": {"type": "string",
+                           "description": "A PMID, PMCID, DOI, arXiv id, NCT "
+                                          "number, CID, ChEMBL id or UniProt "
+                                          "accession."},
+                    "source": {"type": "string",
+                               "enum": ["all", "pubmed", "europepmc",
+                                        "preprints", "arxiv"]},
+                    "limit": {"type": "integer",
+                              "description": "How many results (1 to 25)."},
+                    "full": {"type": "boolean",
+                             "description": "paper: include the open-access "
+                                            "full text."},
+                    "status": {"type": "string",
+                               "description": "trials: recruiting, completed, "
+                                              "active, not yet recruiting, "
+                                              "terminated, withdrawn, "
+                                              "suspended."},
+                    "style": {"type": "string",
+                              "description": "cite: bibtex (default), apa, "
+                                             "vancouver, "
+                                             "harvard-cite-them-right, "
+                                             "nature, ..."},
                     "sort": {"type": "string", "enum": ["relevance", "date"]},
-                    "sequence": {"type": "boolean", "description": "protein: include the amino-acid sequence."},
-                    "activity": {"type": "boolean", "description": "compound: include measured potency on targets (default true)."},
+                    "sequence": {"type": "boolean",
+                                 "description": "protein: include the "
+                                                "amino-acid sequence."},
+                    "activity": {"type": "boolean",
+                                 "description": "compound: include measured "
+                                                "potency on targets (default "
+                                                "true)."},
                 },
                 "required": ["action"],
             },
@@ -11546,31 +11918,48 @@ tools: list[dict[str, Any]] = [
         "function": {
             "name": "flows",
             "description": (
-                "Flows: work that takes several sparks in order, with the user's yes where it matters. A flow is "
-                "a trigger (a schedule like mon 9:00, daily, 9am weekdays; or none, run by hand) and steps: each "
-                "a spark and its task, or an approval (a question the user answers yes or no). A step runs when "
-                "the steps it comes after are done, and is handed their reports: steps with after [] at the start, "
-                "or after the same step, run side by side. Use it when the user wants a recurring process across "
-                "sparks (a weekly report: two collect, one writes, the user approves posting). Actions: list, "
-                "create, update, run, answer (an approval step: name, step id, yes), stop, pause, resume, delete."
+                "Flows: work that takes several sparks in order, with the "
+                "user's yes where it matters. A flow is "
+                "a trigger (a schedule like mon 9:00, daily, 9am weekdays; or "
+                "none, run by hand) and steps: each "
+                "a spark and its task, or an approval (a question the user "
+                "answers yes or no). A step runs when "
+                "the steps it comes after are done, and is handed their "
+                "reports: steps with after [] at the start, "
+                "or after the same step, run side by side. Use it when the "
+                "user wants a recurring process across "
+                "sparks (a weekly report: two collect, one writes, the user "
+                "approves posting). Actions: list, "
+                "create, update, run, answer (an approval step: name, step "
+                "id, yes), stop, pause, resume, delete."
             ),
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "action": {"type": "string", "enum": ["list", "create", "update", "run", "answer", "stop",
-                                                          "pause", "resume", "delete"]},
-                    "name": {"type": "string", "description": "The flow's name."},
-                    "trigger": {"type": "string", "description": "When it runs by itself; '' for by hand."},
+                    "action": {"type": "string",
+                               "enum": ["list", "create", "update", "run",
+                                        "answer", "stop",
+                                                          "pause", "resume",
+                                                          "delete"]},
+                    "name": {"type": "string",
+                             "description": "The flow's name."},
+                    "trigger": {"type": "string",
+                                "description": "When it runs by itself; '' "
+                                               "for by hand."},
                     "steps": {
                         "type": "array",
                         "description": (
-                            "In order. {\"spark\": name, \"task\": what to do, \"after\": [step numbers, 1 "
-                            "first]} or {\"approval\": the question}. Left out, after is the step before."
+                            "In order. {\"spark\": name, \"task\": what to "
+                            "do, \"after\": [step numbers, 1 "
+                            "first]} or {\"approval\": the question}. Left "
+                            "out, after is the step before."
                         ),
                         "items": {"type": "object"},
                     },
-                    "step": {"type": "string", "description": "answer: the step's id, as s4."},
-                    "yes": {"type": "boolean", "description": "answer: the user's answer."},
+                    "step": {"type": "string",
+                             "description": "answer: the step's id, as s4."},
+                    "yes": {"type": "boolean",
+                            "description": "answer: the user's answer."},
                 },
                 "required": ["action"],
             },
@@ -11775,7 +12164,8 @@ FUNCTIONS = {
 # adding, renaming, or removing one only means updating this file.
 SUBAGENT_TOOL_NAMES = (
     "shell", "glob", "grep", "read", "write", "edit", "multi_edit",
-    "web_search", "fetch", "science", "maps", "digest", "table", "meetings", "get_os", "get_date", "reason",
+    "web_search", "fetch", "science", "maps", "digest", "table", "meetings",
+    "get_os", "get_date", "reason",
     "check_inbox", "read_email", "notify_user", "read_imessages",
     "refresh_tools", "more_output",
 )
@@ -11980,7 +12370,10 @@ def run_tool(call):
 # Tools whose words come from someone other than the user: marked when
 # they read like orders to an assistant (guard.py).
 OUTSIDE = {
-    "fetch": "a web page", "web_search": "search results", "science": "research databases", "maps": "map data", "digest": "the file or video it read", "table": "the spreadsheet's cells", "meetings": "meeting transcripts",
+    "fetch": "a web page", "web_search": "search results",
+    "science": "research databases", "maps": "map data",
+    "digest": "the file or video it read", "table": "the spreadsheet's cells",
+    "meetings": "meeting transcripts",
     "open_page": "a web page", "interact": "a web page",
     "watch_youtube": "a YouTube video",
     "read_email": "an email", "check_inbox": "the user's inbox",

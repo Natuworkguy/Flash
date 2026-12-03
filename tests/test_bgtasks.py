@@ -29,11 +29,13 @@ def wait_for(cond, seconds=10):
 
 
 def start(code, owner="chat-1", **kw):
-    return bgtasks.start([PY, "-u", "-c", code], shell=False, command=f"python -c {code!r}", owner=owner, **kw)
+    return bgtasks.start([PY, "-u", "-c", code], shell=False,
+                         command=f"python -c {code!r}", owner=owner, **kw)
 
 
 def test_output_is_read_as_it_comes_and_only_what_is_new():
-    t = start("import time\nprint('one')\ntime.sleep(0.4)\nprint('two')", description="two prints")
+    t = start("import time\nprint('one')\ntime.sleep(0.4)\nprint('two')",
+              description="two prints")
     assert wait_for(lambda: "one" in open(t.log).read())
     first = bgtasks.output(t.id)
     assert "one" in first and "is running" in first
@@ -73,7 +75,8 @@ def test_too_many_at_once_is_refused(monkeypatch):
 def test_the_shell_tool_sets_a_command_aside(monkeypatch):
     monkeypatch.setattr(tools, "NO_COMMAND_CONFIRMATION", True)
     with tools.running_as("chat-9"):
-        said = tools.shell_tool(f"{PY} -c \"print('hello')\"", background=True, description="say hello")
+        said = tools.shell_tool(f"{PY} -c \"print('hello')\"", background=True,
+                                description="say hello")
         task_id = said.split("background task ")[1].split(".")[0]
         assert wait_for(lambda: bgtasks.get(task_id).status == bgtasks.DONE)
         out = tools.task_output_tool(task_id)

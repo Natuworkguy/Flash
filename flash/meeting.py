@@ -387,9 +387,14 @@ def past(query: str = "", limit: int = 20) -> list[dict]:
             continue
         head = text.splitlines()[0].lstrip("# ") if text else path.stem
         length = re.search(r"\n\n(.+?), written down", text)
-        item = {"path": str(path), "title": head,
-                "length": length.group(1) if length else "",
-                "opening": " ".join(line.split("] ", 1)[-1] for line in said[:3])[:200]}
+        item = {
+            "path": str(path),
+            "title": head,
+            "length": length.group(1) if length else "",
+            "opening": " ".join(line.split("] ", 1)[-1] for line in said[:3])[
+                :200
+            ],
+        }
         if words:
             item["matches"] = [line for line in said
                                if any(w in line.lower() for w in words)][:6]

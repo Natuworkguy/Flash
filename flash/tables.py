@@ -78,11 +78,14 @@ def _col_index(ref: str) -> int:
 
 
 def _excel_date(serial: float) -> str:
-    when = dt.datetime(1899, 12, 30) + dt.timedelta(days=serial)
-    return when.date().isoformat() if when.time() == dt.time() else when.isoformat(sep=" ", timespec="minutes")
+    when = dt.datetime(1899, 12, 30) + dt.timedelta(days=serial)  # noqa: DTZ001
+    return (when.date().isoformat() if when.time() == dt.time()
+            else when.isoformat(sep=" ", timespec="minutes"))
 
 
-def read_xlsx(path: Path, sheet: str = "") -> tuple[list[list[str]], str, list[str]]:
+def read_xlsx(
+    path: Path, sheet: str = ""
+) -> tuple[list[list[str]], str, list[str]]:
     """The rows of SHEET (the first by default), its name, and every
     sheet's name."""
 
@@ -90,33 +93,49 @@ def read_xlsx(path: Path, sheet: str = "") -> tuple[list[list[str]], str, list[s
         names = set(z.namelist())
         shared: list[str] = []
         if "xl/sharedStrings.xml" in names:
-            for si in ET.fromstring(z.read("xl/sharedStrings.xml")).findall("m:si", _NS):
-                shared.append("".join(t.text or "" for t in si.iter(f"{{{_NS['m']}}}t")))
+            # A workbook the user picked; nothing is fetched.
+            for si in ET.fromstring(z.read("xl/sharedStrings.xml")).findall(  # nosec B314
+                "m:si", _NS
+            ):
+                shared.append("".join(t.text or ""
+                                      for t in si.iter(f"{{{_NS['m']}}}t")))
         date_styles: set[int] = set()
         if "xl/styles.xml" in names:
-            styles = ET.fromstring(z.read("xl/styles.xml"))
+            styles = ET.fromstring(z.read("xl/styles.xml"))  # nosec B314
             custom = {int(f.get("numFmtId", 0)): f.get("formatCode", "")
                       for f in styles.iter(f"{{{_NS['m']}}}numFmt")}
             xfs = styles.find("m:cellXfs", _NS)
-            for i, xf in enumerate(xfs.findall("m:xf", _NS) if xfs is not None else []):
+            for i, xf in enumerate(
+                xfs.findall("m:xf", _NS) if xfs is not None else []
+            ):
                 fid = int(xf.get("numFmtId", 0))
                 code = custom.get(fid, "").lower()
-                if 14 <= fid <= 22 or 45 <= fid <= 47 or (code and re.search(r"[dy]", re.sub(r'"[^"]*"', "", code))):
+                if (
+                    14 <= fid <= 22
+                    or 45 <= fid <= 47
+                    or (
+                        code
+                        and re.search(r"[dy]", re.sub(r'"[^"]*"', "", code))
+                    )
+                ):
                     date_styles.add(i)
-        book = ET.fromstring(z.read("xl/workbook.xml"))
-        rels = ET.fromstring(z.read("xl/_rels/workbook.xml.rels"))
+        book = ET.fromstring(z.read("xl/workbook.xml"))  # nosec B314
+        rels = ET.fromstring(z.read("xl/_rels/workbook.xml.rels"))  # nosec B314
         targets = {r.get("Id"): r.get("Target", "") for r in rels}
-        sheets = [(s.get("name", ""), targets.get(s.get(f"{{{_NS['r']}}}id"), ""))
+        sheets = [(s.get("name", ""),
+                   targets.get(s.get(f"{{{_NS['r']}}}id"), ""))
                   for s in book.iter(f"{{{_NS['m']}}}sheet")]
         if not sheets:
             raise TableError("that workbook has no sheets")
-        chosen = next((s for s in sheets if s[0].lower() == sheet.lower()), None) if sheet else sheets[0]
+        chosen = next((s for s in sheets if s[0].lower() == sheet.lower()),
+                      None) if sheet else sheets[0]
         if chosen is None:
-            raise TableError(f"no sheet called {sheet!r}; its sheets: {', '.join(s[0] for s in sheets)}")
+            raise TableError(f"no sheet called {sheet!r}; its sheets: "
+                             f"{', '.join(s[0] for s in sheets)}")
         target = chosen[1].lstrip("/")
         target = target if target.startswith("xl/") else "xl/" + target
         rows: list[list[str]] = []
-        for row in ET.fromstring(z.read(target)).iter(f"{{{_NS['m']}}}row"):
+        for row in ET.fromstring(z.read(target)).iter(f"{{{_NS['m']}}}row"):  # nosec B314
             out: list[str] = []
             for c in row.findall("m:c", _NS):
                 at = _col_index(c.get("r", "A"))
@@ -128,7 +147,8 @@ def read_xlsx(path: Path, sheet: str = "") -> tuple[list[list[str]], str, list[s
                 if kind == "s" and text:
                     text = shared[int(text)]
                 elif kind == "inlineStr":
-                    text = "".join(t.text or "" for t in c.iter(f"{{{_NS['m']}}}t"))
+                    text = "".join(t.text or ""
+                                   for t in c.iter(f"{{{_NS['m']}}}t"))
                 elif kind == "b":
                     text = "TRUE" if text == "1" else "FALSE"
                 elif text and style in date_styles and kind in ("", "n"):
@@ -154,10 +174,21 @@ def read_json(text: str) -> list[list[str]]:
         keys: list[str] = []
         for r in data:
             keys += [k for k in r if k not in keys]
-        return [keys] + [["" if r.get(k) is None else
-                          (json.dumps(r[k]) if isinstance(r.get(k), (dict, list)) else str(r[k]))
-                          for k in keys] for r in data]
-    return [[str(v) for v in (r if isinstance(r, list) else [r])] for r in data]
+        return [keys] + [
+            [
+                ""
+                if r.get(k) is None
+                else (
+                    json.dumps(r[k])
+                    if isinstance(r.get(k), (dict, list))
+                    else str(r[k])
+                )
+                for k in keys
+            ]
+            for r in data
+        ]
+    return [[str(v) for v in (r if isinstance(r,
+                                              list) else [r])] for r in data]
 
 
 def read_file(path: str, sheet: str = "") -> tuple[list[list[str]], str]:
@@ -170,10 +201,15 @@ def read_file(path: str, sheet: str = "") -> tuple[list[list[str]], str]:
     suffix = p.suffix.lower()
     if suffix in (".xlsx", ".xlsm"):
         rows, name, all_sheets = read_xlsx(p, sheet)
-        more = f" (sheets: {', '.join(all_sheets)})" if len(all_sheets) > 1 else ""
+        more = (
+            f" (sheets: {', '.join(all_sheets)})"
+            if len(all_sheets) > 1
+            else ""
+        )
         return rows, f"sheet {name}{more}"
     if suffix == ".xls":
-        raise TableError("that is the old .xls format: save it as .xlsx or CSV first")
+        raise TableError("that is the old .xls format: save it as .xlsx or "
+                         "CSV first")
     text = _read_text(p)
     if suffix == ".json":
         return read_json(text), "JSON"
@@ -190,16 +226,20 @@ def find_header(rows: list[list[str]]) -> int:
     """Which row is the header: among the first ten, the first that is as
     wide as the table and all text, under any title rows above it."""
 
-    width = max((sum(1 for c in r if str(c).strip()) for r in rows[:50]), default=0)
+    width = max((sum(1 for c in r if str(c).strip()) for r in rows[:50]),
+                default=0)
     for i, row in enumerate(rows[:10]):
         cells = [str(c).strip() for c in row if str(c).strip()]
-        if len(cells) >= max(1, width * 0.6) and all(_kind(c) == "text" for c in cells):
+        if len(cells) >= max(1, width * 0.6) and all(
+            _kind(c) == "text" for c in cells
+        ):
             return i
     return next((i for i, r in enumerate(rows) if not _blank(r)), 0)
 
 
 def column_name(text: str, taken: set[str], n: int) -> str:
-    name = re.sub(r"[^0-9a-z]+", "_", str(text).strip().lower()).strip("_") or f"column_{n + 1}"
+    name = re.sub(r"[^0-9a-z]+", "_",
+                  str(text).strip().lower()).strip("_") or f"column_{n + 1}"
     if name[0].isdigit():
         name = "c_" + name
     base, k = name, 2
@@ -209,10 +249,13 @@ def column_name(text: str, taken: set[str], n: int) -> str:
     return name
 
 
-_MONEY = re.compile(r"^\(?-?\s*[$€£¥₹]\s*-?[\d,]*\.?\d+\)?$|^-?[\d,]*\.?\d+\s*[$€£¥₹]$")
+_MONEY = re.compile(
+    r"^\(?-?\s*[$€£¥₹]\s*-?[\d,]*\.?\d+\)?$|^-?[\d,]*\.?\d+\s*[$€£¥₹]$"
+)
 _NUMBER = re.compile(r"^\(?-?[\d,]*\.?\d+(?:[eE][-+]?\d+)?\)?$")
 _DATE = re.compile(r"^\d{4}-\d{1,2}-\d{1,2}(?:[ T]\d{1,2}:\d{2}(?::\d{2})?)?$|"
-                   r"^\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4}$|^[A-Za-z]{3,9}\.? \d{1,2},? \d{4}$|^\d{1,2} [A-Za-z]{3,9}\.? \d{4}$")
+                   r"^\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4}$|^[A-Za-z]{3,9}\.? "
+                   r"\d{1,2},? \d{4}$|^\d{1,2} [A-Za-z]{3,9}\.? \d{4}$")
 
 
 def _kind(v: str) -> str:
@@ -226,9 +269,17 @@ def _kind(v: str) -> str:
         return "money"
     if v.endswith("%") and _NUMBER.match(v[:-1].strip()):
         return "percent"
-    if _NUMBER.match(v) and not re.match(r"^0\d", v.replace(",", "")):  # a leading zero is a code, not a number
-        return "integer" if re.fullmatch(r"\(?-?[\d,]+\)?", v) and (v.count(",") == 0 or re.fullmatch(
-            r"\(?-?\d{1,3}(,\d{3})+\)?", v)) else "number"
+    # a leading zero is a code, not a number
+    if _NUMBER.match(v) and not re.match(r"^0\d", v.replace(",", "")):
+        return (
+            "integer"
+            if re.fullmatch(r"\(?-?[\d,]+\)?", v)
+            and (
+                v.count(",") == 0
+                or re.fullmatch(r"\(?-?\d{1,3}(,\d{3})+\)?", v)
+            )
+            else "number"
+        )
     if _DATE.match(v):
         return "date"
     return "text"
@@ -312,18 +363,22 @@ def tidy(rows: list[list[str]]) -> dict:
     notes: list[str] = []
     at = find_header(rows)
     if at:
-        notes.append(f"skipped {at} row{'s' if at > 1 else ''} above the header")
+        notes.append(f"skipped {at} row{'s' if at > 1 else ''} above the "
+                     "header")
     header, body = rows[at], rows[at + 1:]
     width = max([len(header)] + [len(r) for r in body])
-    body = [[str(c).strip() for c in r] + [""] * (width - len(r)) for r in body]
+    body = [[str(c).strip() for c in r] + [""] * (width - len(r))
+            for r in body]
     header = [str(c).strip() for c in header] + [""] * (width - len(header))
     blank = len(body)
     body = [r for r in body if not _blank(r)]
     if blank - len(body):
-        notes.append(f"dropped {blank - len(body)} empty row{'s' if blank - len(body) != 1 else ''}")
+        notes.append(f"dropped {blank - len(body)} empty "
+                     f"row{'s' if blank - len(body) != 1 else ''}")
     keep = [i for i in range(width) if header[i] or any(r[i] for r in body)]
     if len(keep) < width:
-        notes.append(f"dropped {width - len(keep)} empty column{'s' if width - len(keep) != 1 else ''}")
+        notes.append(f"dropped {width - len(keep)} empty "
+                     f"column{'s' if width - len(keep) != 1 else ''}")
     header = [header[i] for i in keep]
     body = [[r[i] for i in keep] for r in body]
     seen: set[tuple] = set()
@@ -334,19 +389,23 @@ def tidy(rows: list[list[str]]) -> dict:
             seen.add(key)
             unique.append(r)
     if len(unique) < len(body):
-        notes.append(f"dropped {len(body) - len(unique)} duplicate row{'s' if len(body) - len(unique) != 1 else ''}")
+        notes.append(f"dropped {len(body) - len(unique)} duplicate "
+                     f"row{'s' if len(body) - len(unique) != 1 else ''}")
     body = unique[:MAX_ROWS]
     taken: set[str] = set()
     names = [column_name(h, taken, i) for i, h in enumerate(header)]
     kinds = [column_type([r[i] for r in body]) for i in range(len(names))]
-    typed = [[convert(r[i], kinds[i]) for i in range(len(names))] for r in body]
-    columns = [{"name": n, "was": h, "type": k} for n, h, k in zip(names, header, kinds)]
+    typed = [[convert(r[i],
+                      kinds[i]) for i in range(len(names))] for r in body]
+    columns = [{"name": n, "was": h, "type": k} for n, h,
+               k in zip(names, header, kinds)]
     return {"columns": columns, "rows": typed, "notes": notes}
 
 
 # ----- keeping and asking -----
 
-_SQL_TYPE = {"integer": "INTEGER", "number": "REAL", "money": "REAL", "percent": "REAL",
+_SQL_TYPE = {"integer": "INTEGER", "number": "REAL", "money": "REAL",
+             "percent": "REAL",
              "boolean": "INTEGER", "date": "TEXT", "text": "TEXT"}
 
 
@@ -358,32 +417,45 @@ def _connect(read_only: bool = False) -> sqlite3.Connection:
             raise TableError("no tables yet: import a spreadsheet first")
         return sqlite3.connect(f"file:{path}?mode=ro", uri=True)
     con = sqlite3.connect(path)
-    con.execute("CREATE TABLE IF NOT EXISTS _tables (name TEXT PRIMARY KEY, source TEXT, what TEXT,"
+    con.execute("CREATE TABLE IF NOT EXISTS _tables (name TEXT PRIMARY KEY, "
+                "source TEXT, what TEXT,"
                 " imported TEXT, columns TEXT, rows INTEGER, notes TEXT)")
     return con
 
 
 def table_name(text: str) -> str:
-    name = re.sub(r"[^0-9a-z]+", "_", str(text).lower()).strip("_")[:40] or "table"
-    return ("t_" + name) if name[0].isdigit() or name.startswith("_") or name.startswith("sqlite") else name
+    name = re.sub(r"[^0-9a-z]+", "_",
+                  str(text).lower()).strip("_")[:40] or "table"
+    return (("t_" + name) if name[0].isdigit() or name.startswith("_")
+            or name.startswith("sqlite") else name)
 
 
-def import_file(path: str, name: str = "", sheet: str = "", replace: bool = True) -> dict:
+def import_file(path: str, name: str = "", sheet: str = "",
+                replace: bool = True) -> dict:
     rows, what = read_file(path, sheet)
     made = tidy(rows)
-    tname = table_name(name or (Path(path).stem + (f"_{sheet}" if sheet else "")))
+    tname = table_name(name
+                       or (Path(path).stem + (f"_{sheet}" if sheet else "")))
     con = _connect()
     try:
-        if not replace and con.execute("SELECT 1 FROM _tables WHERE name=?", (tname,)).fetchone():
+        if not replace and con.execute("SELECT 1 FROM _tables WHERE name=?",
+                                       (tname,)).fetchone():
             raise TableError(f"there is already a table called {tname}")
         cols = made["columns"]
         con.execute(f'DROP TABLE IF EXISTS "{tname}"')
         con.execute(f'CREATE TABLE "{tname}" (' + ", ".join(
             f'"{c["name"]}" {_SQL_TYPE[c["type"]]}' for c in cols) + ")")
-        con.executemany(f'INSERT INTO "{tname}" VALUES (' + ",".join("?" * len(cols)) + ")", made["rows"])
+        con.executemany(
+            # table_name() made the name safe; values are ?s.
+            f'INSERT INTO "{tname}" VALUES ('  # nosec B608
+            + ",".join("?" * len(cols))
+            + ")",
+            made["rows"],
+        )
         con.execute("INSERT OR REPLACE INTO _tables VALUES (?,?,?,?,?,?,?)",
                     (tname, str(Path(path).expanduser().resolve()), what,
-                     dt.datetime.now().isoformat(timespec="seconds"), json.dumps(cols),
+                     dt.datetime.now().isoformat(timespec="seconds"),  # noqa: DTZ005
+                     json.dumps(cols),
                      len(made["rows"]), json.dumps(made["notes"])))
         con.commit()
     finally:
@@ -396,14 +468,18 @@ def listing() -> list[dict]:
         return []
     con = _connect(read_only=True)
     try:
-        found = con.execute("SELECT name, source, what, imported, columns, rows FROM _tables ORDER BY imported DESC")
-        return [{"name": n, "source": s, "what": w, "imported": i, "columns": json.loads(c), "rows": r}
+        found = con.execute("SELECT name, source, what, imported, columns, "
+                            "rows FROM _tables ORDER BY imported DESC")
+        return [{"name": n, "source": s, "what": w, "imported": i,
+                 "columns": json.loads(c), "rows": r}
                 for n, s, w, i, c, r in found.fetchall()]
     finally:
         con.close()
 
 
-def query(sql: str, limit: int = SHOW_ROWS) -> tuple[list[str], list[tuple], bool]:
+def query(
+    sql: str, limit: int = SHOW_ROWS
+) -> tuple[list[str], list[tuple], bool]:
     """Columns, rows (at most LIMIT) and whether there were more, for SQL
     run read-only: it can look at the tables but never change them."""
 
@@ -425,7 +501,8 @@ def query(sql: str, limit: int = SHOW_ROWS) -> tuple[list[str], list[tuple], boo
 
 
 def export(name: str, path: str) -> str:
-    cols, rows, _more = query(f'SELECT * FROM "{table_name(name)}"', limit=MAX_ROWS)
+    cols, rows, _more = query(f'SELECT * FROM "{table_name(name)}"',  # nosec B608
+                              limit=MAX_ROWS)
     out = Path(path).expanduser()
     out.parent.mkdir(parents=True, exist_ok=True)
     with out.open("w", newline="", encoding="utf-8") as f:
@@ -439,7 +516,8 @@ def drop(name: str) -> bool:
     tname = table_name(name)
     con = _connect()
     try:
-        had = con.execute("SELECT 1 FROM _tables WHERE name=?", (tname,)).fetchone() is not None
+        had = con.execute("SELECT 1 FROM _tables WHERE name=?",
+                          (tname,)).fetchone() is not None
         con.execute(f'DROP TABLE IF EXISTS "{tname}"')
         con.execute("DELETE FROM _tables WHERE name=?", (tname,))
         con.commit()
@@ -455,26 +533,39 @@ def markdown(cols: list[str], rows: list, more: bool = False) -> str:
         if v is None:
             return ""
         if isinstance(v, float):
-            return f"{v:,.2f}".rstrip("0").rstrip(".") if abs(v) < 1e15 else str(v)
+            return (
+                f"{v:,.2f}".rstrip("0").rstrip(".")
+                if abs(v) < 1e15
+                else str(v)
+            )
         return str(v).replace("|", "\\|").replace("\n", " ")[:120]
 
     lines = ["| " + " | ".join(cols) + " |", "|" + "---|" * len(cols)]
     lines += ["| " + " | ".join(cell(v) for v in r) + " |" for r in rows]
     if more:
-        lines.append(f"(more rows than these {len(rows)}: add LIMIT, or aggregate)")
+        lines.append(f"(more rows than these {len(rows)}: add LIMIT, or "
+                     "aggregate)")
     return "\n".join(lines)
 
 
 def describe_import(made: dict) -> str:
     cols = made["columns"]
-    lines = [f"Imported {len(made['rows']):,} rows from the {made['what']} as table {made['name']}."]
+    lines = [f"Imported {len(made['rows']):,} rows from the {made['what']} as "
+             f"table {made['name']}."]
     if made["notes"]:
         lines.append("Tidied: " + "; ".join(made["notes"]) + ".")
-    lines.append("Columns: " + ", ".join(
-        f"{c['name']} ({c['type']}{', was ' + repr(c['was']) if c['was'] and c['was'] != c['name'] else ''})"
-        for c in cols) + ".")
-    lines.append("Money and numbers are stored as numbers, percents as fractions (12% is 0.12), dates as "
-                 "YYYY-MM-DD, yes/no as 1/0. Ask with action query and SQLite SQL.")
+    lines.append(
+        "Columns: "
+        + ", ".join(
+            f"{c['name']} ({c['type']}{', was ' + repr(c['was']) if c['was'] and c['was'] != c['name'] else ''})"  # noqa: E501
+            for c in cols
+        )
+        + "."
+    )
+    lines.append("Money and numbers are stored as numbers, percents as "
+                 "fractions (12% is 0.12), dates as "
+                 "YYYY-MM-DD, yes/no as 1/0. Ask with action query and SQLite "
+                 "SQL.")
     sample = made["rows"][:5]
     if sample:
         lines.append(markdown([c["name"] for c in cols], sample))

@@ -152,7 +152,7 @@ def set_quiet_hours(text: str) -> Optional[tuple[int, int]]:
 
 
 def _local(now: Optional[float]) -> dt.datetime:
-    return dt.datetime.now() if now is None else dt.datetime.fromtimestamp(now)
+    return dt.datetime.now() if now is None else dt.datetime.fromtimestamp(now)  # noqa: DTZ005, DTZ006
 
 
 def is_quiet(now: Optional[float] = None) -> bool:

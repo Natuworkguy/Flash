@@ -13,11 +13,11 @@ from contextlib import contextmanager
 from typing import Any, Optional
 
 from prompt_toolkit.formatted_text import StyleAndTextTuples
+from rich.cells import cell_len
 from rich.console import Console
 from rich.control import Control
 from rich.live import Live as _RichLive
 from rich.markdown import Markdown
-from rich.cells import cell_len
 from rich.text import Text
 
 from . import progress

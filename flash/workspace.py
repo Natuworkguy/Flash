@@ -561,7 +561,8 @@ def make_folder(typed: str) -> str:
     path.mkdir()
     home = str(Path.home())
     shown = str(path)
-    return "~" + shown[len(home):] if shown.startswith(home + os.sep) else shown
+    return ("~" + shown[len(home):] if shown.startswith(home + os.sep)
+            else shown)
 
 
 # --- Files the agent showed ---------------------------------------------

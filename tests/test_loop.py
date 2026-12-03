@@ -1,4 +1,5 @@
-"""The one agent loop (flash/loop.py) and the output limit the model can raise."""
+"""The one agent loop (flash/loop.py) and the output limit the model can
+raise."""
 
 import pytest
 
@@ -41,7 +42,8 @@ def test_at_the_limit_the_asked_steps_still_run_then_it_answers():
     ran = []
     ask, asked = scripted(
         loop.Reply("Looking", calls=[("shell", {"command": "ls"})]),
-        loop.Reply("Now let me run the tests:", calls=[("shell", {"command": "pytest"})]),
+        loop.Reply("Now let me run the tests:",
+                   calls=[("shell", {"command": "pytest"})]),
         loop.Reply("Listed the files and ran the tests: 3 passed."),
     )
     messages = []

@@ -263,30 +263,54 @@ def _markdown(spec: dict) -> str:
         lines += [f"- [ ] {item}" for item in spec.get("items") or []]
     elif kind == "card":
         if spec.get("badge"):
-            lines = [f"**{title}** · {spec['badge']}", ""] if title else [f"{spec['badge']}", ""]
+            lines = [f"**{title}** · {spec['badge']}",
+                     ""] if title else [f"{spec['badge']}", ""]
         if spec.get("value") not in (None, ""):
             lines.append(f"## {spec['value']}")
         if spec.get("sub") or spec.get("subtitle"):
             lines.append(str(spec.get("sub") or spec.get("subtitle")))
-        rows = [r for r in spec.get("rows") or [] if isinstance(r, dict) and not r.get("divider")]
+        rows = [
+            r
+            for r in spec.get("rows") or []
+            if isinstance(r, dict) and not r.get("divider")
+        ]
         if rows:
             lines += ["", "---"]
             for r in rows:
                 note = f" ({r['note']})" if r.get("note") else ""
-                lines.append(f"- {r.get('label', '')}: **{r.get('value', '')}**{note}")
+                lines.append(f"- {r.get('label', '')}: "
+                             f"**{r.get('value', '')}**{note}")
     elif kind == "say":
-        phrases = spec.get("phrases") if isinstance(spec.get("phrases"), list) else [spec]
+        phrases = (
+            spec.get("phrases")
+            if isinstance(spec.get("phrases"), list)
+            else [spec]
+        )
         for p in phrases:
             if isinstance(p, dict) and p.get("text"):
-                lines.append(f"- **{p['text']}**" + (f": {p['translation']}" if p.get("translation") else "")
-                             + (f" ({p['hint']})" if p.get("hint") else ""))
+                lines.append(
+                    f"- **{p['text']}**"
+                    + (f": {p['translation']}" if p.get("translation") else "")
+                    + (f" ({p['hint']})" if p.get("hint") else "")
+                )
     elif kind == "sheet":
         cols = [str(c) for c in spec.get("columns") or []]
         rows = [r for r in spec.get("rows") or [] if isinstance(r, list)]
         if cols:
-            cell = lambda v: str("" if v is None else v).replace("|", "\\|")
-            lines += ["| " + " | ".join(map(cell, cols)) + " |", "|" + "---|" * len(cols)]
-            lines += ["| " + " | ".join(cell(v) for v in (r + [""] * len(cols))[:len(cols)]) + " |" for r in rows[:60]]
+
+            def cell(v: Any) -> str:
+                return str("" if v is None else v).replace("|", "\\|")
+
+            lines += ["| " + " | ".join(map(cell, cols)) + " |",
+                      "|" + "---|" * len(cols)]
+            lines += [
+                "| "
+                + " | ".join(
+                    cell(v) for v in (r + [""] * len(cols))[: len(cols)]
+                )
+                + " |"
+                for r in rows[:60]
+            ]
     elif kind == "map":
         route = spec.get("route")
         if isinstance(route, dict) and route.get("summary"):
@@ -302,11 +326,17 @@ def _markdown(spec: dict) -> str:
                 name = f"[{name}]({link})"
             except (KeyError, TypeError, ValueError):
                 pass
-            lines.append(f"{mark}. {name}" + (f": {p['note']}" if p.get("note") else ""))
+            lines.append(
+                f"{mark}. {name}" + (f": {p['note']}" if p.get("note") else "")
+            )
     elif kind == "chats":
         for i in spec.get("items") or []:
             if isinstance(i, dict):
-                lines.append(f"- {i.get('title', 'Untitled')} ({i.get('when', '')}): {i.get('snippet', '')}".rstrip(": "))
+                lines.append(
+                    f"- {i.get('title', 'Untitled')} ({i.get('when', '')}): {i.get('snippet', '')}".rstrip(  # noqa: E501
+                        ": "
+                    )
+                )
     elif kind == "sources":
         lines = ["**Sources**", ""]
         for n, i in enumerate(spec.get("items") or [], 1):
@@ -331,10 +361,12 @@ def _markdown(spec: dict) -> str:
 
 
 def molecule_page(spec: dict) -> tuple[str, str]:
-    """The name of the structure a molecule block shows, and the page to see it on."""
+    """The name of the structure a molecule block shows, and the page to see it
+    on."""
 
     pdb = str(spec.get("pdb") or "").strip().upper()
-    af = str(spec.get("alphafold") or spec.get("uniprot") or "").strip().upper()
+    af = str(spec.get("alphafold") or spec.get("uniprot")
+             or "").strip().upper()
     cid = str(spec.get("cid") or "").strip()
     smiles = str(spec.get("smiles") or "").strip()
     if pdb:
@@ -381,23 +413,41 @@ def _spoken(spec: dict) -> str:
     if kind == "card":
         bits = [title, str(spec.get("value") or "")] + [
             f"{r.get('label', '')}: {r.get('value', '')}"
-            for r in spec.get("rows") or [] if isinstance(r, dict) and not r.get("divider")
+            for r in spec.get("rows") or []
+            if isinstance(r, dict) and not r.get("divider")
         ]
         return ". ".join(b for b in bits if b)
     if kind == "say":
-        phrases = spec.get("phrases") if isinstance(spec.get("phrases"), list) else [spec]
-        first = next((p for p in phrases if isinstance(p, dict) and p.get("text")), {})
+        phrases = (
+            spec.get("phrases")
+            if isinstance(spec.get("phrases"), list)
+            else [spec]
+        )
+        first = next(
+            (p for p in phrases if isinstance(p, dict) and p.get("text")), {}
+        )
         return f"Say after me: {first.get('text', '')}" if first else ""
     if kind == "sheet":
         n = len([r for r in spec.get("rows") or [] if isinstance(r, list)])
-        return f"{title + ': ' if title else ''}a table of {n} row{'s' if n != 1 else ''}, on screen."
+        return (f"{title + ': ' if title else ''}a table of {n} "
+                f"row{'s' if n != 1 else ''}, on screen.")
     if kind == "map":
-        names = [str(p.get("name", "")) for p in spec.get("places") or [] if isinstance(p, dict) and not p.get("home")]
-        route = spec.get("route") if isinstance(spec.get("route"), dict) else {}
-        said = (f"{title}. " if title else "") + (f"{route['summary']}. " if route.get("summary") else "")
-        return (said + (", ".join(names[:4]) + ("." if names else ""))).strip() + " The map is on screen."
+        names = [str(p.get("name",
+                           "")) for p in spec.get("places") or []
+                 if isinstance(p, dict) and not p.get("home")]
+        route = (
+            spec.get("route") if isinstance(spec.get("route"), dict) else {}
+        )
+        said = (f"{title}. " if title else "") + (
+            f"{route['summary']}. " if route.get("summary") else ""
+        )
+        return (
+            said + (", ".join(names[:4]) + ("." if names else ""))
+        ).strip() + " The map is on screen."
     if kind == "chats":
-        names = [str(i.get("title", "")) for i in spec.get("items") or [] if isinstance(i, dict)]
+        names = [str(i.get("title",
+                           "")) for i in spec.get("items") or []
+                 if isinstance(i, dict)]
         return ("Found " + ", ".join(names[:3]) + ".") if names else ""
     if kind == "sources":
         return ""
