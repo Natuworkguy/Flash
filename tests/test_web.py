@@ -6123,3 +6123,41 @@ def test_url_prints_the_running_links(tmp_path, monkeypatch):
         {"pid": os.getpid(), "url": "http://127.0.0.1:8080/?token=t", "network_url": "http://192.168.1.4:8080/?token=t"}))
     assert web.running_links()["network_url"].startswith("http://192.168")
     assert web.print_links()
+
+
+class TestChatFileForDevelopers:
+    """Developer mode's copy key: the chat's own JSON file."""
+
+    def test_a_chat_with_messages_gives_its_file_as_kept(self):
+        session = web.Session()
+        try:
+            chat = session.new_chat()
+            chat.log = [{"type": "user", "text": "hi"},
+                        {"type": "assistant", "text": "Hello."}]
+            said = web.command(session, {"name": "chat-json",
+                                         "chat": chat.id})
+            path = workspace.store() / "chats" / f"{chat.id}.json"
+            assert said["name"] == f"{chat.id}.json"  # nosec B101
+            assert said["text"] == path.read_text(  # nosec B101
+                encoding="utf-8")
+            assert json.loads(said["text"])["id"] == chat.id  # nosec B101
+        finally:
+            session.close()
+
+    def test_an_empty_chat_has_no_file_yet(self):
+        session = web.Session()
+        try:
+            chat = session.new_chat()
+            with pytest.raises(ValueError, match="no file yet"):
+                web.command(session, {"name": "chat-json", "chat": chat.id})
+        finally:
+            session.close()
+
+    def test_a_name_that_is_not_a_chat_id_reads_no_file(self):
+        session = web.Session()
+        try:
+            with pytest.raises(ValueError, match="no file yet"):
+                web.command(session, {"name": "chat-json",
+                                      "chat": "../../settings"})
+        finally:
+            session.close()

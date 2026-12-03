@@ -37,6 +37,7 @@ const closeMenu = () => {};
 const input = { focus() { said.opened.push("input"); } };
 const voice = { on: false };
 let current = null;
+const IS_MAC = false;
 let view = "chat";
 let settingsTab = "general";
 const greet = { setupDrawn: true };
@@ -425,10 +426,11 @@ def test_the_developer_tab_shows_onboarding_and_can_turn_itself_off():
     """)
 
     assert said["rows"] == [  # nosec B101
-        "Show onboarding", "Reset onboarding", "Ollama", "llama.cpp",
-        "Model", "Copy debug info", "Turn off developer mode"]
+        "Show onboarding", "Reset onboarding", "Copy the chat's JSON file",
+        "Ollama", "llama.cpp", "Model", "Copy debug info",
+        "Turn off developer mode"]
     assert said["buttons"] == [  # nosec B101
-        "Show", "Reset", "Disconnect", "Copy", "Turn off"]
+        "Show", "Reset", "Copy", "Disconnect", "Copy", "Turn off"]
     pre = said["pre"].splitlines()
     assert "llama.cpp: http://127.0.0.1:8080 (answering)" in pre  # nosec B101
     assert "Ollama: http://localhost:11434 (not detected)" in pre  # nosec B101
@@ -455,6 +457,81 @@ def test_reset_onboarding_lets_it_open_by_itself_again():
 
     assert said == {"away": False, "drawn": False,  # nosec B101
                     "open": True}
+
+
+# --- the chat's JSON file, in developer mode --------------------------------
+
+
+@needs_node
+def test_the_copy_key_puts_the_open_chats_file_on_the_clipboard():
+    said = run("""
+      const copied = [];
+      navigator.clipboard.writeText = async (t) => { copied.push(t); };
+      said.answer = (name) => (name === "chat-json"
+        ? { name: "ab12cd34.json", text: '{"id":"ab12cd34"}' } : {});
+      await copyChatFile("ab12cd34");
+      console.log(JSON.stringify({ copied, toasts: said.toasts,
+        asked: said.commands.map((c) => c.name) }));
+    """)
+
+    assert said == {  # nosec B101
+        "copied": ['{"id":"ab12cd34"}'],
+        "toasts": ["Copied the chat's JSON file"],
+        "asked": ["chat-json"],
+    }
+
+
+@needs_node
+def test_with_no_chat_open_there_is_nothing_to_copy():
+    said = run("""
+      await copyChatFile(null);
+      console.log(JSON.stringify({ toasts: said.toasts,
+        asked: said.commands.length }))
+    """)
+
+    assert said == {"toasts": ["Open a chat to copy its file."],  # nosec B101
+                    "asked": 0}
+
+
+@needs_node
+def test_a_chat_with_no_file_says_so_and_copies_nothing():
+    said = run("""
+      const copied = [];
+      navigator.clipboard.writeText = async (t) => { copied.push(t); };
+      said.answer = () => { throw new Error("This chat has no file yet."); };
+      await copyChatFile("ab12cd34");
+      console.log(JSON.stringify({ copied, toasts: said.toasts,
+        failures: said.failures }));
+    """)
+
+    assert said == {"copied": [], "toasts": [],  # nosec B101
+                    "failures": ["This chat has no file yet."]}
+
+
+@needs_node
+def test_a_blocked_clipboard_is_told_apart_from_a_missing_file():
+    said = run("""
+      navigator.clipboard.writeText = async () => { throw new Error("no"); };
+      said.answer = () => ({ name: "ab12cd34.json", text: "{}" });
+      await copyChatFile("ab12cd34");
+      console.log(JSON.stringify({ toasts: said.toasts,
+        failures: said.failures }));
+    """)
+
+    assert said == {"toasts": ["The browser blocked the clipboard"],  # nosec
+                    "failures": []}
+
+
+def test_the_copy_key_works_only_in_developer_mode():
+    page = PAGE.read_text(encoding="utf-8")
+    keys = page.index("window.addEventListener(\"keydown\", (e) => {\n"
+                      "  const mod = e.ctrlKey || e.metaKey;")
+    alt = page.index("if (e.altKey && !mod) {", keys)
+    line = 'if (k === "KeyJ" && e.shiftKey && devOn()) { e.preventDefault(); ' \
+        'copyChatFile(); return; }'
+    assert page.index(line, alt) > alt  # nosec B101
+    # Alt Shift J is nobody else's: no other key in the page uses KeyJ.
+    assert page.count('"KeyJ"') == 1  # nosec B101
 
 
 # --- where it all hangs in the page ----------------------------------------

@@ -17993,9 +17993,32 @@ function devRow(title, said, label, run, cls = "") {
   return row;
 }
 
+// Developer mode's key for the open chat's file, as Flash keeps it on disk: Alt Shift J, J for JSON.
+const DEV_COPY_KEYS = "Alt Shift J";
+async function copyChatFile(id = current) {
+  if (!id) { toast("Open a chat to copy its file."); return; }
+  const got = command("chat-json", "", id);
+  const text = got.then((r) => r.text);
+  // Safari lets a page write the clipboard only while the key is still
+  // down, so it is handed the text still on its way, as a promise.
+  const later = () => navigator.clipboard.write([new ClipboardItem({ "text/plain": text.then((t) => new Blob([t], { type: "text/plain" })) })]);
+  try {
+    if (typeof ClipboardItem === "function" && navigator.clipboard.write) {
+      try { await later(); } catch (_) { await navigator.clipboard.writeText(await text); }
+    } else await navigator.clipboard.writeText(await text);
+  } catch (_) {
+    // The server's reason, such as a chat with no file yet, before the browser's.
+    try { await text; } catch (failed) { showFailure(failed); return; }
+    toast("The browser blocked the clipboard");
+    return;
+  }
+  toast("Copied the chat's JSON file");
+}
+
 // The Developer tab: onboarding to look at again, where models run, what Flash runs on, and its last model calls.
 async function drawDeveloper(body) {
   body.innerHTML = `<h2 class="settings-section">Onboarding</h2><p class="settings-sub">The first-run popup, to look over or go through again.</p><div class="dev-part dev-onboarding"></div>
+    <h2 class="settings-section settings-gap">Chat file</h2><p class="settings-sub">The open chat's JSON file, as Flash keeps it, onto the clipboard.</p><div class="dev-part dev-chat-file"></div>
     <h2 class="settings-section settings-gap">Where models run</h2><p class="settings-sub">Ollama, and the llama.cpp server if one is connected.</p><div class="dev-part dev-engines"><p class="settings-sub">Looking…</p></div>
     <h2 class="settings-section settings-gap">Debug info</h2><p class="settings-sub">What Flash runs on and where it keeps things, to paste into a bug report.</p><div class="dev-part dev-info"><p class="settings-sub">Looking…</p></div>
     <h2 class="settings-section settings-gap">Recent model calls</h2><p class="settings-sub">The last day's, newest first.</p><div class="dev-part dev-calls"><p class="settings-sub">Looking…</p></div>
@@ -18007,6 +18030,7 @@ async function drawDeveloper(body) {
     greet.setupDrawn = false;
     toast("Onboarding opens by itself on the next new chat.");
   }));
+  body.querySelector(".dev-chat-file").appendChild(devRow("Copy the chat's JSON file", `${DEV_COPY_KEYS} in a chat${IS_MAC ? " (Option Shift J on this Mac)" : ""}, while developer mode is on.`, "Copy", () => copyChatFile()));
   body.querySelector(".dev-off").appendChild(devRow("Turn off developer mode", "The Developer tab goes until the version is tapped seven times again.", "Turn off", () => {
     setDev(false);
     settingsTab = "general";
@@ -29368,6 +29392,8 @@ window.addEventListener("keydown", (e) => {
     const k = e.code;
     if (k === "KeyC") { e.preventDefault(); e.shiftKey ? copyLastCode() : copyLastReply(); return; }
     if (k === "KeyD" && e.shiftKey) { e.preventDefault(); deleteChat(); return; }
+    // Developer mode's: the open chat's JSON file onto the clipboard.
+    if (k === "KeyJ" && e.shiftKey && devOn()) { e.preventDefault(); copyChatFile(); return; }
     if (k === "KeyN" && pendingAsk()) { e.preventDefault(); answerPending("n"); return; }
     if (k === "KeyY") { e.preventDefault(); if (!answerPending("y")) toast("Nothing is waiting for an answer"); return; }
     if (/^Digit[1-9]$/.test(k)) { e.preventDefault(); const id = visibleChats()[+k.slice(5) - 1]; if (id) switchTo(id); return; }

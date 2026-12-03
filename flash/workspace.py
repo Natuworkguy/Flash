@@ -985,6 +985,20 @@ def _chat_file(chat_id: str) -> Optional[Path]:
     return store() / "chats" / f"{chat_id}.json"
 
 
+def chat_file_text(chat_id: str) -> Optional[tuple[str, str]]:
+    """A chat's file, as Flash keeps it: its name and what is in it, or
+    None when the chat has no file."""
+
+    path = _chat_file(chat_id)
+    if path is None:
+        return None
+    with _chat_lock:
+        try:
+            return path.name, path.read_text(encoding="utf-8")
+        except OSError:
+            return None
+
+
 def chat_saved(chat_id: str) -> bool:
     """Whether a chat has a file, open in this process or not."""
 

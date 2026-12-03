@@ -7931,6 +7931,18 @@ def command(session: Session, body: dict, browser: str = "") -> dict:
             **_engines(ai),
         }
 
+    if name == "chat-json":
+        # Developer mode's copy key: the chat's own file, as it is kept.
+        # One that has a message but no file yet is kept first.
+        if chat_id in session.chats \
+                and not workspace.chat_saved(chat_id):
+            session.save(session.chat(chat_id))
+        kept = workspace.chat_file_text(chat_id)
+        if kept is None:
+            raise ValueError("This chat has no file yet. It gets one "
+                             "with its first message.")
+        return {"name": kept[0], "text": kept[1]}
+
     if name == "history":
         return {"turns": checkpoint.history()}
 
