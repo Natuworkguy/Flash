@@ -112,6 +112,8 @@ COMMANDS = [
     ("/refresh", "reload config from the env file"),
     ("/memory", f"show saved memory, numbered ({MEMORY_PATH})"),
     ("/forget", "delete one memory by its 1-based index (/forget N)"),
+    ("/recall", "look back through your own messages, mail, calendar and "
+                "chats (/recall <words>; on|off, update, clear)"),
     ("/import-memories", "save the facts in a file to memory "
      "(/import-memories <file>)"),
     ("/skills", "procedures Flash has learned (/skills show|remove|code <name>, /skills add <code>)"),

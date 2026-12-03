@@ -29,6 +29,7 @@ _BLOCK = re.compile(
 TYPES = (
     "chart", "compare", "stats", "steps", "flow", "calc", "choices",
     "form", "checklist", "card", "molecule", "chats", "map", "sheet", "say",
+    "sources",
 )
 
 # What the model is told about the blocks it can write.
@@ -306,6 +307,20 @@ def _markdown(spec: dict) -> str:
         for i in spec.get("items") or []:
             if isinstance(i, dict):
                 lines.append(f"- {i.get('title', 'Untitled')} ({i.get('when', '')}): {i.get('snippet', '')}".rstrip(": "))
+    elif kind == "sources":
+        lines = ["**Sources**", ""]
+        for n, i in enumerate(spec.get("items") or [], 1):
+            if not isinstance(i, dict):
+                continue
+            head = " · ".join(str(x) for x in (
+                i.get("label"), i.get("who"), i.get("when"), i.get("title"))
+                if x)
+            link = str(i.get("link") or "")
+            if re.match(r"^https?://", link):
+                head = f"[{head}]({link})"
+            lines.append(f"{n}. {head}")
+            if i.get("quote"):
+                lines.append(f"   > {i['quote']}")
     elif kind == "molecule":
         name, link = molecule_page(spec)
         if name:
@@ -384,6 +399,8 @@ def _spoken(spec: dict) -> str:
     if kind == "chats":
         names = [str(i.get("title", "")) for i in spec.get("items") or [] if isinstance(i, dict)]
         return ("Found " + ", ".join(names[:3]) + ".") if names else ""
+    if kind == "sources":
+        return ""
     if kind == "molecule":
         name = title or molecule_page(spec)[0]
         return f"{name}, in 3D on screen." if name else ""

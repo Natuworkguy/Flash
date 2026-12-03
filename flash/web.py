@@ -7922,6 +7922,9 @@ def command(session: Session, body: dict, browser: str = "") -> dict:
             return {**dreams.status(), "running": True}
         return dreams.status()
 
+    if name.startswith("recall-"):
+        return _recall_command(name, body)
+
     if name == "memory-preview":
         known = {e.lower() for e in memory.list_memory()}
         facts = memory.parse_import(str(body.get("text") or ""))
@@ -7971,6 +7974,45 @@ def command(session: Session, body: dict, browser: str = "") -> dict:
         return context_use(ai, session.chat(chat_id))
 
     raise ValueError(f"unknown command {name!r}")
+
+
+def _recall_command(name: str, body: dict) -> dict:
+    """Settings > Memory > Recall: what the index holds, recall or one
+    source on or off, reading what came since, and clearing it."""
+
+    from . import ai, lookback
+
+    if name == "recall-setting":
+        source = str(body.get("source") or "")
+        on = bool(body.get("on"))
+        if source:
+            if source not in lookback.SOURCES:
+                raise ValueError(f"{source!r} is not a recall source.")
+            ai.set_config_var(lookback.SOURCES_SETTING,
+                              lookback.with_source(source, on))
+            if not on:
+                lookback.forget(source)
+            elif lookback.enabled():
+                lookback.refresh_soon([source])
+        else:
+            ai.set_config_var(lookback.SETTING, "1" if on else "0")
+            if on:
+                lookback.warm()
+    elif name == "recall-update":
+        lookback.refresh_soon(lookback.sources_on(), force=True)
+    elif name == "recall-clear":
+        lookback.forget()
+    elif name != "recall-status":
+        raise ValueError(f"Unknown command {name!r}.")
+    state = lookback.status()
+    if name == "recall-update":
+        # Being read now, though the thread may not have begun.
+        for source in state["sources"]:
+            source["reading"] = source["reading"] or (
+                source["on"] and source["available"])
+    for source in state["sources"]:
+        source["ago"] = lookback.ago(source["updated"])
+    return state
 
 
 def _connector_command(name: str, arg: str, body: dict) -> dict:
@@ -9947,6 +9989,10 @@ def _attach(server: "Server", standalone: bool) -> None:
     # The MCP servers start with Flash, not with the first chat that
     # wants their tools.
     connectors.start()
+    # Recall's index catches up on what came in while Flash was closed.
+    from . import lookback
+
+    lookback.warm()
     session.always.start()
     session.port = server.port
     # Stopped from the page or `flash --stop`: serving ends (the whole

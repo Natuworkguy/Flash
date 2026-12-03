@@ -962,6 +962,13 @@ TRASH_NAMES = ("Trash", "[Gmail]/Trash", "[Google Mail]/Trash", "Deleted Items",
 
 
 def _trash_folder(box: imaplib.IMAP4) -> str:
+    return _marked_folder(box, "\\trash", TRASH_NAMES)
+
+
+def _marked_folder(box: imaplib.IMAP4, flag: str, usual: tuple) -> str:
+    """The folder the server marks with FLAG (\\trash, \\sent), else
+    the first of the USUAL names it has; "" with neither."""
+
     status, data = box.list()
     if status != "OK":
         return ""
@@ -974,10 +981,10 @@ def _trash_folder(box: imaplib.IMAP4) -> str:
         name = found.group("name").strip()
         if name.startswith('"') and name.endswith('"'):
             name = name[1:-1].replace('\\"', '"')
-        if "\\trash" in found.group("flags").lower():
+        if flag in found.group("flags").lower():
             return name
         names.append(name)
-    for wanted in TRASH_NAMES:
+    for wanted in usual:
         for name in names:
             if name.lower() == wanted.lower():
                 return name
@@ -1020,6 +1027,133 @@ def trash(uid: str, account: str = "", folder: str = "INBOX") -> str:
     finally:
         _close(box)
     return bin_name
+
+
+# --- Looking back (the recall index, lookback.py) ---------------------------
+
+SENT_NAMES = ("Sent", "[Gmail]/Sent Mail", "[Google Mail]/Sent Mail",
+              "Sent Items", "Sent Messages", "Sent Mail", "INBOX.Sent")
+# How much of each email the recall index reads: its headers and the
+# start of its text, not its attachments.
+LOOK_BACK_BYTES = 8192
+LOOK_BACK_BATCH = 50
+LOOK_BACK_TEXT = 1500
+
+
+def look_back(cursors: dict, since: float, most: int = 1500,
+              problems: Optional[list] = None
+              ) -> tuple[list[dict], dict, list[str]]:
+    """The email to add to the recall index: from every account, the inbox
+    and the folder sent mail is kept in. CURSORS holds, for each
+    "address|folder", the folder's UIDVALIDITY and the last uid read; a
+    folder with none yet gives its newest MOST since SINCE (a timestamp),
+    and one with a cursor what came after it. Nothing is marked read.
+
+    Returns the messages, the cursors to keep, and each "address|folder"
+    whose numbers changed under it (its kept messages are stale). An
+    account that cannot be read goes in PROBLEMS as (address, why)."""
+
+    found: list[dict] = []
+    kept = dict(cursors or {})
+    stale: list[str] = []
+    for account in _accounts():
+        try:
+            if account["provider"]:
+                found += _provider_look_back(account, kept)
+            else:
+                found += _imap_look_back(account, kept, stale, since, most)
+        except MailError as exc:
+            if problems is not None:
+                problems.append((account["address"], str(exc)))
+    return found, kept, stale
+
+
+def _imap_look_back(account: dict, kept: dict, stale: list, since: float,
+                    most: int) -> list[dict]:
+    box = _imap(account)
+    out: list[dict] = []
+    try:
+        sent = _marked_folder(box, "\\sent", SENT_NAMES)
+        also = [sent] if sent and sent.upper() != "INBOX" else []
+        for folder in ["INBOX", *also]:
+            key = f"{account['address']}|{folder}"
+            try:
+                _select(box, folder)
+            except MailError:
+                continue
+            validity = int((box.response("UIDVALIDITY")[1] or [b"0"])[0] or 0)
+            had = kept.get(key) or [0, 0]
+            last = int(had[1]) if int(had[0]) == validity else 0
+            if had[0] and int(had[0]) != validity:
+                stale.append(key)
+            if last:
+                status, data = box.uid("SEARCH", f"UID {last + 1}:*")
+            else:
+                status, data = box.uid("SEARCH", "SINCE", _imap_day(since))
+            if status != "OK":
+                continue
+            uids = [u for u in (data[0] or b"").split()
+                    if int(u) > last][-max(1, most):]
+            for at in range(0, len(uids), LOOK_BACK_BATCH):
+                batch = uids[at:at + LOOK_BACK_BATCH]
+                part = f"(UID BODY.PEEK[]<0.{LOOK_BACK_BYTES}>)"
+                status, data = box.uid("FETCH", b",".join(batch), part)
+                if status != "OK":
+                    break
+                for uid, _, raw in _fetched(data):
+                    message = _parse(raw)
+                    text, _ = _body(message)
+                    out.append({
+                        "key": f"{key}|{uid.decode()}",
+                        "uid": uid.decode(),
+                        "folder": folder,
+                        "sent": folder != "INBOX",
+                        "account": account["address"],
+                        "from": _header(message, "From"),
+                        "to": _header(message, "To"),
+                        "cc": _header(message, "Cc"),
+                        "subject": _header(message, "Subject")[:SUBJECT_CHARS],
+                        "text": " ".join(text.split())[:LOOK_BACK_TEXT],
+                        "at": _when(message),
+                        **_opened(_header(message, "Message-ID"), account),
+                    })
+            kept[key] = [validity, max([last] + [int(u) for u in uids])]
+    except imaplib.IMAP4.error as e:
+        raise MailError(f"Reading mail failed: {_said(e)}") from None
+    finally:
+        _close(box)
+    return out
+
+
+def _imap_day(stamp: float) -> str:
+    """STAMP's day as IMAP writes one, 02-Jan-2025, in English whatever
+    this computer's language."""
+
+    day = time.gmtime(max(0.0, stamp))
+    months = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()
+    return f"{day.tm_mday:02d}-{months[day.tm_mon - 1]}-{day.tm_year}"
+
+
+def _provider_look_back(account: dict, kept: dict) -> list[dict]:
+    """A provider's newest mail since the newest kept: it can only be
+    asked for its newest, not all of it."""
+
+    key = f"{account['address']}|INBOX"
+    newest = float((kept.get(key) or [0, 0])[1] or 0)
+    out = []
+    for message in _provider_inbox(account, False, "", MAX_LIST, "INBOX"):
+        if message["at"] <= newest:
+            continue
+        out.append({
+            "key": f"{key}|{message['uid']}", "uid": message["uid"],
+            "folder": "INBOX", "sent": False, "account": account["address"],
+            "from": message["from"], "to": "", "cc": "",
+            "subject": message["subject"], "text": message["snippet"],
+            "at": message["at"], "link": message.get("link", ""),
+            "service": message.get("service", ""),
+        })
+    kept[key] = [0, max([newest] + [m["at"] for m in out])]
+    return out
 
 
 def _one_account_or(account: str) -> None:
