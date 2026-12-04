@@ -6270,3 +6270,115 @@ class TestChatFileForDevelopers:
                                       "chat": "../../settings"})
         finally:
             session.close()
+
+
+# --- Stop comes first -----------------------------------------------------
+
+
+class TestStopPriority:
+    """Stop takes a chat off the line and ends what it has going, at once,
+    even when another turn holds the one place a turn can run in."""
+
+    def hold_the_turn(self, session, title="A long shift"):
+        holder = web.Chat(id="holder", title=title)
+        session.chats[holder.id] = holder
+        session.turn_lock.acquire()
+        session.turn_holder = holder
+        return holder
+
+    def test_stop_gives_up_a_queued_turn(self):
+        session = web.Session()
+        self.hold_the_turn(session)
+        try:
+            chat_id = web.command(session, {"name": "new"})["chat"]
+            chat = session.chat(chat_id)
+            session.send(chat, "hello")
+            deadline = time.monotonic() + 3
+            while not chat.queued and time.monotonic() < deadline:
+                time.sleep(0.02)
+            assert chat.queued
+            web.command(session, {"name": "stop", "chat": chat_id})
+            deadline = time.monotonic() + 3
+            while (chat.busy or chat.queued) and time.monotonic() < deadline:
+                time.sleep(0.02)
+            # Gone from the line while the lock is still held by the other.
+            assert not chat.busy and not chat.queued
+            assert session.turn_lock.locked()
+            assert any(e.get("text") == "Stopped." for e in chat.log)
+        finally:
+            session.turn_holder = None
+            session.turn_lock.release()
+
+    def test_a_queued_chat_says_whose_turn_it_waits_for(self, monkeypatch):
+        monkeypatch.setattr(web, "QUEUE_NOTE_SECONDS", 0.1)
+        session = web.Session()
+        self.hold_the_turn(session, "Engineer shift")
+        try:
+            chat_id = web.command(session, {"name": "new"})["chat"]
+            chat = session.chat(chat_id)
+            session.send(chat, "hello")
+            deadline = time.monotonic() + 3
+            while time.monotonic() < deadline and not any(
+                    "Engineer shift" in str(e.get("text", ""))
+                    for e in chat.log):
+                time.sleep(0.02)
+            assert any("Engineer shift" in str(e.get("text", ""))
+                       for e in chat.log)
+            assert chat.summary()["waiting_for"] == "Engineer shift"
+            web.command(session, {"name": "stop", "chat": chat_id})
+        finally:
+            session.turn_holder = None
+            session.turn_lock.release()
+
+    def test_stop_ends_the_chats_subagents_and_debates(self, monkeypatch):
+        stopped = []
+        monkeypatch.setattr(web.subagents, "stop",
+                            lambda agent_id: stopped.append(agent_id))
+        session = web.Session()
+        chat_id = web.command(session, {"name": "new"})["chat"]
+        other_id = web.command(session, {"name": "new"})["chat"]
+        session.agents.update({"a1": chat_id, "a2": other_id})
+        going = {"chat": chat_id, "stop": threading.Event()}
+        elsewhere = {"chat": other_id, "stop": threading.Event()}
+        session.debating.update({"d1": going, "d2": elsewhere})
+        web.command(session, {"name": "stop", "chat": chat_id})
+        assert stopped == ["a1"]
+        assert going["stop"].is_set()
+        assert not elsewhere["stop"].is_set()
+
+    def test_the_stop_flag_is_set_before_the_slow_parts(self, monkeypatch):
+        from flash import calls
+
+        order = []
+        session = web.Session()
+        chat_id = web.command(session, {"name": "new"})["chat"]
+        chat = session.chat(chat_id)
+        monkeypatch.setattr(
+            calls, "halt", lambda owner: order.append(chat.stop.is_set()))
+        session.halt(chat)
+        assert order == [True]
+
+
+class TestDeviceScreen:
+    def test_the_last_picture_a_device_sent(self, server, tmp_path,
+                                            monkeypatch):
+        from flash import asked_on
+
+        monkeypatch.setattr(asked_on, "screens_dir", lambda: tmp_path)
+        (tmp_path / "ab12-signal.jpg").write_bytes(b"\xff\xd8\xff\xe0jpeg")
+        status, data = request(server, "GET", "/api/device-screen/ab12")
+        assert status == 200
+        assert request.last.getheader("Content-Type") == "image/jpeg"
+        assert data.startswith(b"\xff\xd8")
+
+    def test_a_device_with_none_and_names_that_are_not_ids(
+            self, server, tmp_path, monkeypatch):
+        from flash import asked_on
+
+        monkeypatch.setattr(asked_on, "screens_dir", lambda: tmp_path)
+        (tmp_path / "secret.txt").write_text("no")
+        assert request(server, "GET", "/api/device-screen/cd34")[0] == 404
+        assert request(server, "GET",
+                       "/api/device-screen/..%2Fsecret")[0] == 404
+        assert request(server, "GET", "/api/device-screen/ab12",
+                       token=False)[0] == 403

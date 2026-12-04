@@ -499,6 +499,8 @@ class Chat:
     thinking: str = ""
     busy: bool = False
     queued: bool = False
+    # While queued: the title of the chat whose turn it is waiting for (Flash runs one turn at a time).
+    waiting_for: str = ""
     # Messages sent while a turn was running, oldest first: each is
     # {"id", "text", "mode"}. A "steer" one goes to the model at the
     # running turn's next step; a "queue" one becomes the next turn.
@@ -561,6 +563,7 @@ class Chat:
             "title": self.title,
             "busy": self.busy,
             "queued": self.queued,
+            "waiting_for": self.waiting_for if self.queued else "",
             "pending": [dict(p) for p in self.pending],
             "log": self.log,
             "partial": self.partial,
@@ -1413,6 +1416,8 @@ class Session:
         }
         self.asks: dict[str, Ask] = {}
         self.turn_lock = threading.Lock()
+        # The chat whose turn holds turn_lock: what a queued chat is waiting for.
+        self.turn_holder: Optional[Chat] = None
         self._lock = threading.Lock()
         # Which chat started each sub-agent, and how many times in a row
         # each chat has been woken for one, with no message in between.
@@ -1532,11 +1537,12 @@ class Session:
             try:
                 found = (workspace.project(chat.project)
                          if chat.project else None)
-                with self.turn_lock, \
-                        capture_tool_output(_sink(self, chat)), \
-                        inside(where(chat, found)), \
-                        _tools().running_as(chat.id):
-                    job()
+                with self._turn_slot(chat) as held:
+                    if held:
+                        with capture_tool_output(_sink(self, chat)), \
+                                inside(where(chat, found)), \
+                                _tools().running_as(chat.id):
+                            job()
             except Exception as exc:  # noqa: BLE001
                 self.emit(chat, {
                     "type": "error",
@@ -3077,15 +3083,64 @@ class Session:
             f"{chat.id}:{item.get('id', '')}", {})
         return item
 
-    def halt(self, chat: Chat) -> None:
-        """Stop the turn CHAT is running, leaving what waits to run."""
+    @contextlib.contextmanager
+    def _turn_slot(self, chat: Chat):
+        """Hold the one place a turn can run in (turns run one at a time:
+        a turn works in its project's folder, and a local model makes one
+        answer at a time). Yields whether it is held.
 
+        Waiting for it is not blind: Stop on a chat that waits gives up its
+        place at once (yields False, and the turn is not run), and a chat
+        that waits long says in its log whose turn it is waiting for."""
+
+        said = False
+        waited = time.monotonic()
+        while not self.turn_lock.acquire(timeout=.2):
+            if chat.stop.is_set():
+                chat.waiting_for = ""
+                yield False
+                return
+            holder = self.turn_holder
+            chat.waiting_for = holder.title if holder is not None else ""
+            if not said and time.monotonic() - waited > QUEUE_NOTE_SECONDS \
+                    and holder is not None \
+                    and holder is not chat:
+                said = True
+                self.emit(chat, {
+                    "type": "note",
+                    "text": f"Waiting for \u201c{holder.title}\u201d to finish its "
+                            "turn: Flash runs one turn at a time. Stop "
+                            "takes this one off the line.",
+                })
+                self.hub.publish({"type": "status"})
+        chat.waiting_for = ""
+        self.turn_holder = chat
+        try:
+            yield True
+        finally:
+            self.turn_holder = None
+            self.turn_lock.release()
+
+    def halt(self, chat: Chat) -> None:
+        """Stop the turn CHAT is running, and everything it has going,
+        now. What waits to run is left (unqueue drops it)."""
+
+        # First, before anything that could be slow: the turn sees it at
+        # its next word from the model and before its next tool call, and
+        # a chat still waiting for its turn gives up its place.
         chat.stop.set()
         # A command it is running ends now, not when it would have.
         _tools().stop_commands(chat.id)
         # A call Flash is on stops mid-word, and the Mac gets its own
         # microphone and speakers back.
         calls.halt(chat.id)
+        # The sub-agents it started (and their commands) and the debates
+        # it is running stop too: they are its tool calls, in another
+        # thread.
+        for agent_id in list(self.owned(chat.id)):
+            with contextlib.suppress(Exception):
+                subagents.stop(agent_id)
+        self.stop_debate(chat=chat.id)
 
     def send_now(self, chat: Chat, item_id: str) -> None:
         """Stop the running turn and run the waiting message ITEM_ID next,
@@ -3128,7 +3183,7 @@ class Session:
         }
         while following is not None:
             text, files = following["text"], following.get("files") or []
-            with self.turn_lock:
+            with self._turn_slot(chat) as held:
                 chat.queued = False
                 chat.busy = True
                 chat.quiet = following.get("quiet") or ""
@@ -3142,7 +3197,7 @@ class Session:
                         workspace.project(chat.project)
                         if chat.project else None
                     )
-                    if chat.stop.is_set():
+                    if chat.stop.is_set() or not held:
                         self.emit(chat, {"type": "note", "text": "Stopped."})
                     else:
                         # Its commands are this chat's, for Stop to end.
@@ -3227,6 +3282,9 @@ class Streamed:
 # wants its own conversation (another model, another project, a long
 # job the user can watch and join in the sidebar), sends it more, and
 # reads what it said. The chat that sent is woken when it answers.
+# How long a chat waits for its turn before its log says whose turn it is waiting for.
+QUEUE_NOTE_SECONDS = 3.0
+
 HANDOFF_PREVIEW = 1500   # characters of an answer carried in the wake note
 HANDOFF_READ = 6000      # characters read_chat gives back, at most
 
@@ -9211,6 +9269,8 @@ class Handler(BaseHTTPRequestHandler):
                 url.path.removeprefix("/api/files/").removesuffix("/export"),
                 query.get("format", [""])[0],
             )
+        elif url.path.startswith("/api/device-screen/"):
+            self._device_screen(url.path.removeprefix("/api/device-screen/"))
         elif url.path.startswith("/api/files/"):
             self._file(url.path.removeprefix("/api/files/"),
                        download=query.get("download", [""])[0] == "1",
@@ -9652,6 +9712,27 @@ class Handler(BaseHTTPRequestHandler):
             return command(session, body, self.browser)
 
         raise ValueError(f"unknown endpoint {path}")
+
+    def _device_screen(self, device_id: str) -> None:
+        """The latest picture a paired device (a TV) sent with a signal,
+        for its page: one file for each device, the newest over the last,
+        kept where only Flash writes it. The page asks for it by the
+        device's id, which is hex and nothing else."""
+
+        if re.fullmatch(r"[0-9a-f]{1,16}", device_id or ""):
+            for suffix, mime in ((".jpg", "image/jpeg"),
+                                 (".png", "image/png")):
+                path = asked_on.screens_dir() / f"{device_id}-signal{suffix}"
+                try:
+                    data = path.read_bytes()
+                except OSError:
+                    continue
+                self._send(HTTPStatus.OK, data, mime, {
+                    "Cache-Control": "no-store",
+                    "X-Content-Type-Options": "nosniff",
+                })
+                return
+        self._json({"error": "not found"}, HTTPStatus.NOT_FOUND)
 
     def _file(
         self, file_id: str, download: bool, design: bool = False,

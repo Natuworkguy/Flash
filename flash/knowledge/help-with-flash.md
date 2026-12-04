@@ -31,6 +31,8 @@ Point the user to the right place, briefly:
 If something is broken, suggest /doctor first.
 
 ## Examples
+- Stop: the Stop button on a chat ends it at once and is first in line: the turn stops at the model's next word and before its next tool call, a shell command, a phone call, the sub-agents it started and the debates it is running are ended, and a chat still waiting to start gives up its place. What was waiting to be sent comes back into the message box. It does not cancel waits (they wake the chat later), and a model request already sent to a hosted provider ends when its next word arrives.
+- Waiting to start ("queued"): Flash runs one turn at a time, because a turn works in its project's folder and a local model answers one at a time, so a chat or a spark's shift waits for the turn in front of it (a long shift holds the line). The waiting chat says whose turn it is waiting for after a few seconds; Stop on it takes it off the line.
 
 Most answers here are text. To check something on the user's setup:
 ```
