@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <b>An AI agent for your terminal and your browser,<br>running on <a href="https://ollama.com">Ollama</a> models you choose.</b>
+  <b>An AI agent for your terminal and your browser,<br>running on models you choose (<a href="https://ollama.com">Ollama</a> by default).</b>
 </p>
 
 <p align="center">
