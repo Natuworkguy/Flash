@@ -1,0 +1,199 @@
+"""Spark shifts as processes of their own, side by side.
+
+The keeper (sparks.py) used to run each due shift on its own thread, one
+after another, in the process that also serves the chats. That process has
+one working folder, which a chat's turn changes while it runs (web.inside)
+and which a shift's relative paths then read, and one System One request, one
+set of running commands, one model. Two shifts at once in it would have
+stepped on each other, so they waited in a line.
+
+Now each shift is a Flash of its own, `python -m flash.spark_worker ID`
+(spark_worker.py), the way a fleet's chats are (fleet_worker.py): its own
+folder, its own tools, its own model. Everything a spark keeps is in its file,
+read and written under the cross-process lock sparks.py already had, so the
+keeper, an open Flash and the shifts all see the same sparks. This module is
+how the keeper starts them, knows which are going, and hears one has ended.
+
+A shift's process leaves a small file (shifts/ID.json: its pid and when it
+began). That file is the keeper's whole memory of it, so a keeper started
+later, in another Flash, still knows a shift is running and tells the user when
+it ends."""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import os
+import signal
+import subprocess  # nosec B404 -- this Python running Flash
+import sys
+import time
+from collections.abc import Callable
+from pathlib import Path
+from typing import Optional
+
+# Shifts at once, unless FLASH_PARALLEL_SHIFTS says another number.
+MOST = 4
+LIMIT_CEILING = 16
+
+
+def home() -> Path:
+    # Beside the sparks' files, read from sparks.FLASH_DIR each time, so
+    # a test's temporary home holds them too.
+    from . import sparks
+
+    return sparks.FLASH_DIR / "shifts"
+
+
+def enabled() -> bool:
+    """Whether the keeper runs shifts as processes (the default).
+    FLASH_SHIFT_PROCESSES=0 puts them back on its own thread, one at a
+    time."""
+
+    said = os.environ.get("FLASH_SHIFT_PROCESSES", "1").strip().lower()
+    return said not in ("0", "no", "off", "false")
+
+
+def limit() -> int:
+    try:
+        wanted = int(os.environ.get("FLASH_PARALLEL_SHIFTS", MOST))
+    except ValueError:
+        wanted = MOST
+    return max(1, min(LIMIT_CEILING, wanted))
+
+
+def _file(spark_id: str) -> Path:
+    return home() / f"{spark_id}.json"
+
+
+def _alive(pid: int) -> bool:
+    if pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+    # A child that has ended is a zombie until it is waited for: it does
+    # not count.
+    for child in list(_children.values()):
+        if child.pid == pid and child.poll() is not None:
+            return False
+    return True
+
+
+# The processes this process started, by spark id (to wait for them, so
+# none lingers).
+_children: dict[str, subprocess.Popen] = {}
+
+
+def _read(spark_id: str) -> Optional[dict]:
+    try:
+        said = json.loads(_file(spark_id).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return said if isinstance(said, dict) else None
+
+
+def _popen(spark_id: str, log: Path) -> subprocess.Popen:
+    out = open(log, "a", encoding="utf-8")  # the child's
+    try:
+        return subprocess.Popen(  # nosec B603 -- this Python running Flash
+            [sys.executable, "-m", "flash.spark_worker", spark_id],
+            cwd=str(Path.home()), stdin=subprocess.DEVNULL, stdout=out,
+            stderr=subprocess.STDOUT, start_new_session=True,
+            env={**os.environ, "FLASH_NO_LOADER": "1"})
+    finally:
+        out.close()
+
+
+def launch(
+    spark_id: str,
+    popen: Callable[[str, Path], subprocess.Popen] = _popen,
+) -> bool:
+    """Start SPARK_ID's shift as a process. False when it already has one
+    going."""
+
+    if running(spark_id):
+        return False
+    where = home()
+    where.mkdir(parents=True, exist_ok=True)
+    proc = popen(spark_id, where / f"{spark_id}.log")
+    _children[spark_id] = proc
+    started = time.time()
+    _file(spark_id).write_text(
+        json.dumps({"pid": int(proc.pid), "started": started}),
+        encoding="utf-8")
+    return True
+
+
+def running(spark_id: str) -> bool:
+    said = _read(spark_id)
+    return bool(said) and _alive(int(said.get("pid") or 0))
+
+
+def busy() -> list[str]:
+    """The sparks with a shift going now."""
+
+    out = []
+    try:
+        names = sorted(p.stem for p in home().glob("*.json"))
+    except OSError:
+        return out
+    for spark_id in names:
+        if running(spark_id):
+            out.append(spark_id)
+    return out
+
+
+def room() -> bool:
+    return len(busy()) < limit()
+
+
+def finished() -> list[tuple[str, float]]:
+    """The shifts that have ended since the last look: [(spark id, when
+    it began)]. Each is returned once."""
+
+    out = []
+    try:
+        names = sorted(p.stem for p in home().glob("*.json"))
+    except OSError:
+        return out
+    for spark_id in names:
+        said = _read(spark_id)
+        if said is None:
+            with contextlib.suppress(OSError):
+                _file(spark_id).unlink()
+            continue
+        if _alive(int(said.get("pid") or 0)):
+            continue
+        child = _children.pop(spark_id, None)
+        if child is not None:
+            with contextlib.suppress(OSError, subprocess.SubprocessError):
+                child.wait(0)
+        with contextlib.suppress(OSError):
+            _file(spark_id).unlink()
+        out.append((spark_id, float(said.get("started") or 0.0)))
+    return out
+
+
+def stop_commands(spark_id: str) -> bool:
+    """Ask a running shift's process to end the command it is running now
+    (SIGUSR1: spark_worker.py handles it).
+    False when there is no such process, or no such signal here."""
+
+    said = _read(spark_id)
+    sig = getattr(signal, "SIGUSR1", None)
+    if not said or sig is None:
+        return False
+    pid = int(said.get("pid") or 0)
+    if not _alive(pid):
+        return False
+    try:
+        os.kill(pid, sig)
+    except OSError:
+        return False
+    return True

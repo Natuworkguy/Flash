@@ -79,6 +79,15 @@ def no_developer_settings(monkeypatch):
     ai.Config.refresh()
 
 
+@pytest.fixture(autouse=True)
+def shifts_on_the_keepers_thread(monkeypatch):
+    """The keeper runs a due shift in a process of its own (shiftproc.py);
+    tests that watch the keeper stand in for the shift in this one, and the
+    tests of the processes turn them back on."""
+
+    monkeypatch.setenv("FLASH_SHIFT_PROCESSES", "0")
+
+
 _OPENERS = {"open", "xdg-open", "start", "explorer"}
 
 

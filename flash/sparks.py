@@ -48,6 +48,7 @@ from . import (
     pings,
     presence,
     providers,
+    shiftproc,
     sources,
     timesense,
     triggers,
@@ -663,6 +664,9 @@ class Spark:
     why: str = ""
     # What other sparks handed it, for its next shift: {from, text, at}.
     inbox: list = field(default_factory=list)
+    # Instructions taken by a shift, kept until its report is saved so a
+    # keeper restart cannot silently discard the work.
+    active_request: dict = field(default_factory=dict)
     # What it set itself to do at a time: {id, at, text, every}, EVERY
     # being "", "day", "week", "month" or "year" (a birthday).
     reminders: list = field(default_factory=list)
@@ -5905,6 +5909,7 @@ def _shift(spark_id: str, client=None) -> Optional[Report]:
             why, inbox = "", []
         else:
             why, inbox = spark.why, list(spark.inbox)
+            spark.active_request = {"why": why, "inbox": inbox}
             spark.why, spark.inbox = "", []
         spark.status = WORKING
         spark.activity = "Starting"
@@ -6129,6 +6134,7 @@ def _shift(spark_id: str, client=None) -> Optional[Report]:
         if spark is None:
             return report  # removed mid-shift: nowhere to file it
         spark.reports.append(report)
+        spark.active_request = {}
         del spark.reports[:-MAX_REPORTS]
         if notes[0][:NOTES_CHARS] != spark.notes:
             spark.notes_at = time.time()
@@ -6310,6 +6316,7 @@ def stop(key: str) -> Spark:
     from . import tools as flash_tools  # deferred: avoids a module cycle
 
     flash_tools.stop_commands(commands_of(spark.id))
+    shiftproc.stop_commands(spark.id)
     log(spark.id, "stopped")
     return spark
 
@@ -7211,6 +7218,21 @@ def disk_stamp() -> str:
     return _fingerprint(_code_stamp())
 
 
+def _recover_shift(spark: Spark) -> None:
+    """Put back what an interrupted shift was asked, ahead of newer work."""
+
+    request = spark.active_request
+    taken = list(request.get("inbox") or [])
+    spark.inbox = taken + spark.inbox
+    why = str(request.get("why") or "")
+    if why:
+        spark.why = "\n".join(filter(None, (why, spark.why)))
+    # Run again soon only when it had been given something to do.
+    spark.asked = spark.asked or bool(why or taken)
+    spark.active_request = {}
+    spark.status = IDLE
+
+
 def _keep(
     always: bool = False,
     prepare: Optional[Callable[[], None]] = None,
@@ -7259,10 +7281,11 @@ def _keep(
             holding = True
             _beat(always)
             # A spark left working belongs to a keeper that quit mid-shift:
-            # holding the lock, this one knows no other is running it.
+            # holding the lock, this one knows no other is running it, unless
+            # its shift is a process of its own that is still going.
             for spark in all_sparks():
-                if spark.status == WORKING:
-                    _edit(spark.id, lambda s: setattr(s, "status", IDLE))
+                if spark.status == WORKING and not shiftproc.running(spark.id):
+                    _edit(spark.id, _recover_shift)
         if holding:
             refreshed = _refresh_asked(refreshed)
             if ticks % WATCH_EVERY_TICKS == 0:
@@ -7303,8 +7326,7 @@ def _keep(
 
             with contextlib.suppress(OSError, flows.FlowError, SparkError):
                 flows.tick()
-            for spark in due():
-                _safe_shift(spark.id, prepare, announce)
+            _run_due(prepare, announce)
 
         now = _signature()
         if now != seen:
@@ -7316,6 +7338,54 @@ def _keep(
     if holding:
         _give_floor()
     return False
+
+
+def _run_due(
+    prepare: Optional[Callable[[], None]] = None,
+    announce: Optional[Callable[[Spark, Report], None]] = None,
+) -> None:
+    """Start what is due, each shift as a process of its own (shiftproc.py),
+    up to the most at once, and say what has ended since the last tick.
+
+    With FLASH_SHIFT_PROCESSES=0, or where no process can be started, a
+    shift runs on this thread, one after another, as it always did."""
+
+    if not shiftproc.enabled():
+        for spark in due():
+            _safe_shift(spark.id, prepare, announce)
+        return
+    _announce_done(announce)
+    for spark in due():
+        if shiftproc.running(spark.id):
+            continue
+        if not shiftproc.room():
+            break
+        try:
+            shiftproc.launch(spark.id)
+        except OSError:
+            _safe_shift(spark.id, prepare, announce)
+
+
+def _announce_done(
+    announce: Optional[Callable[[Spark, Report], None]] = None,
+) -> None:
+    """Tell of each shift process that has ended, whichever keeper
+    started it."""
+
+    for spark_id, began in shiftproc.finished():
+        spark = find(spark_id)
+        if spark is None:
+            continue
+        if spark.status == WORKING:
+            # It ended without filing its report: the spark is not
+            # working on anything now, and what it was asked waits for
+            # its next shift.
+            with contextlib.suppress(OSError, SparkError):
+                _edit(spark_id, _recover_shift)
+            spark = find(spark_id) or spark
+        report = spark.reports[-1] if spark.reports else None
+        if announce and report and not report.quiet and report.at >= began - 1:
+            announce(spark, report)
 
 
 def _safe_shift(
