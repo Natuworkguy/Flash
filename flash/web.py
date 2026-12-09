@@ -3527,7 +3527,10 @@ class Session:
                               if chat.project else None)
             except Exception:  # noqa: BLE001 -- the turn says what failed
                 place = None
-            with self._turn_slot(chat, place) as held:
+            # A project folder that is gone: the turn takes its place
+            # and then says so in the chat.
+            gone = place if place and not os.path.isdir(place) else None
+            with self._turn_slot(chat, None if gone else place) as held:
                 chat.queued = False
                 chat.busy = True
                 chat.quiet = following.get("quiet") or ""
@@ -3541,6 +3544,10 @@ class Session:
                         workspace.project(chat.project)
                         if chat.project else None
                     )
+                    if gone:
+                        raise FileNotFoundError(
+                            f"the project's folder {gone} is not there "
+                            "any more")
                     if chat.stop.is_set() or not held:
                         self.emit(chat, {"type": "note", "text": "Stopped."})
                     else:
@@ -5728,11 +5735,13 @@ def _respond(
                 trim=flash_tools.trim_tool_output,
             )
         except Exception:
-            if not guest:
+            kept = [] if guest else _resumable(
+                ai._worth_keeping(convo, keep_from))
+            if any(m.get("role") == "assistant" for m in kept):
                 # The steps it took stand, for Retry to carry on from:
-                # only the call that failed is asked again.
-                chat.messages.extend(_resumable(
-                    ai._worth_keeping(convo, keep_from)))
+                # only the call that failed is asked again. With none
+                # taken, Retry sends the message again, as before.
+                chat.messages.extend(kept)
                 session.resumable[chat.id] = spark.id if spark else ""
             raise
         reply = getattr(done.reply, "streamed", None) or Streamed(stopped=True)

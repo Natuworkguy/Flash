@@ -3469,6 +3469,52 @@ class TestRetryAfterError:
 
         assert [e["type"] for e in chat.log][:2] == ["user", "assistant"]
 
+    def test_retry_after_a_step_asks_only_the_failed_call_again(self):
+        FakeClient.scripts = [
+            [part(calls=[call("get_os")]), part(done=True)],
+            down,
+            [part("You are on a computer."), part(done=True)],
+        ]
+        session = web.Session()
+        chat = session.new_chat()
+        run(session, chat, "what os")
+        assert chat.log[-1]["type"] == "error"
+        assert chat.log[-1]["resume"] is True
+        # The step it took stands.
+        assert [m["role"] for m in chat.messages] == [
+            "user", "assistant", "tool"]
+
+        web.command(session, {"name": "retry", "chat": chat.id})
+        self.settle(chat)
+
+        assert [m["role"] for m in chat.messages] == [
+            "user", "assistant", "tool", "assistant"]
+        # The tool was not run a second time, and the message not sent
+        # again: the next call carried the tool's answer.
+        assert [e["type"] for e in chat.log].count("tool") == 1
+        assert [e["text"] for e in chat.log if e["type"] == "user"] == [
+            "what os"]
+        assert chat.messages[-1]["content"] == "You are on a computer."
+
+    def test_a_broken_call_is_asked_again_on_its_own(self, monkeypatch):
+        from flash import providers
+
+        monkeypatch.setattr(providers, "CALL_TRIES", 3)
+        monkeypatch.setattr(providers, "call_wait", lambda attempt: 0)
+        FakeClient.scripts = [
+            down,
+            [part("Built."), part(done=True)],
+        ]
+        session = web.Session()
+        chat = session.new_chat()
+        run(session, chat, "build it")
+
+        assert [m["content"] for m in chat.messages] == [
+            "build it", "Built."]
+        assert not any(e["type"] == "error" for e in chat.log)
+        assert any(e["type"] == "note" and "asking the model again"
+                   in e["text"] for e in chat.log)
+
 
 class TestEditing:
     def settle(self, chat):

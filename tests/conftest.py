@@ -147,6 +147,17 @@ def no_folder_memory(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def model_calls_tried_once(monkeypatch):
+    """A model call that fails is not asked again on its own: tests that
+    script each call get exactly the calls they script. The tests of
+    asking again turn it back on."""
+
+    from flash import providers
+
+    monkeypatch.setattr(providers, "CALL_TRIES", 1)
+
+
+@pytest.fixture(autouse=True)
 def no_project_shared_folders(monkeypatch):
     """Skills and commands other tools put in the work folder stay out:
     the clone running the tests may have some of its own."""
