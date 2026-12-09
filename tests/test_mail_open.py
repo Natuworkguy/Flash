@@ -9,17 +9,21 @@ from flash import mail
 
 @pytest.fixture(autouse=True)
 def _here(tmp_path, monkeypatch):
-    monkeypatch.setattr(mail, "_open_path", lambda: tmp_path / "mail-open.json")
+    monkeypatch.setattr(mail, "_open_path",
+                        lambda: tmp_path / "mail-open.json")
 
 
-INSTALLED = [{"id": "outlook", "name": "Outlook"}, {"id": "mail", "name": "Mail"}]
+INSTALLED = [{"id": "outlook", "name": "Outlook"},
+             {"id": "mail", "name": "Mail"}]
 
 
 def test_html_mail_reads_as_markdown():
     html = ("<html><style>p{color:red}</style><body><h2>Hello</h2>"
-            "<p>Your <b>order</b> shipped.</p><ul><li>One</li><li>Two</li></ul>"
+            "<p>Your <b>order</b> shipped.</p>"
+            "<ul><li>One</li><li>Two</li></ul>"
             "<p><a href='https://example.com/track'>Track it</a> or "
-            "<a href='mailto:a@b.c'>write</a></p><img src='x.png'></body></html>")
+            "<a href='mailto:a@b.c'>write</a></p>"
+            "<img src='x.png'></body></html>")
     text = mail._html_markdown(html)
     assert "## Hello" in text
     assert "Your **order** shipped." in text
@@ -97,7 +101,8 @@ def test_opening_passes_arguments_without_a_shell(monkeypatch):
 
     import subprocess
     monkeypatch.setattr(subprocess, "Popen", Popen)
-    monkeypatch.setattr(mail, "_app_place", lambda entry: "/Applications/Mail.app")
+    monkeypatch.setattr(mail, "_app_place",
+                        lambda entry: "/Applications/Mail.app")
     monkeypatch.setattr("sys.platform", "darwin")
     assert mail.open_in_app("mail", "<abc@example.com>") == "message"
     args, kwargs = calls[0]

@@ -113,6 +113,7 @@ from .theme import (
     tool_browser,
     tool_canvas,
     tool_canvas_op,
+    tool_chat_projects,
     tool_chess,
     tool_chess_move,
     tool_course,
@@ -123,7 +124,6 @@ from .theme import (
     tool_music,
     tool_notify,
     tool_project,
-    tool_chat_projects,
     tool_result,
     yes_no,
 )

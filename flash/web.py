@@ -372,8 +372,12 @@ SCAN_SCRIPT = r"""
   if (!phone) return;
   document.body.classList.add("phone");
   const $ = (id) => document.getElementById(id);
-  const said = $("said"), view = $("view"), video = view.querySelector("video");
-  const tell = (text, bad) => { said.textContent = text; said.classList.toggle("bad", !!bad); };
+  const said = $("said"), view = $("view");
+  const video = view.querySelector("video");
+  const tell = (text, bad) => {
+    said.textContent = text;
+    said.classList.toggle("bad", !!bad);
+  };
   let stream = null, timer = 0, reader = null;
 
   // The link from the code, when it is Flash's sign-in link for this
@@ -382,18 +386,29 @@ SCAN_SCRIPT = r"""
     let url;
     try { url = new URL(String(text || "").trim()); } catch { return null; }
     if (!/^https?:$/.test(url.protocol)) return null;
-    if (url.hostname.toLowerCase() !== location.hostname.toLowerCase()) return "elsewhere";
-    if (url.username || url.password || url.pathname !== "/" || url.hash) return null;
+    const host = location.hostname.toLowerCase();
+    if (url.hostname.toLowerCase() !== host) return "elsewhere";
+    if (url.username || url.password) return null;
+    if (url.pathname !== "/" || url.hash) return null;
     const keys = [...url.searchParams.keys()];
     const token = url.searchParams.get("token") || "";
-    if (keys.length !== 1 || keys[0] !== "token" || !/^[A-Za-z0-9_-]{16,128}$/.test(token)) return null;
+    if (keys.length !== 1 || keys[0] !== "token") return null;
+    if (!/^[A-Za-z0-9_-]{16,128}$/.test(token)) return null;
     return url.href;
   }
 
   function found(text) {
     const link = signInLink(text);
-    if (link === "elsewhere") return tell("That code is for a different address. Scan the code Flash shows for this one.", true), false;
-    if (!link) return tell("That isn't Flash's sign-in code. Scan the one in Open on phone.", true), false;
+    if (link === "elsewhere") {
+      tell("That code is for a different address. "
+        + "Scan the code Flash shows for this one.", true);
+      return false;
+    }
+    if (!link) {
+      tell("That isn't Flash's sign-in code. "
+        + "Scan the one in Open on phone.", true);
+      return false;
+    }
     stop();
     tell("Signing in…");
     location.replace(link);
@@ -405,7 +420,8 @@ SCAN_SCRIPT = r"""
     reader = new Promise((done, fail) => {
       const tag = document.createElement("script");
       tag.src = "/static/jsqr/jsQR.js";
-      tag.onload = () => (window.jsQR ? done(window.jsQR) : fail(new Error("no reader")));
+      tag.onload = () => (window.jsQR
+        ? done(window.jsQR) : fail(new Error("no reader")));
       tag.onerror = fail;
       document.head.appendChild(tag);
     });
@@ -421,7 +437,8 @@ SCAN_SCRIPT = r"""
     ctx.drawImage(source, 0, 0, canvas.width, canvas.height);
     const image = ctx.getImageData(0, 0, canvas.width, canvas.height);
     const jsQR = await loadReader();
-    const code = jsQR(image.data, image.width, image.height, { inversionAttempts: "attemptBoth" });
+    const code = jsQR(image.data, image.width, image.height,
+      { inversionAttempts: "attemptBoth" });
     return code ? code.data : "";
   }
 
@@ -434,7 +451,8 @@ SCAN_SCRIPT = r"""
 
   async function watch() {
     try {
-      stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" }, audio: false });
+      stream = await navigator.mediaDevices.getUserMedia(
+        { video: { facingMode: "environment" }, audio: false });
     } catch {
       tell("Flash couldn't use the camera. Take a photo of the code instead.");
       return $("photo").click();
@@ -443,7 +461,8 @@ SCAN_SCRIPT = r"""
     view.classList.add("on");
     tell("Point the camera at the code on your computer.");
     await video.play().catch(() => {});
-    const detector = "BarcodeDetector" in window ? new BarcodeDetector({ formats: ["qr_code"] }) : null;
+    const detector = "BarcodeDetector" in window
+      ? new BarcodeDetector({ formats: ["qr_code"] }) : null;
     const look = async () => {
       if (!stream) return;
       try {
@@ -461,7 +480,8 @@ SCAN_SCRIPT = r"""
 
   $("scan-go").addEventListener("click", () => {
     tell("");
-    if (window.isSecureContext && navigator.mediaDevices && navigator.mediaDevices.getUserMedia) watch();
+    const media = navigator.mediaDevices;
+    if (window.isSecureContext && media && media.getUserMedia) watch();
     else $("photo").click();
   });
   $("scan-stop").addEventListener("click", () => { stop(); tell(""); });
@@ -473,7 +493,10 @@ SCAN_SCRIPT = r"""
     try {
       const bitmap = await createImageBitmap(file);
       const text = await readPixels(bitmap, bitmap.width, bitmap.height);
-      if (!text) return tell("No code in that photo. Try again, closer and straight on.", true);
+      if (!text) {
+        return tell("No code in that photo. "
+          + "Try again, closer and straight on.", true);
+      }
       found(text);
     } catch {
       tell("Flash couldn't read that photo. Try again.", true);
