@@ -384,6 +384,9 @@ body.empty #log { display: none; }
    there is a conversation to read. */
 #scene { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: fill; image-rendering: pixelated; pointer-events: none; z-index: 0; opacity: 0; transition: opacity 0.7s var(--ease); -webkit-mask-image: linear-gradient(to bottom, #000 58%, transparent 100%); mask-image: linear-gradient(to bottom, #000 58%, transparent 100%); }
 body.has-scene.empty:not(.on-page) #scene { opacity: 1; }
+/* In light mode the fade ran into the near-white page and left a pale
+   band across the bottom of the scene: there it fills the pane instead. */
+:root[data-theme="light"] #scene { -webkit-mask-image: none; mask-image: none; }
 #top, #dock { z-index: 1; }
 body.has-scene.empty:not(.on-page) #greeting { color: #fbf7ef; text-shadow: 0 2px 22px rgba(0, 0, 0, 0.6); }
 body.has-scene.empty:not(.on-page) #greeting .soft, body.has-scene.empty:not(.on-page) #greeting .in { color: rgba(251, 247, 239, 0.78); }
@@ -23832,7 +23835,12 @@ function placePill(nav) {
   // In a folded project there is no row to show it on.
   if (!row || !row.offsetParent) { pill.classList.remove("on"); return; }
   pill.classList.toggle("still", !was || calm.matches);
-  pill.style.transform = `translate(${row.offsetLeft}px, ${row.offsetTop}px)`;
+  // Measured up to the list itself: a section that eases in counts as the
+  // row's offset parent in some browsers (the Mac app's among them), and
+  // its own offset alone put the pill well above the row.
+  let x = 0, y = 0;
+  for (let node = row; node && node !== nav; node = node.offsetParent) { x += node.offsetLeft; y += node.offsetTop; }
+  pill.style.transform = `translate(${x}px, ${y}px)`;
   pill.style.width = `${row.offsetWidth}px`;
   pill.style.height = `${row.offsetHeight}px`;
   pill.classList.add("on");
