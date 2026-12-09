@@ -6502,3 +6502,121 @@ def test_a_chat_moves_between_projects_from_the_page(tmp_path):
                           "chat": chat.id, "projects": [one.id, two.id]})
     web.command(session, {"name": "project-delete", "arg": one.id})
     assert chat.projects() == [two.id]
+
+
+# --- Incognito chats -----------------------------------------------------
+
+class TestIncognito:
+    def test_an_incognito_chat_is_never_written_to_disk(self):
+        FakeClient.scripts = [[part("Hi."), part(done=True, tokens=2)]]
+        session = web.Session()
+        made = web.command(session, {"name": "new", "incognito": True})
+        chat = session.chat(made["chat"])
+        assert made["incognito"] and chat.summary()["incognito"]
+
+        run(session, chat, "Just between us.")
+
+        assert chat.log
+        assert workspace.load_chats() == []
+        web.command(session, {"name": "chat-seen", "chat": chat.id})
+        assert workspace.load_chats() == []
+
+    def test_a_normal_chat_is_still_saved(self):
+        FakeClient.scripts = [[part("Hi."), part(done=True, tokens=2)]]
+        session = web.Session()
+        chat = session.new_chat()
+
+        run(session, chat, "Keep this one.")
+
+        assert [c["id"] for c in workspace.load_chats()] == [chat.id]
+        assert not chat.summary()["incognito"]
+
+    def test_nothing_in_it_is_learned_from(self, monkeypatch):
+        from flash import learning
+
+        reviewed, rated = [], []
+        monkeypatch.setattr(learning, "after_turn",
+                            lambda *a, **k: reviewed.append(a))
+        monkeypatch.setattr(learning, "rated",
+                            lambda *a, **k: rated.append(a))
+        FakeClient.scripts = [[part("Sure."), part(done=True, tokens=2)]]
+        session = web.Session()
+        chat = session.new_chat(incognito_chat=True)
+
+        run(session, chat, "Tell me something.")
+        at = max(i for i, e in enumerate(chat.log)
+                 if e.get("type") == "assistant")
+        web.command(session, {"name": "rate", "arg": "bad", "at": at,
+                              "chat": chat.id})
+
+        assert reviewed == [] and rated == []
+        assert chat.log[at]["rating"] == "bad"
+
+    def test_the_model_is_told_and_remember_says_no(self):
+        from flash import memory
+
+        FakeClient.scripts = [
+            [part(calls=[call("remember", entry="Likes tea.")]),
+             part(done=True)],
+            [part("I can't from here."), part(done=True, tokens=3)],
+        ]
+        session = web.Session()
+        chat = session.new_chat(incognito_chat=True)
+
+        run(session, chat, "Remember that I like tea.")
+
+        system = FakeClient.requests[0]["messages"][0]["content"]
+        assert "This chat is incognito" in system
+        assert "Likes tea." not in memory.load_memory()
+        said = [m for m in chat.messages if m.get("role") == "tool"]
+        assert said and "incognito" in str(said[0].get("content"))
+
+    def test_remember_still_works_in_a_normal_chat(self):
+        from flash import memory
+
+        FakeClient.scripts = [
+            [part(calls=[call("remember", entry="Likes tea.")]),
+             part(done=True)],
+            [part("Noted."), part(done=True, tokens=2)],
+        ]
+        session = web.Session()
+        chat = session.new_chat()
+
+        run(session, chat, "Remember that I like tea.")
+
+        assert "Likes tea." in memory.load_memory()
+
+    def test_it_goes_after_a_quiet_day_but_not_mid_answer(self):
+        from flash import incognito
+
+        session = web.Session()
+        old = session.new_chat(incognito_chat=True)
+        busy = session.new_chat(incognito_chat=True)
+        normal = session.new_chat()
+        long_ago = time.time() - incognito.EXPIRES_AFTER - 5
+        for chat in (old, busy, normal):
+            chat.updated = long_ago
+        busy.busy = True
+
+        assert session.drop_expired() == [old.id]
+        assert old.id not in session.chats
+        assert busy.id in session.chats and normal.id in session.chats
+        assert not incognito.is_on(old.id) and incognito.is_on(busy.id)
+        busy.busy = False
+
+    def test_a_spark_chat_cannot_be_incognito(self):
+        spark = sparks.create("Scout", "Watch the issues.", "Only read.",
+                              "daily")
+        with pytest.raises(ValueError, match="incognito"):
+            web.Session().new_chat(spark=spark.id, incognito_chat=True)
+
+    def test_work_it_hands_on_stays_incognito(self, monkeypatch):
+        session = web.Session()
+        chat = session.new_chat(incognito_chat=True)
+        monkeypatch.setattr(session, "send", lambda *a, **k: None)
+        monkeypatch.setattr(session, "ensure_watching", lambda: None)
+
+        web.start_chat(session, chat, {"task": "Look into it."})
+
+        child = next(c for c in session.chats.values() if c is not chat)
+        assert child.incognito

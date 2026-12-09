@@ -2107,6 +2107,11 @@ lists them all:
 - `Ctrl K` searches every action, chat, and model.
 - `Alt N` starts a new chat, `Alt ↑` and `Alt ↓` step between chats,
   and `Alt 1`–`9` jumps to one.
+- `Alt Shift N` (or `/incognito`, or **Incognito** under the message box
+  before the first message) starts an incognito chat. It is never saved,
+  so Recall, past-chat search, the morning rundown and Dream never see it,
+  and nothing in it is learned from or remembered. It is gone when you
+  delete it, when Flash stops, or after a day without a message.
 - `Alt F` searches every chat, titles and messages alike. Opening a
   result scrolls to the message that matched and highlights the words.
 - `Alt M` switches model, `Alt R` retries, `Alt E` edits your last

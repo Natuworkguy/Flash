@@ -76,6 +76,7 @@ from . import (
     extensions,
     greetings,
     heyflash,
+    incognito,
     humanvoice,
     installer,
     instructions,
@@ -738,6 +739,9 @@ class Chat:
     # The git worktree it works in instead of its project's folder, if
     # one was picked (worktrees.py).
     worktree: str = ""
+    # Never written to disk, and nothing in it is learned from: gone when
+    # deleted, when Flash stops, or after a quiet day (incognito.py).
+    incognito: bool = False
 
     def projects(self) -> list[str]:
         """Every project it is in, the one it works in first."""
@@ -763,6 +767,7 @@ class Chat:
             "pinned": self.pinned,
             "model": self.model,
             "worktree": self.worktree,
+            "incognito": self.incognito,
             "forks": len(self.forks),
             # What it is waiting for, while it is: a clock in the list.
             "waiting": [w.what for w in waits.for_chat(self.id)
@@ -1748,9 +1753,13 @@ class Session:
             else ""
         )
 
-    def new_chat(self, project: str = "", spark: str = "") -> Chat:
+    def new_chat(self, project: str = "", spark: str = "",
+                 incognito_chat: bool = False) -> Chat:
         if project and workspace.project(project) is None:
             raise KeyError(project)
+        if spark and incognito_chat:
+            raise ValueError("A chat with a spark can't be incognito.")
+        self.drop_expired()
         if spark:
             found = sparks.find(spark)
             if found is None:
@@ -1760,11 +1769,26 @@ class Session:
             # has one, unless it was asked to start in another.
             if not project and sparks.project_of(found) is not None:
                 project = found.project
-        chat = Chat(id=uuid.uuid4().hex[:8], project=project, spark=spark)
+        chat = Chat(id=uuid.uuid4().hex[:8], project=project, spark=spark,
+                    incognito=bool(incognito_chat))
+        incognito.mark(chat.id, chat.incognito)
         with self._lock:
             self.chats[chat.id] = chat
         self.emit(chat, {"type": "chats"})
         return chat
+
+    def drop_expired(self, now: Optional[float] = None) -> list[str]:
+        """Delete the incognito chats that have had a quiet day, unless
+        one is answering now. Their ids."""
+
+        gone = [
+            chat_id for chat_id in incognito.expired(
+                list(self.chats.values()), now)
+            if not (self.chats[chat_id].busy or self.chats[chat_id].queued)
+        ]
+        for chat_id in gone:
+            self.delete_chat(chat_id)
+        return gone
 
     def chat(self, chat_id: str) -> Chat:
         chat = self.chats.get(chat_id)
@@ -1783,6 +1807,7 @@ class Session:
                 waits.end(wait.id, waits.CANCELLED, "Its chat was deleted.")
         workspace.delete_chat(chat_id)
         worknotes.clear(chat_id)
+        incognito.mark(chat_id, False)
         self.hub.publish({"type": "chats", "chat": chat_id})
 
     def save(self, chat: Chat) -> None:
@@ -1790,6 +1815,9 @@ class Session:
         worth a file."""
 
         chat.updated = time.time()
+        if chat.incognito:
+            # Kept in this Flash only: no file, so nothing reads it back.
+            return
         if chat.log and chat.id in self.chats:
             workspace.save_chat(chat.saved())
 
@@ -1944,6 +1972,7 @@ class Session:
 
         from . import ai  # deferred: ai imports half of Flash
 
+        self.drop_expired()
         chats = sorted(self.chats.values(), key=lambda c: c.created)
         summaries = [c.summary() for c in chats]
 
@@ -4304,7 +4333,9 @@ def start_chat(session: "Session", chat: Chat, args: dict) -> str:
         return "Error: say the task."
     project = str(args.get("project") or "").strip() or chat.project
     try:
-        child = session.new_chat(project=project)
+        # Work handed on from an incognito chat stays off the record too.
+        child = session.new_chat(project=project,
+                                 incognito_chat=chat.incognito)
     except KeyError:
         return f"Error: there is no project called {project!r}."
     title = " ".join(str(args.get("title") or "").split())
@@ -5405,7 +5436,7 @@ def run_turn(
     try:
         # In a project, its memory is the tools' to reach.
         with memory.in_project(found.id if found is not None else ""), \
-                worknotes.in_chat(chat.id):
+                worknotes.in_chat(chat.id, kept=not chat.incognito):
             for number, spark in enumerate(speakers):
                 if chat.stop.is_set():
                     break
@@ -5426,7 +5457,7 @@ def run_turn(
     if task_ids and not stopped:
         bgtasks.mark_delivered(task_ids)
 
-    if flash_spoke and not stopped:
+    if flash_spoke and not stopped and not chat.incognito:
         learning.after_turn(
             chat.messages, tools_ran,
             host=ai.Config.host, model=ai.Config.model or "",
@@ -5459,7 +5490,7 @@ def _resume_turn(
     ), "")
     client = ai._client()
     with memory.in_project(found.id if found is not None else ""), \
-            worknotes.in_chat(chat.id):
+            worknotes.in_chat(chat.id, kept=not chat.incognito):
         try:
             _respond(
                 session, chat, client, text, found, spark,
@@ -5564,6 +5595,8 @@ def _respond(
             prompt = f"{prompt}\n\n{worktrees.describe(chat.worktree)}"
         if chat.deep:
             prompt = f"{prompt}\n\n{THINK_HARDER_PROMPT}"
+        if chat.incognito:
+            prompt = f"{prompt}\n\n{incognito.PROMPT}"
         system = ai._message("system", prompt)
         if first:
             checkpoint.start_turn(ai._turn_label(text))
@@ -6619,11 +6652,13 @@ def command(session: Session, body: dict, browser: str = "") -> dict:
     if name == "new":
         chat = session.new_chat(
             str(body.get("project") or ""), str(body.get("spark") or ""),
+            incognito_chat=bool(body.get("incognito")),
         )
         # Picked for it before it had a message.
         if body.get("model"):
             chat.model = str(body["model"]).strip()
-        return {"chat": chat.id, "model": chat.model}
+        return {"chat": chat.id, "model": chat.model,
+                "incognito": chat.incognito}
 
     if name == "delete":
         session.delete_chat(chat_id)
@@ -6789,6 +6824,10 @@ def command(session: Session, body: dict, browser: str = "") -> dict:
             # Taken back: tonight's dream does not learn from it.
             with contextlib.suppress(OSError):
                 dreams.unrated(str(entry.get("text") or ""))
+        elif chat.incognito:
+            # Shown on the reply, but not learned from: nothing in an
+            # incognito chat teaches Flash anything.
+            entry["rating"] = arg
         else:
             entry["rating"] = arg
             learning.rated(
@@ -6837,7 +6876,7 @@ def command(session: Session, body: dict, browser: str = "") -> dict:
         chat = session.chats.get(chat_id)
         if chat is not None and chat.seen != len(chat.log):
             chat.seen = len(chat.log)
-            if chat.log:
+            if chat.log and not chat.incognito:
                 workspace.save_chat(chat.saved())
             # Its card may have been all the briefing's dot was for.
             briefing.stale()

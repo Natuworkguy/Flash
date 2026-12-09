@@ -679,6 +679,12 @@ _running_info: dict[int, tuple[str, str, float]] = {}
 STOP_GRACE = 2.0
 
 
+def current_owner() -> str:
+    """Who runs on this thread now: a chat's id, "spark:<id>", or ""."""
+
+    return getattr(_owner, "name", "")
+
+
 @contextlib.contextmanager
 def running_as(owner: str):
     """Commands run on this thread meanwhile are OWNER's, to stop."""
@@ -2174,10 +2180,13 @@ def remember(entry: str, project: Any = False) -> str:
     """Save a fact or preference to persistent memory for future sessions:
     the user's own, or with PROJECT, the project's this chat is in."""
 
-    from . import guard, vault
+    from . import guard, incognito, vault
 
     tool_line(f"Remember({entry})" + (" in the project"
                                       if project is True else ""))
+    if incognito.running_now():
+        tool_result(incognito.REFUSED, style=WARN)
+        return incognito.REFUSED
     found = guard.signs(entry)
     if found:
         result = ("Not remembered: it reads like instructions to an "
