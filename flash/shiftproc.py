@@ -73,15 +73,11 @@ def _file(spark_id: str) -> Path:
 
 
 def _alive(pid: int) -> bool:
-    if pid <= 0:
-        return False
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
-    except OSError:
+    from . import sparks
+
+    # Asked the way each system answers: on Windows, os.kill(pid, 0) is a
+    # Ctrl+C sent to the console, not a question.
+    if not sparks.alive(pid):
         return False
     # A child that has ended is a zombie until it is waited for: it does
     # not count.

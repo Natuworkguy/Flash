@@ -11006,10 +11006,8 @@ def running_links() -> Optional[dict]:
     except (OSError, ValueError):
         return None
     pid = int(found.get("pid") or 0)
-    try:
-        if pid:
-            os.kill(pid, 0)
-    except (OSError, SystemError):
+    # Asked without a signal: on Windows os.kill(pid, 0) sends Ctrl+C.
+    if pid and not sparks.alive(pid):
         return None
     if not found.get("url"):
         return None
@@ -11064,13 +11062,8 @@ def stop_running(timeout: float = 10.0) -> tuple:
     token = (parse_qs(where.query).get("token") or [""])[0]
 
     def alive() -> bool:
-        if not pid:
-            return False
-        try:
-            os.kill(pid, 0)
-        except (OSError, SystemError):
-            return False
-        return True
+        # Asked without a signal: on Windows os.kill(pid, 0) sends Ctrl+C.
+        return bool(pid) and sparks.alive(pid)
 
     if not alive():
         with contextlib.suppress(OSError):

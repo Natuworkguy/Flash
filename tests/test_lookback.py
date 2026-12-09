@@ -2,6 +2,7 @@
 
 import datetime as dt
 import json
+import os
 import re
 import sys
 import threading
@@ -243,7 +244,8 @@ def test_messages_need_a_mac_and_permission(monkeypatch):
 
 def test_the_index_is_read_and_written_by_this_user_alone(index):
     lookback.refresh(["chats"])
-    assert (lookback.DB.stat().st_mode & 0o777) == 0o600
+    if os.name != "nt":  # Windows has no owner-only mode bits
+        assert (lookback.DB.stat().st_mode & 0o777) == 0o600
     lookback.forget()
     assert not lookback.DB.exists()
 

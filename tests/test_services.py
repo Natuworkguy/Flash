@@ -109,10 +109,9 @@ def test_removing_the_extension_stops_its_service(tmp_path, home):
     keeper.start()
     try:
         until(lambda: keeper.names() == ["watcher: eyes"])
-        import shutil
-
-        shutil.rmtree(folder)
-        extensions.reload()
+        # As Flash removes it: on Windows the running service holds its
+        # folder, which then stays, empty, and is passed over.
+        assert extensions.remove(folder.name)  # nosec B101
         until(lambda: keeper.names() == [])
     finally:
         keeper.stop()

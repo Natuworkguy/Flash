@@ -99,10 +99,10 @@ def listing(folder: str) -> list[dict]:
             item["detached"] = True
         elif line.startswith("prunable"):
             item["gone"] = True
-    flash_home = str(home())
     for n, wt in enumerate(found):
         wt["main"] = n == 0
-        wt["private"] = wt["path"].startswith(flash_home)
+        # As paths, not text: git writes C:/... where Python has C:\...
+        wt["private"] = is_private(wt["path"])
         wt["changed"] = 0 if wt.get("gone") else changed(wt["path"])
     return found
 

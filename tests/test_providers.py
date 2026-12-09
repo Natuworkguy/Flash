@@ -402,6 +402,12 @@ def test_a_kept_model_list_comes_back_at_once_and_is_asked_again_behind(
     _time.sleep(0.4)
     # asked again behind the scenes
     assert providers.provider_models("p")[0]["name"] == "m2"
+    # That call asked again too: let it finish, or the next test sees it
+    # still loading.
+    for _ in range(100):
+        if "p" not in providers._asking:  # pylint: disable=W0212
+            break
+        _time.sleep(0.02)
     providers.forget_models()
 
 

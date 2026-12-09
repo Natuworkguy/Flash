@@ -1,6 +1,7 @@
 # pylint: disable=C0114,C0116,W0212
 
 import os
+import signal
 import subprocess
 import sys
 import time
@@ -144,6 +145,11 @@ def test_stop_reaches_the_shift_process(monkeypatch):
         f'{{"pid": {os.getpid()}, "started": 1.0}}', encoding="utf-8")
     monkeypatch.setattr(os, "kill", lambda pid, sig: sent.append((pid, sig)))
 
+    if not hasattr(signal, "SIGUSR1"):
+        # Windows has no such signal: it says so, and sends nothing.
+        assert not shiftproc.stop_commands("scout")
+        assert sent == []
+        return
     assert shiftproc.stop_commands("scout")
     assert sent[-1][0] == os.getpid()
 

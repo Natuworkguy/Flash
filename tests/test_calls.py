@@ -6,13 +6,22 @@ import wave
 import pytest
 from dotenv import dotenv_values
 
-from flash import calls, tools
+from flash import calls, calltap, tools
 
 
 @pytest.fixture(autouse=True)
 def _no_timing_log(monkeypatch):
     # The real calls/timing.log is for real calls only.
     monkeypatch.setattr(calls, "_mark", lambda step, since: None)
+
+
+@pytest.fixture(autouse=True)
+def _heard_through_the_loopback(monkeypatch):
+    # These tests hear the call the loopback way. A Mac that could tap
+    # it instead (newer macOS with a compiler, as on CI) would switch only
+    # the microphone and ask for one device less: test_calltap.py covers
+    # that way.
+    monkeypatch.setattr(calltap, "usable", lambda: False)
 
 
 @pytest.fixture(autouse=True)

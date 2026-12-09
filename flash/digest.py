@@ -192,7 +192,8 @@ def _cut_folder(root: Path) -> tuple[list[tuple[str, str]], str]:
                         files.append(p)
                 except OSError:
                     pass
-    tree = "\n".join(str(f.relative_to(root)) for f in files[:600]) + (
+    tree = "\n".join(f.relative_to(root).as_posix()
+                     for f in files[:600]) + (
         "\n…" if len(files) > 600 else ""
     )
     parts, buf, size = [], [], 0
@@ -213,7 +214,7 @@ def _cut_folder(root: Path) -> tuple[list[tuple[str, str]], str]:
             text = f.read_text(encoding="utf-8", errors="replace")
         except OSError:
             continue
-        rel = str(f.relative_to(root))
+        rel = f.relative_to(root).as_posix()
         if len(text) > PART_CHARS:
             flush()
             for where, chunk in _cut_text(text):

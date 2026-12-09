@@ -1,10 +1,28 @@
 # pylint: disable=C0114,C0115,C0116
 
+import subprocess  # nosec B404
 import sys
+import types
 
 import pytest
 
 from flash import calls, calltap
+
+
+def run_with_python(monkeypatch, wait=False):
+    """The stand-in helper started by this Python, as Windows can't start
+    a script by itself; with WAIT, only once it has finished, like a
+    helper macOS stops at once."""
+
+    def popen(args, **kwargs):
+        proc = subprocess.Popen(  # nosec B603 -- the test's own script
+            [sys.executable, *args], **kwargs)
+        if wait:
+            proc.wait(timeout=30)
+        return proc
+
+    monkeypatch.setattr(calltap, "subprocess", types.SimpleNamespace(
+        **{**vars(subprocess), "Popen": popen}))
 
 
 @pytest.fixture
@@ -28,6 +46,7 @@ def helper(tmp_path, monkeypatch):
         "sys.stdin.read()\n", encoding="utf-8")
     script.chmod(0o755)
     monkeypatch.setattr(calltap, "build", lambda: script)
+    run_with_python(monkeypatch)
     return script
 
 
@@ -48,6 +67,7 @@ def test_a_tap_macos_refuses_says_why(tmp_path, monkeypatch):
                       encoding="utf-8")
     script.chmod(0o755)
     monkeypatch.setattr(calltap, "build", lambda: script)
+    run_with_python(monkeypatch, wait=True)
     with pytest.raises(calltap.TapError, match="System Audio Recording"):
         calltap.Tap(16000)
 
