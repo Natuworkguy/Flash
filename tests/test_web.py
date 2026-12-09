@@ -6431,3 +6431,29 @@ class TestScanToSignIn:
             "text/javascript")
         assert b"jsQR" in body[:600]
         assert (web.WEB_DIR / "jsqr" / "LICENSE.txt").is_file()
+
+
+def test_a_chat_moves_between_projects_from_the_page(tmp_path):
+    from flash import workspace
+
+    session = web.Session()
+    chat = session.new_chat()
+    one = workspace.create_project("Front", str(tmp_path))
+    two = workspace.create_project("Back", str(tmp_path))
+
+    said = web.command(session, {"name": "chat-projects", "arg": "",
+                                 "chat": chat.id,
+                                 "projects": [one.id, two.id]})
+    assert said == {"project": one.id, "projects": [one.id, two.id]}
+    said = web.command(session, {"name": "chat-projects", "arg": "",
+                                 "chat": chat.id, "projects": []})
+    assert said == {"project": "", "projects": []}
+    with pytest.raises(ValueError):
+        web.command(session, {"name": "chat-projects", "arg": "",
+                              "chat": chat.id, "projects": ["gone"]})
+
+    # A deleted project lets go of its chats; the others keep them.
+    web.command(session, {"name": "chat-projects", "arg": "",
+                          "chat": chat.id, "projects": [one.id, two.id]})
+    web.command(session, {"name": "project-delete", "arg": one.id})
+    assert chat.projects() == [two.id]

@@ -81,3 +81,57 @@ def test_auto_takeover_is_off_until_asked(monkeypatch):
     assert "it is open" in keepalive.take_over_if_wanted()
     keepalive.set_auto_takeover(False)
     assert not keepalive.auto_takeover()
+
+
+def _chat_in_projects(monkeypatch):
+    session = web.Session()
+    session.hub = web.Hub()
+    chat = session.new_chat()
+    sink = web._sink(session, chat)
+    monkeypatch.setattr(theme, "_sink", lambda: sink)
+    return session, chat
+
+
+def test_chat_project_moves_and_lists(tmp_path, monkeypatch):
+    _, chat = _chat_in_projects(monkeypatch)
+    monkeypatch.setattr(tools, "NO_COMMAND_CONFIRMATION", True)
+    one = workspace.create_project("One", str(tmp_path))
+    two = workspace.create_project("Two", str(tmp_path))
+
+    assert "in One" in tools.chat_project("move", "One")
+    assert chat.project == one.id
+    tools.chat_project("add", "two")
+    assert chat.projects() == [one.id, two.id]
+    assert chat.saved()["also"] == [two.id]
+    # Moved: Two is the one it works in, and One still lists it.
+    tools.chat_project("move", "Two")
+    assert chat.projects() == [two.id, one.id]
+    tools.chat_project("remove", "Two")
+    assert chat.project == one.id and chat.also == []
+    assert "no project" in tools.chat_project("clear")
+    assert chat.projects() == []
+    assert tools.chat_project("add", "Nope").startswith("Error")
+
+
+def test_chat_project_asks_outside_auto(tmp_path, monkeypatch):
+    _, chat = _chat_in_projects(monkeypatch)
+    workspace.create_project("Asked", str(tmp_path))
+    asked = []
+    monkeypatch.setattr(tools, "NO_COMMAND_CONFIRMATION", False)
+    monkeypatch.setattr(tools, "_user_allows",
+                        lambda q, **_: asked.append(q) or False)
+    assert tools.chat_project("move", "Asked") == "Blocked by user"
+    assert "Asked" in asked[0]
+    assert chat.project == ""
+
+
+def test_a_chat_in_several_projects_survives_a_restart(tmp_path):
+    one = workspace.create_project("Keep one", str(tmp_path))
+    two = workspace.create_project("Keep two", str(tmp_path))
+    session = web.Session()
+    session.hub = web.Hub()
+    chat = session.new_chat()
+    web.set_chat_projects(session, chat, [one.id, two.id])
+    back = web.Chat.restore(json.loads(json.dumps(chat.saved())))
+    assert back.projects() == [one.id, two.id]
+    assert chat.summary()["projects"] == [one.id, two.id]

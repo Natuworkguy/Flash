@@ -661,6 +661,17 @@ def tool_project(event: dict) -> Optional[dict]:
     return said if isinstance(said, dict) else None
 
 
+def tool_chat_projects(action: str, project: str) -> Optional[dict]:
+    """Move the chat this turn is in into or out of a project
+    (chat_project): its projects after, {"error": ...}, or None where
+    there is no chat (the terminal)."""
+
+    sink = _sink()
+    said = sink("chat-projects", json.dumps(
+        {"action": action, "project": project}), "") if sink else None
+    return said if isinstance(said, dict) else None
+
+
 def tool_debate_poll(debate_id: str, take: bool = False) -> dict:
     """Whether the user has stopped debate DEBATE_ID (or the turn), and,
     with TAKE, what they have said to steer it since last asked."""

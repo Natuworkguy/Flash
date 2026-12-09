@@ -10984,8 +10984,8 @@ function drawProjects() {
   }
   const cards = el("div", "cards");
   for (const [i, p] of [...projects].reverse().entries()) {
-    const count = [...chats.values()].filter((c) => c.project === p.id && c.log.length).length;
-    const latest = Math.max(p.created, ...[...chats.values()].filter((c) => c.project === p.id).map((c) => c.updated || 0));
+    const count = [...chats.values()].filter((c) => inProjectOf(c, p.id) && c.log.length).length;
+    const latest = Math.max(p.created, ...[...chats.values()].filter((c) => inProjectOf(c, p.id)).map((c) => c.updated || 0));
     const card = el("button", "card");
     card.type = "button";
     card.innerHTML = `<span class="name"></span><span class="where"></span><span class="meta">${count} chat${count === 1 ? "" : "s"} · ${ago(latest)}</span>`;
@@ -11096,7 +11096,7 @@ function drawProject() {
     page.appendChild(el("p", "page-empty", "No sparks work on this project yet. A spark keeps at one goal here on a schedule, like checking the build every morning."));
   }
 
-  const inProject = [...chats.values()].filter((c) => c.project === p.id && c.log.length).sort(byRecent);
+  const inProject = [...chats.values()].filter((c) => inProjectOf(c, p.id) && c.log.length).sort(byRecent);
   if (inProject.length) {
     page.appendChild(el("div", "section-label", "Chats"));
     const listEl = el("div", "chat-list");
@@ -23757,7 +23757,7 @@ function refreshLite() {
     const ids = state.chats.map((c) => c.id);
     for (const c of state.chats) {
       const known = chats.get(c.id);
-      if (known) Object.assign(known, { title: c.title, busy: c.busy, queued: c.queued, pending: c.pending || [], project: c.project, spark: c.spark, model: c.model || "", updated: c.updated, waiting: c.waiting || [] });
+      if (known) Object.assign(known, { title: c.title, busy: c.busy, queued: c.queued, pending: c.pending || [], project: c.project, projects: c.projects || [], spark: c.spark, model: c.model || "", updated: c.updated, waiting: c.waiting || [] });
       else chats.set(c.id, { ...c, log: [], partial: "", thinking: "" });
     }
     for (const id of [...chats.keys()]) if (!ids.includes(id)) chats.delete(id);
@@ -23901,8 +23901,10 @@ function renderChats() {
   }
   for (const id of visibleChats()) {
     if (chats.get(id).pinned) continue;
-    const p = chats.get(id).project && projectOf(chats.get(id).project);
-    if (p) { if (!groups.has(p.id)) groups.set(p.id, []); groups.get(p.id).push(id); } else loose.push(id);
+    // Under each project it is in; in none that is still there, with the rest.
+    const its = chatProjects(chats.get(id)).map(projectOf).filter(Boolean);
+    for (const p of its) { if (!groups.has(p.id)) groups.set(p.id, []); groups.get(p.id).push(id); }
+    if (!its.length) loose.push(id);
   }
   const folded = foldedProjects();
   const places = pinned.map((id) => [id, pinnedBody]);
@@ -23979,6 +23981,7 @@ function renderChats() {
     const acts = el("span", "acts");
     acts.append(
       button("", chat.pinned ? "unpin" : "pin", chat.pinned ? "Unpin" : "Pin", "", () => pinChat(id)),
+      button("", "folder", "Projects", "", (b) => openChatProjects(id, b)),
       button("", "edit", "Rename", "", () => renameInSide(id, row)),
       button("", "x", "Delete chat", "Alt Shift D", (b) => deleteChat(id, b)),
     );
@@ -27469,6 +27472,54 @@ function renameInSide(id, row) {
 }
 
 // Pinned: kept at the top of the list, under Pinned. Flips it.
+// Every project a chat is in, the one it works in first.
+const chatProjects = (c) => (c ? (c.projects && c.projects.length ? c.projects : c.project ? [c.project] : []) : []);
+const inProjectOf = (c, id) => chatProjects(c).includes(id);
+
+// A chat's projects, ticked: a tap puts it in or takes it out, and the
+// menu stays open to pick more. The first it is in is the one it works
+// in; "Work in" makes another that one.
+function openChatProjects(id, anchor) {
+  const chat = chats.get(id);
+  if (!chat) return;
+  const have = chatProjects(chat).filter((p) => projectOf(p));
+  const rows = [{ header: true, html: "Projects this chat is in" }];
+  if (!projects.length) rows.push({ header: true, html: `<span class="sub">No projects yet.</span>` });
+  for (const p of [...projects].reverse()) {
+    const on = have.includes(p.id);
+    const home = have[0] === p.id;
+    rows.push({
+      html: `${icon("folder")}<span class="stack"><span class="label">${esc(p.name)}</span><span class="sub">${home ? "Works in its folder" : on ? "Listed here too" : esc(shortPath(p.path))}</span></span>`,
+      project: p.id, current: on, keep: true,
+    });
+  }
+  if (have.length > 1) {
+    rows.push({ header: true, rule: true, html: "Works in" });
+    for (const pid of have.slice(1)) rows.push({ html: `<span class="label">Work in ${esc(projectOf(pid).name)}'s folder</span>`, home: pid, keep: true });
+  }
+  if (have.length) rows.push({ html: `${icon("x")}<span class="label">Out of every project</span>`, clear: true, rule: true });
+  rows.push({ html: `${icon("plus")}<span class="label">New project…</span>`, add: true, cls: "add", rule: !have.length });
+  openMenu(anchor || $("#chats"), rows, async (row) => {
+    if (row.add) { closeMenu(); return projectForm(); }
+    const next = row.clear ? [] : row.home ? [row.home, ...have.filter((p) => p !== row.home)]
+      : have.includes(row.project) ? have.filter((p) => p !== row.project) : [...have, row.project];
+    const was = chat.projects;
+    chat.projects = next;
+    chat.project = next[0] || "";
+    renderChats();
+    try {
+      const said = await command("chat-projects", "", id, { projects: next });
+      chat.projects = said.projects;
+      chat.project = said.project;
+    } catch (error) { chat.projects = was; chat.project = (was || [])[0] || ""; showFailure(error); }
+    renderChats();
+    if (id === current) viewProject = chat.project || null;
+    // The list was drawn again: open by the row's new button, if it shows.
+    const again = [...document.querySelectorAll(`#chats .chat[data-chat="${id}"] .acts button[data-tip="Projects"]`)].find((b) => b.offsetParent);
+    if (row.keep && menuEl) openChatProjects(id, again || (anchor && anchor.isConnected ? anchor : $("#chats")));
+  }, "", true);
+}
+
 async function pinChat(id = current) {
   const chat = chats.get(id);
   if (!chat) return;

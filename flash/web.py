@@ -692,6 +692,9 @@ class Chat:
     created: float = field(default_factory=time.time)
     updated: float = field(default_factory=time.time)
     project: str = ""
+    # The other projects it is listed in besides PROJECT, whose folder and
+    # instructions it works with: it shows under each of them too.
+    also: list[str] = field(default_factory=list)
     # The spark this chat is with, if any: it answers instead of Flash.
     spark: str = ""
     # Every version of a message that was edited, by the group its
@@ -713,6 +716,12 @@ class Chat:
     # one was picked (worktrees.py).
     worktree: str = ""
 
+    def projects(self) -> list[str]:
+        """Every project it is in, the one it works in first."""
+
+        found = [self.project] if self.project else []
+        return found + [p for p in self.also if p and p not in found]
+
     def summary(self) -> dict:
         return {
             "id": self.id,
@@ -725,6 +734,7 @@ class Chat:
             "partial": self.partial,
             "thinking": self.thinking,
             "project": self.project,
+            "projects": self.projects(),
             "spark": self.spark,
             "updated": self.updated,
             "pinned": self.pinned,
@@ -747,6 +757,7 @@ class Chat:
             "created": self.created,
             "updated": self.updated,
             "project": self.project,
+            "also": list(self.also),
             "spark": self.spark,
             "branches": self.branches,
             "named": self.named,
@@ -768,6 +779,7 @@ class Chat:
             created=float(data.get("created") or time.time()),
             updated=float(data.get("updated") or time.time()),
             project=str(data.get("project") or ""),
+            also=[str(p) for p in data.get("also") or [] if p],
             spark=str(data.get("spark") or ""),
             branches=dict(data.get("branches") or {}),
             named=bool(data.get("named")),
@@ -778,6 +790,33 @@ class Chat:
             model=str(data.get("model") or ""),
             worktree=str(data.get("worktree") or ""),
         )
+
+
+def set_chat_projects(session: "Session", chat: Chat, ids: Any) -> dict:
+    """Put CHAT in the projects IDS names, the first the one it works in
+    (its folder and instructions), the rest only listing it too. An
+    empty list takes it out of them all. Raises ValueError for one that
+    is not there."""
+
+    if isinstance(ids, str):
+        ids = [ids]
+    wanted: list[str] = []
+    for key in ids if isinstance(ids, (list, tuple)) else []:
+        key = str(key or "").strip()
+        if not key or key in wanted:
+            continue
+        if workspace.project(key) is None:
+            raise ValueError(f"There is no project {key!r}.")
+        wanted.append(key)
+    home = wanted[0] if wanted else ""
+    if home != chat.project:
+        # A worktree belongs to the folder it was made from.
+        chat.worktree = ""
+    chat.project = home
+    chat.also = wanted[1:]
+    session.save(chat)
+    session.hub.publish({"type": "chats", "chat": chat.id})
+    return {"project": chat.project, "projects": chat.projects()}
 
 
 def _int(value: Any, default: int = 0) -> int:
@@ -4732,6 +4771,24 @@ def _sink(session: Session, chat: Chat):
             session.hub.publish({"type": "projects"})
             session.hub.publish({"type": "chats", "chat": chat.id})
             return {"id": made.id, "name": made.name, "path": made.path}
+        if kind == "chat-projects":
+            # Flash moving this chat in or out of projects (chat_project).
+            asked = json.loads(text)
+            key = str(asked.get("project") or "")
+            have = chat.projects()
+            wanted = {
+                "add": have + [key],
+                "move": [key] + [p for p in have if p != key],
+                "only": [key],
+                "remove": [p for p in have if p != key],
+                "clear": [],
+            }.get(str(asked.get("action") or ""))
+            if wanted is None:
+                return {"error": "Say add, move, only, remove or clear."}
+            try:
+                return set_chat_projects(session, chat, wanted)
+            except ValueError as exc:
+                return {"error": str(exc)}
         if kind == "debate-poll":
             asked = json.loads(text)
             going = session.debating.get(asked["id"]) or {}
@@ -6941,6 +6998,12 @@ def command(session: Session, body: dict, browser: str = "") -> dict:
         session.hub.publish({"type": "chats", "chat": chat.id})
         return {"model": chat.model, "default": ai.Config.model or ""}
 
+    if name == "chat-projects":
+        # The projects it is in, the one it works in first; none takes it
+        # out of every project.
+        chat = session.chat(chat_id)
+        return set_chat_projects(session, chat, body.get("projects") or [])
+
     if name == "pin":
         # "on" or "off", or nothing to flip it.
         chat = session.chat(chat_id)
@@ -8349,6 +8412,12 @@ def command(session: Session, body: dict, browser: str = "") -> dict:
 
     if name == "project-delete":
         workspace.delete_project(arg)
+        # Its chats stay, out of it, and in any other project they are in.
+        for chat in list(session.chats.values()):
+            if arg in chat.projects():
+                set_chat_projects(session, chat, [
+                    p for p in chat.projects()
+                    if p != arg and workspace.project(p) is not None])
         # What it remembered goes with it.
         with contextlib.suppress(ValueError):
             memory.project_path(arg).unlink(missing_ok=True)

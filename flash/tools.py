@@ -123,6 +123,7 @@ from .theme import (
     tool_music,
     tool_notify,
     tool_project,
+    tool_chat_projects,
     tool_result,
     yes_no,
 )
@@ -8387,6 +8388,64 @@ def make_project(name: str = "", path: str = "",
     return result
 
 
+CHAT_PROJECT_ACTIONS = ("add", "move", "only", "remove", "clear")
+
+
+def chat_project(action: str, project: str = "") -> str:
+    """Move this chat into or out of a project, or list it in another
+    too. Asks the user first, except in auto mode."""
+
+    from . import workspace
+
+    action = str(action or "").strip().lower()
+    key = " ".join(str(project or "").split())
+    tool_line(f"ChatProject({action}{': ' + key if key else ''})")
+    if action not in CHAT_PROJECT_ACTIONS:
+        result = "Error: action is add, move, only, remove or clear."
+        tool_result(result, style=ERROR)
+        return result
+    found = None
+    if action != "clear":
+        found = next((p for p in workspace.projects()
+                      if key and (key == p.id
+                                  or key.casefold() == p.name.casefold())),
+                     None)
+        if found is None:
+            names = ", ".join(p.name for p in workspace.projects()) or "none"
+            result = (f"Error: there is no project {key!r}. "
+                      f"Projects: {names}.")
+            tool_result(result, style=ERROR)
+            return result
+    name = found.name if found else ""
+    question = {
+        "add": f"List this chat in {name} too?",
+        "move": f"Move this chat into {name}, to work in its folder?",
+        "only": f"Move this chat into {name}, out of any other project?",
+        "remove": f"Take this chat out of {name}?",
+        "clear": "Take this chat out of every project?",
+    }[action]
+    # Asked in ask-first mode; in auto, a chat's place is Flash's to
+    # change, as the user would by hand.
+    if not NO_COMMAND_CONFIRMATION and not _user_allows(question):
+        return "Blocked by user"
+    said = tool_chat_projects(action, found.id if found else "")
+    if said is None:
+        result = "Error: chats are put in projects in the web UI."
+        tool_result(result, style=ERROR)
+        return result
+    if said.get("error"):
+        result = f"Error: {said['error']}"
+        tool_result(result, style=ERROR)
+        return result
+    by_id = {p.id: p.name for p in workspace.projects()}
+    now = [by_id.get(p, p) for p in said.get("projects") or []]
+    result = ("This chat is in " + ", ".join(now)
+              + (f"; it works in {now[0]}'s folder." if now else ".")
+              if now else "This chat is in no project now.")
+    tool_result(result)
+    return result
+
+
 def request_connector(name: str, target: str, why: str = "",
                       start: str = "") -> str:
     """Ask the user to add an MCP server; in UltraAuto, add it."""
@@ -10781,6 +10840,36 @@ tools: list[dict[str, Any]] = [
     {
         "type": "function",
         "function": {
+            "name": "chat_project",
+            "description": (
+                "Move this chat into or out of a project, or list it in "
+                "more than one: when the chat is plainly about a project it "
+                "is not in, or no longer about the one it is in. A chat "
+                "works in its first project's folder, with its "
+                "instructions; the others only list it. The user is asked "
+                "first, except in auto mode. Say so when you do."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "action": {"type": "string",
+                               "enum": list(CHAT_PROJECT_ACTIONS),
+                               "description": (
+                                   "add: list it in PROJECT too. move: "
+                                   "make PROJECT the one it works in, "
+                                   "keeping the others. only: PROJECT and "
+                                   "no other. remove: out of PROJECT. "
+                                   "clear: out of every project.")},
+                    "project": {"type": "string", "description": (
+                        "The project's name or ID. Not for clear.")},
+                },
+                "required": ["action"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "request_connector",
             "description": (
                 "Ask the user to add an MCP server, when a task needs a "
@@ -12263,6 +12352,7 @@ FUNCTIONS = {
     "devtools": devtools,
     "play_realtime": play_realtime,
     "make_project": make_project,
+    "chat_project": chat_project,
     "calendar": calendar_tool,
     "tutor": tutor,
     "make_video": make_video,
