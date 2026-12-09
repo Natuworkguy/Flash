@@ -29,7 +29,7 @@ import subprocess  # nosec B404 -- docker, by name
 import sys
 import threading
 import time
-from pathlib import Path
+from pathlib import Path, PurePath
 from typing import Optional
 
 SETTING = "SANDBOX"
@@ -256,6 +256,20 @@ def _mounted(folder: Optional[str] = None) -> Optional[Path]:
     return next((p for p in writable(folder) if p not in temps), None)
 
 
+def _inside(path: PurePath, windows: bool = os.name == "nt") -> str:
+    """Where PATH is in the container: the same path, or on Windows the
+    same folder written the Linux way (C:\\work\\app is /c/work/app), as a
+    Linux container has no drive letters."""
+
+    if not windows:
+        return str(path)
+    drive = path.drive.rstrip(":").lower()
+    parts = list(path.parts[1:])
+    if drive and len(drive) == 1:
+        parts.insert(0, drive)
+    return "/" + "/".join(parts)
+
+
 def docker_args(folder: Optional[str] = None) -> list[str]:
     """docker run's arguments: a fresh container that is gone after, the
     working folder mounted at the same path and writable, nothing else of
@@ -267,7 +281,8 @@ def docker_args(folder: Optional[str] = None) -> list[str]:
             "-e", "HOME=/tmp"]
     here = _mounted(folder)
     if here is not None:
-        args += ["-v", f"{here}:{here}", "-w", str(here)]
+        inside = _inside(here)
+        args += ["-v", f"{here}:{inside}", "-w", inside]
     if hasattr(os, "getuid") and sys.platform != "darwin":
         args += ["--user", f"{os.getuid()}:{os.getgid()}"]
     return [*args, image()]

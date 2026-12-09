@@ -111,8 +111,21 @@ def test_docker_sandbox_runs_in_a_fresh_container(tmp_path, monkeypatch):
     assert "no-new-privileges" in args
     real = str(tmp_path.resolve())
     mounted = [args[i + 1] for i, a in enumerate(args) if a == "-v"]
-    assert any(m.split(":")[0] in (str(tmp_path), real) for m in mounted)
+    # host:container, and a Windows host path has a colon of its own
+    assert any(m.rsplit(":", 1)[0] in (str(tmp_path), real) for m in mounted)
+    assert args[args.index("-w") + 1].startswith("/")
     assert args[-1] == "python:3.12-slim"
+
+
+def test_a_windows_folder_is_mounted_where_linux_can_reach_it():
+    from pathlib import PurePosixPath, PureWindowsPath
+
+    from flash import sandbox
+
+    assert sandbox._inside(  # pylint: disable=W0212
+        PureWindowsPath(r"C:\Users\me\app"), windows=True) == "/c/Users/me/app"
+    assert sandbox._inside(  # pylint: disable=W0212
+        PurePosixPath("/home/me/app"), windows=False) == "/home/me/app"
 
 
 def test_a_docker_image_is_one_name():
