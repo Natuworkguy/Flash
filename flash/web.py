@@ -499,7 +499,8 @@ class Chat:
     thinking: str = ""
     busy: bool = False
     queued: bool = False
-    # While queued: the title of the chat whose turn it is waiting for (Flash runs one turn at a time).
+    # While queued: the title of the chat whose turn it is waiting for
+    # (Flash runs one turn at a time).
     waiting_for: str = ""
     # Messages sent while a turn was running, oldest first: each is
     # {"id", "text", "mode"}. A "steer" one goes to the model at the
@@ -1416,7 +1417,8 @@ class Session:
         }
         self.asks: dict[str, Ask] = {}
         self.turn_lock = threading.Lock()
-        # The chat whose turn holds turn_lock: what a queued chat is waiting for.
+        # The chat whose turn holds turn_lock: what a queued chat is
+        # waiting for.
         self.turn_holder: Optional[Chat] = None
         self._lock = threading.Lock()
         # Which chat started each sub-agent, and how many times in a row
@@ -3108,9 +3110,9 @@ class Session:
                 said = True
                 self.emit(chat, {
                     "type": "note",
-                    "text": f"Waiting for \u201c{holder.title}\u201d to finish its "
-                            "turn: Flash runs one turn at a time. Stop "
-                            "takes this one off the line.",
+                    "text": f"Waiting for \u201c{holder.title}\u201d to "
+                            "finish its turn: Flash runs one turn at a "
+                            "time. Stop takes this one off the line.",
                 })
                 self.hub.publish({"type": "status"})
         chat.waiting_for = ""
@@ -3282,7 +3284,8 @@ class Streamed:
 # wants its own conversation (another model, another project, a long
 # job the user can watch and join in the sidebar), sends it more, and
 # reads what it said. The chat that sent is woken when it answers.
-# How long a chat waits for its turn before its log says whose turn it is waiting for.
+# How long a chat waits for its turn before its log says whose turn it
+# is waiting for.
 QUEUE_NOTE_SECONDS = 3.0
 
 HANDOFF_PREVIEW = 1500   # characters of an answer carried in the wake note
