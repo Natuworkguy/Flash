@@ -1318,11 +1318,21 @@ class TestProjectCommands:
         })
         assert session.state()["projects"][0]["name"] == "App"
 
-        web.command(session, {"name": "project-update", "arg": made["id"],
-                              "instructions": "Be thorough."})
+        updated = web.command(session, {
+            "name": "project-update", "arg": made["id"],
+            "instructions": "Be thorough.",
+        })
+        assert updated["name"] == "App"
+        assert session.state()["projects"][0]["name"] == "App"
         assert session.state()["projects"][0]["instructions"] == (
             "Be thorough."
         )
+
+        renamed = web.command(session, {
+            "name": "project-update", "arg": made["id"], "label": "New App",
+        })
+        assert renamed["name"] == "New App"
+        assert renamed["instructions"] == "Be thorough."
 
         chat = web.command(session, {"name": "new", "project": made["id"]})
         assert session.chat(chat["chat"]).project == made["id"]

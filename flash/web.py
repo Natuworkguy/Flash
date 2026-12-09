@@ -7881,7 +7881,7 @@ def command(session: Session, body: dict, browser: str = "") -> dict:
 
     if name == "project-update":
         changes: dict = {
-            key: str(body[key]) for key in ("name", "path", "instructions")
+            key: str(body[key]) for key in ("path", "instructions")
             if key in body
         }
         # "name" is the command's own name in the body, so the page sends
