@@ -305,3 +305,13 @@ def test_the_procrastinating_egg(monkeypatch):
     assert all(loaders.egg() is None for _ in range(200))
     monkeypatch.setenv("LOADER", "procrastinate")
     assert loaders.egg() is loaders.EGG
+
+
+def test_a_lucky_egg_waits_for_a_long_wait(monkeypatch):
+    monkeypatch.delenv("LOADER", raising=False)
+    assert not loaders.egg_due(0)
+    assert not loaders.egg_due(loaders.EGG_AFTER_SECONDS - 1)
+    assert loaders.egg_due(loaders.EGG_AFTER_SECONDS)
+    # Chosen with /loader procrastinate, it shows from the start.
+    monkeypatch.setenv("LOADER", "procrastinate")
+    assert loaders.egg_due(0)

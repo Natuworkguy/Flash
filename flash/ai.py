@@ -1475,17 +1475,22 @@ def _try_chat(
     kind = loaders.activity(messages)
     doing = loaders.for_activity(kind)
     # Now and then, Flash would rather not.
+    # Picked now, but only shown once the wait has run long.
     lazy = None if doing else loaders.egg()
-    look = loaders.Run(doing or lazy, morph=False) if doing or lazy \
-        else loaders.Run()
-    said = loaders.word_for(kind) if doing else \
-        loaders.EGG_WORD if lazy else state["now"]
-    word = f"{said}{ELLIPSIS}"
-    period = len(word) + 2 * GLIMMER_SPREAD
+    look = loaders.Run(doing, morph=False) if doing else loaders.Run()
+    lazy_look = loaders.Run(lazy, morph=False) if lazy else None
+    said = loaders.word_for(kind) if doing else state["now"]
+    plain_word = f"{said}{ELLIPSIS}"
+    lazy_word = f"{loaders.EGG_WORD}{ELLIPSIS}"
     stop_event = threading.Event()
     start = time.monotonic()
 
+    def _lazy(elapsed: float) -> bool:
+        return lazy is not None and loaders.egg_due(elapsed)
+
     def _label(elapsed: float) -> str:
+        word = lazy_word if _lazy(elapsed) else plain_word
+        period = len(word) + 2 * GLIMMER_SPREAD
         offset = (elapsed * GLIMMER_SPEED) % period - GLIMMER_SPREAD
         shine = glimmer(word, offset, GLIMMER_SPREAD)
         # The way out only appears once the wait is long enough to want
@@ -1499,7 +1504,8 @@ def _try_chat(
     def _frame(elapsed: float):
         # Built fresh each frame, with the glyph for the time: a Spinner
         # made anew every frame starts over every frame, and stood still.
-        spinner = Text(f"{look.frame(elapsed, can_encode)} ", style=ACCENT)
+        now = lazy_look if _lazy(elapsed) else look
+        spinner = Text(f"{now.frame(elapsed, can_encode)} ", style=ACCENT)
         spinner.append_text(Text.from_markup(_label(elapsed)))
 
         # Rebuilt each frame rather than captured once: sub-agents

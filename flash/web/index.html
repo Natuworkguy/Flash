@@ -20829,7 +20829,11 @@ const allLoaders = () => info.loaders || [];
 const EGG = { id: "procrastinate", name: "Procrastinating", frames: ["(-_-) z"], seconds: 0.2 };
 const EGG_CHANCE = 1 / 40;
 const EGG_LINGER_MS = 10000;
+// Picked by chance, it only turns up once the wait has run this long,
+// so a quick answer is never kept waiting on the couch.
+const EGG_AFTER_MS = 45000;
 const procrastinating = new Set();
+const lazyNow = (id) => procrastinating.has(id) && (info.loader === EGG.id || Date.now() - (busySince.get(id) || Date.now()) >= EGG_AFTER_MS);
 const loaderBy = (id) => (id === EGG.id ? EGG : null) || allLoaders().find((l) => l.id === id) || allLoaders()[0] || { id: "dots", frames: ["⣾"], seconds: 0.1 };
 
 // Each chat's loaders for the reply it is waiting on: the chosen one,
@@ -20840,7 +20844,7 @@ const MORPH_MS = 10000;
 const BLEND_MS = 700;
 const runs = new Map();
 function runAt(id, stretch) {
-  if (procrastinating.has(id)) return EGG;
+  if (lazyNow(id)) return EGG;
   if (!runs.has(id)) runs.set(id, [loaderBy(info.loader).id]);
   const chain = runs.get(id);
   while (chain.length <= stretch) {
@@ -21008,6 +21012,7 @@ function loaderBlock(chat) {
   const node = el("div", "block loader", `<span class="ld-slot"></span><span class="word"></span><span class="elapsed"></span>`);
   node.since = performance.now() - (Date.now() - busySince.get(chat.id));
   node.stretch = stretchOf(chat.id);
+  node.lazy = lazyNow(chat.id);
   node.dataset.activity = activityOf(chat);
   node.firstChild.appendChild(spinner(node.dataset.activity ? loaderBy(taskStep(node.dataset.activity)[1]) : runAt(chat.id, node.stretch), node.since));
   node.setAttribute("role", "status");
@@ -21022,8 +21027,10 @@ function loaderBlock(chat) {
 function morphLoader(node) {
   if (node.dataset.activity) return;
   const stretch = stretchOf(node.dataset.chat);
-  if (stretch === node.stretch) return;
+  const lazy = lazyNow(node.dataset.chat);
+  if (stretch === node.stretch && lazy === node.lazy) return;
   node.stretch = stretch;
+  node.lazy = lazy;
   const slot = node.querySelector(".ld-slot");
   for (const old of slot.querySelectorAll(".ld:not(.ld-out)")) {
     old.classList.remove("ld-in");
@@ -21041,16 +21048,18 @@ function tickLoader(node, first) {
   const at = Math.floor(age / WORD_MS);
   const thinking = (chats.get(node.dataset.chat) || {}).thinking;
   const title = thinking ? thoughtTitle(thinking) : "";
-  if (at !== node.wordAt || title !== (node.title || "")) {
+  const lazy = lazyNow(node.dataset.chat);
+  if (at !== node.wordAt || title !== (node.title || "") || lazy !== node.lazyWord) {
     node.wordAt = at;
     node.title = title;
+    node.lazyWord = lazy;
     const box = node.querySelector(".word");
     for (const old of box.querySelectorAll("span:not(.out)")) {
       if (first || calm.matches) old.remove();
       else { old.classList.add("out"); setTimeout(() => old.remove(), 320); }
     }
     const word = el("span");
-    word.textContent = title ? `${title}…` : node.dataset.activity ? `${taskStep(node.dataset.activity)[2]}…` : procrastinating.has(node.dataset.chat) ? "Procrastinating…" : `${words[((wordOffset.get(node.dataset.chat) || 0) + at) % words.length]}…`;
+    word.textContent = title ? `${title}…` : node.dataset.activity ? `${taskStep(node.dataset.activity)[2]}…` : lazy ? "Procrastinating…" : `${words[((wordOffset.get(node.dataset.chat) || 0) + at) % words.length]}…`;
     box.appendChild(word);
   }
   const seconds = Math.floor(age / 1000);
@@ -23528,7 +23537,7 @@ function apply(event) {
     case "speaker": chat.speaker = event.spark; if (here) drawStreaming(); return;
     case "busy":
       chat.busy = event.busy;
-      if (event.busy) startedWaiting(chat.id); else { busySince.delete(chat.id); runs.delete(chat.id); if (procrastinating.delete(chat.id) && here) lingerProcrastinating(chat.id); }
+      if (event.busy) startedWaiting(chat.id); else { const lazed = lazyNow(chat.id); busySince.delete(chat.id); runs.delete(chat.id); if (procrastinating.delete(chat.id) && lazed && here) lingerProcrastinating(chat.id); }
       if (event.busy) chat.queued = false;
       else { chat.partial = ""; chat.thinking = ""; chat.speaker = ""; refreshContext(); }
       renderChats();

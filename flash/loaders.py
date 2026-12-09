@@ -192,6 +192,9 @@ EGG = Loader(
 )
 EGG_WORD = "Procrastinating"
 EGG_CHANCE = 1 / 40
+# Picked by chance, it only turns up once the wait has gone on this
+# long: a quick answer is never kept waiting on the couch.
+EGG_AFTER_SECONDS = 45
 EGGS_SETTING = "LOADER_EGGS"
 
 
@@ -208,6 +211,13 @@ def egg(rng: Optional[random.Random] = None) -> Optional[Loader]:
         return EGG
     roll = (rng or random).random()  # nosec B311 -- for looks
     return EGG if eggs_on() and roll < EGG_CHANCE else None
+
+
+def egg_due(elapsed: float) -> bool:
+    """Whether an egg picked for this wait shows yet: at once while it
+    is the chosen loader, else only after EGG_AFTER_SECONDS."""
+
+    return chosen() == EGG.id or elapsed >= EGG_AFTER_SECONDS
 
 
 # While Flash does one of these (the last tool since the user spoke was
