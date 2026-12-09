@@ -29,11 +29,15 @@ def main(spark_id: str) -> int:
     # started at login.
     os.chdir(Path.home())
 
-    from . import ai, connectors, sparks
+    from . import ai, connectors, shiftproc, sparks
     from . import tools as flash_tools
 
     if sparks.find(spark_id) is None:
         return 1
+    # Its file kept fresh, so a keeper that did not start it knows the
+    # shift is still going.
+    threading.Thread(target=shiftproc.beat, args=(spark_id,),
+                     daemon=True).start()
     ai.refresh_config()
     connectors.start()
 

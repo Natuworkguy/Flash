@@ -54,6 +54,9 @@ MAX_LISTING_CHARS = 3000
 
 ACTIONS = ("create", "patch", "rewrite", "delete")
 
+# A skill another tool installed: "shared:" and the folder it is in.
+SHARED = "shared:"
+
 # Who can have written a skill: the model, or the user in the web UI.
 AUTHORS = ("flash", "you")
 
@@ -117,6 +120,13 @@ def knowledge() -> list[Skill]:
         if extension.knowledge is not None:
             found += _guides(extension.knowledge, extension.name,
                              extension.name)
+    # Skills other tools installed in the shared folders (outside.py).
+    from . import outside
+
+    for item in outside.skills():
+        found.append(Skill(name=item.name, description=item.description,
+                           body=item.body, managed=False, path=item.path,
+                           builtin=SHARED + item.where))
     taken: set[str] = set()
     kept = []
     for guide in found:
@@ -243,7 +253,8 @@ def knowledge_listing() -> str:
     if not guides:
         return ""
     lines = [f"- {g.name}: {g.description}"
-             + (f" (from {g.builtin})" if g.builtin != "flash" else "")
+             + (f" (from {g.builtin.removeprefix(SHARED)})"
+                if g.builtin != "flash" else "")
              for g in guides]
     return (
         "=== Knowledge base ===\n"
@@ -301,7 +312,8 @@ def view(name: str, path: str = "") -> str:
             or "none saved yet"
         raise SkillError(f"No skill called {name!r}. Skills: {known}.")
 
-    if skill.builtin:
+    shared = skill.builtin.startswith(SHARED)
+    if skill.builtin and not shared:
         if path:
             raise SkillError(f"{skill.name} is a guide, with no other files")
         source = "Flash" if skill.builtin == "flash" else \
@@ -311,6 +323,10 @@ def view(name: str, path: str = "") -> str:
 
     if not path:
         head = f"Skill: {skill.name}\n{skill.description}\n\n"
+        if shared:
+            head = (f"Skill: {skill.name} (installed in "
+                    f"{skill.builtin[len(SHARED):]})\n{skill.description}"
+                    "\n\n")
         extras = sorted(
             p.relative_to(skill.path).as_posix()
             for p in skill.path.rglob("*")

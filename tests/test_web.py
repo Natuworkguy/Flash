@@ -6289,12 +6289,20 @@ class TestStopPriority:
     """Stop takes a chat off the line and ends what it has going, at once,
     even when another turn holds the one place a turn can run in."""
 
-    def hold_the_turn(self, session, title="A long shift"):
+    def hold_the_turn(self, session, title="A long shift",
+                      folder="/somewhere/else"):
+        # A turn running in another folder: the new chat's turn, in Flash's
+        # own, has to wait for it.
         holder = web.Chat(id="holder", title=title)
         session.chats[holder.id] = holder
-        session.turn_lock.acquire()
-        session.turn_holder = holder
+        with session.turns.cond:
+            session.turns.running[holder.id] = (holder, folder)
         return holder
+
+    def let_go(self, session):
+        with session.turns.cond:
+            session.turns.running.pop("holder", None)
+            session.turns.cond.notify_all()
 
     def test_stop_gives_up_a_queued_turn(self):
         session = web.Session()
@@ -6311,13 +6319,12 @@ class TestStopPriority:
             deadline = time.monotonic() + 3
             while (chat.busy or chat.queued) and time.monotonic() < deadline:
                 time.sleep(0.02)
-            # Gone from the line while the lock is still held by the other.
+            # Gone from the line while the other turn still runs.
             assert not chat.busy and not chat.queued
-            assert session.turn_lock.locked()
+            assert "holder" in session.turns.running
             assert any(e.get("text") == "Stopped." for e in chat.log)
         finally:
-            session.turn_holder = None
-            session.turn_lock.release()
+            self.let_go(session)
 
     def test_a_queued_chat_says_whose_turn_it_waits_for(self, monkeypatch):
         monkeypatch.setattr(web, "QUEUE_NOTE_SECONDS", 0.1)
@@ -6337,8 +6344,7 @@ class TestStopPriority:
             assert chat.summary()["waiting_for"] == "Engineer shift"
             web.command(session, {"name": "stop", "chat": chat_id})
         finally:
-            session.turn_holder = None
-            session.turn_lock.release()
+            self.let_go(session)
 
     def test_stop_ends_the_chats_subagents_and_debates(self, monkeypatch):
         stopped = []

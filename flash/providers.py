@@ -570,6 +570,57 @@ def _peeked(pieces: Iterator) -> Iterator:
     return itertools.chain([first], pieces)
 
 
+# A call that failed on the way, not because of what was asked: asked
+# again this many times, after these waits, before it counts as failed.
+CALL_TRIES = 3
+CALL_WAITS = (2.0, 5.0)
+
+# Words a failure is said with when the model's server, or the way to it,
+# let the answer drop part way, rather than refusing what it was asked.
+_DROPPED = re.compile(
+    r"went quiet|broke off|cut off|connection (?:reset|closed|aborted|"
+    r"refused|lost)|timed? ?out|temporarily|overloaded|try again|"
+    r"unexpected eof|incomplete|stream (?:ended|closed)|bad gateway|"
+    r"service unavailable|gateway timeout|server error|disconnected",
+    re.IGNORECASE)
+
+
+def transient(exc: BaseException) -> bool:
+    """Whether EXC is a call that broke on the way (the server or the
+    connection to it), which asking again can fix: a 5xx, a 429, a
+    dropped connection or stream. A refusal of what was asked (a bad
+    request, no such model) is not."""
+
+    if isinstance(exc, (KeyboardInterrupt, SystemExit)):
+        return False
+    code = getattr(exc, "status_code", None)
+    try:
+        code = int(code) if code is not None else None
+    except (TypeError, ValueError):
+        code = None
+    if code is not None and code >= 0:
+        if code == 429 or code >= 500:
+            return True
+        if 400 <= code < 500:
+            return False
+    if isinstance(exc, (ConnectionError, TimeoutError)):
+        return True
+    name = type(exc).__name__
+    if name in ("RemoteProtocolError", "ReadError", "ReadTimeout",
+                "ConnectError", "ConnectTimeout", "WriteError",
+                "PoolTimeout", "ProtocolError", "IncompleteRead",
+                "ChunkedEncodingError"):
+        return True
+    return bool(_DROPPED.search(str(getattr(exc, "error", "") or exc)))
+
+
+def call_wait(attempt: int) -> float:
+    """How long to wait before asking again for the ATTEMPT-th time (1 is
+    the first time again)."""
+
+    return CALL_WAITS[min(attempt, len(CALL_WAITS)) - 1]
+
+
 def _why(exc: BaseException) -> str:
     said = str(getattr(exc, "error", "") or exc).strip().splitlines()
     return (said[0] if said else exc.__class__.__name__)[:200]
@@ -618,6 +669,27 @@ class Client:
         if not routed(model):
             return self._inner.chat(model=model, **kwargs)
         return chat(model, **kwargs)
+
+    def _asked(self, model: str, **kwargs):
+        """MODEL's answer, asked again when the call breaks on the way (the
+        server or the connection dropped it): only that one call, never
+        the turn around it. A stream is asked again only until its first
+        piece; one that breaks later is the caller's to ask again, since
+        what it showed so far has to go."""
+
+        stream = bool(kwargs.get("stream"))
+        attempt = 0
+        while True:
+            try:
+                answer = self._one(model, **kwargs)
+                return _peeked(iter(answer)) if stream else answer
+            except (KeyboardInterrupt, SystemExit):
+                raise
+            except Exception as exc:
+                attempt += 1
+                if attempt >= CALL_TRIES or not transient(exc):
+                    raise
+                time.sleep(call_wait(attempt))
 
     def chat(self, *args, **kwargs):
         from . import modelchain  # deferred: it reads the workspace
@@ -680,7 +752,7 @@ class Client:
             started = time.monotonic()
             watched = False
             try:
-                answer = self._one(name, **kwargs)
+                answer = self._asked(name, **kwargs)
                 if stream:
                     watched = True
                     answer = _peeked(routing.watch(

@@ -1463,6 +1463,20 @@ def commands() -> list[tuple[Extension, Command]]:
                 taken.add(command.name)
                 found.append((extension, command))
 
+    # Prompt commands other tools put in the shared folders (outside.py),
+    # after every extension's.
+    from . import outside
+
+    for item in outside.commands():
+        if item.name not in taken:
+            taken.add(item.name)
+            found.append((
+                Extension(name=item.where, path=item.path.parent,
+                          description="Commands another tool added"),
+                Command(name=item.name, description=item.description,
+                        prompt=item.body),
+            ))
+
     return found
 
 

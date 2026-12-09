@@ -3,7 +3,8 @@
 
     Started by "Install Flash.cmd" (double-click it). Runs install.ps1 (beside this file, or the one on GitHub)
     out of sight with SETUP_WINDOW_DIR set; install.ps1 writes status.json there as it goes, and this window shows
-    each step turning from waiting to done, a percentage and a bar. At the end, Open starts Flash and Close quits.
+    each step turning from waiting to done, a percentage and a bar. At the end, Open starts Flash and Close quits;
+    with the box beside them ticked (it is, unless unticked), the installer's own files go to the Recycle Bin.
 #>
 param([switch]$Dev)
 
@@ -104,6 +105,35 @@ $close.Location = New-Object Drawing.Point(478, 464)
 $close.Visible = $false
 $form.Controls.Add($close)
 
+# Ticked unless unticked: the installer's own files go to the Recycle Bin when Open or Close is pressed.
+$tidy = New-Object Windows.Forms.CheckBox
+$tidy.Text = "Delete the installer when I'm done"
+$tidy.Checked = $true
+$tidy.ForeColor = $Dim
+$tidy.AutoSize = $true
+$tidy.Location = New-Object Drawing.Point(40, 472)
+$tidy.Visible = $false
+$form.Controls.Add($tidy)
+
+function Remove-Installer {
+    # Only the files this installer came as, and never from a source checkout (its repo has a .git beside them).
+    $root = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
+    if (Test-Path (Join-Path $root ".git")) { return }
+    Add-Type -AssemblyName Microsoft.VisualBasic
+    foreach ($name in @("Install Flash.cmd", "InstallFlash.ps1", "install.ps1")) {
+        $file = Join-Path $PSScriptRoot $name
+        if (Test-Path -LiteralPath $file) {
+            try {
+                [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile($file, "OnlyErrorDialogs", "SendToRecycleBin")
+            } catch { }
+        }
+    }
+    # The folder it was unzipped into, once nothing else is in it.
+    if (-not (Get-ChildItem -LiteralPath $PSScriptRoot -Force -ErrorAction SilentlyContinue)) {
+        try { Remove-Item -LiteralPath $PSScriptRoot -Force } catch { }
+    }
+}
+
 $rows = @()
 $marks = @{ wait = [char]0x25CB; run = [char]0x25D4; ok = [char]0x2713; warn = "!"; ask = [char]0x2022; fail = [char]0x2715 }
 $markColour = @{ wait = $Dim; run = $Accent; ok = $Ink; warn = [Drawing.Color]::FromArgb(255, 182, 72); ask = $Accent; fail = [Drawing.Color]::FromArgb(255, 93, 93) }
@@ -153,6 +183,7 @@ function Show-Status($s) {
         $note.Text = [string]$s.doneNote
         $open.Visible = $true
         $close.Visible = $true
+        $tidy.Visible = $true
     }
 }
 
@@ -191,9 +222,13 @@ $open.Add_Click({
         $cmd = @((Get-Content $file -Raw | ConvertFrom-Json).cmd)
         if ($cmd.Count) { Start-Process -FilePath $cmd[0] -ArgumentList ($cmd | Select-Object -Skip 1) -WindowStyle Hidden }
     }
+    if ($tidy.Visible -and $tidy.Checked) { Remove-Installer }
     $form.Close()
 })
-$close.Add_Click({ $form.Close() })
+$close.Add_Click({
+    if ($tidy.Visible -and $tidy.Checked) { Remove-Installer }
+    $form.Close()
+})
 $form.Add_FormClosing({
     param($sender, $e)
     if (-not $proc.HasExited) {

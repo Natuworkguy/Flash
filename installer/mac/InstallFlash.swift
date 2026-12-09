@@ -4,7 +4,8 @@
 // install.sh with SETUP_WINDOW_DIR set to a folder of its own; the script writes status.json there as it goes and
 // the app hands each new one to the page, in a native window (WebKit, inside the app). When a step needs an
 // administrator's password, macOS asks for it in its own dialog (sudo with an askpass helper). At the end the
-// page's Open button starts Flash (open.json, written by the script) and Close quits.
+// page's Open button starts Flash (open.json, written by the script) and Close quits. With the box under them ticked
+// (it is, unless unticked), the installer app moves itself to the Trash as it quits.
 //
 // Built by installer/mac/build.sh:  swiftc -O -o "Install Flash.app/Contents/MacOS/Install Flash" InstallFlash.swift
 
@@ -133,10 +134,24 @@ final class Installer: NSObject, NSApplicationDelegate, WKNavigationDelegate, WK
 
     // ----- the page's buttons -----
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
-        let what = message.body as? String ?? ""
+        let said = message.body as? String ?? ""
+        let what = said.replacingOccurrences(of: ":delete", with: "")
         if what == "open" { openFlash() }
         if what == "open" || what == "close" {
+            // The box on the last page, ticked unless unticked: the installer goes to the Trash as it quits.
+            if said.hasSuffix(":delete") { removeSelf() }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { NSApp.terminate(nil) }
+        }
+    }
+
+    func removeSelf() {
+        let app = Bundle.main.bundleURL
+        guard app.pathExtension == "app" else { return }
+        try? FileManager.default.trashItem(at: app, resultingItemURL: nil)
+        // The zip it came out of, when it is still beside it.
+        let zip = app.deletingLastPathComponent().appendingPathComponent("Install Flash.zip")
+        if FileManager.default.fileExists(atPath: zip.path) {
+            try? FileManager.default.trashItem(at: zip, resultingItemURL: nil)
         }
     }
 

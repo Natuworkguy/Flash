@@ -86,6 +86,10 @@ def shifts_on_the_keepers_thread(monkeypatch):
     tests of the processes turn them back on."""
 
     monkeypatch.setenv("FLASH_SHIFT_PROCESSES", "0")
+    # What one test's failed shift processes taught a keeper is not the
+    # next test's.
+    monkeypatch.setattr(sparks, "_procs_failed", 0)
+    monkeypatch.setattr(sparks, "_in_thread", set())
 
 
 _OPENERS = {"open", "xdg-open", "start", "explorer"}
@@ -140,6 +144,16 @@ def no_folder_memory(monkeypatch):
     memory._in_project.id = ""
     yield
     memory._in_project.id = ""
+
+
+@pytest.fixture(autouse=True)
+def no_project_shared_folders(monkeypatch):
+    """Skills and commands other tools put in the work folder stay out:
+    the clone running the tests may have some of its own."""
+
+    from flash import outside
+
+    monkeypatch.setattr(outside, "LOOK_IN_PROJECT", False)
 
 
 @pytest.fixture(autouse=True)

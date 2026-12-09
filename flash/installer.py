@@ -161,6 +161,9 @@ class Installer:
         }
 
     def start(self, packages: list[str]) -> dict:
+        """Install PACKAGES, of those Flash installs, into its own
+        environment."""
+
         wanted = []
         for package in packages:
             name = str(package or "").strip().lower()
@@ -171,6 +174,12 @@ class Installer:
                 wanted.append(name)
         if not wanted:
             raise InstallError("Say which package to install.")
+        return self.run_steps(wanted, commands(wanted))
+
+    def run_steps(self, names: list[str], steps: list[list[str]]) -> dict:
+        """Run STEPS, fixed commands, one after another, as the install of
+        NAMES: what the page shows it as."""
+
         with self._lock:
             if self.running:
                 raise InstallError(
@@ -178,12 +187,12 @@ class Installer:
                 )
             self.running = True
             self.ok = None
-            self.packages = wanted
+            self.packages = list(names)
             self.lines = []
             self.started = time.time()
             # As it starts: a quick one may be over before this returns.
             begun = self.snapshot()
-        threading.Thread(target=self._go, args=(wanted,),
+        threading.Thread(target=self._go, args=(list(names), steps),
                          daemon=True).start()
         return begun
 
@@ -193,13 +202,13 @@ class Installer:
         del self.lines[:-KEPT_LINES]
         self._told({"line": line})
 
-    def _go(self, packages: list[str]) -> None:
+    def _go(self, packages: list[str], steps: list[list[str]]) -> None:
         ok = True
         try:
-            for command in commands(packages):
+            for command in steps:
                 self._say("$ " + " ".join(command))
                 try:
-                    # Fixed commands, from PACKAGES only.
+                    # Fixed commands: PACKAGES' or a tool's recipe.
                     running = self._run(  # nosec B603
                         command, stdout=subprocess.PIPE,
                         stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,

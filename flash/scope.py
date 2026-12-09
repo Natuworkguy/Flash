@@ -12,6 +12,7 @@ from __future__ import annotations
 import fnmatch
 import os
 import re
+import threading
 from pathlib import Path
 from typing import Optional
 
@@ -36,6 +37,14 @@ _PATHISH = re.compile(
 
 _only: list[str] = []
 _never: list[str] = []
+_mine = threading.local()
+
+
+def _rules() -> tuple[list[str], list[str]]:
+    """The turn on this thread's rules, or else the last turn's, for a
+    thread that set none (a tool's own helper thread)."""
+
+    return getattr(_mine, "rules", None) or (_only, _never)
 
 
 def _paths(text: str) -> list[str]:
@@ -64,6 +73,9 @@ def set_request(text: str) -> None:
 
     global _only, _never
     _only, _never = parse(text)
+    # This thread's own, so two chats' turns running side by side each
+    # keep to what their own message said.
+    _mine.rules = (_only, _never)
 
 
 def clear() -> None:
@@ -71,7 +83,8 @@ def clear() -> None:
 
 
 def current() -> tuple[list[str], list[str]]:
-    return list(_only), list(_never)
+    only, never = _rules()
+    return list(only), list(never)
 
 
 def _matches(path: str, pattern: str) -> bool:
@@ -106,14 +119,15 @@ def check(path: str) -> Optional[str]:
 
     if not path:
         return None
-    for p in _never:
+    only, never = _rules()
+    for p in never:
         if _matches(path, p):
             return (f"Not written: the user said not to touch {p} this time. "
                     f"Leave {path} as it is; "
                     "if the change truly needs it, stop and ask the user "
                     "first.")
-    if _only and not any(_matches(path, p) for p in _only):
-        allowed = ", ".join(_only)
+    if only and not any(_matches(path, p) for p in only):
+        allowed = ", ".join(only)
         return (f"Not written: the user asked for changes only in {allowed}, "
                 f"and {path} is outside that. "
                 "Do it inside those files, or stop and ask the user whether "

@@ -78,6 +78,11 @@
   .primary { background: #fff; color: #000; } .primary:hover { transform: scale(1.04); box-shadow: 0 0 30px rgba(255, 255, 255, .35); }
   .primary:active { transform: scale(.96); }
   .ghost { background: rgba(255, 255, 255, .1); color: #fff; border: 1px solid var(--edge); } .ghost:hover { background: rgba(255, 255, 255, .16); }
+  .tidy { display: flex; align-items: center; gap: 10px; margin-top: 16px; font-size: 13px; font-weight: 550; color: var(--soft);
+    cursor: pointer; opacity: 0; pointer-events: none; transition: opacity .7s var(--ease) .6s; }
+  .done .tidy { opacity: 1; pointer-events: auto; }
+  .tidy input { width: 16px; height: 16px; margin: 0; accent-color: var(--accent); cursor: pointer; }
+  .tidy[hidden] { display: none; }
 
   .swap { transition: opacity .5s var(--ease), filter .5s var(--ease), transform .5s var(--ease); }
   .swap.out { opacity: 0; filter: blur(12px); transform: translateY(-8px); }
@@ -100,6 +105,7 @@
         <button class="primary" id="open">Open</button>
         <button class="ghost" id="close">Close</button>
       </div>
+      <label class="tidy" id="tidy"><input type="checkbox" id="remove" checked><span>Delete the installer when I'm done</span></label>
     </div>
     <div class="big"><b id="pct">0</b><small>%</small>
       <svg class="tick" viewBox="0 0 100 100"><path d="M24 52 L42 70 L78 32"/></svg></div>
@@ -191,10 +197,14 @@
   }
   poll();
 
+  // Open and Close say whether the installer goes too (the box, ticked unless unticked): the app deletes itself
+  // as it quits. Only the app can, so the box shows only there.
+  if (!native) $('tidy').hidden = true;
   const post = path => native ? Promise.resolve(native.postMessage(path.slice(1)))
     : fetch(path, { method: 'POST' }).catch(() => {});
-  $('open').onclick = async () => { await post('/open'); setTimeout(() => window.close(), 300); };
-  $('close').onclick = async () => { await post('/close'); window.close(); };
+  const how = what => (native && $('remove').checked) ? `/${what}:delete` : `/${what}`;
+  $('open').onclick = async () => { await post(how('open')); setTimeout(() => window.close(), 300); };
+  $('close').onclick = async () => { await post(how('close')); window.close(); };
   if (matchMedia('(prefers-reduced-motion: reduce)').matches) $('film').pause();
 </script>
 </body>

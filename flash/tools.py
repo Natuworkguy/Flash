@@ -846,8 +846,13 @@ def shell_tool(command: str, timeout=None, is_user=False,
     (sandbox.py), as every command Flash runs does when the user turned
     that on."""
 
+    from . import outside
     from . import sandbox as walls
 
+    # The skills installer stops to ask which agents to install for,
+    # which nobody can answer here: say it, so it puts them where
+    # Flash reads them.
+    command = outside.fit_command(command)
     seconds = _shell_timeout(timeout)
     from . import worktrees
 
@@ -4898,7 +4903,57 @@ def get_date() -> str:
     return today
 
 
-_pending_images: list[bytes] = []
+class _Images:
+    """The images tools have queued, each kept with whose commands were
+    running when it was queued (running_as): two chats' turns running
+    side by side each get their own back."""
+
+    def __init__(self) -> None:
+        self._items: list[tuple[str, bytes]] = []
+        self._lock = threading.Lock()
+
+    def append(self, image: bytes) -> None:
+        with self._lock:
+            self._items.append((getattr(_owner, "name", ""), image))
+
+    def extend(self, images) -> None:
+        for image in images:
+            self.append(image)
+
+    def clear(self) -> None:
+        with self._lock:
+            self._items.clear()
+
+    def take(self) -> list[bytes]:
+        """This owner's, and any queued with no owner; the rest wait."""
+
+        mine = getattr(_owner, "name", "")
+        with self._lock:
+            taken = [i for o, i in self._items if not o or o == mine]
+            self._items = [(o, i) for o, i in self._items
+                           if o and o != mine]
+        return taken
+
+    def _all(self) -> list[bytes]:
+        with self._lock:
+            return [i for _, i in self._items]
+
+    def __iter__(self):
+        return iter(self._all())
+
+    def __len__(self) -> int:
+        return len(self._items)
+
+    def __bool__(self) -> bool:
+        return bool(self._items)
+
+    def __eq__(self, other) -> bool:
+        return self._all() == list(other)
+
+    __hash__ = None  # type: ignore[assignment]
+
+
+_pending_images = _Images()
 
 
 def take_pending_images() -> list[bytes]:
@@ -4909,9 +4964,7 @@ def take_pending_images() -> list[bytes]:
     rather than as tool output text.
     """
 
-    images = list(_pending_images)
-    _pending_images.clear()
-    return images
+    return _pending_images.take()
 
 
 def _image_place_refusal(path: str) -> str:

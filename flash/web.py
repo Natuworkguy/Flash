@@ -165,6 +165,8 @@ def _sandbox() -> dict:
 
     return {"sandbox": sandbox.enabled(),
             "sandbox_auto_allow": sandbox.auto_allow(),
+            "sandbox_backend": sandbox.backend(),
+            "sandbox_image": sandbox.image(),
             "sandbox_missing": sandbox.missing()}
 
 
@@ -499,8 +501,7 @@ class Chat:
     thinking: str = ""
     busy: bool = False
     queued: bool = False
-    # While queued: the title of the chat whose turn it is waiting for
-    # (Flash runs one turn at a time).
+    # While queued: the title of a chat whose turn it is waiting for.
     waiting_for: str = ""
     # Messages sent while a turn was running, oldest first: each is
     # {"id", "text", "mode"}. A "steer" one goes to the model at the
@@ -1343,6 +1344,70 @@ class Updates:
         self._publish()
 
 
+# Chats' turns at once, unless FLASH_PARALLEL_CHATS says another number:
+# 1 puts them back in a line, one at a time.
+PARALLEL_CHATS = 4
+PARALLEL_CHATS_MOST = 16
+
+
+def parallel_chats() -> int:
+    try:
+        wanted = int(os.environ.get("FLASH_PARALLEL_CHATS")
+                     or PARALLEL_CHATS)
+    except ValueError:
+        wanted = PARALLEL_CHATS
+    return max(1, min(PARALLEL_CHATS_MOST, wanted))
+
+
+class Turns:
+    """The chats whose turns are running, and the folder they share.
+    Every method but the constructor is called with COND held."""
+
+    def __init__(self) -> None:
+        self.cond = threading.Condition()
+        # chat id -> (chat, folder key: "" for Flash's own folder)
+        self.running: dict[str, tuple[Chat, str]] = {}
+        # Where the process was before the running turns' folder.
+        self._before = ""
+
+    def room_for(self, key: str) -> bool:
+        if not self.running:
+            return True
+        if len(self.running) >= parallel_chats():
+            return False
+        return not self.other_folder(key)
+
+    def other_folder(self, key: str) -> bool:
+        return any(k != key for _, k in self.running.values())
+
+    def blocking(self, key: str) -> Optional["Chat"]:
+        """The running chat a turn in KEY's folder waits for."""
+
+        for chat, k in self.running.values():
+            if k != key:
+                return chat
+        return self.any_running()
+
+    def any_running(self) -> Optional["Chat"]:
+        for chat, _ in self.running.values():
+            return chat
+        return None
+
+    def enter(self, chat: "Chat", key: str, folder: Optional[str]) -> None:
+        if not self.running and folder:
+            self._before = os.getcwd()
+            os.chdir(folder)
+        self.running[chat.id] = (chat, key)
+
+    def leave(self, chat: "Chat") -> None:
+        gone = self.running.pop(chat.id, None)
+        if gone is not None and not self.running and gone[1] \
+                and self._before:
+            with contextlib.suppress(OSError):
+                os.chdir(self._before)
+            self._before = ""
+
+
 class Session:
     """Every chat, and the one turn allowed to run at a time.
 
@@ -1416,10 +1481,8 @@ class Session:
             for data in workspace.load_chats()
         }
         self.asks: dict[str, Ask] = {}
-        self.turn_lock = threading.Lock()
-        # The chat whose turn holds turn_lock: what a queued chat is
-        # waiting for.
-        self.turn_holder: Optional[Chat] = None
+        # The chats whose turns are running, and the folder each runs in.
+        self.turns = Turns()
         self._lock = threading.Lock()
         # Which chat started each sub-agent, and how many times in a row
         # each chat has been woken for one, with no message in between.
@@ -1441,6 +1504,10 @@ class Session:
         # back out and tried again.
         self.started: dict[str, int] = {}
         self.asked: dict[str, dict] = {}
+        # Chats whose turn broke on a model call, with what it had done
+        # kept: Retry asks the model again from there, rather than running
+        # the whole turn over. The answering spark's id, or "" for Flash.
+        self.resumable: dict[str, str] = {}
         self._watching: Optional[threading.Thread] = None
         # What each extension's waiting update asks for more, once said.
         self.update_asked: dict[str, list] = {}
@@ -1539,10 +1606,9 @@ class Session:
             try:
                 found = (workspace.project(chat.project)
                          if chat.project else None)
-                with self._turn_slot(chat) as held:
+                with self._turn_slot(chat, where(chat, found)) as held:
                     if held:
                         with capture_tool_output(_sink(self, chat)), \
-                                inside(where(chat, found)), \
                                 _tools().running_as(chat.id):
                             job()
             except Exception as exc:  # noqa: BLE001
@@ -2928,10 +2994,11 @@ class Session:
         return found
 
     def retry(self, chat: Chat) -> None:
-        """Run a turn that failed again, from its message.
-
-        The error and whatever the turn showed before it leave the chat,
-        and a steer sent during it waits to be read again.
+        """Try a failed turn again. One that broke on a model call is
+        carried on from there: that call is asked again, and the steps
+        the turn took stand. Any other runs again from its message: the
+        error and whatever the turn showed before it leave the chat, and
+        a steer sent during it waits to be read again.
         """
 
         with self._lock:
@@ -2939,6 +3006,28 @@ class Session:
                 raise ValueError("Wait for the reply to finish.")
             if not chat.log or not chat.log[-1].get("retry"):
                 raise ValueError("Nothing to retry.")
+            if chat.log[-1].get("resume"):
+                # After a restart: carried on by the chat's own speaker.
+                self.resumable.setdefault(chat.id, chat.spark or "")
+                # Only the model call that failed is asked again: the
+                # error goes, and every step before it stays.
+                del chat.log[-1]
+                chat.stop.clear()
+                chat.queued = True
+                keep = len(chat.log)
+            else:
+                keep = -1
+        if keep >= 0:
+            self.hub.publish({"type": "retrying", "chat": chat.id,
+                              "keep": keep})
+            threading.Thread(
+                target=self._run, args=(chat, "", []),
+                kwargs={"resume": True}, daemon=True,
+            ).start()
+            return
+        with self._lock:
+            if chat.busy or chat.queued:
+                raise ValueError("Wait for the reply to finish.")
             at = next((
                 i for i in range(len(chat.log) - 1, -1, -1)
                 if chat.log[i]["type"] == "user"
@@ -3086,42 +3175,74 @@ class Session:
         return item
 
     @contextlib.contextmanager
-    def _turn_slot(self, chat: Chat):
-        """Hold the one place a turn can run in (turns run one at a time:
-        a turn works in its project's folder, and a local model makes one
-        answer at a time). Yields whether it is held.
+    def _turn_slot(self, chat: Chat, folder: Optional[str] = None):
+        """Hold a place for CHAT's turn, run in FOLDER (None: Flash's own).
+        Yields whether it is held.
 
-        Waiting for it is not blind: Stop on a chat that waits gives up its
+        Chats' turns run side by side, as many at once as
+        parallel_chats() allows. The process has one working folder,
+        which every relative path and shell command goes by, so turns run
+        together only while they work in the same one: a turn in another
+        project's folder waits for those to end, and the process is in
+        its folder from when the first of its turns starts until the last
+        one ends.
+
+        Waiting is not blind: Stop on a chat that waits gives up its
         place at once (yields False, and the turn is not run), and a chat
         that waits long says in its log whose turn it is waiting for."""
 
+        if folder and not os.path.isdir(folder):
+            raise FileNotFoundError(
+                f"the project's folder {folder} is not there any more"
+            )
+        key = os.path.realpath(folder) if folder else ""
+        turns = self.turns
         said = False
         waited = time.monotonic()
-        while not self.turn_lock.acquire(timeout=.2):
-            if chat.stop.is_set():
-                chat.waiting_for = ""
-                yield False
-                return
-            holder = self.turn_holder
+        while True:
+            with turns.cond:
+                if chat.stop.is_set():
+                    chat.waiting_for = ""
+                    held = False
+                    break
+                if turns.room_for(key):
+                    turns.enter(chat, key, folder)
+                    chat.waiting_for = ""
+                    held = True
+                    break
+                holder = turns.blocking(key)
             chat.waiting_for = holder.title if holder is not None else ""
             if not said and time.monotonic() - waited > QUEUE_NOTE_SECONDS \
-                    and holder is not None \
-                    and holder is not chat:
+                    and holder is not None and holder is not chat:
                 said = True
+                why = ("it works in another folder"
+                       if turns.other_folder(key)
+                       else f"{parallel_chats()} chats are answering "
+                       "already")
                 self.emit(chat, {
                     "type": "note",
                     "text": f"Waiting for \u201c{holder.title}\u201d to "
-                            "finish its turn: Flash runs one turn at a "
-                            "time. Stop takes this one off the line.",
+                            f"finish its turn: {why}. Stop takes this one "
+                            "off the line.",
                 })
                 self.hub.publish({"type": "status"})
-        chat.waiting_for = ""
-        self.turn_holder = chat
+            with turns.cond:
+                turns.cond.wait(.2)
+        if not held:
+            yield False
+            return
         try:
             yield True
         finally:
-            self.turn_holder = None
-            self.turn_lock.release()
+            with turns.cond:
+                turns.leave(chat)
+                turns.cond.notify_all()
+
+    @property
+    def turn_holder(self) -> Optional[Chat]:
+        """A chat whose turn is running now, if any."""
+
+        return self.turns.any_running()
 
     def halt(self, chat: Chat) -> None:
         """Stop the turn CHAT is running, and everything it has going,
@@ -3170,7 +3291,7 @@ class Session:
 
     def _run(
         self, chat: Chat, text: str, files: Optional[list] = None,
-        quiet: str = "", deep: bool = False,
+        quiet: str = "", deep: bool = False, resume: bool = False,
     ) -> None:
         # A local backend runs one generation at a time, and this turn
         # is the one somebody is now waiting on.
@@ -3181,11 +3302,16 @@ class Session:
         # chat is not held up behind a long queue.
         following: Optional[dict] = {
             "text": text, "files": files or [], "quiet": quiet,
-            "deep": deep,
+            "deep": deep, "resume": resume,
         }
         while following is not None:
             text, files = following["text"], following.get("files") or []
-            with self._turn_slot(chat) as held:
+            try:
+                place = where(chat, workspace.project(chat.project)
+                              if chat.project else None)
+            except Exception:  # noqa: BLE001 -- the turn says what failed
+                place = None
+            with self._turn_slot(chat, place) as held:
                 chat.queued = False
                 chat.busy = True
                 chat.quiet = following.get("quiet") or ""
@@ -3203,9 +3329,9 @@ class Session:
                         self.emit(chat, {"type": "note", "text": "Stopped."})
                     else:
                         # Its commands are this chat's, for Stop to end.
-                        with inside(where(chat, found)), \
-                                _tools().running_as(chat.id):
-                            run_turn(self, chat, text, found, files)
+                        with _tools().running_as(chat.id):
+                            run_turn(self, chat, text, found, files,
+                                     resume=bool(following.get("resume")))
                     progress.end(*_outcome(chat, begun))
                 except Exception as exc:  # noqa: BLE001
                     progress.failed(f"{exc.__class__.__name__}: {exc}")
@@ -3213,7 +3339,12 @@ class Session:
                         "type": "error",
                         "text": f"{exc.__class__.__name__}: {exc}",
                     }
-                    if self._take_back(chat):
+                    if chat.id in self.resumable:
+                        # Retry asks the model again from the steps the
+                        # turn took: the message stays where it is.
+                        failed["retry"] = failed["resume"] = True
+                        self.asked.pop(chat.id, None)
+                    elif self._take_back(chat):
                         failed["retry"] = True
                     self.emit(chat, failed)
                 finally:
@@ -3284,8 +3415,8 @@ class Streamed:
 # wants its own conversation (another model, another project, a long
 # job the user can watch and join in the sidebar), sends it more, and
 # reads what it said. The chat that sent is woken when it answers.
-# How long a chat waits for its turn before its log says whose turn it
-# is waiting for.
+# How long a chat waits for its turn before its log says what it is
+# waiting for.
 QUEUE_NOTE_SECONDS = 3.0
 
 HANDOFF_PREVIEW = 1500   # characters of an answer carried in the wake note
@@ -4140,7 +4271,49 @@ def stream_reply(
 ) -> Streamed:
     """One model call, sent to the page a token at a time. MODEL is
     Flash's unless given: a spark answers on its own. A chat asked to
-    think harder has the model reason longer, where it can."""
+    think harder has the model reason longer, where it can. A call that
+    breaks on the way (the server or the connection dropped it, mid-answer
+    too) is asked again, alone: never the whole turn."""
+
+    from . import providers
+
+    # What was on the page before this call: a call asked again starts
+    # from here, its broken answer taken away.
+    partial_before, thinking_before = chat.partial, chat.thinking
+    attempt = 0
+    while True:
+        try:
+            return _stream_once(session, chat, client, messages, tools_arg,
+                                model)
+        except (KeyboardInterrupt, SystemExit):
+            raise
+        except Exception as exc:
+            attempt += 1
+            if chat.stop.is_set() or attempt >= providers.CALL_TRIES \
+                    or not providers.transient(exc):
+                raise
+            # Only this call is asked again: the steps the turn already
+            # took stand, and what it showed of the broken answer goes.
+            chat.partial, chat.thinking = partial_before, thinking_before
+            session.emit(chat, {"type": "partial-reset",
+                                "partial": chat.partial,
+                                "thinking": chat.thinking})
+            session.emit(chat, {"type": "note", "text": (
+                f"The answer broke off ({providers._why(exc)}), so I'm "
+                "asking the model again.")})
+            if chat.stop.wait(providers.call_wait(attempt)):
+                return Streamed(stopped=True)
+
+
+def _stream_once(
+    session: Session,
+    chat: Chat,
+    client: Any,
+    messages: list,
+    tools_arg: Optional[list],
+    model: str = "",
+) -> Streamed:
+    """One try at the call stream_reply makes."""
 
     from . import ai  # deferred: ai imports half of Flash
 
@@ -4892,6 +5065,7 @@ def run_turn(
     text: str,
     found: "Optional[workspace.Project]" = None,
     files: Optional[list] = None,
+    resume: bool = False,
 ) -> None:
     """One exchange, with as many tool rounds as it takes.
 
@@ -4901,6 +5075,11 @@ def run_turn(
     """
 
     from . import ai  # deferred: ai imports half of Flash
+
+    if resume:
+        _resume_turn(session, chat, found)
+        return
+    session.resumable.pop(chat.id, None)
 
     # Who answers: a spark the message @mentions, each in turn, or else
     # the chat's own, a spark or Flash.
@@ -5012,6 +5191,58 @@ def run_turn(
             host=ai.Config.host, model=ai.Config.model or "",
             project=found.id if found is not None else "",
         )
+
+
+def _resume_turn(
+    session: Session,
+    chat: Chat,
+    found: "Optional[workspace.Project]" = None,
+) -> None:
+    """Carry on the turn that broke on a model call: the same speaker is
+    asked again, from the steps it had taken. Nothing is sent twice and
+    no tool runs again."""
+
+    from . import ai  # deferred: ai imports half of Flash
+
+    speaker_id = session.resumable.pop(chat.id, "")
+    spark = sparks.find(speaker_id) if speaker_id else None
+    if speaker_id and spark is None:
+        session.emit(chat, {
+            "type": "error",
+            "text": "That spark is not here any more, so nobody can answer.",
+        })
+        return
+    text = next((
+        m.get("content") for m in reversed(chat.messages)
+        if m.get("role") == "user" and isinstance(m.get("content"), str)
+    ), "")
+    client = ai._client()
+    with memory.in_project(found.id if found is not None else ""), \
+            worknotes.in_chat(chat.id):
+        try:
+            _respond(
+                session, chat, client, text, found, spark,
+                guest=spark is not None and spark.id != chat.spark,
+                first=False,
+            )
+        finally:
+            computeruse.end(chat.id)
+
+
+def _resumable(kept: list[dict]) -> list[dict]:
+    """KEPT, a broken turn's steps, cut back to where the model can be
+    asked again: a step whose tools had not all answered is taken off."""
+
+    for at in range(len(kept) - 1, -1, -1):
+        message = kept[at]
+        if message.get("role") != "assistant" or not message.get(
+                "tool_calls"):
+            continue
+        answered = sum(1 for m in kept[at + 1:] if m.get("role") == "tool")
+        if answered < len(message["tool_calls"]):
+            return kept[:at]
+        break
+    return kept
 
 
 def _respond(
@@ -5256,11 +5487,20 @@ def _respond(
         # The one agent loop (loop.py): an empty reply is asked for
         # again, changed code is checked, and at the round limit the
         # steps asked for still run before the answer.
-        done = loop.run(
-            convo, ask=ask, call=call, on_reply=shown, after_round=after,
-            stopping=chat.stop.is_set,
-            trim=flash_tools.trim_tool_output,
-        )
+        try:
+            done = loop.run(
+                convo, ask=ask, call=call, on_reply=shown, after_round=after,
+                stopping=chat.stop.is_set,
+                trim=flash_tools.trim_tool_output,
+            )
+        except Exception:
+            if not guest:
+                # The steps it took stand, for Retry to carry on from:
+                # only the call that failed is asked again.
+                chat.messages.extend(_resumable(
+                    ai._worth_keeping(convo, keep_from)))
+                session.resumable[chat.id] = spark.id if spark else ""
+            raise
         reply = getattr(done.reply, "streamed", None) or Streamed(stopped=True)
 
     # Woken by a save that asked nothing of it: nothing to show, and
@@ -6805,7 +7045,9 @@ def command(session: Session, body: dict, browser: str = "") -> dict:
             raise ValueError(
                 f"{found.name} is built into "
                 f"{'Flash' if found.builtin == 'flash' else found.builtin}"
-                " and can't be changed. Make a skill of your own instead.")
+                .replace(skills.SHARED, "")
+                + " and can't be changed. Make a skill of your own "
+                "instead.")
 
     if name in ("skill-create", "skill-save", "skill-delete"):
         action = {
@@ -6903,6 +7145,29 @@ def command(session: Session, body: dict, browser: str = "") -> dict:
 
     if name == "install-status":
         return session.installer.snapshot()
+
+    if name == "tools":
+        # Ollama and Docker here: whether each is, its version, and
+        # what its buttons can do.
+        from . import toolinstall
+
+        return {"tools": toolinstall.status()}
+
+    if name == "install-tool":
+        # "ollama install", "docker upgrade": a fixed recipe, in the one
+        # install that runs at a time.
+        tool, _, action = str(body.get("tool") or arg).strip().partition(" ")
+        action = str(body.get("action") or action).strip().lower()
+        from . import sandbox, toolinstall
+
+        try:
+            toolinstall.check(tool.lower(), action)
+            steps = toolinstall.steps(tool, action)
+            sandbox.forget_docker()
+            return session.installer.run_steps(
+                [toolinstall.NAMES[tool.lower()]], steps)
+        except installer.InstallError as exc:
+            raise ValueError(str(exc)) from None
 
     if name == "instructions":
         # How every reply should be. With "text", replaces them.
@@ -7138,14 +7403,30 @@ def command(session: Session, body: dict, browser: str = "") -> dict:
     if name.startswith("spark-"):
         return _spark_command(name, arg, body)
 
-    if name == "extensions":
-        from . import vault
+    if name in ("extensions", "shared-remove"):
+        from . import outside, vault
 
+        # The open chat's folder, for the skills and commands other tools
+        # put in a project; home's are listed either way.
+        chat = session.chats.get(chat_id)
+        found = workspace.project(chat.project) \
+            if chat is not None and chat.project else None
+        folder = (chat.worktree if chat.worktree
+                  and os.path.isdir(chat.worktree)
+                  else found.path if found else None) \
+            if chat is not None else None
+        if name == "shared-remove":
+            kind, _, what = arg.partition(" ")
+            if not outside.remove(kind, what.strip(), folder):
+                raise ValueError(f"No {kind} called {what.strip()!r}.")
+            session.hub.publish({"type": "status"})
         return {
             "extensions": [_extension_info(e) for e in extensions.installed()],
             "problems": extensions.problems(),
             # What a text setting can be set to instead of a value.
             "secrets": vault.names(),
+            # Skills and commands other tools added (outside.py).
+            "shared": outside.listed(folder or os.path.expanduser("~")),
         }
 
     if name == "extension-update":
@@ -7609,6 +7890,21 @@ def command(session: Session, body: dict, browser: str = "") -> dict:
         awake.set_setting(arg in ("on", "1", "true"))
         session.hub.publish({"type": "status"})
         return awake.state()
+
+    if name in ("sandbox-backend", "sandbox-image"):
+        # Which sandbox: the system's own, or a Docker container, and
+        # the image that one runs.
+        from . import sandbox
+
+        try:
+            if name == "sandbox-backend":
+                sandbox.set_backend(arg)
+            else:
+                sandbox.set_image(arg)
+        except sandbox.SandboxError as exc:
+            raise ValueError(str(exc)) from None
+        session.hub.publish({"type": "status"})
+        return _sandbox()
 
     if name in ("sandbox-setting", "sandbox-auto-setting"):
         # Every command in the sandbox; and, in Ask first, sandboxed ones

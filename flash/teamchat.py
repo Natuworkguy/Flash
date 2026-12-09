@@ -1103,9 +1103,7 @@ def _work_now(entry: dict, found: dict) -> dict:
         return end
     if any(i.get("job") and float(i.get("at") or 0) >= since
            for i in spark.inbox):
-        return {"state": "queued", "step": (
-            "Starts once the shift it is on ends"
-            if spark.status == sparks.WORKING else "Starting soon")}
+        return _why_queued(spark)
     pending = spark.pending or {}
     if spark.status == sparks.WAITING \
             and float(pending.get("began") or 0) >= since:
@@ -1116,6 +1114,29 @@ def _work_now(entry: dict, found: dict) -> dict:
         return {"state": "working", "step": "Carrying on with your answer"}
     if spark.status == sparks.WORKING:
         return {"state": "working", "step": spark.activity or "Working"}
+    return {"state": "queued", "step": "Starting soon"}
+
+
+def _why_queued(spark) -> dict:
+    """What a job given to SPARK, not started yet, waits for, said as
+    plainly as it is: never just "starting soon" when something else
+    holds it up."""
+
+    if spark.status == sparks.WORKING:
+        return {"state": "queued",
+                "step": "Starts once the shift it is on ends"}
+    if spark.status == sparks.WAITING and spark.waiting:
+        label = (spark.pending or {}).get("label", "")
+        return {"state": "needs_you", "step": (
+            f"Starts once you answer: {label}" if label
+            else "Starts once you answer what it asked")}
+    if sparks.over_budget(spark):
+        return {"state": "stopped", "step": (
+            f"It has used its budget for {sparks.this_period(spark)}: "
+            "raise it to let this start")}
+    if sparks.keeper() is None:
+        return {"state": "queued",
+                "step": "Starts once Flash is open, or sparks are always on"}
     return {"state": "queued", "step": "Starting soon"}
 
 

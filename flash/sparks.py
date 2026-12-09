@@ -7350,13 +7350,23 @@ def _run_due(
     With FLASH_SHIFT_PROCESSES=0, or where no process can be started, a
     shift runs on this thread, one after another, as it always did."""
 
-    if not shiftproc.enabled():
+    if not shiftproc.enabled() or _procs_failed >= PROCESS_FAILURES_TO_STOP:
+        _announce_done(announce)
         for spark in due():
-            _safe_shift(spark.id, prepare, announce)
+            if not shiftproc.running(spark.id):
+                _safe_shift(spark.id, prepare, announce)
         return
     _announce_done(announce)
     for spark in due():
         if shiftproc.running(spark.id):
+            continue
+        if spark.id in _in_thread:
+            # Its last shift's process ended without doing the shift: this
+            # one runs here, as shifts did before they had processes, so
+            # the job does not sit there waiting for a process that never
+            # gets going.
+            _in_thread.discard(spark.id)
+            _safe_shift(spark.id, prepare, announce)
             continue
         if not shiftproc.room():
             break
@@ -7366,11 +7376,34 @@ def _run_due(
             _safe_shift(spark.id, prepare, announce)
 
 
+# Shift processes that ended without filing a report while their spark
+# still had the work waiting: after this many, this keeper runs every
+# shift on its own thread, as it did before shifts had processes.
+PROCESS_FAILURES_TO_STOP = 2
+_procs_failed = 0
+# The sparks whose next shift runs on the keeper's thread, once.
+_in_thread: set[str] = set()
+
+
+def _process_failed(spark: Spark, began: float) -> bool:
+    """Whether SPARK's shift process, begun at BEGAN, ended without doing
+    its shift: no report since, and the work it was started for still
+    waiting. A shift that found nothing to do (its budget spent, or
+    another already on it) leaves nothing waiting."""
+
+    if any(r.at >= began - 1 for r in spark.reports):
+        return False
+    return spark.status != WORKING and not spark.waiting and bool(
+        spark.asked or spark.why or spark.inbox)
+
+
 def _announce_done(
     announce: Optional[Callable[[Spark, Report], None]] = None,
 ) -> None:
     """Tell of each shift process that has ended, whichever keeper
     started it."""
+
+    global _procs_failed
 
     for spark_id, began in shiftproc.finished():
         spark = find(spark_id)
@@ -7383,6 +7416,14 @@ def _announce_done(
             with contextlib.suppress(OSError, SparkError):
                 _edit(spark_id, _recover_shift)
             spark = find(spark_id) or spark
+        if _process_failed(spark, began):
+            # Started again as it was, it would end the same way every
+            # tick, and the job would say it is starting soon for ever.
+            _procs_failed += 1
+            _in_thread.add(spark_id)
+            log(spark_id, "shift_process_failed",
+                output=shiftproc.log_tail(spark_id))
+            continue
         report = spark.reports[-1] if spark.reports else None
         if announce and report and not report.quiet and report.at >= began - 1:
             announce(spark, report)

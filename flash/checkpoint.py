@@ -73,15 +73,27 @@ def start_turn(label: str = "") -> None:
     if _groups and not len(_groups[-1]):
         _groups[-1].label = label
         _groups[-1].at = time.time()
+        _turn.group = _groups[-1]
         return
 
-    _groups.append(Group(label=label))
+    group = Group(label=label)
+    _groups.append(group)
+    # This thread's turn records into its own group, though another
+    # chat's turn, running beside it, opens one after.
+    _turn.group = group
 
     while len(_groups) > MAX_GROUPS:
         _groups.pop(0)
 
 
+# The group each running turn records into, by its thread.
+_turn = threading.local()
+
+
 def _current() -> Group:
+    mine = getattr(_turn, "group", None)
+    if mine is not None and any(g is mine for g in _groups):
+        return mine
     if not _groups:
         _groups.append(Group())
 

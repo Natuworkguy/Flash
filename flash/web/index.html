@@ -2819,6 +2819,8 @@ button.item-row:hover { background: var(--hover); }
 .installer .inst-acts { display: flex; gap: 6px; flex: none; }
 .installer .inst-log { margin: 0; max-height: 220px; overflow: auto; padding: 10px 12px; border-radius: 9px; background: var(--code-bg, #111); color: var(--text-2); font: 11.5px/1.5 var(--mono); white-space: pre-wrap; word-break: break-word; }
 .installer .inst-log[hidden] { display: none; }
+.tools-host { display: grid; gap: 12px; margin: 4px 0 8px; }
+.tools-host .installer { margin: 0; }
 .instructions-box .field { display: grid; gap: 4px; }
 .instructions-box textarea { width: 100%; resize: vertical; min-height: 110px; }
 .instructions-box .count { justify-self: end; font-size: 12px; color: var(--text-3); font-variant-numeric: tabular-nums; }
@@ -11795,9 +11797,55 @@ function drawGeneral(body) {
     boxAuto.setAttribute("aria-checked", !!info.sandbox_auto_allow);
     boxMissing.textContent = info.sandbox_missing || "";
     boxMissing.hidden = !info.sandbox_missing;
+    showBoxKind();
   };
-  body.append(boxRow, boxAuto, boxMissing);
+  // Which sandbox: the system's own, or a Docker container with only
+  // the work folder in it, and the image that container starts from.
+  const boxKind = el("div", "setting-row static sandbox-kind-row", `<span class="what"><b>Sandbox kind</b><span>The system's own walls everything off but the work folder. Docker runs each command in a fresh container that sees only the work folder, so even reading the rest of the computer is out.</span></span><span class="side"><span class="seg" role="radiogroup" aria-label="Sandbox kind"></span></span>`);
+  const boxKindSeg = boxKind.querySelector(".seg");
+  const boxImage = el("div", "setting-row static sandbox-image-row", `<span class="what"><b>Docker image</b><span>What each container starts from. It needs the tools your commands use: python:3.12-slim has Python, node:22 has Node.</span></span><span class="side quiet-side"><input type="text" spellcheck="false" autocomplete="off" aria-label="Docker image"></span>`);
+  const boxImageInput = boxImage.querySelector("input");
+  for (const [kind, label] of [["system", "System"], ["docker", "Docker"]]) {
+    const b = el("button", "");
+    b.type = "button";
+    b.textContent = label;
+    b.dataset.kind = kind;
+    b.setAttribute("role", "radio");
+    b.onclick = async () => {
+      try { Object.assign(info, await command("sandbox-backend", kind)); showBox(); }
+      catch (error) { showFailure(error); }
+    };
+    boxKindSeg.appendChild(b);
+  }
+  const saveImage = async () => {
+    const name = boxImageInput.value.trim();
+    if (!name || name === info.sandbox_image) { boxImageInput.value = info.sandbox_image || ""; return; }
+    try { Object.assign(info, await command("sandbox-image", name)); boxImageInput.classList.remove("bad"); toast(`Docker sandboxes start from ${info.sandbox_image}`); showBox(); }
+    catch (error) { boxImageInput.classList.add("bad"); showFailure(error); }
+  };
+  boxImageInput.onchange = saveImage;
+  boxImageInput.onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); boxImageInput.blur(); } };
+  const showBoxKind = () => {
+    const kind = info.sandbox_backend || "system";
+    for (const b of boxKindSeg.children) { const on = b.dataset.kind === kind; b.classList.toggle("on", on); b.setAttribute("aria-checked", on); }
+    if (document.activeElement !== boxImageInput) boxImageInput.value = info.sandbox_image || "";
+    boxImage.hidden = kind !== "docker";
+  };
+  body.append(boxRow, boxAuto, boxKind, boxImage, boxMissing);
   showBox();
+
+  // Ollama and Docker on this computer: what is here, and a button to
+  // install or upgrade each, with its output in the logs under it.
+  body.insertAdjacentHTML("beforeend", `<h2 class="settings-section settings-gap">Tools on this computer</h2><p class="settings-sub">Ollama runs models on this computer, and Docker runs the Docker sandbox. An install may ask for your password in a window of its own, and Docker Desktop shows its terms the first time it opens.</p>`);
+  const toolsHost = el("div", "tools-host");
+  body.appendChild(toolsHost);
+  const showTools = async () => {
+    let tools = [];
+    try { tools = (await command("tools", "", null)).tools || []; }
+    catch (_) { return; }
+    toolsHost.replaceChildren(...tools.map((t) => toolWidget(t, showTools)));
+  };
+  showTools();
   // Keeping the Mac awake while Flash runs, for the watch and spark calls:
   // on unless switched off.
   if (info.keep_awake_supported) {
@@ -12587,7 +12635,7 @@ async function drawKnowledge(body) {
 // A built-in guide's tag: locked, and where it comes from.
 function builtinTag(from) {
   const tag = el("span", "made-by builtin-tag", `${icon("lock")}<span></span>`);
-  tag.querySelector("span").textContent = from === "flash" ? "Built in" : `From ${from}`;
+  tag.querySelector("span").textContent = from === "flash" ? "Built in" : `From ${String(from).replace(/^shared:/, "")}`;
   return tag;
 }
 
@@ -17493,6 +17541,7 @@ async function drawExtensions(body) {
   }
   if (!r.extensions.length) {
     host.appendChild(el("div", "mem-empty", `<b>No extensions installed</b>Install one with <code>github@owner/repo</code> (add <code>#branch</code> for another branch), <code>git@</code> and any repository URL, <code>path@/some/folder</code> while you write your own, or <code>path@/some/file.bundle</code> for one passed around as a git bundle.`));
+    drawShared(body, r.shared || []);
     return;
   }
   const list = el("div", "item-list ext-list");
@@ -17547,6 +17596,38 @@ async function drawExtensions(body) {
     list.appendChild(row);
   });
   host.appendChild(list);
+  drawShared(body, r.shared || []);
+}
+
+// Skills and slash commands other tools put in the shared folders, such
+// as "npx skills add": Flash uses them as they are, and lists them here
+// with where each lives.
+function drawShared(body, shared) {
+  body.insertAdjacentHTML("beforeend", `<h2 class="settings-section settings-gap">Added by other tools</h2><p class="settings-sub">Skills and slash commands that tools like <code>npx skills add</code> put in <code>.agents</code> folders, in this chat's project and in your home folder. Flash reads skills when a task needs them, and each command works in the box as /name.</p>`);
+  if (!shared.length) {
+    body.appendChild(el("div", "mem-empty", `<b>Nothing added yet</b>Ask Flash to run <code>npx skills add owner/repo</code>, or run it yourself and pick Universal.`));
+    return;
+  }
+  const list = el("div", "item-list ext-list shared-list");
+  shared.forEach((item, i) => {
+    const row = el("div", "item-row", `<span class="main"><span class="top"><span class="name"></span><span class="ver"></span></span><span class="desc"></span><span class="src"></span></span>`);
+    row.style.setProperty("--i", i);
+    row.querySelector(".name").textContent = item.kind === "command" ? `/${item.name}` : item.name;
+    row.querySelector(".ver").textContent = item.kind === "command" ? "command" : "skill";
+    row.querySelector(".desc").textContent = item.description;
+    row.querySelector(".src").textContent = `${item.where}${item.project ? " in this project" : ""}`;
+    const remove = el("button", "btn small remove", "Remove");
+    remove.type = "button";
+    remove.onclick = async () => {
+      if (!remove.classList.contains("sure")) { remove.classList.add("sure"); remove.textContent = "Remove it?"; return; }
+      try { await command("shared-remove", `${item.kind} ${item.name}`); } catch (error) { showFailure(error); return; }
+      toast(`Removed ${item.kind === "command" ? "/" : ""}${item.name}`);
+      redrawSettingsTab("extensions");
+    };
+    row.appendChild(remove);
+    list.appendChild(row);
+  });
+  body.appendChild(list);
 }
 
 // An extension's own settings, as its manifest lists them: each saved
@@ -20091,7 +20172,7 @@ function installHeard(event) {
     if (!item.box.isConnected) { installers.delete(item); continue; }
     item.show();
     if (event.state === "done" && item.packages.join() === installRun.packages.join()) {
-      if (event.ok && item.onDone) item.onDone();
+      if ((event.ok || item.always) && item.onDone) item.onDone();
       if (!event.ok) item.openLogs(true);
     }
   }
@@ -20104,6 +20185,46 @@ function askInstall(packages, why, then) {
   form.querySelector(".sub").textContent = "Flash installs it into its own environment, on the computer it runs on.";
   form.querySelector("[data-cancel]").onclick = closeForm;
   form.querySelector(".install-host").appendChild(installWidget(packages, why, () => { closeForm(); if (then) then(); }));
+}
+
+// A program Flash works with, from Settings: what is here, and Install
+// or Upgrade, run in the same one-at-a-time install as a package's.
+function toolWidget(tool, refresh) {
+  const box = el("div", "installer tool-installer", `<div class="inst-row"><span class="inst-what"></span><span class="inst-acts"><button type="button" class="btn small primary inst-go"></button><button type="button" class="btn small inst-logs" aria-expanded="false">Logs</button></span></div><pre class="inst-log" hidden></pre>`);
+  const what = box.querySelector(".inst-what");
+  const go = box.querySelector(".inst-go");
+  const logs = box.querySelector(".inst-logs");
+  const log = box.querySelector(".inst-log");
+  const action = tool.installed ? "upgrade" : "install";
+  const packages = [tool.name];
+  const mine = () => installRun.packages.join() === packages.join();
+  const show = () => {
+    const here = mine();
+    box.classList.toggle("running", here && installRun.running);
+    const can = (tool.can || []).includes(action);
+    if (here && installRun.running) { what.textContent = `${action === "install" ? "Installing" : "Upgrading"} ${tool.name}…`; go.disabled = true; }
+    else if (here && installRun.ok === false) { what.textContent = `${tool.name} did not ${action}. The logs say why.`; go.disabled = !can; }
+    else {
+      what.textContent = tool.installed ? `${tool.name}${tool.version ? ` ${tool.version}` : ""} is installed.` : `${tool.name} isn't installed.`;
+      if (!can) what.textContent += ` Flash can't ${action} it here: get it from ${tool.tool === "docker" ? "docker.com" : "ollama.com"}.`;
+      go.disabled = !can || installRun.running;
+    }
+    go.textContent = action === "install" ? "Install" : "Upgrade";
+    log.textContent = here ? installRun.lines.join("\n") : "";
+    if (!log.textContent) log.textContent = "Nothing yet: the output shows here as it runs.";
+    log.scrollTop = log.scrollHeight;
+  };
+  const openLogs = (open) => { log.hidden = !open; logs.setAttribute("aria-expanded", open); if (open) log.scrollTop = log.scrollHeight; };
+  logs.onclick = () => openLogs(log.hidden);
+  go.onclick = async () => {
+    go.disabled = true;
+    try { installRun = { ...(await command("install-tool", `${tool.tool} ${action}`, null)) }; }
+    catch (error) { showFailure(error); }
+    show();
+  };
+  installers.add({ box, packages, onDone: refresh, log, show, openLogs, always: true });
+  show();
+  return box;
 }
 
 // Teaching the wake word in the owner's voice: four sayings, each found by how loud the room gets and goes quiet
@@ -23398,6 +23519,11 @@ function apply(event) {
   switch (event.type) {
     case "pending": chat.pending = event.pending; if (event.chat === current) { renderPending(); updateSend(); } return;
     case "token": chat.partial += event.text; if (here) scheduleStream(); return;
+    case "partial-reset":
+      // A call that broke off is asked again: what it showed so far goes.
+      chat.partial = event.partial || ""; chat.thinking = event.thinking || "";
+      if (here) drawStreaming();
+      return;
     case "thinking": chat.thinking += event.text; if (here) scheduleStream(); return;
     case "speaker": chat.speaker = event.spark; if (here) drawStreaming(); return;
     case "busy":

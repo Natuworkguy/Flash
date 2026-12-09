@@ -11,19 +11,37 @@ network stays open, so installs and downloads still work.
 With it off, Flash can still choose the sandbox for one command, a
 risky script or something it does not trust, as a tool argument.
 
+The sandbox can be a Docker container instead (SANDBOX_BACKEND=docker):
+each command runs in a fresh container of SANDBOX_IMAGE that sees only
+the folder it works in, which it may write, and nothing else of the
+computer at all. It needs Docker running; Flash can install and upgrade
+Docker itself (tool_installs.py).
+
 In Ask first mode a command still waits for a yes, sandboxed or not;
 SANDBOX_AUTO_ALLOW (off unless turned on) lets a sandboxed one run
 without asking, since what it can do is walled in.
 """
 
+import contextlib
 import os
 import shutil
+import subprocess  # nosec B404 -- docker, by name
 import sys
+import threading
+import time
 from pathlib import Path
 from typing import Optional
 
 SETTING = "SANDBOX"
 AUTO_ALLOW_SETTING = "SANDBOX_AUTO_ALLOW"
+# Which sandbox: "system" (the system's own, the default) or "docker".
+BACKEND_SETTING = "SANDBOX_BACKEND"
+BACKENDS = ("system", "docker")
+# The image a Docker sandbox runs commands in.
+IMAGE_SETTING = "SANDBOX_IMAGE"
+DEFAULT_IMAGE = "python:3.12-slim"
+# How long Docker's answer to "are you running?" is trusted.
+DOCKER_CHECK_SECONDS = 30.0
 
 # Where secrets live: hidden from a sandboxed command, read or write.
 SECRET_PLACES = (".ssh", ".aws", ".gnupg", ".kube", ".docker",
@@ -55,16 +73,87 @@ def auto_allow() -> bool:
 
 
 def set_setting(name: str, on: bool) -> None:
+    _set(name, "1" if on else "0")
+
+
+def _set(name: str, value: str) -> None:
     from .envfile import set_env_var
     from .paths import ENV_PATH
 
-    os.environ[name] = "1" if on else "0"
-    set_env_var(ENV_PATH, name, os.environ[name])
+    os.environ[name] = value
+    set_env_var(ENV_PATH, name, value)
+
+
+def backend() -> str:
+    """Which sandbox commands go in: "system" unless set to "docker"."""
+
+    from .notify import _saved
+
+    said = _saved(BACKEND_SETTING).strip().lower()
+    return said if said in BACKENDS else "system"
+
+
+def set_backend(name: str) -> None:
+    name = str(name or "").strip().lower()
+    if name not in BACKENDS:
+        raise SandboxError(f"The sandbox is one of: {', '.join(BACKENDS)}.")
+    _set(BACKEND_SETTING, name)
+
+
+def image() -> str:
+    from .notify import _saved
+
+    return _saved(IMAGE_SETTING).strip() or DEFAULT_IMAGE
+
+
+def set_image(name: str) -> None:
+    name = str(name or "").strip()
+    if not name or any(c.isspace() for c in name) or name.startswith("-"):
+        raise SandboxError("Name one image, such as python:3.12-slim.")
+    _set(IMAGE_SETTING, name)
+
+
+_docker_seen: dict = {"at": 0.0, "why": ""}
+_docker_lock = threading.Lock()
+
+
+def forget_docker() -> None:
+    """Ask Docker afresh next time: it was just installed or upgraded."""
+
+    with _docker_lock:
+        _docker_seen["at"] = 0.0
+
+
+def docker_missing() -> str:
+    """What stops a Docker sandbox here: "" when Docker is installed and
+    running. Asked of Docker at most every DOCKER_CHECK_SECONDS."""
+
+    if not shutil.which("docker"):
+        return ("The Docker sandbox needs Docker: install it in Settings "
+                "(Tools on this computer), or from docker.com.")
+    with _docker_lock:
+        if time.monotonic() - _docker_seen["at"] < DOCKER_CHECK_SECONDS:
+            return _docker_seen["why"]
+    try:
+        done = subprocess.run(  # nosec B603 B607 -- docker, by name
+            ["docker", "info", "--format", "{{.ServerVersion}}"],
+            capture_output=True, text=True, timeout=10,
+            stdin=subprocess.DEVNULL)
+        why = "" if done.returncode == 0 and done.stdout.strip() else (
+            "Docker is installed but not running: start Docker, then "
+            "try again.")
+    except (OSError, subprocess.SubprocessError):
+        why = "Docker didn't answer: start Docker, then try again."
+    with _docker_lock:
+        _docker_seen.update(at=time.monotonic(), why=why)
+    return why
 
 
 def missing() -> str:
     """What this computer lacks for the sandbox: "" when it has it."""
 
+    if backend() == "docker":
+        return docker_missing()
     if sys.platform == "darwin":
         return "" if shutil.which("sandbox-exec") else (
             "macOS's sandbox-exec is missing.")
@@ -155,6 +244,35 @@ def bwrap_args(folder: Optional[str] = None) -> list[str]:
     return args
 
 
+def _mounted(folder: Optional[str] = None) -> Optional[Path]:
+    """The folder a Docker sandbox sees: the one it works in, of the
+    places it may write; not a temp folder, as the container has its
+    own."""
+
+    temps = set()
+    for temp in ("/tmp", os.environ.get("TMPDIR") or "/tmp"):  # nosec B108
+        with contextlib.suppress(OSError):
+            temps.add(Path(temp).resolve())
+    return next((p for p in writable(folder) if p not in temps), None)
+
+
+def docker_args(folder: Optional[str] = None) -> list[str]:
+    """docker run's arguments: a fresh container that is gone after, the
+    working folder mounted at the same path and writable, nothing else of
+    the computer, the user's own ids where there are any, so files it
+    makes are theirs."""
+
+    args = ["docker", "run", "--rm", "-i", "--init",
+            "--security-opt", "no-new-privileges",
+            "-e", "HOME=/tmp"]
+    here = _mounted(folder)
+    if here is not None:
+        args += ["-v", f"{here}:{here}", "-w", str(here)]
+    if hasattr(os, "getuid") and sys.platform != "darwin":
+        args += ["--user", f"{os.getuid()}:{os.getgid()}"]
+    return [*args, image()]
+
+
 def wrap(command: str, folder: Optional[str] = None) -> list[str]:
     """COMMAND, as the argv that runs it in the sandbox. SandboxError
     where there is none."""
@@ -162,6 +280,8 @@ def wrap(command: str, folder: Optional[str] = None) -> list[str]:
     why = missing()
     if why:
         raise SandboxError(why)
+    if backend() == "docker":
+        return [*docker_args(folder), "/bin/sh", "-c", command]
     if sys.platform == "darwin":
         return ["sandbox-exec", "-p", mac_profile(folder),
                 "/bin/sh", "-c", command]
@@ -171,6 +291,13 @@ def wrap(command: str, folder: Optional[str] = None) -> list[str]:
 def describe(folder: Optional[str] = None) -> str:
     """Where a sandboxed command may write, said for the model."""
 
+    if backend() == "docker":
+        here = str(_mounted(folder) or "")
+        return ("It ran in a Docker container of " + image() + ": "
+                + (f"it could see and write only {here}, "
+                   if here else "it could see none of your files, ")
+                + "and nothing else of this computer. Tools the image "
+                "lacks are not there, even if this computer has them.")
     places = ", ".join(str(p) for p in writable(folder))
     return (f"It ran in the sandbox: it could write only in {places}, "
             "and could not see keys or passwords.")

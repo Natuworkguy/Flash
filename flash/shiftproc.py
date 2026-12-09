@@ -35,6 +35,12 @@ from typing import Optional
 # Shifts at once, unless FLASH_PARALLEL_SHIFTS says another number.
 MOST = 4
 LIMIT_CEILING = 16
+# A shift's process touches its file this often, to say it is still the
+# shift and not some other process that got its number after a restart.
+BEAT_SECONDS = 15.0
+# A file left this long untouched, by a process this one did not start,
+# is a shift that is gone, whatever process holds its number now.
+STALE_SECONDS = 120.0
 
 
 def home() -> Path:
@@ -90,6 +96,71 @@ def _alive(pid: int) -> bool:
 _children: dict[str, subprocess.Popen] = {}
 
 
+def _going(spark_id: str, said: dict) -> bool:
+    """Whether the shift SAID (its file) is still going: its process is
+    there and is the shift. One this process started is known by its
+    handle; another's by its file, which the shift keeps touching. A file
+    from before a restart can name a number some other process now has."""
+
+    pid = int(said.get("pid") or 0)
+    if not _alive(pid):
+        return False
+    child = _children.get(spark_id)
+    if child is not None and child.pid == pid:
+        return True
+    try:
+        touched = _file(spark_id).stat().st_mtime
+    except OSError:
+        return False
+    return time.time() - touched < STALE_SECONDS
+
+
+def beat(spark_id: str, stop=None) -> None:
+    """Keep SPARK_ID's file fresh while this process runs its shift (on a
+    thread of its own, in the shift's process), until STOP is set."""
+
+    while stop is None or not stop.is_set():
+        with contextlib.suppress(OSError):
+            os.utime(_file(spark_id))
+        if stop is None:
+            time.sleep(BEAT_SECONDS)
+        elif stop.wait(BEAT_SECONDS):
+            return
+
+
+def package_root() -> str:
+    """The folder that holds Flash's own package, for a child Python to
+    find it wherever it starts: Flash run from its source folder is not
+    installed anywhere a fresh Python looks."""
+
+    return str(Path(__file__).resolve().parent.parent)
+
+
+def child_env(extra: Optional[dict] = None) -> dict:
+    """The environment for a Flash started as a process of its own: this
+    one's, with Flash's own package first on its path."""
+
+    env = {**os.environ, "FLASH_NO_LOADER": "1", **(extra or {})}
+    root = package_root()
+    parts = [p for p in env.get("PYTHONPATH", "").split(os.pathsep) if p]
+    if root not in parts:
+        parts.insert(0, root)
+    env["PYTHONPATH"] = os.pathsep.join(parts)
+    return env
+
+
+def log_tail(spark_id: str, chars: int = 1500) -> str:
+    """The end of what SPARK_ID's last shift process wrote, for when it
+    ended without doing its shift."""
+
+    try:
+        text = (home() / f"{spark_id}.log").read_text(
+            encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+    return text[-chars:].strip()
+
+
 def _read(spark_id: str) -> Optional[dict]:
     try:
         said = json.loads(_file(spark_id).read_text(encoding="utf-8"))
@@ -105,7 +176,7 @@ def _popen(spark_id: str, log: Path) -> subprocess.Popen:
             [sys.executable, "-m", "flash.spark_worker", spark_id],
             cwd=str(Path.home()), stdin=subprocess.DEVNULL, stdout=out,
             stderr=subprocess.STDOUT, start_new_session=True,
-            env={**os.environ, "FLASH_NO_LOADER": "1"})
+            env=child_env())
     finally:
         out.close()
 
@@ -121,7 +192,11 @@ def launch(
         return False
     where = home()
     where.mkdir(parents=True, exist_ok=True)
-    proc = popen(spark_id, where / f"{spark_id}.log")
+    log = where / f"{spark_id}.log"
+    # Each shift's own output: an old shift's lines are not this one's.
+    with contextlib.suppress(OSError):
+        log.unlink()
+    proc = popen(spark_id, log)
     _children[spark_id] = proc
     started = time.time()
     _file(spark_id).write_text(
@@ -132,7 +207,7 @@ def launch(
 
 def running(spark_id: str) -> bool:
     said = _read(spark_id)
-    return bool(said) and _alive(int(said.get("pid") or 0))
+    return bool(said) and _going(spark_id, said)
 
 
 def busy() -> list[str]:
@@ -168,7 +243,7 @@ def finished() -> list[tuple[str, float]]:
             with contextlib.suppress(OSError):
                 _file(spark_id).unlink()
             continue
-        if _alive(int(said.get("pid") or 0)):
+        if _going(spark_id, said):
             continue
         child = _children.pop(spark_id, None)
         if child is not None:
@@ -190,7 +265,7 @@ def stop_commands(spark_id: str) -> bool:
     if not said or sig is None:
         return False
     pid = int(said.get("pid") or 0)
-    if not _alive(pid):
+    if not _going(spark_id, said):
         return False
     try:
         os.kill(pid, sig)

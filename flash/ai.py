@@ -3184,20 +3184,35 @@ def _computer_command(arg: str) -> None:
 
 
 def _sandbox_command(arg: str) -> None:
-    """/sandbox [on|off], /sandbox auto [on|off]: whether every command
-    Flash runs goes in the OS sandbox, and whether in Ask first a
-    sandboxed one runs without asking."""
+    """/sandbox [on|off], /sandbox auto [on|off], /sandbox docker [IMAGE]
+    or system: whether every command Flash runs goes in the sandbox,
+    whether in Ask first a sandboxed one runs without asking, and which
+    sandbox it is."""
 
     from . import sandbox
 
-    words = arg.lower().split()
-    if words[:1] == ["auto"] and words[1:] in (["on"], ["off"]):
-        sandbox.set_setting(sandbox.AUTO_ALLOW_SETTING, words[1] == "on")
-    elif words in (["on"], ["off"]):
-        sandbox.set_setting(sandbox.SETTING, words[0] == "on")
+    words = arg.split()
+    lowered = [w.lower() for w in words]
+    if lowered[:1] == ["auto"] and lowered[1:] in (["on"], ["off"]):
+        sandbox.set_setting(sandbox.AUTO_ALLOW_SETTING, lowered[1] == "on")
+    elif lowered in (["on"], ["off"]):
+        sandbox.set_setting(sandbox.SETTING, lowered[0] == "on")
+    elif lowered[:1] in (["docker"], ["system"]) and len(words) <= 2:
+        sandbox.set_backend(lowered[0])
+        if len(words) == 2:
+            try:
+                sandbox.set_image(words[1])
+            except sandbox.SandboxError as exc:
+                warn(str(exc))
+                return
     elif words:
-        warn("Usage: /sandbox [on|off], or /sandbox auto [on|off]")
+        warn("Usage: /sandbox [on|off], /sandbox auto [on|off], or "
+             "/sandbox docker [IMAGE] | system")
         return
+    if sandbox.backend() == "docker":
+        console.print(Text(
+            f"The sandbox is a Docker container of {sandbox.image()}: a "
+            "command in it sees only the folder it works in.", style=DIM))
     console.print(Text(
         ("Every command Flash runs is in the sandbox: it writes only in "
          "the folder it works in and temp folders, and can't see keys."

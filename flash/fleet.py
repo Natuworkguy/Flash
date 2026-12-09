@@ -30,7 +30,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
 
-from . import worktrees
+from . import shiftproc, worktrees
 
 USAGE = ("Usage: /fleet [how many, or model, model]: the task. "
          "/fleet fix the login bug runs three; /fleet 4: ... or /fleet a, b: "
@@ -128,7 +128,7 @@ def _launch(member: Member, log: Path) -> subprocess.Popen:
             [sys.executable, "-m", "flash.fleet_worker", member.spec],
             cwd=member.path, stdin=subprocess.DEVNULL, stdout=out,
             stderr=subprocess.STDOUT, start_new_session=True,
-            env={**os.environ, "FLASH_NO_LOADER": "1"})
+            env=shiftproc.child_env())
     finally:
         out.close()
 
