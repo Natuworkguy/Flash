@@ -288,6 +288,11 @@ STATIC.update({
     "leaflet/leaflet.css": "text/css; charset=utf-8",
 })
 
+# jsQR, which reads the code from Open on phone on the expired page of a
+# phone whose camera the page can't watch live: shipped with Flash
+# (Apache licence, web/jsqr/LICENSE.txt), loaded only when scanning.
+STATIC["jsqr/jsQR.js"] = "text/javascript; charset=utf-8"
+
 # Mermaid, which draws the diagrams in replies and documents: shipped
 # with Flash as well, and loaded only once a diagram shows.
 STATIC.update({
@@ -355,6 +360,128 @@ SNIPPET_BEFORE = 50
 SNIPPET_AFTER = 110
 SEARCHED = ("user", "assistant", "thought")
 
+# On a phone, the expired page scans the code from Open on phone on the
+# computer, and signs in with it. Only a code for this same address is
+# followed: one for anywhere else is turned down, so a code put in front
+# of the camera cannot send the phone off to another site. With a camera
+# it can use (a secure page), it watches live; otherwise it takes a photo.
+SCAN_SCRIPT = r"""
+(() => {
+  const phone = matchMedia("(pointer: coarse)").matches
+    || /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
+  if (!phone) return;
+  document.body.classList.add("phone");
+  const $ = (id) => document.getElementById(id);
+  const said = $("said"), view = $("view"), video = view.querySelector("video");
+  const tell = (text, bad) => { said.textContent = text; said.classList.toggle("bad", !!bad); };
+  let stream = null, timer = 0, reader = null;
+
+  // The link from the code, when it is Flash's sign-in link for this
+  // very address: http(s), this host name, the top page, a token only.
+  function signInLink(text) {
+    let url;
+    try { url = new URL(String(text || "").trim()); } catch { return null; }
+    if (!/^https?:$/.test(url.protocol)) return null;
+    if (url.hostname.toLowerCase() !== location.hostname.toLowerCase()) return "elsewhere";
+    if (url.username || url.password || url.pathname !== "/" || url.hash) return null;
+    const keys = [...url.searchParams.keys()];
+    const token = url.searchParams.get("token") || "";
+    if (keys.length !== 1 || keys[0] !== "token" || !/^[A-Za-z0-9_-]{16,128}$/.test(token)) return null;
+    return url.href;
+  }
+
+  function found(text) {
+    const link = signInLink(text);
+    if (link === "elsewhere") return tell("That code is for a different address. Scan the code Flash shows for this one.", true), false;
+    if (!link) return tell("That isn't Flash's sign-in code. Scan the one in Open on phone.", true), false;
+    stop();
+    tell("Signing in…");
+    location.replace(link);
+    return true;
+  }
+
+  function loadReader() {
+    if (reader) return reader;
+    reader = new Promise((done, fail) => {
+      const tag = document.createElement("script");
+      tag.src = "/static/jsqr/jsQR.js";
+      tag.onload = () => (window.jsQR ? done(window.jsQR) : fail(new Error("no reader")));
+      tag.onerror = fail;
+      document.head.appendChild(tag);
+    });
+    return reader;
+  }
+
+  async function readPixels(source, width, height) {
+    const canvas = document.createElement("canvas");
+    const scale = Math.min(1, 1280 / Math.max(width, height));
+    canvas.width = Math.max(1, Math.round(width * scale));
+    canvas.height = Math.max(1, Math.round(height * scale));
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    ctx.drawImage(source, 0, 0, canvas.width, canvas.height);
+    const image = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    const jsQR = await loadReader();
+    const code = jsQR(image.data, image.width, image.height, { inversionAttempts: "attemptBoth" });
+    return code ? code.data : "";
+  }
+
+  function stop() {
+    clearTimeout(timer);
+    if (stream) stream.getTracks().forEach((t) => t.stop());
+    stream = null;
+    view.classList.remove("on");
+  }
+
+  async function watch() {
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" }, audio: false });
+    } catch {
+      tell("Flash couldn't use the camera. Take a photo of the code instead.");
+      return $("photo").click();
+    }
+    video.srcObject = stream;
+    view.classList.add("on");
+    tell("Point the camera at the code on your computer.");
+    await video.play().catch(() => {});
+    const detector = "BarcodeDetector" in window ? new BarcodeDetector({ formats: ["qr_code"] }) : null;
+    const look = async () => {
+      if (!stream) return;
+      try {
+        if (video.videoWidth) {
+          const text = detector
+            ? ((await detector.detect(video))[0] || {}).rawValue
+            : await readPixels(video, video.videoWidth, video.videoHeight);
+          if (text && found(text)) return;
+        }
+      } catch {}
+      timer = setTimeout(look, 250);
+    };
+    look();
+  }
+
+  $("scan-go").addEventListener("click", () => {
+    tell("");
+    if (window.isSecureContext && navigator.mediaDevices && navigator.mediaDevices.getUserMedia) watch();
+    else $("photo").click();
+  });
+  $("scan-stop").addEventListener("click", () => { stop(); tell(""); });
+  $("photo").addEventListener("change", async (event) => {
+    const file = event.target.files && event.target.files[0];
+    event.target.value = "";
+    if (!file) return;
+    tell("Reading the code…");
+    try {
+      const bitmap = await createImageBitmap(file);
+      const text = await readPixels(bitmap, bitmap.width, bitmap.height);
+      if (!text) return tell("No code in that photo. Try again, closer and straight on.", true);
+      found(text);
+    } catch {
+      tell("Flash couldn't read that photo. Try again.", true);
+    }
+  });
+})();
+"""
+
 EXPIRED_PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Flash</title><style>
@@ -363,11 +490,38 @@ background:#262624;color:#f5f4ef;font:15px/1.6 -apple-system,system-ui,
 sans-serif;text-align:center;padding:24px;box-sizing:border-box}
 @media (prefers-color-scheme:light){body{background:#faf9f5;color:#1f1e1d}}
 h1{font-size:22px;margin:0 0 8px}p{margin:0;opacity:.7;max-width:420px}
-code{font-size:13px}</style></head><body><div>
+code{font-size:13px}
+#scan{display:none;margin-top:28px}
+.phone #scan{display:block}
+#scan button{font:inherit;font-weight:600;border:0;border-radius:12px;
+padding:12px 20px;background:#d97757;color:#fff;cursor:pointer}
+#scan .how{margin-top:12px;font-size:13px}
+#scan .said{margin-top:12px;font-size:13px;opacity:1;min-height:1.6em}
+#scan .said.bad{color:#e5534b}
+#view{display:none;margin:16px auto 0;width:min(78vw,320px);aspect-ratio:1;
+border-radius:16px;overflow:hidden;background:#000;position:relative}
+#view.on{display:block}
+#view video{width:100%;height:100%;object-fit:cover;display:block}
+#view i{position:absolute;inset:14%;border:2px solid rgba(255,255,255,.85);
+border-radius:12px}
+#view+button{margin-top:12px}
+#scan .quiet{background:transparent;color:inherit;opacity:.7;
+font-weight:500;display:none}
+#view.on+.quiet{display:inline-block}
+#photo{display:none}</style></head><body><div>
 <h1>This link has expired</h1>
 <p>Flash makes a new link each time it starts. Open the one it printed
 in your terminal, or run <code>flash --web</code> again.</p>
-</div></body></html>"""
+<div id="scan">
+<button type="button" id="scan-go">Scan the code to sign in</button>
+<p class="how">On your computer, open Flash and choose Open on phone,
+then scan the code it shows.</p>
+<div id="view"><video playsinline muted></video><i></i></div>
+<button type="button" class="quiet" id="scan-stop">Cancel</button>
+<input type="file" id="photo" accept="image/*" capture="environment">
+<p class="said" id="said" role="status"></p>
+</div>
+</div><script>""" + SCAN_SCRIPT + """</script></body></html>"""
 
 # For a browser signed out from Settings, Security.
 SIGNED_OUT_PAGE = EXPIRED_PAGE.replace(

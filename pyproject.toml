@@ -70,6 +70,8 @@ flash = [
     "web/leaflet/*.js",
     "web/leaflet/*.css",
     "web/leaflet/*.txt",
+    "web/jsqr/*.js",
+    "web/jsqr/*.txt",
     "web/*.txt",
 ]
 

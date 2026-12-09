@@ -6398,3 +6398,36 @@ class TestDeviceScreen:
                        "/api/device-screen/..%2Fsecret")[0] == 404
         assert request(server, "GET", "/api/device-screen/ab12",
                        token=False)[0] == 403
+
+
+class TestScanToSignIn:
+    def test_the_expired_page_can_scan_the_phone_code(self, server):
+        status, body = request(
+            server, "GET", "/", token=False,
+            headers={"Cookie": f"{server.cookie_name}=from-last-time"},
+        )
+
+        assert status == 403
+        assert b"Scan the code to sign in" in body
+        assert b"/static/jsqr/jsQR.js" in body
+        # Only a link for this same address is followed.
+        assert b"location.hostname" in body
+
+    def test_the_signed_out_page_can_scan_too(self):
+        assert "Scan the code to sign in" in web.SIGNED_OUT_PAGE
+        assert "This browser was signed out" in web.SIGNED_OUT_PAGE
+
+    def test_the_code_reader_is_served_without_the_token(self, server):
+        port = server.port
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        conn.request("GET", "/static/jsqr/jsQR.js",
+                     headers={"Host": f"127.0.0.1:{port}"})
+        response = conn.getresponse()
+        body = response.read()
+        conn.close()
+
+        assert response.status == 200
+        assert response.getheader("Content-Type").startswith(
+            "text/javascript")
+        assert b"jsQR" in body[:600]
+        assert (web.WEB_DIR / "jsqr" / "LICENSE.txt").is_file()

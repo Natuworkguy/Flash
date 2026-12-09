@@ -4634,6 +4634,7 @@ body.resizing-viewer iframe { pointer-events: none; }
 #phone .dialog { width: min(400px, 100%); text-align: center; }
 #qr { display: inline-block; margin: 18px 0 14px; padding: 12px; background: #fff; border-radius: 16px; line-height: 0; }
 #qr svg { width: 220px; height: 220px; display: block; shape-rendering: crispEdges; }
+.phone-again { margin: 14px 0 0; font-size: 13px; }
 .link { font: 12px var(--mono); color: var(--text-3); word-break: break-all; background: var(--hover); padding: 8px 10px; border-radius: 9px; text-align: left; }
 .dialog code { background: var(--hover); border: 1px solid var(--border); padding: 2px 6px; border-radius: 6px; }
 
@@ -29540,7 +29541,7 @@ async function openPhone() {
   showOverlay($("#phone"));
   const link = await api("/api/qr").catch(() => null);
   if (link && link.lan) {
-    body.innerHTML = `<h2>Open on your phone</h2><p class="sub">Point your camera at the code. Your phone has to be on the same network.</p><div id="qr">${link.svg}</div><div class="link"></div>`;
+    body.innerHTML = `<h2>Open on your phone</h2><p class="sub">Point your camera at the code. Your phone has to be on the same network.</p><div id="qr">${link.svg}</div><div class="link"></div><p class="sub phone-again">Phone showing "This link has expired"? Tap Scan the code to sign in there, and scan this one.</p>`;
     body.querySelector(".link").textContent = link.url;
   } else {
     body.innerHTML = `<h2>Open on your phone</h2><p class="sub" style="margin-top:10px">Right now only this computer can reach Flash. Open it to your network and the code to scan shows here.</p><p class="sub lan-warn">Anyone on the network with the link can use Flash as you, and it travels unencrypted, so do this only on a network you trust.</p><div class="dialog-buttons"></div>`;
