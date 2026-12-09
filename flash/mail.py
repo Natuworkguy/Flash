@@ -232,6 +232,10 @@ def settings() -> dict:
             {"name": p.name, "label": p.label, "domains": p.domains}
             for _, p in extensions.mail_providers()
         ],
+        # Where the briefing opens mail: the desktop apps found here,
+        # and the choice made.
+        "apps": desktop_apps(),
+        "open": open_settings(),
     }
 
 
@@ -567,6 +571,165 @@ def _opened(message_id: str, account: dict, given: str = "") -> dict:
     return {key: found.get(key, "") for key in ("link", "service", "opens")}
 
 
+# --- Desktop apps ---------------------------------------------------------
+
+# Mail apps that may be installed on this computer, in the order one is
+# picked when none was chosen: (id, name, where it is on a Mac, on
+# Windows under Program Files, and its command elsewhere). The
+# computer's own mail app comes last, as it is there whether or not it
+# is set up.
+DESKTOP_APPS = (
+    ("outlook", "Outlook", ("Microsoft Outlook.app",),
+     ("Microsoft Office/root/Office16/OUTLOOK.EXE",
+      "Microsoft Office/Office16/OUTLOOK.EXE"), ""),
+    ("spark", "Spark", ("Spark Desktop.app", "Spark.app"), (), ""),
+    ("mimestream", "Mimestream", ("Mimestream.app",), (), ""),
+    ("airmail", "Airmail", ("Airmail 5.app", "Airmail.app"), (), ""),
+    ("proton", "Proton Mail", ("Proton Mail.app",),
+     ("Proton/Proton Mail/Proton Mail.exe",), ""),
+    ("thunderbird", "Thunderbird", ("Thunderbird.app",),
+     ("Mozilla Thunderbird/thunderbird.exe",), "thunderbird"),
+    ("evolution", "Evolution", (), (), "evolution"),
+    ("geary", "Geary", (), (), "geary"),
+    ("mail", "Mail", ("Mail.app",), (), ""),
+)
+# How mail opens from the briefing: in a desktop app for every account,
+# in the one picked for each, or on the web.
+OPEN_MODES = ("all", "pick", "web")
+
+
+def _open_path() -> Path:
+    return FLASH_DIR / "mail-open.json"
+
+
+def _app_place(entry: tuple) -> str:
+    """Where ENTRY's app is on this computer, or "" when it is not."""
+
+    import shutil
+    import sys
+
+    _, _, mac, windows, command = entry
+    if sys.platform == "darwin":
+        for name in mac:
+            for folder in ("/Applications", "/System/Applications",
+                           str(Path.home() / "Applications")):
+                if (Path(folder) / name).exists():
+                    return str(Path(folder) / name)
+        return ""
+    if sys.platform == "win32":
+        for folder in (os.environ.get("ProgramFiles", ""),
+                       os.environ.get("ProgramFiles(x86)", ""),
+                       os.environ.get("LOCALAPPDATA", "") + "/Programs"):
+            for name in windows:
+                if folder and (Path(folder) / name).exists():
+                    return str(Path(folder) / name)
+        return ""
+    return (shutil.which(command) or "") if command else ""
+
+
+def desktop_apps() -> list[dict]:
+    """The mail apps installed on this computer: {"id", "name"} each, in
+    the order one is picked."""
+
+    return [{"id": e[0], "name": e[1]} for e in DESKTOP_APPS
+            if _app_place(e)]
+
+
+def open_settings() -> dict:
+    """How mail opens: {"mode", "app" (for every account), "accounts"
+    (the app picked for each, or "web")}."""
+
+    try:
+        data = json.loads(_open_path().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        data = {}
+    data = data if isinstance(data, dict) else {}
+    mode = data.get("mode") if data.get("mode") in OPEN_MODES else "all"
+    picked = data.get("accounts") if isinstance(
+        data.get("accounts"), dict) else {}
+    return {"mode": mode, "app": str(data.get("app") or ""),
+            "accounts": {str(k): str(v) for k, v in picked.items()}}
+
+
+def set_open_settings(mode: str, app: str = "",
+                      accounts: Optional[dict] = None) -> dict:
+    """Save how mail opens. Raises MailError for a mode or an app that
+    is not there."""
+
+    if mode not in OPEN_MODES:
+        raise MailError("Open mail in a desktop app for every account "
+                        "(all), the one picked for each (pick), or on "
+                        "the web (web).")
+    known = {e[0] for e in DESKTOP_APPS} | {"web", ""}
+    picked = {str(k): str(v) for k, v in (accounts or {}).items()}
+    for value in [app, *picked.values()]:
+        if value not in known:
+            raise MailError(f"{value!r} is not a mail app Flash knows.")
+    data = {"mode": mode, "app": app, "accounts": picked}
+    _open_path().parent.mkdir(parents=True, exist_ok=True)
+    _open_path().write_text(json.dumps(data, indent=1), encoding="utf-8")
+    return open_settings()
+
+
+def app_for(address: str, installed: Optional[list] = None) -> dict:
+    """The desktop app mail to ADDRESS opens in, {"id", "name"}, or {}
+    when it opens on the web: the one picked for it, the one picked for
+    every account, or the first installed."""
+
+    installed = desktop_apps() if installed is None else installed
+    if not installed:
+        return {}
+    chosen = open_settings()
+    if chosen["mode"] == "web":
+        return {}
+    by_id = {a["id"]: a for a in installed}
+    if chosen["mode"] == "pick":
+        wanted = next((v for k, v in chosen["accounts"].items()
+                       if _same(k, address)), "")
+        if wanted == "web":
+            return {}
+        if wanted in by_id:
+            return by_id[wanted]
+    return by_id.get(chosen["app"]) or installed[0]
+
+
+def open_in_app(app_id: str, message_id: str = "") -> str:
+    """Open the message with MESSAGE_ID in the desktop app APP_ID, or the
+    app itself where it cannot be told which message. What it opened:
+    "message" or "inbox". Raises MailError for an app that is not
+    installed."""
+
+    import subprocess  # nosec B404 -- a fixed app, given as arguments
+    import sys
+
+    entry = next((e for e in DESKTOP_APPS if e[0] == app_id), None)
+    place = _app_place(entry) if entry else ""
+    if not place:
+        raise MailError(f"{app_id!r} is not installed on this computer.")
+    found = str(message_id or "").strip().strip("<>").strip()
+    if not re.match(r"^[^\s<>\"']{3,300}$", found):
+        found = ""
+    args: list[str]
+    opens = "inbox"
+    if sys.platform == "darwin":
+        args = ["open", "-a", place]
+        if app_id == "mail" and found:
+            args.append(f"message://%3C{quote(found, safe='@')}%3E")
+            opens = "message"
+    elif app_id in ("thunderbird",) and found:
+        args = [place, f"mid:{found}"]
+        opens = "message"
+    else:
+        args = [place]
+    try:
+        subprocess.Popen(  # nosec B603
+            args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            start_new_session=True)
+    except OSError as exc:
+        raise MailError(f"Could not open {entry[1]}: {exc}") from None
+    return opens
+
+
 # --- Reading -------------------------------------------------------------
 
 
@@ -669,6 +832,167 @@ def _html_text(html: str) -> str:
     text = "".join(parser.out)
     text = re.sub(r"[ \t\r\f\v]+", " ", text)
     return re.sub(r"\n\s*\n+", "\n\n", text).strip()
+
+
+class _Markdown(HTMLParser):
+    """An HTML email as markdown: its headings, emphasis, links and lists
+    kept, its styles, scripts and pictures (tracking pixels among them)
+    left out."""
+
+    SKIP = {"style", "script", "head", "title", "noscript"}
+    BLOCK = {"p", "div", "table", "tr", "section", "article", "header",
+             "footer", "blockquote", "ul", "ol"}
+    HEAD = {"h1": "## ", "h2": "## ", "h3": "### ", "h4": "### "}
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.out: list[str] = []
+        self.skipping = 0
+        self.href: list[str] = []
+        self.lists: list[list] = []
+
+    def _gap(self, lines: int = 2) -> None:
+        self.out.append("\n" * lines)
+
+    def handle_starttag(self, tag, attrs):
+        if tag in self.SKIP:
+            self.skipping += 1
+            return
+        if self.skipping:
+            return
+        if tag == "br":
+            self.out.append("\n")
+        elif tag in self.HEAD:
+            self._gap()
+            self.out.append(self.HEAD[tag])
+        elif tag in ("ul", "ol"):
+            self.lists.append([tag, 0])
+            self._gap(1)
+        elif tag == "li":
+            kind = self.lists[-1] if self.lists else ["ul", 0]
+            kind[1] += 1
+            self.out.append("\n" + ("  " * max(0, len(self.lists) - 1))
+                            + (f"{kind[1]}. " if kind[0] == "ol" else "- "))
+        elif tag in self.BLOCK:
+            self._gap()
+        elif tag in ("td", "th"):
+            self.out.append(" ")
+        elif tag in ("b", "strong"):
+            self.out.append("**")
+        elif tag in ("i", "em"):
+            self.out.append("*")
+        elif tag == "hr":
+            self._gap()
+        elif tag == "a":
+            href = str(dict(attrs).get("href") or "").strip()
+            ok = re.match(r"^https?://\S+$", href)
+            self.href.append(href if ok else "")
+            if ok:
+                self.out.append("[")
+
+    def handle_endtag(self, tag):
+        if tag in self.SKIP:
+            self.skipping = max(0, self.skipping - 1)
+            return
+        if self.skipping:
+            return
+        if tag in self.HEAD or tag in self.BLOCK:
+            if tag in ("ul", "ol") and self.lists:
+                self.lists.pop()
+            self._gap()
+        elif tag in ("b", "strong"):
+            self.out.append("**")
+        elif tag in ("i", "em"):
+            self.out.append("*")
+        elif tag == "a" and self.href:
+            href = self.href.pop()
+            if href:
+                self.out.append(f"]({href})")
+
+    def handle_data(self, data):
+        if not self.skipping:
+            self.out.append(re.sub(r"\s+", " ", data))
+
+
+def _html_markdown(html: str) -> str:
+    parser = _Markdown()
+    try:
+        parser.feed(html)
+        parser.close()
+    except (ValueError, AssertionError):
+        pass
+    text = "".join(parser.out)
+    # Emphasis or a link round nothing but spaces is only markup.
+    text = re.sub(r"\*\*(\s*)\*\*", r"\1", text)
+    text = re.sub(r"(?<!\*)\*(\s+)\*(?!\*)", r"\1", text)
+    # Spaces just inside the marks would stop them reading as bold.
+    text = re.sub(r"\*\*([ \t]*)([^*\n]+?)([ \t]*)\*\*", r"\1**\2**\3",
+                  text)
+    text = re.sub(r"\[\s*\]\([^)]*\)", "", text)
+    text = re.sub(r"[ \t\r\f\v]+", " ", text)
+    text = re.sub(r" *\n *", "\n", text)
+    return re.sub(r"\n{3,}", "\n\n", text).strip()
+
+
+# How much of a message a preview shows, as markdown.
+PREVIEW_CHARS = 2000
+_QUOTED = re.compile(
+    r"^(?:On .{4,200}wrote:\s*$|-{2,} ?Original Message ?-{2,}|_{8,}\s*$"
+    r"|From: .+\n(?:Sent|Date): )", re.M)
+_INVISIBLE = re.compile("[\u200b-\u200f\u2060\ufeff\u034f\u00ad]")
+
+
+def preview(text: str, most: int = PREVIEW_CHARS) -> str:
+    """TEXT as it reads best in a preview: without the earlier messages
+    quoted under a reply, the signature, pictures or invisible filler,
+    and long bare links shortened to their site."""
+
+    text = _INVISIBLE.sub("", str(text or "").replace("\r\n", "\n"))
+    cut = _QUOTED.search(text)
+    if cut and cut.start() > 0:
+        text = text[:cut.start()]
+    text = "\n".join(line for line in text.split("\n")
+                     if not line.lstrip().startswith(">"))
+    text = re.split(r"\n-- ?\n", text, maxsplit=1)[0]
+    text = re.sub(r"!\[[^\]]*\]\([^)]*\)", "", text)
+
+    def short(match: re.Match) -> str:
+        url = match.group(2)
+        if len(url) <= 48:
+            return match.group(0)
+        site = re.sub(r"^https?://(www\.)?", "", url).split("/")[0]
+        return f"{match.group(1)}[{site}]({url})"
+
+    text = re.sub(r"(^|[\s(])(https?://[^\s<>()\[\]]+)", short, text)
+    text = re.sub(r"[ \t]+\n", "\n", text)
+    text = re.sub(r"\n{3,}", "\n\n", text).strip()
+    if len(text) <= most:
+        return text
+    return text[:most].rsplit(" ", 1)[0].rstrip() + "…"
+
+
+def _readable(message: email.message.EmailMessage) -> str:
+    """MESSAGE's text for reading in a preview: its plain text, or its
+    HTML as markdown when it has no plain text."""
+
+    plain, html = "", ""
+    for part in message.walk():
+        if part.is_multipart() or part.get_filename() or \
+                part.get_content_disposition() == "attachment":
+            continue
+        kind = part.get_content_type()
+        if kind not in ("text/plain", "text/html"):
+            continue
+        try:
+            text = str(part.get_content())
+        except (LookupError, ValueError, AssertionError):
+            text = (part.get_payload(decode=True) or b"").decode(
+                "utf-8", "replace")
+        if kind == "text/plain" and not plain:
+            plain = text
+        elif kind == "text/html" and not html:
+            html = text
+    return preview(plain.strip() or _html_markdown(html))
 
 
 def _body(message: email.message.EmailMessage) -> tuple[str, list[str]]:
@@ -814,6 +1138,8 @@ def _inbox(
             "date": _date(message),
             "unread": b"\\Seen" not in flags,
             "snippet": " ".join(text.split())[:SNIPPET_CHARS],
+            "preview": _readable(message),
+            "message_id": _header(message, "Message-ID"),
             "attachments": len(attached),
             **_opened(_header(message, "Message-ID"), account),
             "account": account["address"],
@@ -845,6 +1171,10 @@ def _provider_inbox(
             "unread": bool(message.get("unread")),
             "snippet": " ".join(
                 str(message.get("snippet") or "").split())[:SNIPPET_CHARS],
+            "preview": preview(str(message.get("preview")
+                                   or message.get("body")
+                                   or message.get("snippet") or "")),
+            "message_id": "",
             "attachments": int(message.get("attachments") or 0),
             **_opened("", account, str(message.get("link") or "")),
             "account": account["address"],

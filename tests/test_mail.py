@@ -148,11 +148,13 @@ def server(monkeypatch):
 # --- Settings ------------------------------------------------------------
 
 
-def test_nothing_is_set_up_at_first():
+def test_nothing_is_set_up_at_first(monkeypatch):
+    monkeypatch.setattr(mail, "desktop_apps", lambda: [])
     assert not mail.configured()
     assert mail.settings() == {
         "accounts": [], "configured": False, "default": "",
-        "providers": [],
+        "providers": [], "apps": [],
+        "open": {"mode": "all", "app": "", "accounts": {}},
     }
     with pytest.raises(mail.MailError, match="not set up"):
         mail.inbox()

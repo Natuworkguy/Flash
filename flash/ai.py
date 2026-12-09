@@ -6567,6 +6567,15 @@ def _briefing_command() -> None:
                         else f"chat {card['spark']}")
     elif action == "open" and kind == "team":
         _sparks_command(f"teamchat {card['team']}")
+    elif action == "open" and kind == "email" and \
+            (card.get("app") or {}).get("id"):
+        # In the desktop mail app it opens in, on this computer.
+        from . import mail
+
+        try:
+            mail.open_in_app(card["app"]["id"], card.get("message_id", ""))
+        except mail.MailError as exc:
+            console.print(Text(str(exc), style=WARN))
     elif action == "open" and kind == "email" and card.get("link"):
         import webbrowser
 

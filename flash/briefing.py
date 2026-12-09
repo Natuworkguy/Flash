@@ -26,6 +26,8 @@ LOOK_BACK = DAY
 LOOK_AHEAD = DAY
 # How much of one card's words it keeps, and how many of each kind.
 BODY_CHARS = 600
+# An email's preview is longer, as markdown: enough to read it from the card.
+EMAIL_BODY_CHARS = 2000
 TITLE_CHARS = 120
 MOST_EACH = 8
 MOST_CARDS = 40
@@ -80,13 +82,13 @@ def _clip(text: str, most: int, one_line: bool = False) -> str:
 
 
 def _card(kind: str, key: str, title: str, body: str, at: float,
-          **extra: Any) -> dict:
+          most: int = BODY_CHARS, **extra: Any) -> dict:
     return {
         "id": f"{kind}:{key}",
         "kind": kind,
         "label": KINDS[kind],
         "title": _clip(title, TITLE_CHARS, True) or KINDS[kind],
-        "body": _clip(body, BODY_CHARS),
+        "body": _clip(body, most),
         "at": float(at or 0.0),
         **extra,
     }
@@ -521,13 +523,20 @@ def _email_cards() -> list[dict]:
     cards = []
     # Which address each came to, once there is more than one it could.
     several = len(mail.addresses()) > 1
+    # Looked for once: the desktop apps each card may open in.
+    installed = mail.desktop_apps()
     for message in mail.inbox(unread=True, limit=MOST_EACH):
         sender = re.sub(r"\s*<[^>]*>", "", message.get("from") or "")
         account = message.get("account", "")
         cards.append(_card(
             "email", f"{account}:{message.get('uid')}",
             message.get("subject") or "(no subject)",
-            message.get("snippet") or "", message.get("at") or 0.0,
+            message.get("preview") or message.get("snippet") or "",
+            message.get("at") or 0.0, most=EMAIL_BODY_CHARS,
+            markdown=True,
+            app=mail.app_for(account, installed),
+            message_id=message.get("message_id", ""),
+            attachments=int(message.get("attachments") or 0),
             who=sender.strip('" ') or message.get("from") or "",
             uid=message.get("uid"), account=account,
             to=account if several else "",

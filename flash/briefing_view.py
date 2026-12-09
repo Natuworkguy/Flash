@@ -59,7 +59,8 @@ CHECK = "✓" if _UNICODE_OK else "v"
 
 
 def actions(card: dict) -> tuple[str, ...]:
-    if card["kind"] == "email" and not card.get("link"):
+    if card["kind"] == "email" and not card.get("link") \
+            and not (card.get("app") or {}).get("id"):
         return ("reply", "ask", "dismiss")
     return ACTIONS.get(card["kind"], DEFAULT_ACTIONS)
 
@@ -68,6 +69,8 @@ def open_name(card: dict) -> str:
     """What the open key says for CARD: an email names the app it opens
     in."""
 
+    if card["kind"] == "email" and (card.get("app") or {}).get("name"):
+        return f"open in {card['app']['name']}"
     if card["kind"] == "email" and card.get("service"):
         return f"open in {card['service']}"
     return OPEN_NAMES.get(card["kind"], "chat")

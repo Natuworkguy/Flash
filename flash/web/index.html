@@ -2641,7 +2641,7 @@ body.page-projects #dock, body.page-settings #dock, body.page-tool #dock { displ
 .look-rows .setting-row { padding: 10px 12px 10px 16px; flex-wrap: wrap; row-gap: 10px; }
 .progress-email .field-input { font: 13.5px var(--sans); color: var(--text); background: var(--bg); border: 1px solid var(--border-strong); border-radius: 9px; padding: 7px 10px; width: min(260px, 100%); outline: 0; }
 .progress-email .field-input:focus { border-color: var(--accent); }
-.progress-email select { font: 13.5px var(--sans); color: var(--text); background: var(--bg); border: 1px solid var(--border-strong); border-radius: 9px; padding: 7px 10px; max-width: 260px; outline: 0; }
+.progress-email select, .open-mail select { font: 13.5px var(--sans); color: var(--text); background: var(--bg); border: 1px solid var(--border-strong); border-radius: 9px; padding: 7px 10px; max-width: 260px; outline: 0; }
 .progress-email .buttons { margin-top: 4px; }
 .progress-problem { color: var(--del); margin: 4px 0 0; }
 .look-rows .setting-row .what { flex: 1 1 180px; }
@@ -4826,6 +4826,30 @@ select:not([multiple]) { -webkit-appearance: none; appearance: none; background-
 .bf-body { margin-top: 3px; font-size: 14px; line-height: 1.5; color: var(--text-2); white-space: pre-line; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .bf-body:empty { display: none; }
 .bf-card.open .bf-body { -webkit-line-clamp: unset; display: block; }
+/* An email's preview: the message itself, as markdown, on a sheet of its
+   own under the subject, faded where it is cut until opened whole. */
+.bf-body.bf-md { display: block; white-space: normal; margin-top: 10px; padding: 12px 14px; border-radius: 11px; background: color-mix(in srgb, var(--text) 3.5%, var(--surface)); border: 1px solid var(--border); font-size: 14px; line-height: 1.6; color: var(--text-2); max-height: 13.5em; -webkit-mask-image: linear-gradient(to bottom, #000 72%, transparent); mask-image: linear-gradient(to bottom, #000 72%, transparent); }
+.bf-body.bf-md.whole { -webkit-mask-image: none; mask-image: none; }
+.bf-card.open .bf-body.bf-md { max-height: none; -webkit-mask-image: none; mask-image: none; }
+.bf-md > * { margin: 0; }
+.bf-md > * + * { margin-top: 0.7em; }
+.bf-md h1, .bf-md h2, .bf-md h3, .bf-md h4 { font: 600 14.5px/1.4 var(--sans); color: var(--text); }
+.bf-md p { overflow-wrap: anywhere; }
+.bf-md strong, .bf-md b { color: var(--text); font-weight: 600; }
+.bf-md a { color: var(--accent); text-decoration: none; overflow-wrap: anywhere; }
+.bf-md a:hover { text-decoration: underline; }
+.bf-md ul, .bf-md ol { padding-left: 1.3em; }
+.bf-md li + li { margin-top: 0.25em; }
+.bf-md blockquote { padding: 2px 0 2px 12px; border-left: 3px solid var(--border-strong); color: var(--text-3); }
+.bf-md code { font: 12.5px var(--mono); background: var(--hover); padding: 1px 5px; border-radius: 5px; }
+.bf-md pre { overflow-x: auto; padding: 10px 12px; border-radius: 9px; background: var(--code-bg); }
+.bf-md table { border-collapse: collapse; font-size: 13px; }
+.bf-md td, .bf-md th { padding: 4px 8px; border: 1px solid var(--border); }
+.bf-md img, .bf-md .code-head, .bf-md .diagram-acts { display: none; }
+.bf-md hr { border: 0; border-top: 1px solid var(--border); }
+.bf-files { display: inline-flex; align-items: center; gap: 6px; margin-top: 8px; font-size: 12.5px; color: var(--text-3); }
+.bf-files svg { width: 14px; height: 14px; }
+.bf-card[data-kind="email"] .bf-more { margin-top: 8px; }
 .bf-more { justify-self: start; margin-top: 2px; padding: 0; border: 0; background: none; font-size: 13px; font-weight: 500; color: var(--text-3); cursor: pointer; }
 .bf-more:hover { color: var(--text); }
 .bf-more[hidden] { display: none; }
@@ -19078,6 +19102,79 @@ async function drawEmail(body) {
     } catch (error) { trashRow.setAttribute("aria-checked", !on); showFailure(error); }
   };
   body.querySelector(".email-body").after(trashRow);
+  // Where the briefing's "Open in" button takes an email.
+  trashRow.insertAdjacentHTML("afterend", `<h2 class="settings-section settings-gap">Open mail in</h2><p class="settings-sub">Where an email's Open button in the briefing takes you. A desktop app is used only on the computer Flash runs on; on a phone, mail opens on the web.</p><div class="open-mail look-rows"></div>`);
+  drawOpenMail(body.querySelector(".open-mail"), e);
+}
+
+const OPEN_MODES = [["all", "One app for all"], ["pick", "Choose for each"], ["web", "Web"]];
+
+function drawOpenMail(host, e) {
+  if (!host.isConnected) return;
+  const apps = e.apps || [];
+  const open = e.open || { mode: "all", app: "", accounts: {} };
+  host.textContent = "";
+  if (!apps.length) {
+    const none = el("div", "setting-row static", `<span class="what"><b>No mail app found</b><span>Flash looked for desktop mail apps on this computer and found none, so mail opens on the web. Install one and come back here.</span></span>`);
+    host.appendChild(none);
+    return;
+  }
+  const save = async (next) => {
+    try {
+      const r = await command("email-open", "", null, { mode: open.mode, app: open.app, accounts: open.accounts, ...next });
+      e = r.email;
+      drawOpenMail(host, e);
+    } catch (error) { showFailure(error); drawOpenMail(host, e); }
+  };
+  const select = (label, value, choices, onPick) => {
+    const s = el("select");
+    s.setAttribute("aria-label", label);
+    for (const [id, name] of choices) {
+      const option = el("option");
+      option.value = id;
+      option.textContent = name;
+      option.selected = id === value;
+      s.appendChild(option);
+    }
+    s.onchange = () => onPick(s.value);
+    return s;
+  };
+
+  const mode = el("div", "setting-row static", `<span class="what"><b>Open with</b><span></span></span><span class="side"><span class="seg" role="radiogroup" aria-label="Open with"></span></span>`);
+  mode.querySelector(".what span").textContent = open.mode === "web"
+    ? "Every account opens in your browser."
+    : open.mode === "pick" ? "Each account opens where you pick below." : "Every account opens in the same app.";
+  const seg = mode.querySelector(".seg");
+  for (const [id, name] of OPEN_MODES) {
+    const b = el("button", open.mode === id ? "on" : "");
+    b.type = "button";
+    b.textContent = name;
+    b.setAttribute("role", "radio");
+    b.setAttribute("aria-checked", open.mode === id);
+    b.onclick = () => { if (open.mode !== id) save({ mode: id }); };
+    seg.appendChild(b);
+  }
+  host.appendChild(mode);
+
+  const appChoices = apps.map((a) => [a.id, a.name]);
+  const firstApp = (id) => (apps.some((a) => a.id === id) ? id : apps[0].id);
+  if (open.mode === "all") {
+    const row = el("div", "setting-row static", `<span class="what"><b>App</b><span>Found on this computer.</span></span><span class="side"></span>`);
+    row.querySelector(".side").appendChild(select("Mail app for every account", firstApp(open.app), appChoices, (id) => save({ app: id })));
+    host.appendChild(row);
+  } else if (open.mode === "pick") {
+    const addresses = (e.accounts || []).map((a) => a.address).filter(Boolean);
+    if (!addresses.length) {
+      host.appendChild(el("div", "setting-row static", `<span class="what"><b>No accounts yet</b><span>Connect an account above, then pick where it opens.</span></span>`));
+    }
+    for (const address of addresses) {
+      const row = el("div", "setting-row static", `<span class="what"><b></b></span><span class="side"></span>`);
+      row.querySelector("b").textContent = address;
+      const picked = open.accounts[address] || firstApp(open.app);
+      row.querySelector(".side").appendChild(select(`Open mail to ${address} in`, picked, [...appChoices, ["web", "Web"]], (id) => save({ accounts: { ...open.accounts, [address]: id } })));
+      host.appendChild(row);
+    }
+  }
 }
 
 const PROGRESS_KINDS = [["start", "Started"], ["plan", "Plan steps"], ["ask", "Needs you"], ["end", "Done or stopped"]];
@@ -28101,12 +28198,19 @@ const briefing = { cards: [], at: 0, seen: new Set() };
 const briefEl = document.getElementById("briefing");
 const briefFeed = briefEl.querySelector(".bf-feed");
 
+// Whether the page is on the computer Flash runs on: only there does a
+// desktop mail app open where the person is looking.
+const ON_THIS_COMPUTER = ["127.0.0.1", "localhost", "::1", "[::1]"].includes(location.hostname);
+// The desktop app an email card opens in, when it opens in one here.
+const mailApp = (card) => (card.kind === "email" && ON_THIS_COMPUTER && card.app && card.app.id ? card.app : null);
+
 function briefActions(card) {
-  const open = card.kind === "spark" ? "Report" : card.kind === "email" && card.link ? (card.service ? `Open in ${card.service}` : "Open") : card.kind === "team" || (card.kind === "ping" && card.team) ? "Team chat" : card.kind === "ping" ? "Spark" : "Chat";
+  const app = mailApp(card);
+  const open = card.kind === "spark" ? "Report" : app ? `Open in ${app.name}` : card.kind === "email" && card.link ? (card.service ? `Open in ${card.service}` : "Open") : card.kind === "team" || (card.kind === "ping" && card.team) ? "Team chat" : card.kind === "ping" ? "Spark" : "Chat";
   const acts = [];
   if (["email", "imessage", "spark", "chat", "ping"].includes(card.kind)) acts.push({ act: "reply", label: "Reply", icon: "reply", key: "r" });
   if (card.kind === "imessage" && card.markable) acts.push({ act: "read", label: "Mark read", icon: "check", key: "m" });
-  if (card.chat || card.team || card.kind === "spark" || card.kind === "ping" || (card.kind === "email" && card.link)) acts.push({ act: "open", label: open, icon: card.kind === "email" ? "external" : "chevRight", key: "o" });
+  if (card.chat || card.team || card.kind === "spark" || card.kind === "ping" || (card.kind === "email" && (card.link || app))) acts.push({ act: "open", label: open, icon: card.kind === "email" ? "external" : "chevRight", key: "o" });
   acts.push({ act: "ask", label: "Ask Flash", icon: "bolt", key: "a" });
   acts.push({ act: "dismiss", label: "Dismiss", icon: "x", key: "d" });
   return acts;
@@ -28129,11 +28233,15 @@ function briefCard(card, i) {
   const acts = briefActions(card);
   const dismiss = acts.find((a) => a.act === "dismiss");
   sec.innerHTML = `<span class="bf-icon" aria-hidden="true">${icon(BRIEF_ICON[card.kind] || "dot")}</span>
-    <div class="bf-meta">${meta.join("<span aria-hidden=\"true\">·</span>")}</div><h2 class="bf-title"></h2><div class="bf-body"></div><button type="button" class="bf-more" hidden>More</button>
+    <div class="bf-meta">${meta.join("<span aria-hidden=\"true\">·</span>")}</div><h2 class="bf-title"></h2><div class="bf-body"></div>${card.attachments ? `<div class="bf-files">${icon("clip")}${card.attachments === 1 ? "1 attachment" : `${card.attachments} attachments`}</div>` : ""}<button type="button" class="bf-more" hidden>${card.markdown ? "Read all" : "More"}</button>
     <div class="bf-actions">${acts.filter((a) => a !== dismiss).map((a, n) => `<button type="button" class="bf-act${n === 0 && a.act === "reply" ? " lead" : ""}" data-act="${a.act}" data-tip="${esc(a.label)}" data-keys="${a.key.toUpperCase()}">${icon(a.icon)}<span>${esc(a.label)}</span></button>`).join("")}</div>
     <button type="button" class="bf-x" data-act="dismiss" aria-label="Dismiss" data-tip="Dismiss" data-keys="D">${icon("x")}</button>`;
   sec.querySelector(".bf-title").textContent = card.title;
-  sec.querySelector(".bf-body").textContent = card.body;
+  const body = sec.querySelector(".bf-body");
+  // An email reads as the message it is: paragraphs, emphasis, links
+  // and lists, with no pictures.
+  if (card.markdown && card.body) { body.classList.add("bf-md"); body.innerHTML = markdownBody(card.body); }
+  else body.textContent = card.body;
   return sec;
 }
 
@@ -28150,10 +28258,11 @@ function drawBriefing() {
   briefFeed.querySelectorAll(".bf-card").forEach((c) => {
     const body = c.querySelector(".bf-body");
     const more = c.querySelector(".bf-more");
+    const words = body.classList.contains("bf-md") ? ["Read all", "Show less"] : ["More", "Less"];
     if (body.scrollHeight > body.clientHeight + 2) {
       more.hidden = false;
-      more.onclick = () => { c.classList.toggle("open"); more.textContent = c.classList.contains("open") ? "Less" : "More"; };
-    }
+      more.onclick = () => { c.classList.toggle("open"); more.textContent = c.classList.contains("open") ? words[1] : words[0]; };
+    } else body.classList.add("whole");
   });
   briefHere(Math.min(briefing.at, briefing.cards.length));
 }
@@ -28297,6 +28406,13 @@ function briefAct(act, i) {
   if (act === "open") {
     if (card.kind === "spark") { closeBriefing(); openSpark(card.spark); return; }
     if (card.kind === "ping" && !card.team) { closeBriefing(); openSpark(card.spark); return; }
+    const app = mailApp(card);
+    if (app) {
+      command("email-open-app", "", null, { app: app.id, message_id: card.message_id || "" })
+        .then((r) => toast(r.opens === "message" ? `Opened in ${app.name}` : `${app.name} is open. Look for “${card.title}” there.`))
+        .catch(showFailure);
+      return;
+    }
     if (card.kind === "email" && card.link) { window.open(card.link, "_blank", "noopener"); return; }
     if (card.team) { closeBriefing(); openTeamChat(card.team); return; }
     if (card.chat && chats.has(card.chat)) { closeBriefing(); switchTo(card.chat); return; }

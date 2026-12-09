@@ -9118,6 +9118,19 @@ def _email_command(name: str, body: dict) -> dict:
             return {"email": mail.settings(), "said": mail.test(address)}
         if name == "email-default":
             return {"email": mail.set_default(address)}
+        if name == "email-open":
+            # Where the briefing opens mail: a desktop app for every
+            # account, one picked for each, or the web.
+            mail.set_open_settings(
+                str(body.get("mode") or "all"), str(body.get("app") or ""),
+                body.get("accounts") if isinstance(
+                    body.get("accounts"), dict) else {})
+            return {"email": mail.settings()}
+        if name == "email-open-app":
+            # A briefing card's mail, in the desktop app it opens in.
+            opens = mail.open_in_app(str(body.get("app") or ""),
+                                     str(body.get("message_id") or ""))
+            return {"opens": opens}
         if name == "email-forget":
             if not address:
                 raise ValueError("Say which address to disconnect.")
