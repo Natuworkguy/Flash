@@ -11,5 +11,8 @@ description: Turn work into a project with its own folder, instructions and memo
 
 ```
 make_project {"name": "Recipe app", "path": "~/code/recipe-app", "instructions": "Next.js 15 and SQLite. Run npm test before saying something works. British spelling in the UI."}
+```
+
+```
 chat_project {"action": "add", "project": "Recipe app"}
 ```
