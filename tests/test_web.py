@@ -3512,8 +3512,7 @@ class TestRetryAfterError:
         assert [m["content"] for m in chat.messages] == [
             "build it", "Built."]
         assert not any(e["type"] == "error" for e in chat.log)
-        assert any(e["type"] == "note" and "asking the model again"
-                   in e["text"] for e in chat.log)
+        assert len(FakeClient.requests) == 2
 
 
 class TestEditing:
