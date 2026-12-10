@@ -152,7 +152,9 @@ def draw(cards: list[dict], at: int, columns: int, rows: int,
         for line in _wrap(card["title"], width)[:3]:
             body.append([(f"fg:{hue} bold", line)])
         body.append([])
-        text = _wrap(card["body"], width)
+        # An email's markdown reads here as its words: each link its name.
+        text = _wrap(briefing._plain(card["body"]) if card.get("markdown")
+                     else card["body"], width)
         room = max(2, min(BODY_LINES, rows - 14))
         for line in text[:room]:
             body.append([("", line)])

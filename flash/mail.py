@@ -36,7 +36,7 @@ from email.utils import getaddresses, make_msgid, parseaddr
 from html.parser import HTMLParser
 from pathlib import Path
 from typing import Optional
-from urllib.parse import quote
+from urllib.parse import parse_qsl, quote, urlencode, urlsplit, urlunsplit
 
 from . import extensions
 from .paths import FLASH_DIR
@@ -837,12 +837,21 @@ def _html_text(html: str) -> str:
 class _Markdown(HTMLParser):
     """An HTML email as markdown: its headings, emphasis, links and lists
     kept, its styles, scripts and pictures (tracking pixels among them)
-    left out."""
+    left out, and so is what it hides (a preview line set to show only in
+    the inbox list) and the earlier messages quoted under a reply."""
 
-    SKIP = {"style", "script", "head", "title", "noscript"}
+    SKIP = {"style", "script", "head", "title", "noscript", "template",
+            "svg", "object", "iframe"}
     BLOCK = {"p", "div", "table", "tr", "section", "article", "header",
-             "footer", "blockquote", "ul", "ol"}
+             "footer", "blockquote", "ul", "ol", "center"}
     HEAD = {"h1": "## ", "h2": "## ", "h3": "### ", "h4": "### "}
+    # Tags with no end tag of their own.
+    VOID = {"br", "hr", "img", "meta", "link", "input", "wbr", "col",
+            "area", "base", "source", "track", "embed", "param"}
+    HIDDEN = re.compile(
+        r"display\s*:\s*none|visibility\s*:\s*hidden|mso-hide\s*:\s*all"
+        r"|max-height\s*:\s*0(?:px)?\s*(?:;|$)|font-size\s*:\s*0(?:px)?"
+        r"\s*(?:;|$)", re.I)
 
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
@@ -850,11 +859,32 @@ class _Markdown(HTMLParser):
         self.skipping = 0
         self.href: list[str] = []
         self.lists: list[list] = []
+        # The tag a hidden or quoted part started at, and how deep
+        # inside others of its name it is.
+        self.hiding: Optional[list] = None
 
     def _gap(self, lines: int = 2) -> None:
         self.out.append("\n" * lines)
 
+    def _hides(self, tag: str, attrs) -> bool:
+        found = dict(attrs)
+        if "hidden" in found and tag not in ("input",):
+            return True
+        if self.HIDDEN.search(str(found.get("style") or "")):
+            return True
+        kind = str(found.get("class") or "")
+        return (tag == "blockquote" and str(found.get("type")) == "cite") \
+            or bool(re.search(r"\b[\w-]+_quoted?\b|\bcite-prefix\b",
+                              kind))
+
     def handle_starttag(self, tag, attrs):
+        if self.hiding is not None:
+            if tag == self.hiding[0]:
+                self.hiding[1] += 1
+            return
+        if tag not in self.VOID and self._hides(tag, attrs):
+            self.hiding = [tag, 1]
+            return
         if tag in self.SKIP:
             self.skipping += 1
             return
@@ -886,11 +916,17 @@ class _Markdown(HTMLParser):
         elif tag == "a":
             href = str(dict(attrs).get("href") or "").strip()
             ok = re.match(r"^https?://\S+$", href)
-            self.href.append(href if ok else "")
+            self.href.append(_md_url(clean_link(href)) if ok else "")
             if ok:
                 self.out.append("[")
 
     def handle_endtag(self, tag):
+        if self.hiding is not None:
+            if tag == self.hiding[0]:
+                self.hiding[1] -= 1
+                if self.hiding[1] <= 0:
+                    self.hiding = None
+            return
         if tag in self.SKIP:
             self.skipping = max(0, self.skipping - 1)
             return
@@ -910,8 +946,10 @@ class _Markdown(HTMLParser):
                 self.out.append(f"]({href})")
 
     def handle_data(self, data):
-        if not self.skipping:
-            self.out.append(re.sub(r"\s+", " ", data))
+        if not self.skipping and self.hiding is None:
+            # Square brackets of the mail's own would read as links.
+            self.out.append(re.sub(r"\s+", " ", data)
+                            .replace("[", "(").replace("]", ")"))
 
 
 def _html_markdown(html: str) -> str:
@@ -928,6 +966,9 @@ def _html_markdown(html: str) -> str:
     # Spaces just inside the marks would stop them reading as bold.
     text = re.sub(r"\*\*([ \t]*)([^*\n]+?)([ \t]*)\*\*", r"\1**\2**\3",
                   text)
+    # A link's words on lines of their own read as one.
+    text = re.sub(r"\[([^\]]*)\]\(", lambda m: "[" + " ".join(
+        m.group(1).split()) + "](", text)
     text = re.sub(r"\[\s*\]\([^)]*\)", "", text)
     text = re.sub(r"[ \t\r\f\v]+", " ", text)
     text = re.sub(r" *\n *", "\n", text)
@@ -939,15 +980,275 @@ PREVIEW_CHARS = 2000
 _QUOTED = re.compile(
     r"^(?:On .{4,200}wrote:\s*$|-{2,} ?Original Message ?-{2,}|_{8,}\s*$"
     r"|From: .+\n(?:Sent|Date): )", re.M)
-_INVISIBLE = re.compile("[\u200b-\u200f\u2060\ufeff\u034f\u00ad]")
+_INVISIBLE = re.compile("[​-‏⁠﻿͏­ ]")
+
+# Query parameters that only tell a sender who clicked: taken off links.
+_TRACKING = re.compile(
+    r"^(?:utm_\w+|fbclid|gclid|gclsrc|dclid|msclkid|yclid|igshid|twclid"
+    r"|mc_cid|mc_eid|_hsenc|_hsmi|__hssc|__hstc|__hsfp|hsctatracking"
+    r"|mkt_tok|vero_\w+|oly_\w+|ck_subscriber_id|sc_cid|s_cid|cmpid"
+    r"|ref_src|trk|trkcampaign|trkemail|spm|_bta_\w+|wt\.mc_id"
+    r"|mbid|rid|elqtrackid|elqtrack|cid_track)$", re.I)
+
+
+def clean_link(url: str) -> str:
+    """URL without the query parameters that only track a click."""
+
+    url = str(url or "")
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return url
+    if not parts.query:
+        return url
+    pairs = parse_qsl(parts.query, keep_blank_values=True)
+    kept = [(k, v) for k, v in pairs if not _TRACKING.match(k)]
+    if len(kept) == len(pairs):
+        return url
+    return urlunsplit(parts._replace(query=urlencode(kept)))
+
+
+def _md_url(url: str) -> str:
+    """URL as a markdown link can hold it: no bracket would end it."""
+
+    return url.replace("(", "%28").replace(")", "%29")
+
+
+def link_site(url: str) -> str:
+    """The site URL is at, as a person would say it: example.com."""
+
+    try:
+        host = urlsplit(url).hostname or ""
+    except ValueError:
+        host = ""
+    return re.sub(r"^www\d?\.", "", host) or "link"
+
+
+# A link's words, as it may already be written in markdown; a link in
+# angle brackets or brackets, as plain-text mail writes one; and a bare one.
+_LABEL = r"((?:[^\[\]\n]|\[[^\[\]\n]*\])*)"
+_LINKS = re.compile(
+    r"\[" + _LABEL + r"\]\((https?://[^\s)]+)\)"
+    r"|<(https?://[^\s<>]+)>"
+    r"|\((https?://[^\s()]+)\)"
+    r"|(?<![\w/\[\]=\"'])(https?://[^\s<>()\[\]\"']+)")
+# Links that only lead out of the message: to read it elsewhere, or a
+# sender's own pages, shown at the top or the foot of a newsletter.
+_NAV = re.compile(
+    r"^(?:view|read|open|see)\b.{0,30}\b(?:browser|online|web|"
+    r"web ?version|as a web ?page)$|^(?:view|read) (?:this |the )?"
+    r"(?:e-?mail|message|newsletter)(?: online)?$|^having trouble"
+    r"|^web ?version$|^online version$", re.I)
+_FOOT_LINK = re.compile(
+    r"^(?:your )?(?:account|help(?: center| centre| forum)?|support"
+    r"|forum|faq|faqs|privacy(?: policy| notice)?|terms(?: of (?:use|"
+    r"service))?|contact(?: us)?|preferences|(?:email |notification )?"
+    r"settings|unsubscribe|manage .{0,30}|about(?: us)?|careers|blog"
+    r"|press|legal|cookies?(?: policy)?|(?:download|get) (?:the|our) app"
+    r"|follow us|[\w.-]+\.(?:com|org|net|io|co))$",
+    re.I)
+# Where a mail's boilerplate starts: why it was sent, how to stop it,
+# and the sender's address and rights.
+_FOOTER = re.compile(
+    r"\bunsubscribe\b|\bthis (?:e-?mail|message) (?:was|is) (?:sent|"
+    r"intended)\b|\byou(?:'|’)?re receiving this|\byou are receiving "
+    r"this|\byou received this (?:e-?mail|message)|\bwhy (?:did|do) "
+    r"I (?:get|receive) this|\bmanage (?:your )?(?:e-?mail )?(?:"
+    r"preferences|subscriptions?|notifications?)|\bupdate your (?:e-?mail"
+    r" )?(?:notification )?(?:settings|preferences)\b|\bto stop "
+    r"receiving\b|\bif you (?:don(?:'|’)?t|do not|no longer) (?:want|"
+    r"wish) to receive\b|\byou (?:indicated|signed up|subscribed)\b.{0,"
+    r"60}\b(?:e-?mails?|updates|notifications|newsletter)\b|(?:©|\(c\)|"
+    r"\bcopyright\b) ?(?:\d{4}|[A-Z])|\ball rights reserved\b", re.I)
+# What a footer needs before it, of the message's own words, to be one.
+_FOOTER_AFTER = 80
+
+
+_LABEL_STOPS = ".!?:;|•·,–—=*#>)]"
+
+
+def _label_from(before: str) -> tuple[str, str]:
+    """BEFORE, the words written ahead of a bare link on its line, as
+    what stays before the link and the words that name it: the last few,
+    back to where a sentence, a list or a number ends them."""
+
+    cut = max(before.rfind(c) for c in _LABEL_STOPS)
+    head, tail = before[:cut + 1], before[cut + 1:]
+    taken: list[str] = []
+    for word in reversed(tail.split()):
+        if len(taken) == 4 or re.fullmatch(r"[\W\d_]+", word):
+            break
+        taken.insert(0, word)
+    if not taken:
+        return before, ""
+    kept = tail.rstrip()
+    at = len(kept)
+    for word in reversed(taken):
+        at = kept.rfind(word, 0, at)
+    label = " ".join(taken)
+    if label.isupper() and len(label) > 1:
+        label = label.capitalize()
+    return head + tail[:at], label
+
+
+def _tidy_links(text: str) -> str:
+    """TEXT with each link written as markdown, named by its own words or,
+    with none, by its site, and with its click tracking taken off."""
+
+    out = []
+    for line in text.split("\n"):
+        made, at = [], 0
+        for match in _LINKS.finditer(line):
+            before = line[at:match.start()]
+            at = match.end()
+            if match.group(2):
+                label, url = match.group(1).strip(), match.group(2)
+                if not label or re.match(r"^(?:https?://|www\.)", label):
+                    label = link_site(url)
+            else:
+                url = match.group(3) or match.group(4) or match.group(5)
+                if match.group(5):
+                    # A bare link's last stop or comma is the sentence's.
+                    tail = re.search(r"[.,;:!?'\"]+$", url)
+                    if tail:
+                        at -= len(tail.group(0))
+                        url = url[:tail.start()]
+                    label = link_site(url)
+                else:
+                    before, label = _label_from(before)
+                    label = label or link_site(url)
+            made.append(before)
+            made.append(f"[{label}]({_md_url(clean_link(url))})")
+        made.append(line[at:])
+        out.append("".join(made))
+    return "\n".join(out)
+
+
+_MD_LINK = re.compile(r"\[" + _LABEL + r"\]\((https?://[^\s)]+)\)")
+
+
+def _words(text: str) -> str:
+    """TEXT as it reads, with each link only its name."""
+
+    return _MD_LINK.sub(lambda m: m.group(1), text)
+
+
+def _masthead(line: str) -> bool:
+    """Whether LINE is only links to the sender's site or to read the
+    message elsewhere, with the marks between them."""
+
+    labels = [m.group(1).strip() for m in _MD_LINK.finditer(line)]
+    rest = re.sub(r"[\s|•·/\\\-–—_*]+", "", _MD_LINK.sub("", line))
+    return not rest and all(
+        _NAV.match(label) or re.fullmatch(r"(?:www\.)?[\w-]+(?:\.[\w-]+)*"
+                                          r"\.[a-z]{2,}", label, re.I)
+        for label in labels)
+
+
+def _drop_nav(text: str) -> str:
+    """TEXT without its links to read it elsewhere, and without the lines
+    of nothing but its sender's site at its top: a newsletter's masthead."""
+
+    kept, top = [], True
+    for line in text.split("\n"):
+        if top and line.strip() and _masthead(line):
+            continue
+        if len(_words(line).split()) >= 5:
+            top = False
+        kept.append(line)
+    text = "\n".join(kept)
+    return _MD_LINK.sub(
+        lambda m: "" if _NAV.match(m.group(1).strip()) else m.group(0), text)
+
+
+def _cut_footer(text: str) -> str:
+    """TEXT without the boilerplate at its foot: why it was sent, how to
+    stop it, the sender's street address, and the row of links over it."""
+
+    for found in _FOOTER.finditer(text):
+        if len(_words(text[:found.start()]).strip()) < _FOOTER_AFTER:
+            continue
+        # Its sentence or its line, from its start.
+        start = found.start()
+        head = text[:start]
+        ends = [head.rfind("\n")] + [m.end() - 1 for m in re.finditer(
+            r"[.!?](?=\s)|\)(?=\s)", head)]
+        cut = max(ends) + 1 if ends else 0
+        # Inside a link's own words, the link goes too.
+        open_at = head.rfind("[")
+        if open_at > head.rfind("]") and open_at >= 0:
+            cut = min(cut, open_at)
+        text = text[:cut]
+        break
+    else:
+        return text
+    # The links just over it that only lead to the sender's pages.
+    while True:
+        trimmed = text.rstrip(" \t\n|•·/-–—")
+        last = None
+        for last in _MD_LINK.finditer(trimmed):
+            pass
+        if last is None or last.end() != len(trimmed) or \
+                not _FOOT_LINK.match(last.group(1).strip()):
+            return trimmed
+        text = trimmed[:last.start()]
+
+
+def _breaks(text: str) -> str:
+    """TEXT with each line that ends short on purpose kept on its own:
+    a line break a reader would see, where a line that only wraps reads
+    on into the next."""
+
+    lines = text.split("\n")
+    out = []
+    for i, line in enumerate(lines):
+        out.append(line)
+        if i + 1 >= len(lines):
+            break
+        nxt = lines[i + 1]
+        if not line.strip() or not nxt.strip():
+            continue
+        if re.match(r"^\s*(?:[-*+]|\d+[.)])\s+|^\s*#", nxt):
+            continue
+        shown = _words(line).strip()
+        if len(shown) < 50 or (re.search(r"[.!?:]$", shown)
+                               and len(shown) < 66):
+            out.append("")
+    return "\n".join(out)
+
+
+def _looks_html(text: str) -> bool:
+    return bool(re.search(r"<(?:html|body|div|table|p|br|span|td)\b[^>]*>",
+                          text, re.I)) and len(re.findall(
+                              r"</?[a-z][a-z0-9]*\b[^>]*>", text, re.I)) >= 3
+
+
+def _cut(text: str, most: int) -> str:
+    """TEXT cut to MOST characters at a word, never inside a link."""
+
+    if len(text) <= most:
+        return text
+    text = text[:most - 1]
+    # A link the cut fell in goes whole.
+    last = text.rfind("[")
+    if last > text.rfind(")") or last > text.rfind("]"):
+        whole = _MD_LINK.match(text, last)
+        if not whole:
+            text = text[:last]
+    text = text.rsplit(" ", 1)[0] if " " in text else text
+    return text.rstrip(" \t\n|•·,;:-") + "…"
 
 
 def preview(text: str, most: int = PREVIEW_CHARS) -> str:
     """TEXT as it reads best in a preview: without the earlier messages
-    quoted under a reply, the signature, pictures or invisible filler,
-    and long bare links shortened to their site."""
+    quoted under a reply, the signature, pictures, invisible filler or
+    the boilerplate at its foot, with each link named by its words (or
+    its site) rather than its address, and its click tracking taken off."""
 
-    text = _INVISIBLE.sub("", str(text or "").replace("\r\n", "\n"))
+    text = str(text or "").replace("\r\n", "\n").replace("\r", "\n")
+    if _looks_html(text):
+        text = _html_markdown(text)
+    text = _INVISIBLE.sub("", text).replace(" ", " ")
     cut = _QUOTED.search(text)
     if cut and cut.start() > 0:
         text = text[:cut.start()]
@@ -955,25 +1256,28 @@ def preview(text: str, most: int = PREVIEW_CHARS) -> str:
                      if not line.lstrip().startswith(">"))
     text = re.split(r"\n-- ?\n", text, maxsplit=1)[0]
     text = re.sub(r"!\[[^\]]*\]\([^)]*\)", "", text)
-
-    def short(match: re.Match) -> str:
-        url = match.group(2)
-        if len(url) <= 48:
-            return match.group(0)
-        site = re.sub(r"^https?://(www\.)?", "", url).split("/")[0]
-        return f"{match.group(1)}[{site}]({url})"
-
-    text = re.sub(r"(^|[\s(])(https?://[^\s<>()\[\]]+)", short, text)
-    text = re.sub(r"[ \t]+\n", "\n", text)
+    # A link a plain-text mail broke over two lines, whole again.
+    for _ in range(4):
+        joined = re.sub(r"<(https?://[^\s<>]*)\n([^\s<>]+>)", r"<\1\2",
+                        text)
+        if joined == text:
+            break
+        text = joined
+    text = _tidy_links(text)
+    text = _drop_nav(text)
+    text = _cut_footer(text)
+    text = re.sub(r"[ \t]+", " ", text)
+    text = re.sub(r" *\n *", "\n", text)
     text = re.sub(r"\n{3,}", "\n\n", text).strip()
-    if len(text) <= most:
-        return text
-    return text[:most].rsplit(" ", 1)[0].rstrip() + "…"
+    text = _breaks(text)
+    text = re.sub(r"\n{3,}", "\n\n", text).strip()
+    return _cut(text, most)
 
 
 def _readable(message: email.message.EmailMessage) -> str:
-    """MESSAGE's text for reading in a preview: its plain text, or its
-    HTML as markdown when it has no plain text."""
+    """MESSAGE's text for reading in a preview: its HTML as markdown, as
+    the sender laid it out, or its plain text when it has no HTML (or
+    the HTML says nothing)."""
 
     plain, html = "", ""
     for part in message.walk():
@@ -992,7 +1296,13 @@ def _readable(message: email.message.EmailMessage) -> str:
             plain = text
         elif kind == "text/html" and not html:
             html = text
-    return preview(plain.strip() or _html_markdown(html))
+    marked = _html_markdown(html) if html else ""
+    # HTML with fewer words than the plain text left the message out
+    # (a picture of it, or a page to open): the plain text says it.
+    if marked and len(_words(marked).split()) * 2 >= \
+            len(plain.split()):
+        return preview(marked)
+    return preview(plain.strip() or marked)
 
 
 def _body(message: email.message.EmailMessage) -> tuple[str, list[str]]:
