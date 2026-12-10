@@ -1375,3 +1375,60 @@ def test_a_tool_knows_how_its_turn_was_asked_for(tmp_path):
                                       "")["FLASH_TURN_FROM"] == ""  # nosec B101
     finally:
         session.close()
+
+
+def test_a_button_runs_its_program_and_keeps_what_it_printed(tmp_path):
+    import shutil
+    import time
+
+    from flash import web
+
+    folder = make(tmp_path / "src", {
+        "name": "signer",
+        "prompt": "p.md",
+        "settings": [
+            {"id": "who", "label": "Who", "default": "nathan"},
+            {"id": "login", "label": "Sign in", "type": "button",
+             "button": "Log in", "run": ["python", "./login.py"],
+             "help": "Installs the tool and signs you in."},
+        ],
+    }, {"p.md": "hi", "login.py":
+        "import os\nprint('signing in', os.environ['FLASH_SETTING_WHO'])\n"})
+    dest = extensions.extensions_dir() / "signer"
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copytree(folder, dest)
+    extensions.reload()
+    ext = extensions.find("signer")
+
+    login = ext.settings[1]
+    assert login.type == "button" and login.button == "Log in"
+    assert login.summary()["button"] == "Log in"
+    # A button is no value: none kept, none handed over, none to set.
+    assert "login" not in extensions.settings_values(ext)
+    assert "FLASH_SETTING_LOGIN" not in extensions.environment(ext)
+    with pytest.raises(ExtensionError):
+        extensions.set_setting(ext, "login", "on")
+
+    web.command(None, {"name": "extension-press", "arg": "signer",
+                       "id": "login"})
+    for _ in range(100):
+        state = web.command(None, {"name": "extension-press-status",
+                                   "arg": "signer", "id": "login"})
+        if not state["running"]:
+            break
+        time.sleep(0.05)
+    assert state["code"] == 0
+    assert "signing in nathan" in state["output"]
+    with pytest.raises(ValueError):
+        web.command(None, {"name": "extension-press", "arg": "signer",
+                           "id": "who"})
+
+
+def test_a_button_needs_its_program(tmp_path):
+    folder = make(tmp_path / "src", {
+        "name": "broken",
+        "prompt": "p.md",
+        "settings": [{"id": "go", "type": "button"}],
+    }, {"p.md": "hi"})
+    with pytest.raises(ExtensionError):
+        extensions.load(folder)

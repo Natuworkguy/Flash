@@ -61,8 +61,17 @@ changes one in the terminal:
         {"id": "every", "label": "Check every", "type": "number",
          "default": 5, "min": 1, "max": 60},
         {"id": "size", "label": "Size", "type": "select",
-         "options": ["small", "large"], "default": "small"}
+         "options": ["small", "large"], "default": "small"},
+        {"id": "login", "label": "Sign in", "type": "button",
+         "button": "Log in", "run": ["python3", "login.py"],
+         "timeout": 600}
       ]
+
+A button is no value but a program: pressing it in the panel, or
+/extension press <name> <id> in the terminal, runs it (with the other
+settings handed over as usual), and the panel shows what it prints as
+it goes. It is for a step the user starts themselves, such as signing
+in.
 
 Every program the extension runs is handed them: all of them as JSON
 in FLASH_SETTINGS, and each in FLASH_SETTING_<ID> ("1" or "0" for a
@@ -91,6 +100,7 @@ import stat
 import subprocess  # nosec B404
 import sys
 import tempfile
+import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -137,7 +147,10 @@ GITHUB_RE = re.compile(
 
 DEFAULT_TIMEOUT = 30
 
-SETTING_TYPES = ("switch", "text", "number", "select")
+SETTING_TYPES = ("switch", "text", "number", "select", "button")
+# A button's program may take a while: a sign-in waits on the browser.
+BUTTON_TIMEOUT = 600
+BUTTON_OUTPUT = 20000
 SETTING_ID_RE = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
 MAX_SETTINGS = 24
 MAX_OPTIONS = 24
@@ -246,6 +259,10 @@ class Setting:
     # long it may be.
     hidden: bool = False
     chars: int = SETTING_CHARS
+    # A button: what it says, the program it runs and for how long.
+    button: str = ""
+    run: Optional[list[str]] = None
+    timeout: int = BUTTON_TIMEOUT
 
     def check(self, value: Any) -> Any:
         """VALUE as this setting keeps it, or ExtensionError."""
@@ -292,6 +309,7 @@ class Setting:
             "max": self.maximum, "secret": self.secret,
             "hidden": self.hidden,
             **({"default": ""} if self.secret else {}),
+            **({"button": self.button} if self.type == "button" else {}),
         }
 
 
@@ -999,7 +1017,7 @@ def _mail(entry: Any, root: Path, index: int) -> MailProvider:
     )
 
 
-def _setting(entry: Any, index: int) -> Setting:
+def _setting(entry: Any, index: int, root: Path) -> Setting:
     where = f"setting {index + 1}"
     if not isinstance(entry, dict):
         raise ExtensionError(f"{where} has to be an object")
@@ -1043,6 +1061,13 @@ def _setting(entry: Any, index: int) -> Setting:
         chars=(min(SETTING_CHARS_MOST, max(1, int(bounds[1])))
                if kind == "text" and bounds[1] is not None else SETTING_CHARS),
     )
+    if kind == "button":
+        setting.button = (_text(entry.get("button"), f"{where} button")
+                          or setting.label)[:40]
+        setting.run = _argv(entry.get("run"), root, where)
+        timeout = entry.get("timeout", BUTTON_TIMEOUT)
+        setting.timeout = _timeout(timeout, where)
+        return setting
     fallback = {"switch": False, "text": "", "number": 0,
                 "select": options[0] if options else ""}[kind]
     default = entry.get("default", fallback)
@@ -1226,7 +1251,7 @@ def load(root: Path) -> Extension:
     )
 
     settings = [
-        _setting(entry, index)
+        _setting(entry, index, root)
         for index, entry in enumerate(_entries(manifest, "settings"))
     ]
     if len(settings) > MAX_SETTINGS:
@@ -1615,6 +1640,8 @@ def settings_values(extension: Extension) -> dict[str, Any]:
         saved = {}
     values = {}
     for setting in extension.settings:
+        if setting.type == "button":
+            continue
         try:
             values[setting.id] = setting.check(
                 saved.get(setting.id, setting.default))
@@ -1632,6 +1659,8 @@ def set_setting(extension: Extension, setting_id: str,
     if setting is None:
         raise ExtensionError(
             f"{extension.name} has no setting {setting_id!r}")
+    if setting.type == "button":
+        raise ExtensionError(f"{setting.label} is a button: press it")
     values = settings_values(extension)
     values[setting.id] = setting.check(value)
     path = _settings_path(extension.name)
@@ -1782,6 +1811,102 @@ def call_tool(extension: Extension, tool: Tool, arguments: dict) -> str:
         return f"(exit {result.returncode})\n{detail}".rstrip()
 
     return output or "(no output)"
+
+
+# Buttons ----------------------------------------------------------------
+
+# What each pressed button is doing, by (extension, setting id): whether
+# it still runs, what it printed so far, and how it ended.
+pressed: dict[tuple[str, str], dict[str, Any]] = {}
+_pressed_lock = threading.Lock()
+
+
+def button(extension: Extension, setting_id: str) -> Setting:
+    """EXTENSION's button SETTING_ID, or ExtensionError."""
+
+    found = next((s for s in extension.settings
+                  if s.id == setting_id and s.type == "button"), None)
+    if found is None:
+        raise ExtensionError(
+            f"{extension.name} has no button {setting_id!r}")
+    return found
+
+
+def press_status(extension: Extension, setting_id: str) -> dict[str, Any]:
+    """How the button's last press is going: running, output, code."""
+
+    with _pressed_lock:
+        state = pressed.get((extension.name, setting_id))
+        return dict(state) if state else {"running": False, "output": "",
+                                          "code": None}
+
+
+def press(extension: Extension, setting_id: str) -> dict[str, Any]:
+    """Run the button's program in the background, its output kept for
+    press_status. Pressing it again while it runs changes nothing."""
+
+    setting = button(extension, setting_id)
+    key = (extension.name, setting_id)
+    with _pressed_lock:
+        if pressed.get(key, {}).get("running"):
+            return dict(pressed[key])
+        pressed[key] = {"running": True, "output": "", "code": None,
+                        "started": time.time()}
+
+    def add(text: str) -> None:
+        with _pressed_lock:
+            kept = pressed[key]["output"] + text
+            pressed[key]["output"] = kept[-BUTTON_OUTPUT:]
+
+    def finish(code: Optional[int]) -> None:
+        with _pressed_lock:
+            pressed[key]["running"] = False
+            pressed[key]["code"] = code
+
+    def run() -> None:
+        try:
+            child = subprocess.Popen(  # nosec B603
+                argv(extension, setting.run or []),
+                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT, text=True, encoding="utf-8",
+                errors="replace", env=environment(extension),
+                cwd=str(extension.path),
+            )
+        except OSError as exc:
+            add(f"Could not start it: {exc}\n")
+            finish(-1)
+            return
+        timer = threading.Timer(setting.timeout, child.kill)
+        timer.daemon = True
+        timer.start()
+        try:
+            assert child.stdout is not None  # nosec B101
+            for line in child.stdout:
+                add(line)
+            code = child.wait()
+        finally:
+            timer.cancel()
+        if code and code < 0:
+            add(f"Stopped after {setting.timeout} seconds.\n")
+        finish(code)
+
+    threading.Thread(target=run, name=f"press-{extension.name}",
+                     daemon=True).start()
+    return press_status(extension, setting_id)
+
+
+def press_here(extension: Extension, setting_id: str) -> int:
+    """Run the button's program in this terminal, where it can ask."""
+
+    setting = button(extension, setting_id)
+    try:
+        return subprocess.run(  # nosec B603
+            argv(extension, setting.run or []), check=False,
+            env=environment(extension), cwd=str(extension.path),
+            timeout=setting.timeout,
+        ).returncode
+    except subprocess.TimeoutExpired:
+        return -1
 
 
 # Speech -----------------------------------------------------------------

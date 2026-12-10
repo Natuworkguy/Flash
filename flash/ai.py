@@ -5100,7 +5100,8 @@ def _hook_command(arg: str) -> None:
 EXTENSION_USAGE = (
     "Usage: /extension [list] | install github@owner/repo[#branch] | "
     "install git@<URL>[#branch] | update [name] | remove <name> | "
-    "settings <name> | set <name> <setting> <value>"
+    "settings <name> | set <name> <setting> <value> | "
+    "press <name> <button>"
 )
 
 
@@ -5149,6 +5150,13 @@ def _extension_settings(arg: str) -> None:
     values = extensions.shown_values(ext)
     body = Text(f"\n{ext.name} settings\n\n", style="bold")
     for setting in ext.settings:
+        if setting.type == "button":
+            body.append(f"  {setting.id}", style=f"bold {ACCENT}")
+            body.append(f"  {setting.label}: a button, ", style=DIM)
+            body.append(f"/extension press {ext.name} {setting.id}\n")
+            if setting.help:
+                body.append(f"    {setting.help}\n", style=DIM)
+            continue
         value = values[setting.id]
         shown = ("on" if value else "off") if setting.type == "switch" \
             else str(value) or "(empty)"
@@ -5184,6 +5192,23 @@ def _set_extension_setting(arg: str) -> None:
     now = extensions.shown_values(ext)[setting_id]
     shown = ("on" if now else "off") if isinstance(now, bool) else now
     console.print(Text(f"{ext.name}: {setting_id} is {shown}.", style=DIM))
+
+
+def _press_extension_button(arg: str) -> None:
+    """/extension press <name> <button>: run it here, where it can ask."""
+
+    name, _, setting_id = arg.partition(" ")
+    ext = extensions.find(name)
+    if ext is None or not setting_id.strip():
+        warn(EXTENSION_USAGE)
+        return
+    try:
+        code = extensions.press_here(ext, setting_id.strip())
+    except extensions.ExtensionError as exc:
+        warn(str(exc))
+        return
+    if code:
+        warn(f"{ext.name}: {setting_id.strip()} ended with code {code}.")
 
 
 def _list_extensions() -> None:
@@ -5730,6 +5755,8 @@ def _extension_command(arg: str) -> None:
         _extension_settings(rest)
     elif action == "set" and rest:
         _set_extension_setting(rest)
+    elif action == "press" and rest:
+        _press_extension_button(rest)
     else:
         warn(EXTENSION_USAGE)
 

@@ -226,7 +226,9 @@ lists them and `/extension set <name> <setting> <value>` changes one.
   {"id": "size", "label": "Size", "type": "select",
    "options": ["small", "large"], "default": "small"},
   {"id": "api_key", "label": "API key", "secret": true,
-   "help": "Overrides WEATHER_API_KEY."}
+   "help": "Overrides WEATHER_API_KEY."},
+  {"id": "login", "label": "Sign in", "type": "button", "button": "Log in",
+   "run": ["python", "./login.py"], "timeout": 600}
 ]
 ```
 
@@ -234,12 +236,19 @@ lists them and `/extension set <name> <setting> <value>` changes one.
 | --- | --- |
 | `id` | Required: lowercase letters, digits and `_`, starting with a letter. |
 | `label` | Its name in the panel. The id if left out. |
-| `type` | `switch`, `text` (the default), `number` or `select`. |
+| `type` | `switch`, `text` (the default), `number`, `select` or `button`. |
 | `default` | What it is until the user changes it: off, empty, 0, or a select's first option if left out. |
 | `help` | A line under its name. |
 | `options` | A select's choices. |
 | `min`, `max` | A number's bounds. |
+| `button`, `run`, `timeout` | A button's words, the program it runs, and how long it may take (default and maximum 600 seconds). |
 | `secret` | `true` for a text setting that is a secret, such as an API key. It shows as bullets in the panel, with a Clear button, and is never sent back to the page or printed in the terminal, only whether it is set. Its file can only be read by you. |
+
+A button holds no value. Pressing it runs its program in the background,
+handed the other settings as usual, and the panel shows what it prints
+as it goes; `/extension press <name> <id>` runs it in the terminal
+instead, where it can ask questions. It is for a step you start
+yourself, such as signing in.
 
 Any text setting can also be one of the secrets Flash keeps (`/secret`):
 pick it from the "Use a secret" menu beside the box, or set it to

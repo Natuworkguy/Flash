@@ -7975,6 +7975,21 @@ def command(session: Session, body: dict, browser: str = "") -> dict:
                                  "id": setting, "value": values.get(setting)})
         return {"values": values}
 
+    if name in ("extension-press", "extension-press-status"):
+        # One of an extension's buttons (signing in, say): run in the
+        # background, its page asking how it is going until it ends.
+        ext = extensions.find(arg)
+        if ext is None:
+            raise ValueError(f"No extension called {arg!r}.")
+        setting = str(body.get("id") or "")
+        try:
+            if name == "extension-press":
+                return extensions.press(ext, setting)
+            extensions.button(ext, setting)
+        except extensions.ExtensionError as exc:
+            raise ValueError(str(exc)) from None
+        return extensions.press_status(ext, setting)
+
     if name == "extension-services":
         # How an extension's background programs are doing (its page asks
         # when one of them doesn't answer).

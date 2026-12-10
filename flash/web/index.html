@@ -1405,6 +1405,8 @@ body.course-open { overflow: hidden; }
 .doctor-list .doctor-summary { justify-content: flex-end; }
 .doctor-list .doctor-summary[hidden] { display: none; }
 /* Settings, Health check, in the Mac app: what macOS lets Flash.app do, and asking for the rest. */
+.ext-button-wrap { display: flex; flex-direction: column; gap: 8px; }
+.ext-button-log { margin: 0 0 8px; padding: 10px 12px; max-height: 220px; overflow: auto; white-space: pre-wrap; word-break: break-word; font-size: 12px; line-height: 1.45; border-radius: 10px; background: var(--code-bg, rgba(127,127,127,.1)); }
 .perm-box { display: flex; flex-direction: column; gap: 12px; margin-top: 16px; }
 .perm-box[hidden] { display: none; }
 .perm-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
@@ -17931,6 +17933,7 @@ function extensionPanel(ext) {
   };
   for (const s of ext.settings) {
     if (s.hidden) continue;  // kept by the extension's own page
+    if (s.type === "button") { panel.appendChild(extensionButton(ext, s)); continue; }
     const value = ext.values[s.id];
     if (s.type === "switch") {
       const row = el("button", "setting-row", `<span class="what"><b></b><span></span></span><span class="switch" aria-hidden="true"></span>`);
@@ -18016,6 +18019,50 @@ function extensionPanel(ext) {
     panel.appendChild(row);
   }
   return shell;
+}
+
+// A button an extension's manifest lists (Log in, say): pressing it runs
+// its program in the background, and what that prints shows under it as
+// it goes, until it ends.
+function extensionButton(ext, s) {
+  const row = el("div", "setting-row static ext-button", `<span class="what"><b></b><span></span></span><span class="side"></span>`);
+  row.querySelector("b").textContent = s.label;
+  row.querySelector(".what span").textContent = s.help;
+  const go = el("button", "btn small", "");
+  go.type = "button";
+  go.textContent = s.button || s.label;
+  row.querySelector(".side").appendChild(go);
+  const log = el("pre", "ext-button-log");
+  log.hidden = true;
+  const wrap = el("div", "ext-button-wrap");
+  wrap.append(row, log);
+  const show = (state) => {
+    log.hidden = !state.output;
+    log.textContent = state.output || "";
+    log.scrollTop = log.scrollHeight;
+    go.disabled = !!state.running;
+    go.textContent = state.running ? "Running\u2026" : (s.button || s.label);
+  };
+  const follow = async () => {
+    let state;
+    try { state = await command("extension-press-status", ext.name, null, { id: s.id }); }
+    catch (error) { go.disabled = false; showFailure(error); return; }
+    show(state);
+    if (state.running && wrap.isConnected) { setTimeout(follow, 1000); return; }
+    if (!state.running && state.code !== null && wrap.dataset.pressed) {
+      delete wrap.dataset.pressed;
+      toast(state.code === 0 ? `${s.button || s.label}: done` : `${s.button || s.label} ended with code ${state.code}`);
+    }
+  };
+  go.onclick = async () => {
+    go.disabled = true;
+    wrap.dataset.pressed = "1";
+    try { show(await command("extension-press", ext.name, null, { id: s.id })); }
+    catch (error) { go.disabled = false; showFailure(error); return; }
+    follow();
+  };
+  follow();
+  return wrap;
 }
 
 const SECRET_REF = /^\{\{secret:([A-Za-z0-9_.-]{1,64})\}\}$/;
