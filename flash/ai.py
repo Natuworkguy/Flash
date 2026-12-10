@@ -2162,6 +2162,43 @@ def _after_turn(messages: list[dict], tool_calls: int) -> None:
     )
 
 
+# /skills add's flags, for a code whose skill's name is already taken.
+SKILL_CLASH_FLAGS = {"--overwrite": "replace", "--replace": "replace",
+                     "--keep-both": "keep", "--keep": "keep"}
+
+
+def _skill_add_command(rest: str) -> None:
+    """/skills add [--overwrite | --keep-both] <code>. Without a flag, a
+    code for a skill the user already has asks what to do."""
+
+    words = rest.split()
+    clash = ""
+    while words and words[0].lower() in SKILL_CLASH_FLAGS:
+        clash = SKILL_CLASH_FLAGS[words.pop(0).lower()]
+    code = " ".join(words)
+    try:
+        if not clash:
+            status = skills.code_status(code)
+            if status["taken"]:
+                console.print(Text(
+                    f"  You already have a skill called {status['name']}.",
+                    style=DIM))
+                answer = console.input(Text(
+                    f"  Overwrite yours, keep both (the new one as "
+                    f"{status['free']}), or cancel? o, k or c: ",
+                    style=DIM)).strip().lower()[:1]
+                clash = {"o": "replace", "k": "keep"}.get(answer, "")
+                if not clash:
+                    console.print(Text("  Nothing added.", style=DIM))
+                    return
+        console.print(Text(skills.add_code(code, clash=clash)[1], style=DIM))
+        learning.refresh()
+    except skills.SkillError as exc:
+        warn(str(exc))
+    except (EOFError, KeyboardInterrupt):
+        console.print(Text("  Nothing added.", style=DIM))
+
+
 def _skills_command(arg: str) -> None:
     """/skills, /skills show <name>, /skills remove <name>."""
 
@@ -2197,17 +2234,14 @@ def _skills_command(arg: str) -> None:
         return
 
     if action == "add" and name:
-        try:
-            console.print(Text(skills.add_from_code(name), style=DIM))
-            learning.refresh()
-        except skills.SkillError as exc:
-            warn(str(exc))
+        _skill_add_command(name)
         return
 
     if action:
         warn("Usage: /skills [show | remove | improve | history | code <name> "
              "| "
-             "add <code> | restore <name> <version>]")
+             "add [--overwrite | --keep-both] <code> "
+             "| restore <name> <version>]")
         return
 
     saved = skills.all_skills()

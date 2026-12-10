@@ -3568,6 +3568,15 @@ button.flow-node:hover { border-color: color-mix(in srgb, var(--c, var(--accent)
 /* Under the buttons, with nothing to say: no room kept below them. */
 .form-error:empty { min-height: 0; margin: 0; }
 .dialog-buttons { display: flex; justify-content: flex-end; gap: 8px; margin-top: 6px; }
+/* Add from code, when the skill's name is already one of yours. */
+.code-clash { display: grid; gap: 12px; margin: 2px 0 14px; padding: 14px 16px; border: 1px solid var(--border); border-radius: 12px; background: var(--hover); font-size: 13.5px; line-height: 1.5; }
+.code-clash[hidden], .code-add-buttons[hidden] { display: none; }
+.code-clash p { margin: 0; }
+.code-clash .clash-which { display: grid; gap: 8px; }
+.code-clash .clash-which > div { display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: 12px; }
+.code-clash .clash-which > div > span:first-child { color: var(--text-3); font-size: 12.5px; }
+.code-clash .clash-which > div > span:last-child { color: var(--text-2); overflow-wrap: anywhere; }
+.code-clash .dialog-buttons { margin-top: 4px; flex-wrap: wrap; }
 /* Folder suggestions, hanging under the field that asked for them. */
 .suggest { position: fixed; z-index: 50; max-height: 248px; overflow-y: auto; padding: 5px; background: var(--surface); border: 1px solid var(--border-strong); border-radius: 12px; box-shadow: var(--shadow); animation: pop 0.14s cubic-bezier(0.2, 0, 0, 1); }
 .suggest[hidden] { display: none; }
@@ -17400,17 +17409,51 @@ function sparksChanged() {
 }
 
 // Add a skill from a code someone gave: pasted, checked, saved as yours.
+// A code for a skill whose name is already one of yours asks first:
+// overwrite yours, keep both (the new one under a free name), or cancel.
 function skillCodeForm() {
   const form = openForm(`
     <h2>Add a skill from a code</h2>
     <p class="sub">Paste the code someone gave you. It holds the whole skill, so nothing is downloaded.</p>
     <label class="field"><span>Code</span><textarea name="code" rows="5" spellcheck="false" placeholder="flashskill1-…" required></textarea></label>
     <label class="field"><span>Save it as (optional)</span><input name="name" placeholder="the skill's own name" pattern="[a-z0-9][a-z0-9-]{0,47}"></label>
-    <div class="dialog-buttons"><span class="spacer"></span><button type="button" class="btn" data-cancel>Cancel</button><button type="submit" class="btn primary">Add skill</button></div>`, async (data) => {
-    const r = await command("skill-add-code", (data.name || "").trim(), null, { code: data.code });
+    <div class="code-clash" role="group" aria-label="A skill of that name already exists" hidden>
+      <p class="clash-say"></p>
+      <div class="clash-which"><div><span>Yours</span><span class="clash-yours"></span></div><div><span>This code</span><span class="clash-new"></span></div></div>
+      <div class="dialog-buttons"><span class="spacer"></span><button type="button" class="btn" data-clash-cancel>Cancel</button><button type="button" class="btn" data-keep>Keep both</button><button type="button" class="btn danger solid" data-overwrite>Overwrite yours</button></div>
+    </div>
+    <div class="dialog-buttons code-add-buttons"><span class="spacer"></span><button type="button" class="btn" data-cancel>Cancel</button><button type="submit" class="btn primary">Add skill</button></div>`, async (data) => {
+    const name = (data.name || "").trim();
+    const found = await command("skill-code-check", name, null, { code: data.code });
+    if (found.taken) { showClash(found); return false; }
+    await add(data, "");
+  });
+  const clash = form.querySelector(".code-clash");
+  const usual = form.querySelector(".code-add-buttons");
+  const error = form.querySelector(".form-error");
+  const add = async (data, choice) => {
+    const r = await command("skill-add-code", (data.name || "").trim(), null, { code: data.code, clash: choice });
     toast(r.message);
     setTimeout(() => redrawSettingsTab("skills"), 0);
-  });
+  };
+  const showClash = (found) => {
+    clash.querySelector(".clash-say").innerHTML = `You already have a skill called <b>${esc(found.name)}</b>. Overwrite it with this one, or keep both and save this one as <b>${esc(found.free)}</b>?`;
+    clash.querySelector(".clash-yours").textContent = found.current || "(no description)";
+    clash.querySelector(".clash-new").textContent = found.description;
+    clash.hidden = false; usual.hidden = true;
+    clash.querySelector("[data-keep]").focus({ preventScroll: true });
+  };
+  const hideClash = () => { clash.hidden = true; usual.hidden = false; };
+  // A changed code or name may not clash any more: ask again on Add.
+  form.querySelectorAll("textarea, input").forEach((box) => box.addEventListener("input", hideClash));
+  const choose = (choice) => async () => {
+    error.textContent = "";
+    try { await add(Object.fromEntries(new FormData(form)), choice); closeForm(); }
+    catch (failed) { richText(error, failed.message || String(failed)); }
+  };
+  form.querySelector("[data-overwrite]").onclick = choose("replace");
+  form.querySelector("[data-keep]").onclick = choose("keep");
+  form.querySelector("[data-clash-cancel]").onclick = closeForm;
   form.querySelector("[data-cancel]").onclick = closeForm;
 }
 

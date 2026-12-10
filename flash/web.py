@@ -7337,18 +7337,27 @@ def command(session: Session, body: dict, browser: str = "") -> dict:
         except skills.SkillError as exc:
             raise ValueError(str(exc)) from None
 
+    if name == "skill-code-check":
+        # What a pasted code would add, and whether its name is taken,
+        # so the page can ask before anything of the user's is changed.
+        try:
+            return skills.code_status(str(body.get("code") or ""), arg or "")
+        except skills.SkillError as exc:
+            raise ValueError(str(exc)) from None
+
     if name == "skill-add-code":
         # A skill someone gave as a code, saved as one of the user's.
+        # clash: "replace" or "keep" when the name is already taken.
+        clash = str(body.get("clash") or "")
+        if not clash and body.get("replace"):
+            clash = "replace"
         try:
-            message = skills.add_from_code(str(body.get("code") or ""),
-                                           name=arg or "",
-                                           replace=bool(body.get("replace")))
+            saved, message = skills.add_code(str(body.get("code") or ""),
+                                             name=arg or "", clash=clash)
         except (skills.SkillError, OSError) as exc:
             raise ValueError(str(exc)) from None
         learning.refresh()
-        return {"message": message,
-                "name": skills.read_code(str(body.get("code") or ""))["name"]
-                if not arg else arg}
+        return {"message": message, "name": saved}
 
     if name in ("skill-save", "skill-delete"):
         found = skills.find(arg)

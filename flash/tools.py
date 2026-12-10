@@ -2661,6 +2661,7 @@ def skill_manage_tool(
     old_string: Optional[str] = None,
     new_string: Optional[str] = None,
     managed_only: bool = False,
+    if_taken: str = "",
 ) -> str:
     """Create, patch, rewrite, or delete a skill."""
 
@@ -2675,7 +2676,13 @@ def skill_manage_tool(
                           "Add from code on the Skills "
                           f"page):\n{skills.share_code(name)}")
             else:
-                result = skills.add_from_code(content or "", name=name or "")
+                result = skills.add_code(
+                    content or "", name=name or "",
+                    clash={"overwrite": "replace", "replace": "replace",
+                           "keep_both": "keep", "keep": "keep"}.get(
+                        # The background review never overwrites.
+                        "" if _truthy(managed_only)
+                        else str(if_taken or "").strip().lower(), ""))[1]
                 learning.refresh()
         except (skills.SkillError, OSError) as exc:
             result = f"Error: {exc}"
@@ -12377,7 +12384,8 @@ tools: list[dict[str, Any]] = [
                 "procedure; delete removes it; share gives the skill as a "
                 "code to pass to someone; add saves a skill from a code "
                 "someone gave (the code in content; name to save it under "
-                "another name). Write steps and pitfalls, not a story of "
+                "another name; if_taken when the user already has a skill "
+                "of that name). Write steps and pitfalls, not a story of "
                 "what happened."
             ),
             "parameters": {
@@ -12415,6 +12423,17 @@ tools: list[dict[str, Any]] = [
                     "new_string": {
                         "type": "string",
                         "description": "For patch: what replaces it.",
+                    },
+                    "if_taken": {
+                        "type": "string",
+                        "enum": ["overwrite", "keep_both"],
+                        "description": (
+                            "For add, when the user already has a skill "
+                            "of that name: overwrite theirs, or keep_both "
+                            "(the new one gets a free name like name-2). "
+                            "Ask the user which first; leave it out and a "
+                            "taken name is refused."
+                        ),
                     },
                 },
                 "required": ["action", "name"],

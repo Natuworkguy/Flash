@@ -500,22 +500,84 @@ def read_code(code: str) -> dict:
             "description": _description(description), "content": body}
 
 
-def add_from_code(code: str, name: str = "", replace: bool = False) -> str:
-    """Save the skill in CODE as one of the user's, under NAME if given
-    (to keep one of the same name); say what happened. One already
-    saved under its name is kept unless REPLACE."""
+# What add_from_code does when the name is already one of the user's
+# skills: refuse (""), put the code's skill in its place, or keep both,
+# the new one under the first free name like xn-ads-2.
+CLASHES = ("", "replace", "keep")
+
+
+def free_name(name: str) -> str:
+    """NAME, or the first of NAME-2, NAME-3... that no skill of the
+    user's has, cut short where it must be to stay a valid name."""
+
+    name = _check_name(name)
+    if find(name, guides=False) is None:
+        return name
+    number = 2
+    while True:
+        tail = f"-{number}"
+        taken = name[:48 - len(tail)].rstrip("-") + tail
+        if find(taken, guides=False) is None:
+            return taken
+        number += 1
+
+
+def code_status(code: str, name: str = "") -> dict:
+    """What adding CODE would do, before it is added: the skill's name and
+    description, whether one of the user's already has that name (with
+    its description, to show beside the new one), and the name keeping
+    both would give the new one."""
 
     got = read_code(code)
     name = _check_name(name) if name else got["name"]
     existing = find(name, guides=False)
-    if existing is not None and not replace:
-        raise SkillError(f"you already have a skill called {name}: add it "
-                         "under another name, or replace yours")
+    return {"name": name, "description": got["description"],
+            "taken": existing is not None,
+            "current": existing.description if existing else "",
+            "free": free_name(name)}
+
+
+def add_code(code: str, name: str = "", clash: str = "") -> tuple[str, str]:
+    """Save the skill in CODE as one of the user's, under NAME if given;
+    the name it was saved under and what happened. When the user already
+    has a skill of that name, CLASH says what to do: "replace" puts this
+    one in its place, "keep" saves this one under a free name beside it,
+    and "" refuses, so nothing of theirs is lost by surprise."""
+
+    clash = (clash or "").strip().lower()
+    if clash not in CLASHES:
+        raise SkillError(f"unknown choice {clash!r}; use replace or keep")
+    got = read_code(code)
+    name = _check_name(name) if name else got["name"]
+    existing = find(name, guides=False)
+    if existing is not None and not clash:
+        raise SkillError(f"you already have a skill called {name}: "
+                         "overwrite it, keep both, or add it under "
+                         "another name")
+    asked = name
+    if existing is not None and clash == "keep":
+        name = free_name(name)
+        existing = None
     _write(Skill(name=name, description=got["description"],
                  body=got["content"], managed=False,
                  path=skills_dir() / name, by="you"))
-    return (f"{'Replaced' if existing else 'Added'} skill {name}: "
-            f"{got['description']}")
+    if existing is not None:
+        said = f"Overwrote skill {name}"
+    elif name != asked:
+        said = f"Added skill {name} beside your {asked}"
+    else:
+        said = f"Added skill {name}"
+    return name, f"{said}: {got['description']}"
+
+
+def add_from_code(code: str, name: str = "", replace: bool = False,
+                  clash: str = "") -> str:
+    """Save the skill in CODE as one of the user's, under NAME if given
+    (to keep one of the same name); say what happened. One already
+    saved under its name is kept unless REPLACE, or CLASH says what to
+    do (see add_code)."""
+
+    return add_code(code, name, clash or ("replace" if replace else ""))[1]
 
 
 def remove(name: str) -> bool:

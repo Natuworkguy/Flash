@@ -381,7 +381,8 @@ python run.py
 - `/skills [show|remove|improve|history <name>]`: List, read, delete,
   improve, or see how a skill has done. `/skills restore <name>
   <version>` puts an earlier version back. `/skills code <name>` gives
-  a skill as a code to pass on, and `/skills add <code>` adds one.
+  a skill as a code to pass on, and `/skills add <code>` adds one
+  (`--overwrite` or `--keep-both` when the name is taken).
 - `/plan`: Show the checklist the model is working through.
 - `/hook [install|remove]`: Let Flash see the commands you run in VS
   Code's terminal (zsh and bash).
@@ -2021,7 +2022,11 @@ server and works offline. Copy code on a skill's page (or `/skills
 code <name>`, or ask Flash to share it) makes one; Add from code on
 the Skills page (or `/skills add <code>`, or pasting it to Flash)
 saves it as one of yours. A code that has been wrapped onto several
-lines in a message still works.
+lines in a message still works. When you already have a skill of the
+same name, Add from code asks first: Overwrite yours puts the new one
+in its place, and Keep both saves the new one beside it as
+`<name>-2`. In the terminal it asks the same, or give
+`/skills add --overwrite <code>` or `/skills add --keep-both <code>`.
 
 What is learned reaches the system prompt in your next session, or
 after `/clear`. The prompt stays the same for the rest of a session,
