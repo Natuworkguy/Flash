@@ -150,6 +150,131 @@ PAGE = WEB_DIR / "index.html"
 DESIGN_KIT = WEB_DIR / "designkit.js"
 
 
+# Of the page's own tools, those a guest's turn may use (voiceprint), with
+# tools.GUEST_TOOL_NAMES.
+GUEST_PAGE_TOOLS = ("reason", "think_harder", "title_chat",
+                    "end_conversation", "guide_step")
+
+
+def _guest_refusal(chat: Any, name: str) -> str:
+    """Why a turn said by a voice Flash does not trust may not call the
+    page's tool NAME, or "" when it may (or the tool is not the page's)."""
+
+    speaker = (extensions.turn_from.get(chat.id) or {}).get("speaker")
+    if not isinstance(speaker, dict) or speaker.get("trusted"):
+        return ""
+    from . import tools as flash_tools
+
+    if name in GUEST_PAGE_TOOLS or name in flash_tools.GUEST_TOOL_NAMES:
+        return ""          # run_tool holds routine and the home in further
+    from . import voiceprint
+
+    return voiceprint.refusal(speaker)
+
+
+def _heard_speaker(pcm: bytes) -> dict:
+    """Who said PCM, for the page: {"speaker": a token it sends back with
+    the turn, "heard_as": a name, "guest" or "unsure", "" for the owner},
+    or {} when Flash knows no voice."""
+
+    try:
+        from . import voiceprint
+
+        verdict = voiceprint.identify(pcm)
+    except Exception:  # noqa: BLE001
+        return {}
+    if verdict is None:
+        return {}
+    return {"speaker": voiceprint.keep(verdict),
+            "heard_as": "" if verdict.get("owner") else verdict["who"]}
+
+
+def _speaker_for(body: dict) -> Optional[dict]:
+    """The verdict kept for a spoken turn the page sent, or None."""
+
+    note = body.get("voice_note")
+    if not isinstance(note, dict) or not note.get("speaker"):
+        return None
+    try:
+        from . import voiceprint
+
+        return voiceprint.take(note["speaker"])
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _speaker_note(speaker: Any) -> str:
+    if not isinstance(speaker, dict):
+        return ""
+    try:
+        from . import voiceprint
+
+        return voiceprint.turn_note(speaker)
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def _voice_print_info() -> dict:
+    """Who Flash knows the voice of, for Settings."""
+
+    try:
+        from . import voiceprint
+
+        return {"on": voiceprint.enabled(), "people": voiceprint.people(),
+                "lines": list(voiceprint.LINES),
+                "wanted": voiceprint.LINES_WANTED}
+    except Exception:  # noqa: BLE001
+        return {"on": False, "people": [], "missing": True}
+
+
+def _voice_print(body: dict) -> dict:
+    """The training screen's steps (Settings, Voice): "check" a line just
+    read, "teach" a voice from the lines, "test" who a line sounds like,
+    "change" a name or trust, "forget" a voice, "on" to switch it."""
+
+    try:
+        from . import voiceprint
+    except ImportError:
+        raise ValueError("Knowing voices needs Flash's voice extras "
+                         "installed.") from None
+
+    def clip(value: Any) -> bytes:
+        try:
+            return base64.b64decode(str(value or ""), validate=True)
+        except (ValueError, TypeError):
+            raise ValueError("that recording did not arrive whole") from None
+
+    action = str(body.get("action") or "")
+    if action == "check":
+        return voiceprint.quality(clip(body.get("data")))
+    if action == "teach":
+        voiceprint.teach(
+            str(body.get("name") or ""),
+            [clip(c) for c in
+             (body.get("clips") or [])[:voiceprint.MOST_CLIPS]],
+            trusted=bool(body.get("trusted")),
+            person=str(body.get("person") or ""),
+            add=bool(body.get("add")),
+        )
+    elif action == "test":
+        verdict = voiceprint.identify(clip(body.get("data")))
+        if verdict is None:
+            raise ValueError("Teach Flash your own voice first.")
+        return {"verdict": verdict, **_voice_print_info()}
+    elif action == "change":
+        trusted = body.get("trusted")
+        voiceprint.change(str(body.get("person") or ""),
+                          name=body.get("name"),
+                          trusted=None if trusted is None else bool(trusted))
+    elif action == "forget":
+        voiceprint.forget(str(body.get("person") or ""))
+    elif action == "on":
+        voiceprint.set_enabled(bool(body.get("on")))
+    elif action != "list":
+        raise ValueError(f"no voice step {action!r}")
+    return _voice_print_info()
+
+
 def _wake_voice_taught() -> bool:
     try:
         from . import wake_voice
@@ -3972,8 +4097,10 @@ WAIT_TOOL = {
                     "email (a new email), imessage (a new iMessage, on a "
                     "Mac), call (a call ringing, from anyone, on a Mac), "
                     "call:<name> (a call from that person), mcp:<server> "
-                    "(a change in a connected MCP "
-                    "server). You are told what came in. Watching starts "
+                    "(a change in a connected MCP server), home:<device> "
+                    "or home:<device>=<state> (a device at home changing, "
+                    "like home:mailbox=open). You are told what came in. "
+                    "Watching starts "
                     "now unless at or in_minutes is given."
                 )},
                 "keep": {"type": "boolean", "description": (
@@ -5451,6 +5578,10 @@ def run_turn(
     asked_on.forget_pictures(chat.messages)
     if screen_picture:
         images = [*images, screen_picture]
+    # Said by someone other than the owner: who, and what not to share.
+    who = _speaker_note(
+        (extensions.turn_from.get(chat.id) or {}).get("speaker"))
+    spoken = "\n\n".join(p for p in (who, spoken) if p)
     content = "\n\n".join(
         part for part in (happening, news, where, said, spoken) if part
     )
@@ -5687,8 +5818,11 @@ def _respond(
             nonlocal tool_count
             if name != "reason":
                 used.append(name)
+            guest = _guest_refusal(chat, name)
             if chat.stop.is_set():
                 output = "Stopped by the user before this ran."
+            elif guest:
+                output = guest
             elif name == "reason":
                 # It prints straight to the terminal, which is not
                 # where anyone is looking.
@@ -6083,6 +6217,7 @@ def status(ai) -> dict:
         "call_interrupt": voice.interrupt_how("calls"),
         "wake_sensitivity": voice.wake_sensitivity(),
         "wake_voice": _wake_voice_taught(),
+        "voice_print": _voice_print_info(),
         "wake_word": voice.wake_title(),
         # The scene actually in effect: a name that no longer finds one,
         # because the extension that brought it was removed, is none.
@@ -10058,6 +10193,8 @@ class Handler(BaseHTTPRequestHandler):
             "/api/pronounce": MAX_VOICE_BODY,
             "/api/voice/live": MAX_VOICE_BODY,
             "/api/voice/wake": MAX_VOICE_BODY,
+            # The lines read to learn a voice, all at once.
+            "/api/voice/print": MAX_VOICE_BODY * 2,
         }.get(url.path, MAX_BODY_BYTES)
         if length > limit:
             self._json(
@@ -10128,6 +10265,9 @@ class Handler(BaseHTTPRequestHandler):
                 "screen": asked_on.screen(body.get("screen"),
                                           device.get("id", "")),
             } if paired else {}
+            # Who said it, when it was said: kept from when it was heard
+            # (voiceprint). Typed on this page, it is the owner's.
+            speaker = _speaker_for(body) if body.get("voice") else None
             sent = session.send(
                 chat, str(body.get("text", "")),
                 mode=str(body.get("mode") or ""),
@@ -10140,6 +10280,7 @@ class Handler(BaseHTTPRequestHandler):
                     "device": device.get("id", ""),
                     "name": device.get("name", "") or kind,
                     **mine,
+                    **({"speaker": speaker} if speaker else {}),
                 },
             )
             return {"chat": chat.id, **sent}
@@ -10277,6 +10418,10 @@ class Handler(BaseHTTPRequestHandler):
                     "mood": session.ear.mood(pcm, text),
                     "ack": humanvoice.ack_for(text),
                 }),
+                # Who said it: a token the page sends back with the turn
+                # (talked over a reply too, it may be the next), and the
+                # name, to show.
+                **(_heard_speaker(pcm) if text.strip() else {}),
             }
 
         if path.startswith("/api/meeting/"):
@@ -10321,6 +10466,9 @@ class Handler(BaseHTTPRequestHandler):
             if woke and voicehooks.ask("wake")["ignore"]:
                 woke = False
             return {"woke": woke}
+
+        if path == "/api/voice/print":
+            return _voice_print(body)
 
         if path == "/api/voice/wake-teach":
             # The owner saying the wake word a few times, kept so it knows

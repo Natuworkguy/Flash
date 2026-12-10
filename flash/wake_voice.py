@@ -163,6 +163,62 @@ def features(pcm: bytes, trim: bool = True) -> np.ndarray:
     return c - c.mean(axis=0, keepdims=True)
 
 
+# A piece has to sound like a voice to be scored at all. Noise (a tap, a
+# rustle, a fan) has a spectrum that hardly moves and, its mean taken out,
+# lands near the middle of every template, as close as a real saying.
+VOICED_SHARE = .2        # of its loud frames, at least, with a pitch
+MOVES_SHARE = .55        # of the templates' movement, at least
+
+
+def voiced_share(pcm: bytes) -> float:
+    """How much of PCM's loud part has a pitch (a voice), 0 to 1."""
+
+    x = _samples(pcm)
+    fr = _frames(x)
+    if not len(fr):
+        return 0.0
+    e = _energy(fr)
+    loud = fr[e > max(np.percentile(e, 15) + 12, -50)]
+    if not len(loud):
+        return 0.0
+    lo, hi = RATE // 400, RATE // 60          # 60 to 400 Hz
+    voiced = 0
+    for f in loud:
+        f = f - f.mean()
+        energy = float(f @ f)
+        if energy <= 1e-8:
+            continue
+        ac = np.correlate(f, f, "full")[FRAME - 1:]
+        if ac[lo + int(np.argmax(ac[lo:hi]))] / energy > .45:
+            voiced += 1
+    return voiced / len(loud)
+
+
+def no_voice_in(pcm: bytes) -> bool:
+    """Whether PCM has sound in it but no voice: a tap, a rustle, a fan.
+    False for quiet, and for anything with enough pitch in it."""
+
+    x = _samples(pcm)
+    fr = _frames(x)
+    if not len(fr) or float(np.abs(x).max()) < .01:
+        return False
+    e = _energy(fr)
+    if not (e > max(np.percentile(e, 15) + 12, -50)).any():
+        return False
+    return voiced_share(pcm) < WAKE_VOICED
+
+
+# Of the loud part of the last seconds heard, how much at least has a pitch
+# for them to hold the wake word.
+WAKE_VOICED = .1
+
+
+def movement(feats: np.ndarray) -> float:
+    """How much the voice's spectrum moves over FEATS: small for noise."""
+
+    return float(feats.std(axis=0).mean()) if len(feats) > 1 else 0.0
+
+
 def _cost(a: np.ndarray, b: np.ndarray) -> np.ndarray:
     d = ((a[:, None, :] - b[None, :, :]) ** 2).sum(-1)
     return np.sqrt(np.maximum(d, 0))
@@ -211,6 +267,10 @@ def teach(clips: list[bytes]) -> dict:
         if secs > MAX_SECONDS + .4:
             raise ValueError("One of those ran on too long: say only the "
                              "wake word, then stop.")
+        if voiced_share(clip) < VOICED_SHARE:
+            raise ValueError("One of those didn't sound like a voice (a "
+                             "knock or a rustle?). Say it again somewhere "
+                             "quieter.")
         feats.append(f)
     if len(feats) < 3:
         raise ValueError(f"Say it {SAMPLES_WANTED} times.")
@@ -272,8 +332,11 @@ def score(pcm: bytes) -> Optional[float]:
     if kept is None:
         return None
     templates, spread = kept
-    pieces = [features(piece) for piece in spoken_pieces(pcm)]
-    pieces = [f for f in pieces if len(f) >= 10]
+    moves = float(np.mean([movement(t) for t in templates]))
+    pieces = [(piece, features(piece)) for piece in spoken_pieces(pcm)]
+    pieces = [f for piece, f in pieces
+              if len(f) >= 10 and movement(f) >= MOVES_SHARE * moves
+              and voiced_share(piece) >= VOICED_SHARE]
     if not pieces:
         return float("inf")
     best = min(distance(t, f) for t in templates for f in pieces)

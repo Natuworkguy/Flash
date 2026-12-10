@@ -35,6 +35,7 @@ import ssl
 import struct
 import threading
 import time
+from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Optional
@@ -297,9 +298,11 @@ class Socket:
 
 def changes(url: str, token: str, stop: threading.Event,
             on_change: Callable[[Optional[dict], Optional[dict]], None],
-            opener: Callable[[str], Any] = Socket) -> None:
+            opener: Callable[[str], Any] = Socket,
+            on_open: Optional[Callable[[], None]] = None) -> None:
     """Hears every device change from Home Assistant at URL until STOP is
-    set or the connection drops (which raises)."""
+    set or the connection drops (which raises). ON_OPEN is told once it
+    is listening."""
 
     ws = opener(url)
     try:
@@ -312,6 +315,8 @@ def changes(url: str, token: str, stop: threading.Event,
         ws.send({"id": 1, "type": "subscribe_events",
                  "event_type": "state_changed"})
         ws.settimeout(CHECK_SECONDS)
+        if on_open is not None:
+            on_open()
         while not stop.is_set():
             try:
                 message = ws.receive()
@@ -326,6 +331,46 @@ def changes(url: str, token: str, stop: threading.Event,
 
 
 # --- Saying it ------------------------------------------------------------
+
+
+# Each device's state changes the live feed brought, newest last, for what
+# starts a spark or ends a wait on one (triggers, "home:"): (when, entity
+# id, old state, new state, name).
+_recent: deque = deque(maxlen=400)
+_recent_lock = threading.Lock()
+# When the feed last said it was listening, in this process.
+_live = {"since": 0.0, "on": False}
+
+
+def remember(old: Optional[dict], new: Optional[dict]) -> None:
+    """Keeps a change of state (not of attributes alone) for changes_since."""
+
+    if not new:
+        return
+    was = (old or {}).get("state")
+    now = new.get("state")
+    if was == now:
+        return
+    name = str((new.get("attributes") or {}).get("friendly_name")
+               or new.get("entity_id") or "")
+    with _recent_lock:
+        _recent.append((time.time(), str(new.get("entity_id") or ""),
+                        was, now, name))
+
+
+def changes_since(entity_id: str, since: float) -> list[tuple]:
+    """ENTITY_ID's changes of state the feed brought after SINCE, oldest
+    first, as remember keeps them."""
+
+    with _recent_lock:
+        return [c for c in _recent if c[1] == entity_id and c[0] > since]
+
+
+def live() -> bool:
+    """Whether the feed is open in this process, so changes_since misses
+    nothing."""
+
+    return _live["on"]
 
 
 class Watcher:
@@ -346,6 +391,7 @@ class Watcher:
         return smarthome.connected() and level() != "off"
 
     def changed(self, old: Optional[dict], new: Optional[dict]) -> None:
+        remember(old, new)
         alert = alert_for(old, new)
         if alert is None:
             return
@@ -378,8 +424,11 @@ class Watcher:
                 self.error = ""
                 started = time.time()
                 changes(smarthome.address(), vault.get(smarthome.TOKEN) or "",
-                        _Either(self.stop_event, self.wanted), self.changed)
+                        _Either(self.stop_event, self.wanted), self.changed,
+                        on_open=lambda: _live.update(on=True))
+                _live["on"] = False
             except Exception as exc:  # noqa: BLE001 (tried again)
+                _live["on"] = False
                 self.state, self.error = "retrying", str(exc)[:200]
                 if time.time() - started > 600:
                     tries = 0

@@ -6624,6 +6624,10 @@ def smart_home(action: str = "list", device: str = "", brightness: Any = None,
             said = "\n".join(smarthome.describe(e) for e in found[:10])
             tool_result(said.splitlines()[0])
             return said
+        refused = _guest_home_stop(found[0], action)
+        if refused:
+            tool_result(refused.split(":")[0], style=WARN)
+            return refused
         if action in ("watch", "unwatch"):
             from . import homewatch
 
@@ -11960,9 +11964,13 @@ tools: list[dict[str, Any]] = [
                             "comes in, space-separated: email (a new "
                             "email), imessage (a new iMessage, on a Mac), "
                             "mcp:<server> (a change in a connected MCP "
-                            "server, like mcp:notes for a new note). Use it "
-                            "for \"when I get an email...\" or \"when I "
-                            "add a note...\", with every \"on call\" so "
+                            "server, like mcp:notes for a new note), "
+                            "home:<device> or home:<device>=<state> (a "
+                            "device at home changing, like "
+                            "home:mailbox=open; _ for spaces). Use it "
+                            "for \"when I get an email...\", \"when I "
+                            "add a note...\" or \"when the mailbox "
+                            "opens...\", with every \"on call\" so "
                             "it spends nothing in between. Needs events "
                             "on in the user's settings."
                         ),
@@ -12769,7 +12777,8 @@ def run_tool(call):
     if missing:
         return _missing_note(name, missing, args)
 
-    stopped = _out_of_scope(name, args) or _review(name, args)
+    stopped = (_guest_stop(name, args) or _out_of_scope(name, args)
+               or _review(name, args))
     if stopped is not None:
         return stopped
 
@@ -12788,6 +12797,61 @@ def run_tool(call):
     except Exception as e:  # noqa: BLE001
         # Hidden as a result is: an error can quote what it was given.
         return _from_outside(f"{e.__class__.__name__}: {e}", "")
+
+
+# All a turn said by a voice Flash does not trust may use (voiceprint):
+# nothing that reads the user's mail, messages, files or memories, sends in
+# their name, or runs commands. smart_home and routine are held further in.
+GUEST_TOOL_NAMES = (
+    "web_search", "fetch", "science", "maps", "get_date", "get_os", "reason",
+    "think_harder", "refresh_tools", "more_output", "play_music", "make_sound",
+    "read_aloud", "clock", "smart_home", "routine", "teach_chess",
+    "play_chess", "tutor", "image", "canvas", "debate",
+)
+GUEST_ROUTINE_ACTIONS = ("list", "run")
+
+
+def turn_speaker() -> Optional[dict]:
+    """Who said the turn running on this thread, when Flash heard and told
+    them apart (voiceprint); None for a typed turn or one nobody heard."""
+
+    owner = current_owner()
+    if not owner or owner.startswith("spark:"):
+        return None
+    from . import extensions
+
+    speaker = (extensions.turn_from.get(owner) or {}).get("speaker")
+    return speaker if isinstance(speaker, dict) else None
+
+
+def _guest_stop(name: str, args: dict) -> Optional[str]:
+    """Why a guest's turn may not call NAME, or None when it may."""
+
+    speaker = turn_speaker()
+    if not speaker or speaker.get("trusted"):
+        return None
+    from . import voiceprint
+
+    action = str(args.get("action") or "list").strip().lower() \
+        if isinstance(args, dict) else ""
+    if name not in GUEST_TOOL_NAMES or (
+            name == "routine" and action not in GUEST_ROUTINE_ACTIONS):
+        return voiceprint.refusal(speaker)
+    return None
+
+
+def _guest_home_stop(entity: dict, action: str) -> Optional[str]:
+    """For smart_home: a guest may not unlock, disarm or open what always
+    asks, nor change what is watched."""
+
+    speaker = turn_speaker()
+    if not speaker or speaker.get("trusted"):
+        return None
+    from . import smarthome, voiceprint
+
+    if action in ("watch", "unwatch") or smarthome.guarded(entity, action):
+        return voiceprint.refusal(speaker)
+    return None
 
 
 # Tools whose words come from someone other than the user: marked when

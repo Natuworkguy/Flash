@@ -1377,6 +1377,19 @@ def _hearing(live: bool = True):
     return Hearing(vosk.KaldiRecognizer(model, SAMPLE_RATE), live=live), ""
 
 
+# The audio of the last turn listen() recorded, on each thread, for telling
+# who said it (voiceprint). Kept only until the next turn.
+_last_turn = threading.local()
+# The longest stretch of it kept.
+LAST_TURN_SECONDS = 30
+
+
+def last_heard() -> bytes:
+    """The audio of the turn listen() last recorded on this thread."""
+
+    return getattr(_last_turn, "pcm", b"")
+
+
 def listen(
     on_state: State, on_words: Optional[Callable[[str], None]] = None,
     settle: bool = False, limit: float = MAX_TURN_SECONDS,
@@ -1425,10 +1438,16 @@ def listen(
             channels=1,
         ) as stream:
             on_state("listening")
+            _last_turn.pcm = b""
+            kept: list[bytes] = []
+            room = LAST_TURN_SECONDS * SAMPLE_RATE * 2
 
             while elapsed < limit:
                 block, _overflowed = stream.read(BLOCK_FRAMES)
                 block = bytes(block)
+                if room > 0:
+                    kept.append(block)
+                    room -= len(block)
                 words = hearing.feed(block)
                 if words != shown:
                     shown = words
@@ -1469,6 +1488,7 @@ def listen(
         return "", f"{MIC_HINT} ({exc})"
 
     on_state("transcribing")
+    _last_turn.pcm = b"".join(kept)
 
     return hearing.final(), ""
 
@@ -2378,12 +2398,16 @@ def hear_wake(stream: str, pcm: bytes, end: bool = False) -> tuple[bool, str]:
         from . import wake_voice
 
         own = wake_voice.verdict(recent)
+        # Whatever the model made of it, no voice in it is no wake word: a
+        # tap or a rustle, heard as the phrase.
+        voiced = not wake_voice.no_voice_in(recent)
     except Exception:  # noqa: BLE001
-        own = ""
+        own, voiced = "", True
     if woke and own != "tight" and not _confirm_wake(recent):
         woke = own == "loose"
     elif not woke and own == "tight":
         woke = True
+    woke = woke and voiced
     if woke:
         with _wake_lock:
             if stream in _wake_audio:

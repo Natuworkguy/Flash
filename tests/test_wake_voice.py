@@ -87,3 +87,31 @@ def test_teach_refuses_too_little(home):
         wake_voice.teach([b"\x00\x00" * 8000] * 4)
     with pytest.raises(ValueError):
         wake_voice.teach([_saying(1)])
+
+
+def _tap(seed: int, loud: float = .3) -> bytes:
+    """A short knock or rustle in a quiet room: sound with no voice."""
+
+    rng = np.random.default_rng(seed)
+    rate = wake_voice.RATE
+    burst = rng.normal(0, loud, int(.35 * rate)) * np.hanning(int(.35 * rate))
+    room = rng.normal(0, .001, rate)
+    y = np.concatenate([room, burst, room])
+    return (np.clip(y, -1, 1) * 32767).astype("<i2").tobytes()
+
+
+def test_a_tap_or_a_rustle_is_never_the_wake_word(home):
+    # Noise with its mean taken out sits near the middle of every template,
+    # once as close as a real saying: it vouched for the listening model.
+    wake_voice.teach([_saying(s, stretch=1 + .05 * s) for s in range(4)])
+    for seed in range(4):
+        for loud in (.05, .3):
+            assert wake_voice.verdict(_tap(seed, loud)) == "no"
+            assert wake_voice.no_voice_in(_tap(seed, loud))
+    assert not wake_voice.no_voice_in(_saying(3))
+    assert not wake_voice.no_voice_in(b"\x00\x00" * 16000)
+
+
+def test_teach_refuses_a_knock(home):
+    with pytest.raises(ValueError, match="voice"):
+        wake_voice.teach([_saying(1), _saying(2), _saying(3), _tap(4)])

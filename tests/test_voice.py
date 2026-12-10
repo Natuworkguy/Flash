@@ -1729,6 +1729,28 @@ class TestFalseWakes:
         voice.hear_wake("w", b"", end=True)
         assert "w" not in voice._wake_audio  # nosec B101
 
+    def test_a_noise_with_no_voice_in_it_never_wakes(self, monkeypatch):
+        # The model and the free hearing both "heard" the phrase in a knock.
+        np = pytest.importorskip("numpy")
+        monkeypatch.setenv("VOICE_WAKE_SENSITIVITY", "100")
+        _fake_audio(monkeypatch)
+        monkeypatch.setattr(voice, "_wake", {})
+        monkeypatch.setattr(voice, "_wake_audio", {})
+
+        class Free(_Waking):
+            def FinalResult(self):
+                return json.dumps({"text": "hey flash"})
+
+        sys.modules["vosk"].KaldiRecognizer = Free
+        rng = np.random.default_rng(1)
+        knock = np.concatenate([rng.normal(0, .001, 8000),
+                                rng.normal(0, .3, 4000) * np.hanning(4000),
+                                rng.normal(0, .001, 8000)])
+        piece = (np.clip(knock, -1, 1) * 32767).astype("<i2").tobytes()
+        voice.hear_wake("w", piece)
+        assert voice.hear_wake("w", piece) == (False, "")  # nosec B101
+        voice.hear_wake("w", b"", end=True)
+
 
 class TestDismissals:
     @pytest.mark.parametrize("text", ["Stop voice.", "close", "Never mind",

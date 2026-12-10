@@ -1,6 +1,6 @@
 ---
 name: control-the-smart-home
-description: Lights, plugs, thermostat, blinds and speakers, scenes, routines like goodnight, watching devices, and sensors
+description: Lights, plugs, thermostat, blinds, speakers, scenes, routines, watching devices, home events and guests
 ---
 smart_home works through the user's Home Assistant, once it is connected (Settings, Connectors, or /smarthome connect <address>).
 
@@ -40,6 +40,14 @@ Several steps by one phrase: routine.
 ## Alerts
 
 Flash says by itself when a door opens, a lock is unlocked, or smoke, gas or water is found (Settings, Connectors, Home alerts). "Tell me when the washer finishes" or "let me know when the garage changes": `smart_home {"action": "watch", "device": "washer"}`; unwatch stops it.
+
+## When something at home happens, do a task
+
+"When the mailbox opens, text me" or "when the garage opens after 10 pm, turn on the porch light": that is work to do each time, not only a line said, so make a spark started by it: `make_spark` with `"events": "home:mailbox=open"` and the goal saying what to do. home:<device> starts on any change, home:<device>=<state> only on that one (open, closed, on, off, home, away, or Home Assistant's own word); write spaces as _. For once only ("tell me when the dryer's done"), wait_for with the same events. Events must be on (Settings, Sparks).
+
+## Who is talking
+
+When Flash knows voices (Settings, Voice, Who's talking), a note with the message says when a guest or someone of the household said it. Help a guest with ordinary things only: never the user's mail, messages, calendar, notes, memories or files, and never unlock, disarm or open anything. A tool that says only the owner can ask for it means just that: say so kindly.
 
 ## Radio, music and speakers
 

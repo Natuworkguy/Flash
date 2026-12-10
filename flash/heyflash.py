@@ -190,6 +190,20 @@ def page_elsewhere(shared: Optional[dict] = None) -> bool:
     return time.time() - float(shared.get("page") or 0) < PAGE_SECONDS
 
 
+def _speaker() -> Optional[dict]:
+    """Who said the turn just heard, or None when that can't be told."""
+
+    pcm = voice.last_heard()
+    if not pcm:
+        return None
+    try:
+        from . import voiceprint
+
+        return voiceprint.identify(pcm)
+    except Exception:  # noqa: BLE001
+        return None
+
+
 class Listener:
     """Listens for "Hey Flash" on this computer's microphone, on a
     thread of its own, and holds the conversation it starts.
@@ -432,6 +446,9 @@ class Listener:
                 # the turn open: it ends once the words stop changing too.
                 text, why = self._listen(lambda _state: None, words,
                                          settle=True, limit=TURN_SECONDS)
+                # Who said it, from how they sound: a voice Flash does not
+                # know gets a guest's turn (voiceprint).
+                speaker = _speaker() if text and not why else None
                 if why:
                     self._set(problem=why)
                     return
@@ -475,7 +492,8 @@ class Listener:
                         chat = self.session.new_chat()
                     # Each reply said as it comes: what Flash says before
                     # using a tool, while the tool runs, then the answer.
-                    rest, last = self._answer(chat, middle["text"], say)
+                    rest, last = self._answer(chat, middle["text"], say,
+                                              speaker)
                     # Flash ended the conversation itself: after this.
                     last = last or bool(getattr(chat, "voice_ended", False))
                 if rest and not problem:
@@ -491,7 +509,8 @@ class Listener:
             self._set(talking=False)
 
     def _answer(self, chat: Any, text: str,
-                say: Callable[[str], bool]) -> tuple[str, bool]:
+                say: Callable[[str], bool],
+                speaker: Optional[dict] = None) -> tuple[str, bool]:
         """Sends TEXT in CHAT and hands each reply to SAY as it lands:
         what Flash says before using a tool while the tool runs, then the
         answer. Gives back what is left to say (a word on why nothing
@@ -501,7 +520,12 @@ class Listener:
 
         session = self.session
         before = len(chat.log)
-        session.send(chat, text, heard=True)
+        # Said by someone Flash told apart: who, with the turn.
+        heard = {"asked_from": {
+            "from": "voice", "device": "", "name": "this computer",
+            "speaker": speaker,
+        }} if speaker else {}
+        session.send(chat, text, heard=True, **heard)
         said = 0
 
         def replies() -> list[str]:

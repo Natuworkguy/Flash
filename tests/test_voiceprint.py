@@ -1,0 +1,265 @@
+"""Tests for knowing who is talking, and for home changes starting work."""
+
+import base64
+import time
+
+import pytest
+
+np = pytest.importorskip("numpy")
+
+from flash import (  # noqa: E402
+    extensions,
+    homewatch,
+    routines,
+    tools,
+    triggers,
+    voiceprint,
+    web,
+)
+from tests.test_smarthome import home  # noqa: E402,F401
+
+RATE = 16000
+VOWELS = [(730, 1090, 2440), (270, 2290, 3010), (300, 870, 2240),
+          (530, 1840, 2480), (660, 1720, 2410), (490, 1350, 1690),
+          (570, 840, 2410), (440, 1020, 2240)]
+
+
+def _resonate(x, freq, width):
+    """Two-pole resonator, by the FFT: a formant."""
+
+    n = len(x)
+    f = np.fft.rfftfreq(2 * n, 1 / RATE)
+    gain = 1 / (1 + ((f - freq) / (width / 2)) ** 2)
+    return np.fft.irfft(np.fft.rfft(x, 2 * n) * gain)[:n]
+
+
+def voice(pitch, size, seed, seconds=2.2):
+    """A made-up voice: a buzz at PITCH through formants moved by SIZE,
+    vowel after vowel. Different PITCH and SIZE are different people."""
+
+    rng = np.random.default_rng(seed)
+    out = np.zeros(int(seconds * RATE))
+    at, step = 0, int(.18 * RATE)
+    while at < len(out):
+        vowel = VOWELS[rng.integers(len(VOWELS))]
+        n = min(step + int(rng.integers(-400, 400)), len(out) - at)
+        f0 = pitch * (1 + .1 * np.sin(np.linspace(0, 3, n) + rng.random() * 6))
+        phase = np.cumsum(f0 / RATE)
+        buzz = (np.diff(np.floor(phase), prepend=0) > 0).astype(float)
+        sound = sum(_resonate(buzz, f * size, 90 + 50 * i)
+                    for i, f in enumerate(vowel))
+        out[at:at + n] += sound * np.hanning(n)
+        at += n + (int(.06 * RATE) if rng.random() < .25 else 0)
+    out = out / np.max(np.abs(out)) * .5 + rng.standard_normal(len(out)) * .002
+    pad = np.zeros(int(.3 * RATE))
+    return (np.concatenate([pad, out, pad]) * 32767).astype("<i2").tobytes()
+
+
+def silence(seconds=1.5):
+    return np.zeros(int(seconds * RATE), dtype="<i2").tobytes()
+
+
+@pytest.fixture
+def owner():
+    voiceprint.teach("", [voice(120, 1.0, s) for s in range(6)])
+    return voiceprint.people()[0]
+
+
+class TestLearning:
+    def test_a_line_that_will_not_do_says_why(self):
+        assert "too quiet" in voiceprint.quality(silence())["problem"]
+        short = voice(120, 1.0, 1, seconds=.5)
+        assert "too short" in voiceprint.quality(short)["problem"]
+        assert voiceprint.quality(voice(120, 1.0, 1))["ok"]
+
+    def test_the_first_voice_is_the_owners(self, owner):
+        assert owner["owner"] and owner["trusted"] and owner["lines"] == 6
+        assert owner["name"] == "You"
+        assert voiceprint.owner_taught()
+
+    def test_too_few_good_lines_teach_nothing(self):
+        with pytest.raises(voiceprint.VoiceError, match="three clear"):
+            voiceprint.teach("", [voice(120, 1.0, 1), silence(), silence()])
+        assert voiceprint.people() == []
+
+    def test_nobody_is_told_apart_until_the_owner_is_taught(self):
+        assert voiceprint.identify(voice(120, 1.0, 9)) is None
+
+    def test_tells_the_owner_from_a_guest(self, owner):
+        me = voiceprint.identify(voice(120, 1.0, 100))
+        assert me["owner"] and me["trusted"] and me["who"] == "You"
+        assert voiceprint.identify(voice(215, 1.18, 101))["who"] == "guest"
+        assert voiceprint.identify(voice(290, 1.3, 102))["who"] == "guest"
+
+    def test_too_little_said_is_unsure(self, owner):
+        said = voiceprint.identify(voice(120, 1.0, 5, seconds=.4))
+        assert said["who"] == "unsure" and not said["trusted"]
+
+    def test_someone_of_the_household_by_name(self, owner):
+        maya = voiceprint.teach("Maya", [voice(215, 1.18, 50 + s)
+                                         for s in range(6)])
+        assert not maya["owner"] and not maya["trusted"]
+        heard = voiceprint.identify(voice(215, 1.18, 200))
+        assert heard["who"] == "Maya" and not heard["trusted"]
+        assert voiceprint.identify(voice(120, 1.0, 201))["owner"]
+        voiceprint.change(maya["id"], trusted=True)
+        assert voiceprint.identify(voice(215, 1.18, 200))["trusted"]
+
+    def test_adding_lines_keeps_the_old_ones(self, owner):
+        more = voiceprint.teach("", [voice(120, 1.0, 30 + s)
+                                     for s in range(3)],
+                                person=owner["id"], add=True)
+        assert more["lines"] == 9 and more["owner"]
+
+    def test_forgetting_the_owner_forgets_everyone(self, owner):
+        voiceprint.teach("Maya", [voice(215, 1.18, 50 + s) for s in range(4)])
+        assert voiceprint.forget(owner["id"])
+        assert voiceprint.people() == []
+        assert voiceprint.identify(voice(120, 1.0, 1)) is None
+
+    def test_off_tells_nobody_apart(self, owner, monkeypatch):
+        monkeypatch.setenv(voiceprint.SETTING, "off")
+        assert voiceprint.identify(voice(215, 1.18, 1)) is None
+
+
+class TestTurns:
+    def test_a_verdict_goes_with_one_turn(self):
+        token = voiceprint.keep({"who": "guest", "trusted": False})
+        assert voiceprint.take(token)["who"] == "guest"
+        assert voiceprint.take(token) is None
+        assert voiceprint.take("made-up") is None
+        assert voiceprint.keep(None) == ""
+
+    def test_the_model_is_told_who_it_was(self):
+        assert voiceprint.turn_note({"who": "You", "owner": True,
+                                     "trusted": True}) == ""
+        guest = voiceprint.turn_note({"who": "guest", "trusted": False})
+        assert "guest" in guest and "mail" in guest and "unlock" in guest
+        assert "say it again" in voiceprint.turn_note({"who": "unsure"})
+        assert "Maya" in voiceprint.turn_note({"who": "Maya",
+                                               "trusted": True})
+
+    def test_a_guest_turn_keeps_to_a_guests_tools(self, monkeypatch):
+        monkeypatch.setitem(extensions.turn_from, "abcd1234",
+                            {"from": "voice", "speaker": {
+                                "who": "guest", "trusted": False}})
+        monkeypatch.setattr(tools, "get_date", lambda **_: "Tuesday")
+        monkeypatch.setitem(tools.FUNCTIONS, "get_date",
+                            lambda **_: "Tuesday")
+        with tools.running_as("abcd1234"):
+            assert "only the owner" in tools.run_tool(
+                ("read_email", {"uid": "1"}))
+            assert "only the owner" in tools.run_tool(
+                ("routine", {"action": "save", "name": "x"}))
+            assert tools.run_tool(("get_date", {})) == "Tuesday"
+        # Typed, or said by the owner: all as before.
+        with tools.running_as("other123"):
+            assert tools._guest_stop("read_email", {}) is None
+
+    def test_a_guest_can_turn_on_a_light_but_not_unlock(
+            self, home, monkeypatch):  # noqa: F811
+        monkeypatch.setattr(tools, "NO_COMMAND_CONFIRMATION", True)
+        monkeypatch.setattr(tools, "ultra_auto", lambda: True)
+        monkeypatch.setitem(extensions.turn_from, "abcd1234",
+                            {"speaker": {"who": "guest", "trusted": False}})
+        with tools.running_as("abcd1234"):
+            assert "only the owner" in tools.smart_home("unlock", "front door")
+            assert "only the owner" in tools.smart_home("open", "garage door")
+            assert "only the owner" in tools.smart_home("watch", "outside")
+            tools.smart_home("turn_on", "kitchen lights")
+            routines.save("Arrive", ["i'm here"], [
+                {"device": "front door", "action": "unlock"}])
+            assert "only the owner" in tools.routine("run", "arrive")
+        assert [path for path, _ in home] == ["/api/services/light/turn_on"]
+
+    def test_the_pages_own_tools_too(self, monkeypatch):
+        chat = type("Chat", (), {"id": "abcd1234"})()
+        monkeypatch.setitem(extensions.turn_from, "abcd1234",
+                            {"speaker": {"who": "Maya", "trusted": False}})
+        assert "only the owner" in web._guest_refusal(chat, "read_chat")
+        assert web._guest_refusal(chat, "title_chat") == ""
+        assert web._guest_refusal(chat, "smart_home") == ""
+        monkeypatch.setitem(extensions.turn_from, "abcd1234", {})
+        assert web._guest_refusal(chat, "read_chat") == ""
+
+    def test_heard_on_the_page_and_sent_with_the_turn(self, owner):
+        heard = web._heard_speaker(voice(215, 1.18, 7))
+        assert heard["heard_as"] == "guest"
+        said = web._speaker_for({"voice_note": {"speaker": heard["speaker"]}})
+        assert said["who"] == "guest"
+        assert web._speaker_for({"voice_note": {"speaker": "x"}}) is None
+        assert web._heard_speaker(voice(120, 1.0, 8))["heard_as"] == ""
+
+    def test_the_training_screens_steps(self):
+        b64 = lambda pcm: base64.b64encode(pcm).decode()  # noqa: E731
+        checked = web._voice_print({"action": "check", "data": b64(silence())})
+        assert not checked["ok"] and checked["problem"]
+        with pytest.raises(ValueError, match="first"):
+            web._voice_print({"action": "test",
+                              "data": b64(voice(120, 1.0, 1))})
+        got = web._voice_print({"action": "teach", "clips": [
+            b64(voice(120, 1.0, s)) for s in range(5)]})
+        assert got["people"][0]["owner"] and len(got["lines"]) >= 6
+        tried = web._voice_print({"action": "test",
+                                  "data": b64(voice(120, 1.0, 77))})
+        assert tried["verdict"]["owner"]
+        off = web._voice_print({"action": "on", "on": False})
+        assert off["on"] is False
+        gone = web._voice_print({"action": "forget",
+                                 "person": got["people"][0]["id"]})
+        assert gone["people"] == []
+
+
+class TestHomeEvents:
+    def test_said_and_kept_as_a_spark_keeps_them(self):
+        assert triggers.parse("home:mailbox=open email") == [
+            "home:mailbox=open", "email"]
+        assert triggers.words("home:binary_sensor.mailbox=open") == \
+            "the mailbox opening"
+        assert triggers.words("home:front_door") == "the front door changing"
+        assert triggers.words("home:hall_light=on") == \
+            "the hall light turning on"
+        with pytest.raises(ValueError, match="home:<device>"):
+            triggers.parse("home:")
+
+    def test_states_said_the_way_people_say_them(self):
+        assert triggers._state_fits("on", "open")
+        assert triggers._state_fits("opening", "open")
+        assert not triggers._state_fits("off", "open")
+        assert triggers._state_fits("not_home", "away")
+        assert triggers._state_fits("anything", "")
+
+    def test_from_the_live_feed(self, home, monkeypatch):  # noqa: F811
+        monkeypatch.setitem(homewatch._live, "on", True)
+        watcher = triggers.Watcher()
+        event = "home:garage_door=open"
+        assert watcher.look({event}, now=1000) == {}      # only learns
+        homewatch.remember(
+            {"entity_id": "cover.garage", "state": "closed"},
+            {"entity_id": "cover.garage", "state": "open",
+             "attributes": {"friendly_name": "Garage door"}})
+        said = watcher.look({event}, now=1010)[event]
+        assert "Garage door went from closed to open" in said
+        assert watcher.look({event}, now=1020) == {}      # told once
+        homewatch.remember(
+            {"entity_id": "cover.garage", "state": "open"},
+            {"entity_id": "cover.garage", "state": "closed",
+             "attributes": {"friendly_name": "Garage door"}})
+        assert watcher.look({event}, now=1030) == {}      # not the state
+
+    def test_asked_when_there_is_no_feed(self, home, monkeypatch):  # noqa: F811
+        from tests import test_smarthome
+
+        monkeypatch.setitem(homewatch._live, "on", False)
+        watcher = triggers.Watcher()
+        event = "home:front_door"
+        assert watcher.look({event}, now=1000) == {}
+        door = next(s for s in test_smarthome.STATES
+                    if s["entity_id"] == "lock.front_door")
+        monkeypatch.setitem(door, "state", "unlocked")
+        said = watcher.look({event}, now=time.time() + 10)[event]
+        assert "Front door went from locked to unlocked" in said
+
+    def test_offered_to_a_spark_once_the_home_is_connected(
+            self, home):  # noqa: F811
+        assert any(k["event"] == "home:" for k in triggers.kinds())

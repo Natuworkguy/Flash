@@ -1711,6 +1711,9 @@ body.spark-calling #on-call:not([hidden]) { display: flex; animation: rise-far 0
 .voice-say .voice-heard { font-size: 14.5px; line-height: 1.4; color: var(--text); white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; animation: word-in 0.25s var(--ease) both; }
 .voice-say .voice-heard[hidden] { display: none; }
 .voice-say:has(.voice-heard:not([hidden])) .voice-hint { display: none; }
+/* Who Flash heard, when it was not you: a guest, someone of the household. */
+.voice-say .voice-who { align-self: flex-start; margin: 4px 0 2px; padding: 2px 9px; border-radius: 999px; font-size: 12px; color: var(--text-2, var(--text)); background: var(--line, rgba(127,127,127,.16)); }
+.voice-say .voice-who[hidden] { display: none; }
 .voice-end { flex: none; }
 @media (prefers-reduced-motion: reduce) { .voice-orb { transform: none; } }
 /* The camera, while it is on: what Flash sees with the next thing said. */
@@ -4977,6 +4980,43 @@ body.empty #ext-head, body.on-page #ext-head { display: none; }
 .ext-said { max-height: 60vh; overflow: auto; margin: 10px 0 18px; font-size: 15px; line-height: 1.6; }
 .ext-said > :first-child { margin-top: 0; }
 .ext-said > :last-child { margin-bottom: 0; }
+/* Who's talking: the voices Flash knows, and the screen that learns one. */
+.vp-box { display: flex; flex-direction: column; gap: 14px; margin-top: 14px; }
+.vp-people { display: flex; flex-direction: column; gap: 12px; }
+.vp-person { display: flex; align-items: center; gap: 14px; padding: 14px 16px; border-radius: 14px; background: var(--panel, rgba(127,127,127,.06)); border: 1px solid var(--line, rgba(127,127,127,.18)); }
+.vp-face { flex: none; width: 38px; height: 38px; border-radius: 50%; display: grid; place-items: center; font-weight: 600; color: #fff; background: var(--accent, #3d8fe0); }
+.vp-about { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.vp-about .settings-sub { margin: 0; }
+.vp-role { align-self: flex-start; font-size: 11.5px; padding: 1px 8px; border-radius: 999px; background: var(--line, rgba(127,127,127,.16)); color: var(--text-2, var(--text)); }
+.vp-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
+.vp-buttons { display: flex; flex-wrap: wrap; gap: 10px; }
+.vp-buttons .btn .i { margin-right: 6px; }
+.vp-train { display: flex; flex-direction: column; gap: 16px; min-width: min(460px, 80vw); }
+.vp-train h2 { margin: 0; }
+.vp-who, .vp-read, .vp-result { display: flex; flex-direction: column; gap: 14px; }
+.vp-who[hidden], .vp-read[hidden], .vp-result[hidden], .vp-pills[hidden] { display: none; }
+.vp-pills { display: flex; gap: 8px; }
+.vp-pills span { flex: 1; height: 6px; border-radius: 3px; background: var(--line, rgba(127,127,127,.22)); transition: background .3s; }
+.vp-pills span.now { background: color-mix(in srgb, var(--accent, #3d8fe0) 45%, transparent); }
+.vp-pills span.done { background: var(--accent, #3d8fe0); }
+.vp-count { margin: 0; font-size: 13px; color: var(--text-3); }
+.vp-line { margin: 0; padding: 18px 20px; border-radius: 14px; font-size: 19px; line-height: 1.45; font-weight: 500; background: var(--panel, rgba(127,127,127,.07)); border: 1px solid var(--line, rgba(127,127,127,.18)); }
+.vp-meter { display: flex; align-items: center; justify-content: center; gap: 4px; height: 44px; }
+.vp-meter i { width: 5px; height: 100%; border-radius: 3px; background: var(--accent, #3d8fe0); transform: scaleY(.08); transition: transform .09s linear; }
+.vp-tip { margin: 0; min-height: 20px; font-size: 13.5px; color: var(--text-3); text-align: center; }
+.vp-tip.live { color: var(--accent, #3d8fe0); }
+.vp-tip.good { color: var(--good, #2f9e5b); }
+.vp-tip.warn { color: var(--warn, #c77700); }
+.vp-result { align-items: center; text-align: center; padding: 8px 0; }
+.vp-result h3 { margin: 0; }
+.vp-result .settings-sub { margin: 0; }
+.vp-done { width: 54px; height: 54px; border-radius: 50%; display: grid; place-items: center; color: #fff; background: var(--good, #2f9e5b); }
+.vp-done .i { width: 28px; height: 28px; }
+.vp-score { width: 100%; display: flex; flex-direction: column; gap: 8px; font-size: 13.5px; }
+.vp-bar { height: 8px; border-radius: 4px; background: var(--line, rgba(127,127,127,.2)); overflow: hidden; }
+.vp-bar i { display: block; height: 100%; background: var(--accent, #3d8fe0); }
+.vp-spin { width: 30px; height: 30px; border-radius: 50%; border: 3px solid var(--line, rgba(127,127,127,.25)); border-top-color: var(--accent, #3d8fe0); animation: vp-spin 0.9s linear infinite; }
+@keyframes vp-spin { to { transform: rotate(360deg); } }
 .teach-dots { display: flex; gap: 10px; margin: 18px 0 14px; }
 .teach-dots span { width: 12px; height: 12px; border-radius: 50%; background: var(--line, rgba(127,127,127,.25)); transition: background .25s, transform .25s; }
 .teach-dots span.on { background: var(--accent, #3d8fe0); transform: scale(1.15); }
@@ -5151,7 +5191,7 @@ html.mac-app:not(.mac-full) :is(#call-elsewhere, #public-banner, .sc-wrap.mini .
         <div id="voice" hidden role="group" aria-label="Voice mode">
           <button type="button" class="voice-orb" aria-label="Voice"><span></span><svg class="face" viewBox="0 0 58 58" aria-hidden="true"><g class="cheeks"><circle cx="15" cy="34" r="4.2"/><circle cx="43" cy="34" r="4.2"/></g><g class="brows"><path d="M17 17.5q4-2.6 8 0"/><path d="M33 17.5q4-2.6 8 0"/></g><g class="eyes"><g class="eye"><ellipse cx="21" cy="25.5" rx="3.3" ry="4.4"/><circle class="glint" cx="22.2" cy="23.8" r="1.1"/></g><g class="eye"><ellipse cx="37" cy="25.5" rx="3.3" ry="4.4"/><circle class="glint" cx="38.2" cy="23.8" r="1.1"/></g></g><path class="smile" d="M22.5 36.5q6.5 5.2 13 0"/><ellipse class="mouth" cx="29" cy="38" rx="4.6" ry="3.4"/></svg></button>
           <video class="voice-view" playsinline muted hidden></video>
-          <div class="voice-say"><b class="voice-state">Listening</b><span class="voice-hint"></span><span class="voice-heard" hidden></span></div>
+          <div class="voice-say"><b class="voice-state">Listening</b><span class="voice-who" hidden></span><span class="voice-hint"></span><span class="voice-heard" hidden></span></div>
           <button type="button" class="icon-btn voice-flip" hidden data-tip="Flip the camera" aria-label="Flip the camera"></button>
           <button type="button" class="icon-btn voice-cam" aria-pressed="false" data-tip="Show Flash something" aria-label="Camera"></button>
           <button type="button" class="icon-btn voice-end" data-tip="End voice mode" data-keys="Esc" aria-label="End voice mode"></button>
@@ -12387,6 +12427,8 @@ function drawGeneral(body) {
       toast(`You hear calls on ${monitorPick.value || "your computer’s speakers"} now`);
     } catch (error) { showMonitor(monitor); showFailure(error); }
   };
+  body.insertAdjacentHTML("beforeend", `<h2 class="settings-section settings-gap">Who's talking</h2><p class="settings-sub">Flash learns your voice, and anyone else's you add, so it knows who it is talking to. A voice it doesn't know is a guest: they can ask for lights, music, timers, the weather and searches, but can't hear your mail, messages, calendar or files, and can't unlock, disarm or open anything. Doors and locks still ask before they open, whoever is talking.</p><div class="vp-box"></div>`);
+  drawVoicePrint(body.querySelector(".vp-box:last-of-type"), info.voice_print || {});
   body.insertAdjacentHTML("beforeend", `<h2 class="settings-section settings-gap">Calls</h2>`);
   body.appendChild(monitorRow);
   body.appendChild(monitorDeviceRow);
@@ -20463,6 +20505,289 @@ function toolWidget(tool, refresh) {
 
 // Teaching the wake word in the owner's voice: four sayings, each found by how loud the room gets and goes quiet
 // again, then sent to be kept. The dots fill as each is heard.
+// Who's talking (Settings, Voice): the voices Flash knows, and learning one.
+function drawVoicePrint(box, vp) {
+  if (!box) return;
+  box.innerHTML = "";
+  if (vp.missing) {
+    box.append(el("p", "settings-sub", "Knowing voices needs Flash's voice extras installed."));
+    return;
+  }
+  const people = vp.people || [];
+  const me = people.find((p) => p.owner);
+  const redraw = (fresh) => { info.voice_print = fresh; drawVoicePrint(box, fresh); };
+  const sw = el("button", "setting-row", `<span class="what"><b>Know who's talking</b><span>${me ? "On: guests get a guest's answers when they speak to Flash. Typing here is always you." : "Teach Flash your voice first. Until then, everyone who speaks is treated as you."}</span></span><span class="switch" aria-hidden="true"></span>`);
+  sw.type = "button";
+  sw.setAttribute("role", "switch");
+  sw.setAttribute("aria-checked", vp.on !== false);
+  sw.onclick = async () => {
+    const on = sw.getAttribute("aria-checked") !== "true";
+    sw.setAttribute("aria-checked", on);
+    try { redraw(await api("/api/voice/print", { action: "on", on })); toast(on ? "Flash tells voices apart" : "Flash treats every voice as yours"); }
+    catch (error) { sw.setAttribute("aria-checked", !on); showFailure(error); }
+  };
+  box.append(sw);
+  const list = el("div", "vp-people");
+  const apartWord = (a) => a >= 1 ? "Easy to tell apart" : a >= 0.5 ? "Fairly distinct" : "Close to other voices: add lines in a quiet room";
+  for (const p of people) {
+    const role = p.owner ? "Owner" : p.trusted ? "Trusted" : "Household";
+    const card = el("div", "vp-person", `<span class="vp-face">${esc((p.name || "?").slice(0, 1).toUpperCase())}</span><span class="vp-about"><b>${esc(p.name)}</b><span class="vp-role">${role}</span><span class="settings-sub">${p.lines} lines read · ${apartWord(Number(p.apart || 0))}</span></span><span class="vp-actions"></span>`);
+    const actions = card.querySelector(".vp-actions");
+    const more = el("button", "btn small", "Add lines");
+    more.type = "button";
+    more.onclick = () => voiceTrainer({ person: p.id, name: p.name, add: true, done: redraw });
+    actions.append(more);
+    if (!p.owner) {
+      const trust = el("button", "btn small", p.trusted ? "Limit" : "Trust");
+      trust.type = "button";
+      trust.title = p.trusted ? "Give them a guest's answers, greeted by name" : "Let them do everything you can by voice";
+      trust.onclick = async () => {
+        try { redraw(await api("/api/voice/print", { action: "change", person: p.id, trusted: !p.trusted })); toast(p.trusted ? `${p.name} gets a guest's answers now` : `${p.name} can do everything you can`); }
+        catch (error) { showFailure(error); }
+      };
+      actions.append(trust);
+    }
+    const gone = el("button", "btn small", "Remove");
+    gone.type = "button";
+    gone.title = p.owner ? "Forgets your voice and everyone else's" : `Forgets ${p.name}'s voice`;
+    gone.onclick = async () => {
+      // A second tap, so one slip forgets nothing.
+      if (!gone.dataset.sure) {
+        gone.dataset.sure = "1";
+        gone.textContent = p.owner ? "Forget everyone?" : "Sure?";
+        gone.classList.add("danger");
+        setTimeout(() => { delete gone.dataset.sure; gone.textContent = "Remove"; gone.classList.remove("danger"); }, 3500);
+        return;
+      }
+      try { redraw(await api("/api/voice/print", { action: "forget", person: p.id })); toast("Forgotten"); }
+      catch (error) { showFailure(error); }
+    };
+    actions.append(gone);
+    list.append(card);
+  }
+  if (people.length) box.append(list);
+  const row = el("div", "vp-buttons");
+  const teach = el("button", `btn${me ? "" : " primary"}`, me ? `${icon("plus")}Add someone` : `${icon("mic")}Teach Flash your voice`);
+  teach.type = "button";
+  teach.onclick = () => voiceTrainer({ ask: !!me, done: redraw });
+  row.append(teach);
+  if (me) {
+    const test = el("button", "btn", `${icon("voice")}Who am I?`);
+    test.type = "button";
+    test.onclick = () => voiceTrainer({ test: true, done: redraw });
+    row.append(test);
+  }
+  box.append(row);
+}
+
+// The microphone, as 16 kHz parts with how loud each was. Returns stop.
+async function voiceMic(onPart) {
+  const stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } });
+  const ctx = new AudioContext();
+  if (ctx.state === "suspended") await ctx.resume().catch(() => {});
+  const source = ctx.createMediaStreamSource(stream);
+  const tap = ctx.createScriptProcessor(2048, 1, 1);
+  const hush = ctx.createGain();
+  hush.gain.value = 0;
+  source.connect(tap); tap.connect(hush); hush.connect(ctx.destination);
+  let stopped = false;
+  tap.onaudioprocess = (e) => {
+    if (stopped) return;
+    const raw = e.inputBuffer.getChannelData(0);
+    let sum = 0;
+    for (let i = 0; i < raw.length; i++) sum += raw[i] * raw[i];
+    onPart(toVoiceRate(raw, ctx.sampleRate), Math.sqrt(sum / raw.length));
+  };
+  return () => {
+    if (stopped) return;
+    stopped = true;
+    tap.onaudioprocess = null;
+    stream.getTracks().forEach((t) => t.stop());
+    ctx.close().catch(() => {});
+  };
+}
+
+// The training screen: a line to read at a time, a meter that moves with
+// the voice, each line checked as it comes in, then what Flash learned and
+// a try of it. ASK first asks whose voice; TEST only listens for who it is.
+async function voiceTrainer({ ask = false, person = "", name = "", add = false, test = false, done = null } = {}) {
+  if (!canRecord) { toast("Listening needs this page opened on this computer, or over HTTPS"); return; }
+  const vp = info.voice_print || {};
+  const all = (vp.lines && vp.lines.length ? vp.lines : ["Hey Flash, what's the weather like today?"]).slice();
+  const WANT = test ? 1 : Math.min(vp.wanted || 6, all.length);
+  let lines = all.slice(0, WANT), spare = all.slice(WANT);
+  const BARS = 28;
+  const form = openForm(`<div class="vp-train">
+      <h2>${test ? "Who am I?" : add ? (name === "You" ? "More of your voice" : `More of ${esc(name)}'s voice`) : ask ? "Teach Flash someone's voice" : "Teach Flash your voice"}</h2>
+      <div class="vp-who" ${ask ? "" : "hidden"}>
+        <label class="ui-field"><span>Whose voice?</span><input class="vp-name" maxlength="40" placeholder="Their name" autocomplete="off"></label>
+        <button type="button" class="setting-row vp-trust" role="switch" aria-checked="false"><span class="what"><b>Trust them with everything</b><span>Mail, messages, files and locks, as you. Off, they get a guest's answers but Flash knows their name.</span></span><span class="switch" aria-hidden="true"></span></button>
+      </div>
+      <div class="vp-read" ${ask ? "hidden" : ""}>
+        <div class="vp-pills" ${test ? "hidden" : ""}>${"<span></span>".repeat(WANT)}</div>
+        <p class="vp-count"></p>
+        <blockquote class="vp-line"></blockquote>
+        <div class="vp-meter" aria-hidden="true">${"<i></i>".repeat(BARS)}</div>
+        <p class="vp-tip"></p>
+      </div>
+      <div class="vp-result" hidden></div>
+      <div class="dialog-buttons"><button type="button" class="btn" data-cancel>Cancel</button><button type="button" class="btn vp-skip" hidden>Different line</button><button type="button" class="btn primary vp-go"></button></div>
+    </div>`, async () => false);
+  const $f = (q) => form.querySelector(q);
+  const pills = [...form.querySelectorAll(".vp-pills span")];
+  const bars = [...form.querySelectorAll(".vp-meter i")];
+  const go = $f(".vp-go"), skip = $f(".vp-skip"), tip = $f(".vp-tip");
+  const trust = $f(".vp-trust");
+  trust.onclick = () => trust.setAttribute("aria-checked", trust.getAttribute("aria-checked") !== "true");
+  const clips = [];
+  let stopMic = null, at = 0, finished = false, trying = test;
+  const quit = () => { finished = true; if (stopMic) { stopMic(); stopMic = null; } };
+  $f("[data-cancel]").onclick = () => { quit(); closeForm(); };
+  // The window closed any other way: the microphone goes with it.
+  const watch = setInterval(() => { if (!form.isConnected || $("#form").hidden) { quit(); clearInterval(watch); } }, 500);
+  const setTip = (text, tone = "") => { tip.textContent = text; tip.className = `vp-tip${tone ? ` ${tone}` : ""}`; };
+  const meter = (rms) => {
+    const h = Math.min(1, rms * 14);
+    bars.forEach((b, i) => { const wave = 0.35 + 0.65 * Math.abs(Math.sin((i + 1) * 1.7 + Date.now() / 140)); b.style.transform = `scaleY(${Math.max(0.08, h * wave)})`; });
+  };
+  const quietMeter = () => bars.forEach((b) => { b.style.transform = "scaleY(0.08)"; });
+  quietMeter();
+  const showLine = () => {
+    $f(".vp-count").textContent = trying ? "Say anything, or read this:" : `Line ${at + 1} of ${WANT}`;
+    $f(".vp-line").textContent = lines[at];
+    pills.forEach((p, i) => { p.className = i < clips.length ? "done" : i === at ? "now" : ""; });
+    skip.hidden = trying || !spare.length;
+  };
+  const join = (parts) => {
+    const out = new Int16Array(parts.reduce((n, part) => n + part.length, 0));
+    let k = 0;
+    for (const part of parts) { out.set(part, k); k += part.length; }
+    return out;
+  };
+  // One line, from the first word to a second of quiet after it.
+  const listen = () => new Promise(async (resolve) => {
+    let floor = 0.004, speaking = false, heardFor = 0, quietFor = 0, loudFor = 0, before = [], current = [], waited = 0;
+    try {
+      stopMic = await voiceMic((part, rms) => {
+        if (finished) return;
+        meter(rms);
+        const loud = rms > floor * 3 && rms > 0.01;
+        waited += part.length / VOICE_RATE;
+        if (!speaking) {
+          floor = floor * 0.97 + Math.min(rms, 0.05) * 0.03;
+          before.push(part); if (before.length > 4) before.shift();
+          loudFor = loud ? loudFor + 1 : 0;
+          if (loudFor >= 2) { speaking = true; current = [...before]; setTip("Hearing you…", "live"); }
+          else if (waited > 12) { stopMic(); stopMic = null; quietMeter(); resolve(null); }
+          return;
+        }
+        current.push(part);
+        const secs = part.length / VOICE_RATE;
+        if (loud) { quietFor = 0; heardFor += secs; } else quietFor += secs;
+        const total = current.reduce((n, p) => n + p.length, 0) / VOICE_RATE;
+        if ((quietFor >= 1.1 && heardFor >= 0.6) || total > 14) {
+          stopMic(); stopMic = null; quietMeter();
+          resolve(join(current));
+        }
+      });
+    } catch (_) { toast("Flash could not use the microphone. Allow it for this page, then try again."); resolve(undefined); }
+  });
+  const b64 = (pcm) => base64Of(new Uint8Array(pcm.buffer));
+  // Read, check, and on to the next, hands free once started.
+  const readLines = async () => {
+    go.disabled = true;
+    while (!finished && clips.length < WANT) {
+      showLine();
+      setTip("Listening. Read the line at your normal pace.", "live");
+      go.textContent = "Listening…";
+      const pcm = await listen();
+      if (finished) return;
+      if (pcm === undefined) { go.disabled = false; go.textContent = "Try again"; return; }
+      if (pcm === null) { setTip("Didn't hear anything. Tap Start when you're ready.", "warn"); go.disabled = false; go.textContent = "Start"; return; }
+      if (test) { await tryIt(pcm); return; }
+      setTip("Checking…");
+      let q;
+      try { q = await api("/api/voice/print", { action: "check", data: b64(pcm) }); }
+      catch (error) { setTip(error.message || String(error), "warn"); go.disabled = false; go.textContent = "Try again"; return; }
+      if (finished) return;
+      if (!q.ok) { setTip(q.problem, "warn"); go.disabled = false; go.textContent = "Read it again"; return; }
+      clips.push(b64(pcm));
+      pills[at].className = "done";
+      setTip(`Got it. ${clips.length < WANT ? "Next line…" : ""}`, "good");
+      at += 1;
+      if (clips.length < WANT) await new Promise((r) => setTimeout(r, 650));
+    }
+    if (!finished) learn();
+  };
+  const learn = async () => {
+    $f(".vp-read").hidden = true;
+    skip.hidden = true;
+    go.disabled = true;
+    go.textContent = "Learning…";
+    const result = $f(".vp-result");
+    result.hidden = false;
+    result.innerHTML = `<div class="vp-spin"></div><p class="settings-sub">Learning how ${person ? esc(name) + " sounds" : "this voice sounds"}…</p>`;
+    let r;
+    try {
+      r = await api("/api/voice/print", { action: "teach", clips, person, add, name: ask ? $f(".vp-name").value.trim() : name, trusted: trust.getAttribute("aria-checked") === "true" });
+    } catch (error) {
+      result.innerHTML = `<p class="vp-tip warn">${esc(error.message || String(error))}</p>`;
+      go.disabled = false; go.textContent = "Start over";
+      go.onclick = () => { clips.length = 0; at = 0; result.hidden = true; $f(".vp-read").hidden = false; readLines(); };
+      return;
+    }
+    if (done) done(r);
+    const who = ask ? $f(".vp-name").value.trim() : (name || "your");
+    const p = (r.people || []).find((x) => (person ? x.id === person : ask ? x.name === who : x.owner)) || {};
+    const apart = Number(p.apart || 0);
+    const word = apart >= 1 ? "Easy to tell apart" : apart >= 0.5 ? "Fairly distinct" : "Close to other voices";
+    result.innerHTML = `<div class="vp-done">${icon("check")}</div><h3>${ask ? `Flash knows ${esc(who)}'s voice` : "Flash knows your voice"}</h3><div class="vp-score"><span>${word}</span><div class="vp-bar"><i style="width:${Math.round(Math.min(1, Math.max(0.08, apart / 1.4)) * 100)}%"></i></div></div><p class="settings-sub">${apart >= 0.5 ? "Try it: say anything and see who Flash thinks it is." : "It may mix this voice up with others. Adding lines in a quiet room helps."}</p>`;
+    $f("[data-cancel]").textContent = "Done";
+    go.disabled = false;
+    go.textContent = "Try it";
+    go.onclick = () => { trying = true; result.hidden = true; lines = [all[Math.floor(Math.random() * all.length)]]; at = 0; $f(".vp-read").hidden = false; $f(".vp-pills").hidden = true; tryOnce(); };
+  };
+  const tryIt = async (pcm) => {
+    setTip("Thinking…");
+    try {
+      const r = await api("/api/voice/print", { action: "test", data: b64(pcm) });
+      const v = r.verdict || {};
+      const said = v.owner ? `That's you${v.who && v.who !== "You" ? `, ${v.who}` : ""}.` : v.who === "guest" ? "That sounded like a guest." : v.who === "unsure" ? (v.why === "short" ? "Too short to tell. Say a little more." : "Not sure who that was. Try a longer sentence.") : `That's ${v.who}.`;
+      setTip(said, v.who === "guest" || v.who === "unsure" ? "warn" : "good");
+    } catch (error) { setTip(error.message || String(error), "warn"); }
+    go.disabled = false;
+    go.textContent = "Again";
+  };
+  const tryOnce = async () => {
+    showLine();
+    go.disabled = true;
+    go.textContent = "Listening…";
+    setTip("Listening…", "live");
+    const pcm = await listen();
+    if (finished) return;
+    if (!pcm) { setTip("Didn't hear anything.", "warn"); go.disabled = false; go.textContent = "Again"; return; }
+    await tryIt(pcm);
+  };
+  skip.onclick = () => { if (!spare.length) return; spare.push(lines[at]); lines[at] = spare.shift(); showLine(); };
+  if (ask) {
+    go.textContent = "Next";
+    const nameBox = $f(".vp-name");
+    go.onclick = () => {
+      if (!nameBox.value.trim()) { nameBox.focus(); return; }
+      $f(".vp-who").hidden = true; $f(".vp-read").hidden = false;
+      go.onclick = () => readLines();
+      showLine();
+      setTip(`Hand over to ${nameBox.value.trim()}: tap Start, then they read each line.`);
+      go.textContent = "Start";
+    };
+    nameBox.focus();
+  } else {
+    showLine();
+    if (test) { go.textContent = "Start"; setTip("Tap Start, then speak a sentence or two."); go.onclick = () => tryOnce(); }
+    else { go.textContent = "Start"; setTip(`Find a quiet spot. Tap Start and read each line out loud, the way you talk to Flash. ${WANT} lines, about a minute.`); go.onclick = () => readLines(); }
+  }
+}
+
 async function teachWakeVoice(done) {
   if (!canRecord) { toast("Listening needs this page opened on this computer, or over HTTPS"); return; }
   let stream;
@@ -21424,6 +21749,14 @@ function setVoice(state, hint) {
 }
 
 // The words heard so far, newest last; at most the last few lines' worth.
+// Who said the last turn, when Flash knows voices and it was not the owner.
+function showSpeaker(who) {
+  const tag = $("#voice .voice-who");
+  if (!tag) return;
+  tag.hidden = !who;
+  tag.textContent = who === "guest" ? "Guest" : who === "unsure" ? "Not sure who" : who || "";
+}
+
 function showHeard(text) {
   const shown = $("#voice .voice-heard");
   if (!shown) return;
@@ -21817,13 +22150,14 @@ async function voiceLoop() {
     // A word at once, as a person would ("Okay.", "Oh no."), and how they
     // sounded and what was cut off, for the model with what they said.
     const acked = !voice.team && heard.ack && quickSay(heard.ack) ? heard.ack : "";
-    voice.note = { mood: heard.mood || "", ack: acked, cut: heard.cut || "", ...clockNote() };
+    voice.note = { mood: heard.mood || "", ack: acked, cut: heard.cut || "", speaker: heard.speaker || "", ...clockNote() };
+    showSpeaker(heard.heard_as || "");
     setVoice("thinking");
     if (voice.team) {
       const how = await tcVoiceRound(heard.text);
       if (how === "exit") { endVoice(); toast("Voice mode off"); return; }
       if (how === "pause" && !(await pausedUntilResume())) return;
-      if (how && how.barge) carried = { text: how.barge, cut: how.cut || "" };
+      if (how && how.barge) carried = { text: how.barge, cut: how.cut || "", speaker: voice.bargeSpeaker || "" };
       continue;
     }
     // An extension in the middle may change what Flash is asked, answer
@@ -21842,7 +22176,7 @@ async function voiceLoop() {
       const how = await speakAsItComes(heard.text, !!acked);
       if (how === "exit" || voice.endAfter) { endVoice(); toast("Voice mode off"); return; }
       if (how === "pause" && !(await pausedUntilResume())) return;
-      if (how && how.barge) carried = { text: how.barge, cut: how.cut || "" };
+      if (how && how.barge) carried = { text: how.barge, cut: how.cut || "", speaker: voice.bargeSpeaker || "" };
       continue;
     } else {
       // With the camera on, what it sees goes with what was said. Each
@@ -21853,7 +22187,7 @@ async function voiceLoop() {
       if (!voice.on) return;
       if (how === "exit" || voice.endAfter) { endVoice(); toast("Voice mode off"); return; }
       if (how === "pause" && !(await pausedUntilResume())) return;
-      if (how && how.barge) carried = { text: how.barge, cut: how.cut || "" };
+      if (how && how.barge) carried = { text: how.barge, cut: how.cut || "", speaker: voice.bargeSpeaker || "" };
       continue;
     }
     // And may change what is read out.
@@ -21867,7 +22201,7 @@ async function voiceLoop() {
     const how = await readAloud(reply);
     if (how === "exit" || voice.endAfter) { endVoice(); toast("Voice mode off"); return; }
     if (how === "pause" && !(await pausedUntilResume())) return;
-    if (how && how.barge) carried = { text: how.barge, cut: how.cut || "" };
+    if (how && how.barge) carried = { text: how.barge, cut: how.cut || "", speaker: voice.bargeSpeaker || "" };
   }
 }
 
@@ -23096,6 +23430,7 @@ function listenForInterruptions(line) {
       const anything = sparkCall.on ? info.call_interrupt !== "word" : info.voice_interrupt === "anything";
       if (anything && heard.text && !heard.alone && !echoOf(heard.text, line())) {
         voice.barge = heard.text;
+        voice.bargeSpeaker = heard.speaker || "";
         cutReading("barge");
         return;
       }

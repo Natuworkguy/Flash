@@ -1,5 +1,6 @@
 """Sparks started by what happens: a new email, a new iMessage, a change
-in a connected MCP server (a new note in a notes app, say).
+in a connected MCP server (a new note in a notes app, say), a device at
+home changing (the mailbox opening, say).
 
 A spark that checks for these on a schedule spends a shift, and its
 tokens, on every look, mostly to find nothing. With this on, the keeper
@@ -25,10 +26,26 @@ IMESSAGE = "imessage"
 MCP = "mcp:"
 # A call coming in: from anyone, or call:<name> from one person.
 CALL = "call"
+# A device at home changing: home:<device>, or home:<device>=<state> for
+# one state only (home:mailbox=open). Spaces in a name are written _.
+HOME = "home:"
 # How often each is looked at, in seconds: the mail server is asked over
 # the network, the others are on this computer. A call rings only for
-# half a minute or so.
-EVERY = {EMAIL: 60.0, IMESSAGE: 15.0, MCP: 30.0, CALL: 5.0}
+# half a minute or so. Home changes come from the live feed (homewatch),
+# so a look costs nothing; without it, Home Assistant is asked.
+EVERY = {EMAIL: 60.0, IMESSAGE: 15.0, MCP: 30.0, CALL: 5.0, HOME: 5.0}
+# What a state asked for also takes: a door "open" is a sensor "on".
+STATE_WORDS = {
+    "open": ("on", "open", "opening", "unlocked"),
+    "opened": ("on", "open", "opening", "unlocked"),
+    "closed": ("off", "closed", "closing", "locked"),
+    "close": ("off", "closed", "closing", "locked"),
+    "shut": ("off", "closed", "closing", "locked"),
+    "on": ("on", "open"),
+    "off": ("off", "closed"),
+    "away": ("not_home", "away"),
+    "not_home": ("not_home", "away"),
+}
 # How much of what changed a shift is told.
 TOLD_CHARS = 3000
 MOST_EMAILS = 10
@@ -52,14 +69,18 @@ def kinds() -> list[dict]:
         found.append({"event": CALL, "title": "An incoming call"})
     for name in connectors.read_config():
         found.append({"event": MCP + name, "title": f"A change in {name}"})
+    from . import smarthome
+
+    if smarthome.connected():
+        found.append({"event": HOME, "title": "A device at home changing"})
     return found
 
 
 def parse(events) -> list[str]:
     """EVENTS as a spark keeps them: email, imessage, call (call:<name>
-    for one person's), or mcp:<server> (mcp:<server>/<tool> to say which
-    tool to watch), each once. Raises
-    ValueError for one it does not know."""
+    for one person's), mcp:<server> (mcp:<server>/<tool> to say which
+    tool to watch), or home:<device> (home:<device>=<state>), each once.
+    Raises ValueError for one it does not know."""
 
     if isinstance(events, str):
         events = events.replace(",", " ").split()
@@ -78,10 +99,13 @@ def parse(events) -> list[str]:
             event.startswith(MCP) and len(event) > len(MCP)
         ) and not (
             event.startswith(CALL + ":") and len(event) > len(CALL) + 1
+        ) and not (
+            event.startswith(HOME) and event[len(HOME):].split("=")[0]
         ):
             raise ValueError(
                 f"{event!r} is not something to start on. One of: email, "
-                "imessage, call (or call:<name>), or mcp:<server>."
+                "imessage, call (or call:<name>), mcp:<server>, or "
+                "home:<device> (home:<device>=<state>)."
             )
         if event not in found:
             found.append(event)
@@ -99,6 +123,14 @@ def words(event: str) -> str:
         return "a call from anyone"
     if event.startswith(CALL + ":"):
         return f"a call from {event[len(CALL) + 1:]}"
+    if event.startswith(HOME):
+        device, _, state = event[len(HOME):].partition("=")
+        called = "the " + device.split(".")[-1].replace("_", " ")
+        if not state:
+            return f"{called} changing"
+        moving = {"open": "opening", "opened": "opening",
+                  "closed": "closing", "close": "closing", "shut": "closing"}
+        return f"{called} {moving.get(state, f'turning {state}')}"
     return f"a change in {event[len(MCP):].split('/')[0]}"
 
 
@@ -122,7 +154,8 @@ class Watcher:
         news: dict[str, str] = {}
         for event in sorted(events):
             kind = event if event in EVERY else (
-                CALL if event.startswith(CALL + ":") else MCP)
+                CALL if event.startswith(CALL + ":") else
+                HOME if event.startswith(HOME) else MCP)
             if event in self.looked and \
                     now - self.looked[event] < EVERY[kind]:
                 continue
@@ -146,7 +179,44 @@ class Watcher:
             return self._imessage()
         if event == CALL or event.startswith(CALL + ":"):
             return self._call(event)
+        if event.startswith(HOME):
+            return self._home(event)
         return self._mcp(event)
+
+    def _home(self, event: str) -> str:
+        """The device EVENT names, changed since the last look (to the
+        state it names, if it names one). The first look only learns."""
+
+        from . import homewatch, smarthome
+
+        if not smarthome.connected():
+            return ""
+        device, _, wanted = event[len(HOME):].partition("=")
+        before = self.seen.get(event)
+        now = time.time()
+        if not isinstance(before, tuple):
+            found = _home_device(device)
+            if found is not None:
+                self.seen[event] = (found["entity_id"], now,
+                                    found.get("state"))
+            return ""
+        entity_id, since, last = before
+        if homewatch.live():
+            moves = homewatch.changes_since(entity_id, since)
+        else:
+            found = _home_device(entity_id)
+            state = found.get("state") if found else last
+            moves = [(now, entity_id, last, state,
+                      smarthome._name(found))] \
+                if found and state != last else []
+        self.seen[event] = (entity_id, now, moves[-1][3] if moves else last)
+        fits = [m for m in moves if _state_fits(m[3], wanted)]
+        if not fits:
+            return ""
+        return "At home:\n" + "\n".join(
+            f"- {m[4]} went from {m[2] or 'unknown'} to {m[3]} at "
+            f"{time.strftime('%H:%M', time.localtime(m[0]))}"
+            for m in fits)
 
     def _email(self) -> str:
         from . import mail
@@ -237,6 +307,29 @@ class Watcher:
             return ""
         return (f"New in {server.name} (from its {tool['name']} tool):\n"
                 + "\n".join(new))
+
+
+def _home_device(device: str) -> Optional[dict]:
+    """The device a home: event names: its entity id, else its name with
+    _ for spaces. None when Home Assistant has none, or can't be asked."""
+
+    from . import smarthome
+
+    try:
+        found = smarthome.find(device) or smarthome.find(
+            device.replace("_", " "))
+    except smarthome.HomeError:
+        return None
+    return found[0] if found else None
+
+
+def _state_fits(state, wanted: str) -> bool:
+    """Whether a device's new STATE is the one WANTED (any, if none)."""
+
+    if not wanted:
+        return True
+    state = str(state or "").lower()
+    return state in STATE_WORDS.get(wanted, (wanted,))
 
 
 def _new_since(message: dict, was: int) -> bool:
