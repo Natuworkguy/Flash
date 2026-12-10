@@ -1922,6 +1922,9 @@ body.empty:not(.on-page) #project-btn { display: inline-flex; }
 #incognito-btn[aria-pressed="true"] { color: var(--text); background: var(--hover); }
 #incognito-note { display: flex; align-items: center; gap: 10px; margin: 0 0 10px; padding: 10px 14px; border: 1px dashed var(--border-strong); border-radius: 14px; font-size: 13px; color: var(--text-2); }
 #incognito-note[hidden] { display: none; }
+#incognito-note.fade-in { animation: fade 0.28s var(--ease) both; }
+#incognito-note.fade-out { animation: fade-out 0.22s var(--ease) both; pointer-events: none; }
+@media (prefers-reduced-motion: reduce) { #incognito-note.fade-in, #incognito-note.fade-out { animation: none; } }
 #incognito-note svg { width: 16px; height: 16px; flex: none; }
 .chat .open .incog { display: inline-flex; flex: none; margin-right: 6px; color: var(--text-3); }
 .chat .open .incog svg { width: 13px; height: 13px; }
@@ -27575,16 +27578,38 @@ function renderIncognito() {
   note.hidden = !on;
   if (on) note.innerHTML = `${icon("eyeOff")}<span>Incognito. This chat isn't saved, Recall can't find it, and Flash won't remember anything from it. It's gone when you delete it, when Flash stops, or after a day without a message.</span>`;
 }
+// The note above the box fades in when incognito is turned on, and out
+// when it is turned off; with reduced motion it just appears and goes.
+function fadeIncognitoNote(on) {
+  const note = $("#incognito-note");
+  const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  note.classList.remove("fade-in", "fade-out");
+  void note.offsetWidth;
+  if (on) {
+    renderIncognito();
+    if (!still) note.classList.add("fade-in");
+    return;
+  }
+  if (still || note.hidden) { renderIncognito(); return; }
+  note.hidden = false;
+  note.classList.add("fade-out");
+  note.addEventListener("animationend", () => {
+    note.classList.remove("fade-out");
+    renderIncognito();
+  }, { once: true });
+}
 function toggleIncognito() {
   if (chats.get(current)) return;
   newChatIncognito = !newChatIncognito;
-  renderIncognito();
+  const b = $("#incognito-btn");
+  b.setAttribute("aria-pressed", newChatIncognito);
+  fadeIncognitoNote(newChatIncognito);
   input.focus();
 }
 function newIncognitoChat() {
   newChat();
   newChatIncognito = true;
-  renderIncognito();
+  fadeIncognitoNote(true);
 }
 // Models that would not run quickly on this computer, and what it has.
 let modelFits = {};
