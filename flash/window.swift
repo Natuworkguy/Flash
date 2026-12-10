@@ -140,12 +140,37 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
         } else { startFlash() }
     }
 
+    // What starts Flash: the command launch.json names, while its Python (and a clone's run.py) is still there. If Flash
+    // was moved or updated since, the flash command in the places a Mac keeps its tools, looked for by name, since an
+    // app opened from the Finder has next to nothing on its PATH. Nil when there is neither.
+    func runnable() -> [String]? {
+        let fm = FileManager.default
+        let cmd = launch.command
+        if let python = cmd.first, fm.isExecutableFile(atPath: python),
+           cmd.count < 2 || !cmd[1].hasSuffix(".py") || fm.fileExists(atPath: cmd[1]) {
+            return cmd
+        }
+        let home = NSHomeDirectory()
+        var places = ["\(home)/.local/bin/flash", "/opt/homebrew/bin/flash", "/usr/local/bin/flash"]
+        if let pipx = ProcessInfo.processInfo.environment["PIPX_BIN_DIR"] { places.insert("\(pipx)/flash", at: 0) }
+        for place in places where fm.isExecutableFile(atPath: place) {
+            return [place] + Array(cmd.drop(while: { $0 != "--uri" }))
+        }
+        return nil
+    }
+
     func startFlash() {
         let fm = FileManager.default
+        guard let command = runnable() else {
+            fail("The Python Flash runs on is gone (\(launch.command.first ?? "")), and no flash command is in "
+                 + "~/.local/bin, /opt/homebrew/bin or /usr/local/bin: Flash was moved or updated. "
+                 + "Open Terminal and run flash --shortcut to fix this app.")
+            return
+        }
         try? fm.removeItem(atPath: launch.status)
         try? fm.removeItem(atPath: launch.running)
         try? fm.createDirectory(atPath: (launch.log as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
-        let quoted = launch.command.map { "'" + $0.replacingOccurrences(of: "'", with: "'\\''") + "'" }.joined(separator: " ")
+        let quoted = command.map { "'" + $0.replacingOccurrences(of: "'", with: "'\\''") + "'" }.joined(separator: " ")
         let job = "\(quoted) >'\(launch.log)' 2>&1; echo $? >'\(launch.status)'"
         let task = Process()
         task.executableURL = URL(fileURLWithPath: "/bin/sh")
@@ -161,13 +186,23 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
     func wait(tries: Int) {
         if let code = try? String(contentsOfFile: launch.status, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines),
            !code.isEmpty {
-            let tail = (try? String(contentsOfFile: launch.log, encoding: .utf8))?.split(separator: "\n").suffix(12).joined(separator: "\n") ?? ""
-            fail("Flash stopped as it started.\n\n\(tail)\n\n(All of it is in \(launch.log).)")
+            fail(stopped(code: code, log: (try? String(contentsOfFile: launch.log, encoding: .utf8)) ?? ""))
             return
         }
         if let url = runningURL() {
             answers(url) { ok in DispatchQueue.main.async { ok ? self.open(url) : self.again(tries) } }
         } else { again(tries) }
+    }
+
+    // Why Flash stopped, in its own words: the last lines it wrote, without a terminal's colours or blank lines, and
+    // the code it stopped with.
+    func stopped(code: String, log: String) -> String {
+        let plain = log.replacingOccurrences(of: "\u{1B}\\[[0-9;?]*[A-Za-z]", with: "", options: .regularExpression)
+        let lines = plain.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        let said = lines.suffix(12).joined(separator: "\n")
+        var text = "Flash stopped as it started (exit code \(code))."
+        text += said.isEmpty ? " It wrote nothing before it stopped." : "\n\nWhat it said:\n\(said)"
+        return text + "\n\n(All of it is in \(launch.log).)"
     }
 
     func again(_ tries: Int) {

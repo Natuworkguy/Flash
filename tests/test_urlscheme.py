@@ -76,6 +76,22 @@ def test_the_handler_passes_links_with_uri(monkeypatch, tmp_path):
     assert args.url == "flash://?prompt=hi"  # nosec B101
 
 
+def test_a_link_is_not_mistaken_for_the_url_flag():
+    """--uri's link and --url (print the running web UI's links) once
+    shared args.url, so every flash:// link, flash://open from the Mac app
+    and the Start menu shortcut included, printed "No Flash web UI is
+    running here" and stopped instead of starting Flash; and --url alone
+    printed nothing."""
+
+    args = parse_args(["--uri", "flash://open"])
+    assert args.url == "flash://open"  # nosec B101
+    assert not args.links  # nosec B101
+
+    args = parse_args(["--url"])
+    assert args.links  # nosec B101
+    assert args.url is None  # nosec B101
+
+
 def test_cli_accepts_update_flags():
     args = parse_args([])
     assert not args.update  # nosec B101

@@ -204,6 +204,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--url",
         action="store_true",
+        # Not args.url: that is the flash:// link --uri gives (below), and
+        # sharing it made every link print these instead of opening Flash.
+        dest="links",
         help="print the running web UI's links, with a QR code for a phone",
     )
 

@@ -7678,7 +7678,7 @@ def _main() -> None:
     ):
         sys.exit(0 if _handle_extension_flags(args) else 1)
 
-    if getattr(args, "url", False):
+    if getattr(args, "links", False):
         from . import web
 
         sys.exit(0 if web.print_links() else 1)

@@ -222,3 +222,28 @@ def test_without_swift_or_when_it_fails_the_mac_still_gets_the_applet(
     )
     assert (info["LSUIElement"]
             and not (tmp_path / ".flash" / "window.stamp").exists())
+
+
+def test_what_the_shortcuts_run_starts_flash_when_none_is_running(
+        monkeypatch):
+    """flash://open, which the Mac app, the applet and the Start menu
+    shortcut run, goes to the web UI (open_ui starts one when none is
+    running); it once went to flash --url, which only said that none was."""
+
+    from flash import ai, web
+
+    opened, printed = [], []
+    monkeypatch.setattr(sys, "argv", ["flash", *launcher.OPEN])
+    monkeypatch.setattr(web, "open_ui", lambda **kw: opened.append(kw))
+    monkeypatch.setattr(web, "print_links",
+                        lambda: printed.append(True) or False)
+    monkeypatch.setattr(launcher, "refresh", lambda: False)
+
+    ai.main()
+
+    assert opened and not printed  # nosec B101
+
+    monkeypatch.setattr(sys, "argv", ["flash", "--url"])
+    with pytest.raises(SystemExit):
+        ai.main()
+    assert printed  # nosec B101
