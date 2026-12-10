@@ -18,6 +18,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
     var web: WKWebView!
     var base: URL?
     var pendingPrompt: String?
+    var ran: [String] = []                              // the command that started Flash, for what a failure says
     var full = false                                    // in full screen, or on the way in
     var lights: (right: CGFloat, mid: CGFloat)?         // where the window's own buttons are (measureLights)
     let launch: Launch = {
@@ -167,6 +168,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
                  + "Open Terminal and run flash --shortcut to fix this app.")
             return
         }
+        ran = command
         try? fm.removeItem(atPath: launch.status)
         try? fm.removeItem(atPath: launch.running)
         try? fm.createDirectory(atPath: (launch.log as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
@@ -202,6 +204,8 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
         let said = lines.suffix(12).joined(separator: "\n")
         var text = "Flash stopped as it started (exit code \(code))."
         text += said.isEmpty ? " It wrote nothing before it stopped." : "\n\nWhat it said:\n\(said)"
+        // Which Flash it was, since an update to one copy of Flash does not reach an app made by another.
+        text += "\n\nIt ran: " + ran.joined(separator: " ")
         return text + "\n\n(All of it is in \(launch.log).)"
     }
 

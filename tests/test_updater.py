@@ -90,6 +90,8 @@ def _fake_posix(monkeypatch):
 
     _fake_tools(monkeypatch)
     monkeypatch.setattr(updater.os, "name", "posix")
+    # Never this machine's own Flash app.
+    monkeypatch.setattr(updater, "_remake_app", lambda *_a: False)
 
 
 def test_perform_update_streams_every_step(monkeypatch):
@@ -402,3 +404,41 @@ def test_a_fresh_clones_commit_is_read_from_its_files(tmp_path):
     assert updater._cloned_commit(str(tmp_path)) == "1234abcd"  # nosec B101
     (git / "refs" / "heads" / "dev").write_text("5678ef\n")
     assert updater._cloned_commit(str(tmp_path)) == "5678ef"  # nosec B101
+
+
+def test_an_update_makes_the_flash_app_again_with_the_new_flash(
+        monkeypatch, tmp_path):
+    """The Mac app is a build of the launcher of the Flash that made it,
+    running that Flash: an update makes it again with the one it just
+    installed, so the app runs the new code (and a fixed app) at once."""
+
+    from flash import launcher
+
+    app = tmp_path / "Flash.app"
+    app.mkdir()
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "flash").write_text("", encoding="utf-8")
+    monkeypatch.setattr(launcher, "place", lambda: app)
+    ran = []
+
+    class Done:
+        returncode = 0
+        stdout = str(bin_dir) + "\n"
+
+    def run(argv, **_kw):
+        ran.append(argv)
+        return Done()
+
+    monkeypatch.setattr(updater.subprocess, "run", run)
+    steps = []
+
+    assert updater._remake_app("/bin/pipx", steps.append)  # nosec B101
+    assert ran[-1] == [str(bin_dir / "flash"), "--shortcut"]  # nosec B101
+    assert steps == ["Updating the Flash app"]  # nosec B101
+
+    # No app (never made, or taken away): none is made.
+    app.rmdir()
+    ran.clear()
+    assert not updater._remake_app("/bin/pipx")  # nosec B101
+    assert not ran  # nosec B101

@@ -353,6 +353,39 @@ def _detached(command: list[str]) -> None:
     )
 
 
+def _remake_app(pipx: str,
+                on_step: Optional[Callable[[str], None]] = None) -> bool:
+    """The Flash app (flash --shortcut's), made again by the Flash just
+    installed, where there is one. On a Mac it is built from that Flash's
+    own launcher and runs that Flash: without this an update reaches it
+    only once Flash next runs from a terminal, and an app made by another
+    copy of Flash (a clone) keeps running that copy and its old code.
+    Quiet, and never what decides whether the update worked. True when
+    it was made again."""
+
+    from . import launcher
+
+    try:
+        if not launcher.place().exists():
+            return False
+        done = subprocess.run(  # nosec B603 -- pipx, found on PATH
+            [pipx, "environment", "--value", "PIPX_BIN_DIR"],
+            capture_output=True, text=True, timeout=30, check=False)
+        folder = done.stdout.strip() if done.returncode == 0 else ""
+        flash = Path(folder or Path.home() / ".local" / "bin") / "flash"
+        if not flash.is_file():
+            return False
+        if on_step is not None:
+            on_step("Updating the Flash app")
+        # Building the app's window can take a few minutes.
+        done = subprocess.run(  # nosec B603 -- the Flash just installed
+            [str(flash), "--shortcut"],
+            capture_output=True, text=True, timeout=900, check=False)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return done.returncode == 0
+
+
 def perform_update(
     on_step: Optional[Callable[[str], None]] = None,
     on_output: Optional[Callable[[str], None]] = None,
@@ -450,6 +483,7 @@ def perform_update(
                 "Could not install the update", code, output
             )
         record(branch, commit)
+        _remake_app(pipx, step)
 
         # The reinstall took the injected voice packages with it. Voice
         # is optional, so this reports and moves on rather than calling
