@@ -4632,6 +4632,9 @@ body.resizing-viewer iframe { pointer-events: none; }
 .menu .item.tree-leaf { padding-left: 30px; }
 .menu .item.tree-branch { padding-left: 16px; }
 .menu .item.tree-branch.open .picked { display: block; }
+/* Settings, Phone */
+.phone-box { display: flex; flex-direction: column; gap: 12px; }
+.phone-box .phone-missing { margin: 0; color: var(--warn, #c98a1b); }
 /* Settings, Model picker */
 .picker-box { display: flex; flex-direction: column; gap: 12px; }
 .picker-hide { display: flex; flex-direction: column; gap: 8px; }
@@ -12572,6 +12575,10 @@ function drawGeneral(body) {
   renderLan(body.querySelector(".lan-box"));
   body.insertAdjacentHTML("beforeend", `<div class="tunnel-box"></div>`);
   renderTunnel(body.querySelector(".tunnel-box"));
+
+  // Flash's own phone number: Twilio, or Google Voice through the mail.
+  body.insertAdjacentHTML("beforeend", `<h2 class="settings-section settings-gap">Phone</h2><p class="settings-sub">A phone number of Flash's own, for texts and calls. Only your own numbers can talk to Flash through it; anyone else's text is kept for you to read and never acted on. Every text or call Flash makes asks you first.</p><div class="phone-box"></div>`);
+  drawPhone(body.querySelector(".phone-box"));
 
   // The model picker: extensions' models as a tree, and models hidden from it. Kept for this browser.
   body.insertAdjacentHTML("beforeend", `<h2 class="settings-section settings-gap">Model picker</h2><p class="settings-sub">How the model menu at the top of a chat lists your models. A hidden model stays installed and can still be picked from Show hidden at the end of the menu.</p><div class="picker-box"></div>`);
@@ -28155,6 +28162,64 @@ let modelFits = {};
 // Beside a model, from its provider: the system it only runs on ("macos": Apple's, tagged), and whether it can
 // answer here now, with why not.
 let modelNotes = {};
+// Settings, Phone: which way Flash has a number, what it needs, and Twilio told where to send texts and calls.
+async function drawPhone(box) {
+  let state;
+  try { state = await command("phone"); } catch (error) { box.textContent = String(error.message || error); return; }
+  box.textContent = "";
+  const save = async (id, value) => {
+    try { state = await command("phone-set", id, null, { value }); toast("Saved"); drawPhone(box); }
+    catch (error) { showFailure(error); }
+  };
+  const row = (label, help, control) => {
+    const r = el("div", "setting-row static", `<span class="what"><b></b><span></span></span><span class="side"></span>`);
+    r.querySelector("b").textContent = label;
+    r.querySelector(".what span").textContent = help;
+    r.querySelector(".side").appendChild(control);
+    box.appendChild(r);
+    return r;
+  };
+  const pick = el("select");
+  for (const [v, label] of [["", "Off"], ["twilio", "Twilio"], ["google-voice", "Google Voice"]]) {
+    const o = pick.appendChild(el("option")); o.value = v; o.textContent = label;
+  }
+  pick.value = state.service;
+  pick.onchange = () => save("service", pick.value || "off");
+  row("Phone service", "Twilio does texts and calls. Google Voice only does texts, through your mail, and only answers someone who texted first.", pick);
+  const text = (id, label, help, value, secret) => {
+    const input = el("input");
+    input.type = secret ? "password" : "text";
+    input.spellcheck = false;
+    input.autocomplete = "off";
+    if (secret) input.placeholder = value ? "\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022 saved" : "Not set";
+    else input.value = value || "";
+    input.setAttribute("aria-label", label);
+    input.onchange = () => { const v = input.value.trim(); if (secret && !v) return; save(id, v); };
+    row(label, help, input);
+  };
+  if (state.service === "twilio") {
+    text("sid", "Account SID", "From the Twilio console's front page.", state.sid, false);
+    text("token", "Auth Token", "Kept in ~/.flash.env, never shown again.", state.token, true);
+    text("number", "Flash's number", "The Twilio number Flash texts and calls from.", state.number, false);
+  }
+  if (state.service) {
+    text("owners", "Your numbers", "Yours, comma separated. Only these can talk to Flash.", (state.owners || []).join(", "), false);
+  }
+  if (state.service === "twilio") {
+    text("pin", "Call PIN", "4 to 10 digits you key in when you call Flash, since a caller's number is easy to fake.", state.pin, true);
+    const point = el("button", "btn small", "Send texts and calls here");
+    point.type = "button";
+    point.disabled = !state.tunnel;
+    point.onclick = async () => {
+      point.disabled = true;
+      try { toast((await command("phone-point")).said); } catch (error) { showFailure(error); }
+      point.disabled = false;
+    };
+    row("Reaching Flash", state.tunnel ? `Points the number at ${state.tunnel}. Press it again whenever the tunnel's address changes.` : "Turn on a tunnel above first: Twilio reaches Flash through it.", point);
+  }
+  if (state.missing && state.service) box.appendChild(el("p", "settings-sub phone-missing")).textContent = state.missing;
+}
+
 // The model picker's own settings (Settings, General, Model picker), kept for this browser: extensions' models as a
 // tree under each extension, and models hidden from the menu.
 const modelTree = () => pref("model-tree", "0") === "1";

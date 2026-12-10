@@ -43,6 +43,11 @@ Requirements:
 | `OLLAMA_HOST` | No | `http://localhost:11434` | - | Base URL of the Ollama server. Change this to switch from a local server to a remote one. |
 | `OLLAMA_API_KEY` | No | unset | - | Sent as `Authorization: Bearer <key>` to a server behind a proxy that asks for a key. A key saved with a host in the web UI's Add host form wins for that host; this covers the rest, the terminal included. |
 | `LLAMACPP_URL` | No | unset | - | Address of a llama.cpp server (`llama-server`) to run models on, set from onboarding in the web UI. Its models are named `@llamacpp/<model>`. Unset, llama.cpp is not offered. |
+| `FLASH_PHONE` | No | unset | `twilio`, `google-voice` | A phone number of Flash's own (Settings, Phone). Twilio does texts and calls, in and out; Google Voice only texts, through its "forward messages to email" and the mail account connected for it, and only answers someone who texted first. Unset, it is off. |
+| `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN` | With Twilio | unset | - | The Twilio account Flash's number is on. The token is never shown again once saved. |
+| `FLASH_PHONE_NUMBER` | With Twilio | unset | - | Flash's Twilio number, which it texts and calls from. With Google Voice, the Google Voice number, so its own texts are told apart. |
+| `FLASH_PHONE_OWNER` | No | unset | - | Your own numbers, comma separated. Only a text from one of these is answered by Flash; anyone else's is kept for you to read and never acted on. |
+| `FLASH_PHONE_PIN` | For calls in | unset | 4 to 10 digits | Keyed in when you call Flash's Twilio number, since a caller's number is easy to fake. Unset, calls in are not taken. |
 | `LLAMACPP_API_KEY` | No | unset | - | Sent as `Authorization: Bearer <key>` to a llama.cpp server started with `--api-key`. |
 | `EMBED_MODEL` | No | unset | - | An Ollama embedding model (pulled with `ollama pull`) that the `search_files` tool uses to find passages by meaning as well as by their words. Left unset, it searches by words alone. |
 | `MAX_HISTORY_MESSAGES` | No | unset | `2` | Hard cap on how many messages of history are kept. Left unset, the token budget below decides, which is almost always the better answer; set it only to force a smaller history than the budget would allow. |
