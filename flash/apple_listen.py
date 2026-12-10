@@ -124,11 +124,24 @@ def transcribe(pcm: bytes, rate: int = 16000, language: str = "en-US") -> str:
             w.setsampwidth(2)
             w.setframerate(rate)
             w.writeframes(pcm)
+        # Started by Flash.app, the helper is run straight, as Flash's own
+        # child, so macOS asks for Flash.app and keeps its answer there;
+        # elsewhere (and if that gives no answer) opened as an app of its
+        # own, which macOS asks for by itself.
+        ways = [["open", "-n", "-W", "-g", "-j", "-a", str(helper), "--args",
+                 str(wav), str(out), language]]
+        from . import macapp
+
+        if macapp.inside():
+            ways.insert(0, [str(helper / "Contents" / "MacOS" / "AppleListen"),
+                            str(wav), str(out), language])
         try:
-            subprocess.run(  # nosec B603 B607 -- macOS's own open, our own app
-                ["open", "-n", "-W", "-g", "-j", "-a", str(helper), "--args",
-                 str(wav), str(out), language],
-                capture_output=True, timeout=HEAR_SECONDS, check=False)
+            for way in ways:
+                subprocess.run(  # nosec B603 B607 -- our own app, or open
+                    way, capture_output=True, timeout=HEAR_SECONDS,
+                    check=False)
+                if out.exists():
+                    break
         except subprocess.TimeoutExpired:
             raise AppleListenError("This Mac's speech recognition took too "
                                    "long.") from None

@@ -9,8 +9,37 @@
 
 import Cocoa
 import WebKit
+import AVFoundation
+import Speech
+import Contacts
+import ApplicationServices
 
 struct Launch: Decodable { let command: [String]; let log: String; let status: String; let running: String }
+
+// What macOS lets Flash do, each kept with Flash.app: everything Flash runs (its Python, the helpers it builds, the
+// scripts it sends other apps) is started by this app, so macOS asks for Flash.app and keeps the answer here. The
+// health check in Settings shows them and asks for the missing ones (Permissions, below).
+struct Permission { let id: String; let name: String; let why: String; let pane: String }
+let permissions: [Permission] = [
+    Permission(id: "accessibility", name: "Accessibility", why: "Computer Use, media keys and pressing Call.",
+               pane: "Privacy_Accessibility"),
+    Permission(id: "screen", name: "Screen Recording", why: "Computer Use's screenshots and watching the screen.",
+               pane: "Privacy_ScreenCapture"),
+    Permission(id: "fullDisk", name: "Full Disk Access", why: "Reading Messages and your contacts' files.",
+               pane: "Privacy_AllFiles"),
+    Permission(id: "automation", name: "Automation", why: "Working Music, Messages, Calendar, Reminders and the rest.",
+               pane: "Privacy_Automation"),
+    Permission(id: "microphone", name: "Microphone", why: "Voice mode and calls.", pane: "Privacy_Microphone"),
+    Permission(id: "camera", name: "Camera", why: "Showing Flash something.", pane: "Privacy_Camera"),
+    Permission(id: "speech", name: "Speech Recognition", why: "Hearing you with this Mac's own recognition.",
+               pane: "Privacy_SpeechRecognition"),
+    Permission(id: "contacts", name: "Contacts", why: "Finding the people you name.", pane: "Privacy_Contacts"),
+    Permission(id: "audio", name: "System Audio Recording", why: "Hearing the other side of a call. macOS asks the "
+               + "first time a call needs it.", pane: "Privacy_ScreenCapture"),
+]
+// The apps Flash's scripts work, asked for one by one (System Events first: it is behind most of them).
+let scripted = ["com.apple.systemevents", "com.apple.Music", "com.apple.MobileSMS", "com.apple.iCal",
+                "com.apple.reminders", "com.apple.AddressBook"]
 
 final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate,
                  WKScriptMessageHandler {
@@ -33,6 +62,8 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
         config.websiteDataStore = .default()   // the page's own storage (its token, its preferences) kept between runs
         // The page's top rows are the window's title bar: it tells the app when one is pressed (titleBarPress).
         config.userContentController.add(self, name: "flashWindow")
+        // Settings, Health check: what macOS lets Flash.app do, and asking for the rest (Permissions, below).
+        config.userContentController.add(self, name: "flashPermissions")
         web = WKWebView(frame: .zero, configuration: config)
         web.navigationDelegate = self
         web.uiDelegate = self
@@ -109,6 +140,9 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
     // what the Mac is set to do with one (System Settings, Desktop & Dock: zoom, minimise or nothing). The page
     // cannot move its window, so it says when (index.html); the press itself is still the event being handled.
     func userContentController(_ scripts: WKUserContentController, didReceive message: WKScriptMessage) {
+        if message.name == "flashPermissions", message.frameInfo.isMainFrame, isFlash(message.frameInfo.securityOrigin) {
+            permissionsAsked(message.body); return
+        }
         guard message.name == "flashWindow", message.frameInfo.isMainFrame, !full, let what = message.body as? String else { return }
         if what == "drag" {
             if let press = NSApp.currentEvent, press.window == window, press.type == .leftMouseDown || press.type == .leftMouseDragged {
@@ -183,6 +217,9 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
         var env = ProcessInfo.processInfo.environment
         env["PATH"] = "/opt/homebrew/bin:/usr/local/bin:\(NSHomeDirectory())/.local/bin:" + (env["PATH"] ?? "/usr/bin:/bin")
         env["BROWSER"] = "/usr/bin/true"     // the window is the browser: Flash opens none of its own
+        // Flash started by this app, so macOS gives what Flash does to Flash.app (its permissions are kept here).
+        // Flash says so in running.json, and its health check and messages name Flash.app.
+        env["FLASH_MAC_APP"] = Bundle.main.bundlePath
         task.environment = env
         do { try task.run() } catch { fail("Flash could not be started: \(error.localizedDescription)"); return }
         wait(tries: 0)
@@ -316,6 +353,205 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
     func webView(_ view: WKWebView, didFinish navigation: WKNavigation!) {
         tellPage()
         if view.pageZoom != 1 { setZoom(view.pageZoom) }
+    }
+
+    // ----- Permissions: what macOS lets Flash.app do, and asking for the rest -----
+    // The page (Settings, Health check) posts {do: "status"}, {do: "request", which: ID or "all"}, {do: "settings",
+    // which: ID} or {do: "restart"}; each answer is window.flashPermissions({permissions, owner, note}).
+    func isFlash(_ origin: WKSecurityOrigin) -> Bool {
+        guard let base = base else { return false }
+        return origin.host == base.host && origin.port == (base.port ?? 0)
+    }
+
+    func permissionsAsked(_ body: Any) {
+        guard let ask = body as? [String: Any], let what = ask["do"] as? String else { return }
+        let which = ask["which"] as? String ?? ""
+        switch what {
+        case "request": request(which == "all" ? permissions.map { $0.id } : [which]) { self.report("") }
+        case "settings": openPane(which); report("")
+        case "restart": restartHere()
+        default: report("")
+        }
+    }
+
+    // granted, denied, ask (macOS has not asked yet), or unknown (only System Settings shows it)
+    func state(_ id: String) -> String {
+        switch id {
+        case "accessibility": return AXIsProcessTrusted() ? "granted" : (UserDefaults.standard.bool(forKey: "asked.accessibility") ? "denied" : "ask")
+        case "screen":
+            if CGPreflightScreenCaptureAccess() { return "granted" }
+            return UserDefaults.standard.bool(forKey: "asked.screen") ? "denied" : "ask"
+        case "fullDisk":
+            // macOS's own list of what each app may do: only an app with Full Disk Access can open it.
+            let tcc = NSHomeDirectory() + "/Library/Application Support/com.apple.TCC/TCC.db"
+            let fd = open(tcc, O_RDONLY)
+            if fd >= 0 { close(fd); return "granted" }
+            return errno == ENOENT ? "unknown" : "denied"
+        case "automation":
+            var seen: [String] = []
+            for app in scripted { seen.append(automation(app, ask: false)) }
+            if seen.contains("denied") { return "denied" }
+            if seen.contains("ask") { return "ask" }
+            return seen.contains("granted") ? "granted" : "ask"
+        case "microphone": return media(AVCaptureDevice.authorizationStatus(for: .audio))
+        case "camera": return media(AVCaptureDevice.authorizationStatus(for: .video))
+        case "speech":
+            switch SFSpeechRecognizer.authorizationStatus() {
+            case .authorized: return "granted"
+            case .notDetermined: return "ask"
+            default: return "denied"
+            }
+        case "contacts":
+            switch CNContactStore.authorizationStatus(for: .contacts) {
+            case .authorized: return "granted"
+            case .notDetermined: return "ask"
+            default: return "denied"
+            }
+        default: return "unknown"
+        }
+    }
+
+    func media(_ status: AVAuthorizationStatus) -> String {
+        switch status {
+        case .authorized: return "granted"
+        case .notDetermined: return "ask"
+        default: return "denied"
+        }
+    }
+
+    // Whether this app may send another app Apple events (Automation): asked of macOS, which asks the user when ASK is
+    // true and it has not yet. Only for an app that is running; System Events is started for it, out of sight.
+    func automation(_ bundle: String, ask: Bool) -> String {
+        var running = !NSRunningApplication.runningApplications(withBundleIdentifier: bundle).isEmpty
+        if !running && ask && bundle == "com.apple.systemevents",
+           let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundle) {
+            let config = NSWorkspace.OpenConfiguration(); config.activates = false; config.hides = true
+            let started = DispatchSemaphore(value: 0)
+            NSWorkspace.shared.openApplication(at: url, configuration: config) { _, _ in started.signal() }
+            _ = started.wait(timeout: .now() + 5)
+            Thread.sleep(forTimeInterval: 0.5)
+            running = true
+        }
+        guard running else { return "unknown" }
+        var target = AEAddressDesc()
+        let id = Array(bundle.utf8)
+        let made = id.withUnsafeBytes { AECreateDesc(DescType(typeApplicationBundleID), $0.baseAddress, $0.count, &target) }
+        guard made == OSErr(noErr) else { return "unknown" }
+        defer { AEDisposeDesc(&target) }
+        let said = AEDeterminePermissionToAutomateTarget(&target, AEEventClass(typeWildCard), AEEventID(typeWildCard), ask)
+        switch said {
+        case OSStatus(noErr): return "granted"
+        case OSStatus(errAEEventNotPermitted): return "denied"
+        case OSStatus(errAEEventWouldRequireUserConsent): return "ask"
+        default: return "unknown"
+        }
+    }
+
+    // Each of IDS in turn: macOS's own question where it still has one to ask, else its list in System Settings,
+    // where Flash is turned on by hand. Only one list opens, the first still needed.
+    func request(_ ids: [String], done: @escaping () -> Void) {
+        var pane: String?
+        var left = ids
+        func next() {
+            guard !left.isEmpty else {
+                DispatchQueue.main.async {
+                    if let pane = pane { self.openPane(pane) }
+                    done()
+                }
+                return
+            }
+            let id = left.removeFirst()
+            let now = state(id)
+            if now == "granted" { next(); return }
+            let settings = { if pane == nil { pane = id }; next() }
+            switch id {
+            case "accessibility":
+                if now == "ask" {
+                    UserDefaults.standard.set(true, forKey: "asked.accessibility")
+                    let prompt = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
+                    _ = AXIsProcessTrustedWithOptions([prompt: true] as CFDictionary)
+                    next()
+                } else { settings() }
+            case "screen":
+                if now == "ask" {
+                    UserDefaults.standard.set(true, forKey: "asked.screen")
+                    _ = CGRequestScreenCaptureAccess()
+                    next()
+                } else { settings() }
+            case "microphone", "camera":
+                if now == "ask" {
+                    AVCaptureDevice.requestAccess(for: id == "camera" ? .video : .audio) { _ in next() }
+                } else { settings() }
+            case "speech":
+                if now == "ask" { SFSpeechRecognizer.requestAuthorization { _ in next() } } else { settings() }
+            case "contacts":
+                if now == "ask" { CNContactStore().requestAccess(for: .contacts) { _, _ in next() } } else { settings() }
+            case "automation":
+                DispatchQueue.global(qos: .userInitiated).async {
+                    var denied = false
+                    for app in scripted where self.automation(app, ask: true) == "denied" { denied = true }
+                    if denied { settings() } else { next() }
+                }
+            default: settings()   // Full Disk Access and System Audio Recording: only in System Settings
+            }
+        }
+        DispatchQueue.global(qos: .userInitiated).async { next() }
+    }
+
+    // System Settings at Privacy & Security's list for ID. For Full Disk Access, which has no question of its own,
+    // Flash.app is shown in the Finder too, to drag into the list.
+    func openPane(_ id: String) {
+        guard let found = permissions.first(where: { $0.id == id }),
+              let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?\(found.pane)") else { return }
+        NSWorkspace.shared.open(url)
+        if id == "fullDisk" {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+                NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL])
+            }
+        }
+    }
+
+    // Whether the Flash this window shows was started by this app (its permissions are Flash.app's) or by another
+    // (Terminal and the like: its permissions are that app's).
+    func owner() -> String {
+        guard let data = FileManager.default.contents(atPath: launch.running),
+              let found = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return "app" }
+        let app = found["app"] as? String ?? ""
+        return app.isEmpty ? "other" : "app"
+    }
+
+    func report(_ note: String) {
+        DispatchQueue.global(qos: .userInitiated).async {
+            let list = permissions.map { p -> [String: String] in
+                ["id": p.id, "name": p.name, "why": p.why, "state": self.state(p.id)]
+            }
+            let answer: [String: Any] = ["permissions": list, "owner": self.owner(), "note": note,
+                                         "app": Bundle.main.bundlePath]
+            guard let data = try? JSONSerialization.data(withJSONObject: answer),
+                  let json = String(data: data, encoding: .utf8) else { return }
+            DispatchQueue.main.async {
+                self.web.evaluateJavaScript("window.flashPermissions && window.flashPermissions(\(json))", completionHandler: nil)
+            }
+        }
+    }
+
+    // A Flash another app started (Terminal and the like) stopped, and started again by this one, so what macOS lets
+    // it do is Flash.app's.
+    func restartHere() {
+        DispatchQueue.global(qos: .userInitiated).async {
+            self.stopOther()
+            DispatchQueue.main.async { self.base = nil; self.startFlash() }
+        }
+    }
+
+    func stopOther() {
+        if let data = FileManager.default.contents(atPath: launch.running),
+           let found = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           let pid = found["pid"] as? Int, pid > 0 {
+            kill(pid_t(pid), SIGTERM)
+            for _ in 0..<40 where kill(pid_t(pid), 0) == 0 { Thread.sleep(forTimeInterval: 0.1) }
+        }
+        try? FileManager.default.removeItem(atPath: launch.running)
     }
 
     // ----- the menu bar: Flash, Edit (so copy and paste work), View, Window -----

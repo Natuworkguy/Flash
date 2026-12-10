@@ -741,11 +741,12 @@ def _fit(width: float, height: float) -> tuple[int, int]:
 def _mac(command: dict) -> dict:
     said = _run([sys.executable, "-c", _MAC_INPUT, json.dumps(command)])
     if said == "not allowed":
+        from . import macapp
+
         raise UseError(
-            "macOS has to let the app Flash runs in (Terminal, iTerm, VS "
-            "Code and the like) control the computer first. It just "
-            "asked: turn that app on in System Settings > Privacy & "
-            "Security > Accessibility, then ask again."
+            f"macOS has to let {macapp.holder()} control the computer "
+            "first. It just asked: turn it on in System Settings > "
+            "Privacy & Security > Accessibility, then ask again."
         )
     try:
         return json.loads(said or "{}")
@@ -758,10 +759,12 @@ def _mac_shot(path: Path) -> tuple[tuple[float, float], tuple[int, int]]:
     width, height = float(screen["w"]), float(screen["h"])
     _run(["screencapture", "-x", "-m", "-t", "png", str(path)])
     if not path.exists():
+        from . import macapp
+
         raise UseError(
-            "macOS would not take the screenshot: turn on the app Flash "
-            "runs in under System Settings > Privacy & Security > Screen "
-            "Recording, then ask again."
+            f"macOS would not take the screenshot: turn on "
+            f"{macapp.holder()} under System Settings > Privacy & Security "
+            "> Screen Recording, then ask again."
         )
     size = _fit(width, height)
     _run(["sips", "--resampleWidth", str(size[0]), str(path)])

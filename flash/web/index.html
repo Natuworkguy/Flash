@@ -1404,6 +1404,18 @@ body.course-open { overflow: hidden; }
 .doctor-list .doctor-run { flex: none; align-self: center; }
 .doctor-list .doctor-summary { justify-content: flex-end; }
 .doctor-list .doctor-summary[hidden] { display: none; }
+/* Settings, Health check, in the Mac app: what macOS lets Flash.app do, and asking for the rest. */
+.perm-box { display: flex; flex-direction: column; gap: 12px; margin-top: 16px; }
+.perm-box[hidden] { display: none; }
+.perm-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.perm-head .what { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.perm-head b { font-weight: 600; }
+.perm-head span { color: var(--text-2); font-size: 13px; }
+.perm-owner { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin: 0; padding: 10px 14px; border: 1px solid color-mix(in srgb, var(--warn) 45%, var(--border)); border-radius: var(--radius); background: color-mix(in srgb, var(--warn) 8%, transparent); font-size: 13.5px; }
+.perm-owner[hidden] { display: none; }
+.perm-box .doctor-list { margin: 0; }
+.perm-box .doctor-list .doctor-run { margin-left: 8px; }
+.perm-note { margin: 0; color: var(--text-3); font-size: 12.5px; }
 .seen-strip { border-top: 1px solid var(--border); padding: 8px 12px 10px; }
 .seen-strip.block { border: 1px solid var(--border); border-radius: var(--radius); }
 .seen-label { display: flex; align-items: center; gap: 6px; margin-bottom: 7px; font-size: 12px; color: var(--text-3); }
@@ -12591,7 +12603,7 @@ function drawGeneral(body) {
     } catch (error) { showFailure(error); run.disabled = false; run.textContent = "Run"; }
   };
   // Whether everything Flash leans on works, as flash doctor says.
-  body.insertAdjacentHTML("beforeend", `<h2 class="settings-section settings-gap">Health check</h2><p class="settings-sub">Looks at Python and Flash's packages, Ollama and your model, Flash's folder, extensions, connectors, sparks and macOS's permissions, and says how to fix anything that isn't right. It only looks. The same as <code>flash doctor</code> in a terminal.</p><div class="doctor-box"><button type="button" class="btn">Run the check</button><ul class="doctor-list" hidden></ul></div>`);
+  body.insertAdjacentHTML("beforeend", `<h2 class="settings-section settings-gap">Health check</h2><p class="settings-sub">Looks at Python and Flash's packages, Ollama and your model, Flash's folder, extensions, connectors, sparks and macOS's permissions (in the Mac app, with a button to request them), and says how to fix anything that isn't right. It only looks. The same as <code>flash doctor</code> in a terminal.</p><div class="doctor-box"><button type="button" class="btn">Run the check</button><ul class="doctor-list" hidden></ul></div>`);
   const doctorBox = body.querySelector(".doctor-box");
   doctorBox.querySelector(".btn").onclick = async (e) => {
     const b = e.currentTarget;
@@ -12605,6 +12617,49 @@ function drawGeneral(body) {
     b.disabled = false;
     b.textContent = "Run it again";
   };
+  // In the Mac app: what macOS lets Flash.app do (everything Flash runs is started by it, so macOS keeps Flash's
+  // permissions there), each with its button, and Request permissions for every one still missing. The app itself
+  // asks macOS (window.swift, Permissions): its question where it has one, else its list in System Settings.
+  const permHandler = window.webkit?.messageHandlers?.flashPermissions;
+  if (permHandler) {
+    doctorBox.insertAdjacentHTML("beforeend", `<div class="perm-box"><div class="perm-head"><span class="what"><b>macOS permissions</b><span>Kept with Flash.app, for everything Flash does on this Mac. Some take effect once Flash restarts.</span></span><button type="button" class="btn primary perm-all">Request permissions</button></div><p class="perm-owner" hidden><span>This Flash was started by another app (Terminal or the like), so macOS gives its permissions to that app. Restart it here to keep them with Flash.app.</span><button type="button" class="btn small perm-here">Restart Flash in this app</button></p><ul class="doctor-list perm-list"></ul><p class="perm-note">Full Disk Access has no question of its own: System Settings opens at its list, with Flash.app shown in the Finder to drag in.</p></div>`);
+    const permBox = doctorBox.querySelector(".perm-box");
+    const askPerms = (msg) => { try { permHandler.postMessage(msg); } catch (_) { /* the app went away */ } };
+    const allBtn = permBox.querySelector(".perm-all");
+    const marks = { granted: "ok", denied: "fail", ask: "warn", unknown: "off" };
+    const words = { granted: "Allowed.", denied: "Not allowed: turn Flash on in System Settings.", ask: "Not asked yet.", unknown: "Only System Settings shows this one." };
+    window.flashPermissions = (r) => {
+      if (!permBox.isConnected) return;
+      const list = permBox.querySelector(".perm-list");
+      list.textContent = "";
+      for (const p of r.permissions || []) {
+        const item = list.appendChild(el("li", `doctor-${marks[p.state] || "off"}`, `<span class="mark"></span><span class="what"><b></b><span></span><small></small></span>`));
+        item.querySelector(".mark").innerHTML = icon({ ok: "check", warn: "alert", fail: "x", off: "dot" }[marks[p.state] || "off"]);
+        item.querySelector("b").textContent = p.name;
+        item.querySelector(".what > span").textContent = p.why;
+        item.querySelector("small").textContent = words[p.state] || "";
+        if (p.state !== "granted") {
+          const b = item.appendChild(el("button", `btn small doctor-run${p.state === "ask" ? " primary" : ""}`, p.state === "ask" ? "Allow" : "Open Settings"));
+          b.type = "button";
+          b.onclick = () => { b.disabled = true; askPerms({ do: p.state === "ask" ? "request" : "settings", which: p.id }); };
+        }
+      }
+      const missing = (r.permissions || []).filter((p) => p.state !== "granted").length;
+      allBtn.disabled = false;
+      allBtn.textContent = missing ? "Request permissions" : "All allowed";
+      allBtn.style.display = missing ? "" : "none";
+      permBox.querySelector(".perm-owner").hidden = r.owner !== "other";
+    };
+    allBtn.onclick = () => { allBtn.disabled = true; allBtn.textContent = "Asking…"; askPerms({ do: "request", which: "all" }); };
+    permBox.querySelector(".perm-here").onclick = (e) => { e.currentTarget.disabled = true; askPerms({ do: "restart" }); };
+    // Back from System Settings: looked at again.
+    const recheck = () => {
+      if (!permBox.isConnected) { window.removeEventListener("focus", recheck); return; }
+      if (document.visibilityState === "visible") askPerms({ do: "status" });
+    };
+    window.addEventListener("focus", recheck);
+    askPerms({ do: "status" });
+  }
 
   body.insertAdjacentHTML("beforeend", `<h2 class="settings-section settings-gap">Restart</h2>`);
   const again = el("div", "setting-row static", `<span class="what"><b>Restart Flash</b><span></span></span><span class="side"></span>`);

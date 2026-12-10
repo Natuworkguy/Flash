@@ -245,17 +245,27 @@ def _sparks() -> Check:
 
 
 def _mac() -> list[Check]:
-    from . import computer, computeruse
+    from . import computer, computeruse, macapp
 
     found = []
+    if macapp.inside():
+        found.append(Check(
+            "Permissions", OK, "Flash.app holds Flash's permissions: what "
+            "macOS lets Flash do is kept with it.",
+            ""))
+    else:
+        found.append(Check(
+            "Permissions", OFF, f"Flash runs in {macapp.holder()}, so macOS "
+            "gives Flash's permissions to that app.",
+            "Open Flash.app (flash --shortcut makes it) to keep them with "
+            "Flash; its health check has Request permissions."))
     if computeruse.switched_on():
         why = computeruse.missing()
         found.append(Check(
             "Computer Use", WARN if why else OK,
             why or "On. macOS asks for Accessibility and Screen Recording "
             "the first time.",
-            "System Settings > Privacy & Security > Accessibility and "
-            "Screen Recording: turn on the app Flash runs in." if why
+            macapp.where("Accessibility and Screen Recording") if why
             else ""))
     if computer.allowed("imessage_read"):
         try:
@@ -264,10 +274,9 @@ def _mac() -> list[Check]:
             found.append(Check("iMessages", OK, "Messages can be read."))
         except PermissionError:
             found.append(Check(
-                "iMessages", FAIL, "macOS keeps Messages private from the "
-                "app Flash runs in.",
-                "System Settings > Privacy & Security > Full Disk Access: "
-                "turn on the app Flash runs in, then reopen it."))
+                "iMessages", FAIL, "macOS keeps Messages private from "
+                f"{macapp.holder()}.",
+                macapp.where("Full Disk Access") + " Then reopen it."))
         except OSError:
             found.append(Check("iMessages", WARN,
                                "There is no Messages history here."))

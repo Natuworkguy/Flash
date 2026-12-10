@@ -11308,9 +11308,14 @@ def note_running(server: "Server") -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as out:
+            from . import macapp
+
+            # "app": Flash.app's path when it started this Flash, so it
+            # knows its permissions are its own (window.swift).
             json.dump({"pid": os.getpid(), "port": server.port,
                        "url": server.url,
-                       "network_url": server.network_url or ""}, out)
+                       "network_url": server.network_url or "",
+                       "app": macapp.path()}, out)
 
 
 def running_links() -> Optional[dict]:

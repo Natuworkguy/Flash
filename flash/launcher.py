@@ -198,6 +198,147 @@ end launch
 
 
 WINDOW_SOURCE = Path(__file__).with_name("window.swift")
+# What window.swift is built with: the window, and what it asks macOS for
+# itself (Settings, Health check, Request permissions).
+WINDOW_FRAMEWORKS = ("Cocoa", "WebKit", "AVFoundation", "Speech",
+                     "Contacts", "ApplicationServices")
+
+# What macOS shows when it asks whether Flash may do something. Everything
+# Flash runs is started by Flash.app, so macOS asks for Flash.app and keeps
+# the answer with it: these have to be in Flash.app, whichever part of Flash
+# (its Python, a helper it built) does the thing. Without the Apple events
+# one, macOS turns down Flash's scripts of other apps without asking.
+USAGE = {
+    "NSMicrophoneUsageDescription": "Flash listens when you talk to it in "
+                                    "voice mode and on calls.",
+    "NSCameraUsageDescription": "Flash sees what you show it when you turn "
+                                "the camera on.",
+    "NSSpeechRecognitionUsageDescription": "Flash hears what you say to it "
+                                           "with this Mac's own speech "
+                                           "recognition.",
+    "NSAppleEventsUsageDescription": "Flash works other apps for you when "
+                                     "you ask: Music, Messages, Calendar, "
+                                     "Reminders, Contacts and the like.",
+    "NSContactsUsageDescription": "Flash finds the people you name in your "
+                                  "contacts.",
+    "NSCalendarsUsageDescription": "Flash reads and adds events when you "
+                                   "ask.",
+    "NSCalendarsFullAccessUsageDescription": "Flash reads and adds events "
+                                             "when you ask.",
+    "NSRemindersUsageDescription": "Flash reads and adds reminders when you "
+                                   "ask.",
+    "NSRemindersFullAccessUsageDescription": "Flash reads and adds "
+                                             "reminders when you ask.",
+    "NSAudioCaptureUsageDescription": "Flash hears the other side of a call "
+                                      "it is on for you.",
+    "NSDesktopFolderUsageDescription": "Flash works with files on your "
+                                       "Desktop when you ask.",
+    "NSDocumentsFolderUsageDescription": "Flash works with files in "
+                                         "Documents when you ask.",
+    "NSDownloadsFolderUsageDescription": "Flash works with files in "
+                                         "Downloads when you ask.",
+    "NSRemovableVolumesUsageDescription": "Flash works with files on drives "
+                                          "you plug in when you ask.",
+    "NSNetworkVolumesUsageDescription": "Flash works with files on network "
+                                        "drives when you ask.",
+    "NSLocalNetworkUsageDescription": "Flash's web UI can be opened from "
+                                      "your other devices.",
+}
+
+# Flash.app's own signature. macOS keeps what Flash.app was allowed (Full
+# Disk Access, Accessibility and the rest) against its signature; a plain ad
+# hoc one is new each time the app is made again, so an update would lose
+# them all. So it is signed with a certificate made on this Mac for this
+# alone, kept in a keychain of Flash's own (never the login keychain), and
+# the same one every time: what was allowed stays allowed. Ad hoc when that
+# cannot be made.
+SIGNER = "Flash on this Mac"
+OPENSSL = "/usr/bin/openssl"
+SECURITY = "/usr/bin/security"
+
+
+def _signing() -> Optional[Path]:
+    """The keychain holding Flash's own signing certificate, made the
+    first time; None when this Mac would not make it."""
+
+    home = FLASH_DIR / "signing"
+    keychain = home / "flash.keychain-db"
+    secret = home / "password"
+    if keychain.exists() and secret.exists():
+        password = secret.read_text(encoding="utf-8").strip()
+        subprocess.run([SECURITY, "unlock-keychain", "-p", password,
+                        str(keychain)],  # nosec B603
+                       capture_output=True, timeout=30, check=False)
+        return keychain
+    if not (Path(OPENSSL).exists() and Path(SECURITY).exists()):
+        return None
+    import secrets
+
+    shutil.rmtree(home, ignore_errors=True)
+    home.mkdir(parents=True)
+    home.chmod(0o700)
+    password = secrets.token_hex(24)
+    fd = os.open(secret, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as out:
+        out.write(password)
+    (home / "cert.cnf").write_text(
+        "[req]\ndistinguished_name = dn\nprompt = no\n"
+        f"[dn]\nCN = {SIGNER}\n"
+        "[ext]\nbasicConstraints = critical,CA:false\n"
+        "keyUsage = critical,digitalSignature\n"
+        "extendedKeyUsage = critical,codeSigning\n", encoding="utf-8")
+    steps = [
+        [OPENSSL, "req", "-x509", "-newkey", "rsa:2048", "-nodes",
+         "-days", "7300", "-config", str(home / "cert.cnf"),
+         "-extensions", "ext", "-keyout", str(home / "key.pem"),
+         "-out", str(home / "cert.pem")],
+        [OPENSSL, "pkcs12", "-export", "-inkey", str(home / "key.pem"),
+         "-in", str(home / "cert.pem"), "-name", SIGNER,
+         "-out", str(home / "cert.p12"), "-passout", f"pass:{password}"],
+        [SECURITY, "create-keychain", "-p", password, str(keychain)],
+        # no locking after a while: the app is made again by updates
+        [SECURITY, "set-keychain-settings", str(keychain)],
+        [SECURITY, "unlock-keychain", "-p", password, str(keychain)],
+        [SECURITY, "import", str(home / "cert.p12"), "-k", str(keychain),
+         "-P", password, "-T", "/usr/bin/codesign"],
+        # codesign uses the key without asking each time
+        [SECURITY, "set-key-partition-list", "-S",
+         "apple-tool:,apple:,codesign:", "-s", "-k", password,
+         str(keychain)],
+    ]
+    for step in steps:
+        try:
+            done = subprocess.run(step, capture_output=True,  # nosec B603
+                                  timeout=60, check=False)
+        except (OSError, subprocess.SubprocessError):
+            done = None
+        if done is None or done.returncode:
+            shutil.rmtree(home, ignore_errors=True)
+            return None
+    for left in ("key.pem", "cert.p12", "cert.cnf"):
+        (home / left).unlink(missing_ok=True)
+    return keychain
+
+
+def _sign(app: Path) -> None:
+    """Sign APP with Flash's own certificate, so macOS keeps what it
+    allowed it across updates; ad hoc when that cannot be done."""
+
+    keychain = None
+    try:
+        keychain = _signing()
+    except OSError:
+        keychain = None
+    if keychain is not None:
+        done = subprocess.run(  # nosec B603 B607 -- a fixed tool
+            ["codesign", "--force", "--deep", "--keychain", str(keychain),
+             "--sign", SIGNER, str(app)],
+            capture_output=True, timeout=120, check=False)
+        if not done.returncode:
+            return
+    subprocess.run(["codesign", "--force", "--deep", "--sign", "-",
+                    str(app)],  # nosec B603 B607
+                   capture_output=True, timeout=120, check=False)
 
 
 def _swiftc() -> Optional[str]:
@@ -240,8 +381,8 @@ def _window_app(target: Path, base: list[str], swiftc: str) -> None:
     (contents / "Resources").mkdir()
     arch = "arm64" if platform.machine() == "arm64" else "x86_64"
     done = subprocess.run(  # nosec B603 -- a fixed tool, on Flash's own source
-        [swiftc, "-O", "-target", f"{arch}-apple-macos12.0", "-framework",
-         "Cocoa", "-framework", "WebKit",
+        [swiftc, "-O", "-target", f"{arch}-apple-macos12.0",
+         *[a for f in WINDOW_FRAMEWORKS for a in ("-framework", f)],
          str(WINDOW_SOURCE), "-o", str(contents / "MacOS" / NAME)],
         capture_output=True, text=True, timeout=600, check=False)
     if done.returncode:
@@ -264,16 +405,11 @@ def _window_app(target: Path, base: list[str], swiftc: str) -> None:
             "CFBundleShortVersionString": "1.0", "CFBundleVersion": "1",
             "LSMinimumSystemVersion": "12.0",
             "NSHighResolutionCapable": True,
-            "NSMicrophoneUsageDescription": "Flash listens when you talk to "
-                                            "it in voice mode and on calls.",
-            "NSCameraUsageDescription": "Flash sees what you show it when you "
-                                        "turn the camera on.",
+            **USAGE,
             "CFBundleURLTypes": [{"CFBundleURLName": "Flash link",
                                   "CFBundleURLSchemes": ["flash"]}],
         }, f)
-    subprocess.run(["codesign", "--force", "--deep", "--sign", "-",
-                    str(work / f"{NAME}.app")],  # nosec B603 B607
-                   capture_output=True, timeout=120, check=False)
+    _sign(work / f"{NAME}.app")
     if target.exists():
         shutil.rmtree(target)
     target.parent.mkdir(parents=True, exist_ok=True)

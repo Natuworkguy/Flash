@@ -1056,12 +1056,15 @@ WHERE m.item_type = 0 {where}
 ORDER BY m.date DESC
 LIMIT ?
 """
-_FULL_DISK = (
-    "macOS keeps messages private until the app Flash runs in (Terminal, "
-    "iTerm and the like) has Full Disk Access. Turn it on in System "
-    "Settings > Privacy & Security > Full Disk Access, quit and reopen "
-    "that app, then ask again."
-)
+
+
+def _full_disk() -> str:
+    from . import macapp
+
+    return (f"macOS keeps messages private until {macapp.holder()} has "
+            "Full Disk Access. Turn it on in System Settings > Privacy & "
+            "Security > Full Disk Access, quit and reopen "
+            f"{'Flash' if macapp.inside() else 'that app'}, then ask again.")
 
 
 def _app_message(app, payload, mine: bool) -> str:
@@ -1256,7 +1259,7 @@ def read_imessages(with_: str = "", limit=READ_LIMIT,
             files = _attachments(db, [r[0] for r in rows if r[6]])
     except sqlite3.Error as exc:
         if "unable to open" in str(exc) or "authoriz" in str(exc):
-            raise ComputerError(_FULL_DISK) from None
+            raise ComputerError(_full_disk()) from None
         raise ComputerError(f"Messages could not be read: {exc}") from None
 
     lines = []
@@ -1321,7 +1324,7 @@ def _unread_chats() -> list[tuple[str, str, int, int]]:
                     in db.execute(_UNREAD_CHATS).fetchall()]
     except sqlite3.Error as exc:
         if "unable to open" in str(exc) or "authoriz" in str(exc):
-            raise ComputerError(_FULL_DISK) from None
+            raise ComputerError(_full_disk()) from None
         raise ComputerError(f"Messages could not be read: {exc}") from None
 
 
@@ -1549,7 +1552,7 @@ def imessages_since(after: int, since: float, most: int = 5000) -> list[dict]:
                               (int(after), int(start), int(most))).fetchall()
     except sqlite3.Error as exc:
         if "unable to open" in str(exc) or "authoriz" in str(exc):
-            raise ComputerError(_FULL_DISK) from None
+            raise ComputerError(_full_disk()) from None
         raise ComputerError(f"Messages could not be read: {exc}") from None
     names = _address_book()
     out = []
