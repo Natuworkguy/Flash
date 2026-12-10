@@ -384,8 +384,8 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
         case "fullDisk":
             // macOS's own list of what each app may do: only an app with Full Disk Access can open it.
             let tcc = NSHomeDirectory() + "/Library/Application Support/com.apple.TCC/TCC.db"
-            let fd = open(tcc, O_RDONLY)
-            if fd >= 0 { close(fd); return "granted" }
+            let fd = Darwin.open(tcc, O_RDONLY)
+            if fd >= 0 { Darwin.close(fd); return "granted" }
             return errno == ENOENT ? "unknown" : "denied"
         case "automation":
             var seen: [String] = []
