@@ -54,6 +54,9 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
         window.contentView = web
         window.center()
         window.setFrameAutosaveName("FlashWindow")
+        // Zooms open like a document window, and again when it comes back from the Dock; with Reduce motion on,
+        // it just appears.
+        window.animationBehavior = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? .none : .documentWindow
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         tellPage()

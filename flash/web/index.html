@@ -2247,6 +2247,23 @@ body.receded #app { transform: scale(0.95); border-radius: 18px; overflow: hidde
 @keyframes vt-out { to { opacity: 0; transform: translateY(-6px); } }
 @keyframes vt-in { from { opacity: 0; transform: translateY(10px); } }
 
+/* More motion: small arrivals where things used to just appear. ----- */
+/* A project's chats, or the chats outside projects, as they unfold. */
+.group-body.unfolding, .loose-body.unfolding { animation: unfold 0.26s var(--ease) backwards; }
+/* Pills in the top bar and over the box, as they come up. */
+:is(#crumb, #forks-btn, #incognito-btn, .status-pill, #think-btn, #tree-btn, #spark-btn, #agents-btn):not([hidden]) { animation: pill-in 0.3s var(--spring) backwards; }
+/* The inbox's count, when something new lands in it. */
+.inbox-badge.bump { animation: badge-bump 0.5s var(--spring); }
+/* The inbox's notes and the briefing's cards, one after another as they open. */
+.inbox-list.arriving > .inbox-item, .bf-feed.arriving > .bf-card:not(.going) { animation: rise-far 0.34s var(--ease) backwards; animation-delay: calc(min(var(--i, 0), 8) * 45ms); }
+@keyframes unfold { from { opacity: 0; clip-path: inset(0 0 100% 0); } }
+@keyframes pill-in { from { opacity: 0; scale: 0.8; } }
+@keyframes badge-bump { 40% { scale: 1.4; } }
+@media (prefers-reduced-motion: reduce) {
+  .group-body.unfolding, .loose-body.unfolding, .inbox-badge.bump, .inbox-list.arriving > .inbox-item, .bf-feed.arriving > .bf-card,
+  :is(#crumb, #forks-btn, #incognito-btn, .status-pill, #think-btn, #tree-btn, #spark-btn, #agents-btn):not([hidden]) { animation: none; }
+}
+
 /* Pages: projects and a project ------------------------------------- */
 body.on-page #hero, body.on-page #suggestions { display: none; }
 body.page-projects #dock, body.page-settings #dock, body.page-tool #dock { display: none; }
@@ -12912,7 +12929,7 @@ const madeGroup = (f) => (["image", "doc", "html", "model", "pcb", "video"].incl
 // The inbox: what background work left. Approvals first, each answered with one tap (a reason optional), then the
 // reports filed since you last looked, each opened or put away. Laid out for a phone as much as a desk.
 let inboxCount = -1;
-function inboxItem(it) {
+function inboxItem(it, i = 0) {
   const when = new Date(it.at * 1000).toLocaleString(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" });
   const dot = `<span class="inbox-dot" style="--c:${esc(it.colour || "var(--accent)")}"></span>`;
   if (it.kind === "approval") return `<div class="inbox-item ask" data-inbox="${esc(it.id)}">
@@ -12921,7 +12938,7 @@ function inboxItem(it) {
     <div class="inbox-row"><input type="text" maxlength="300" placeholder="Why not? (optional)" aria-label="Why not"><button type="button" class="btn small" data-inbox-no>Deny</button><button type="button" class="btn small primary" data-inbox-yes>Approve</button></div></div>`;
   const ext = it.source === "extension";
   const open = ext ? (it.url ? `<button type="button" class="btn small" data-inbox-url="${esc(it.url)}">Open</button>` : "") : `<button type="button" class="btn small" data-inbox-open>Open ${esc(it.name)}</button>`;
-  return `<div class="inbox-item${it.failed ? " failed" : ""}" data-inbox="${esc(it.id)}" data-spark="${esc(it.spark || "")}">
+  return `<div class="inbox-item${it.failed ? " failed" : ""}" style="--i: ${i}" data-inbox="${esc(it.id)}" data-spark="${esc(it.spark || "")}">
     <div class="inbox-top">${dot}<b>${esc(it.name)}</b><span class="inbox-tag">${it.failed ? "could not finish" : ext ? "extension" : "report"}</span><span class="inbox-when">${esc(when)}</span></div>
     <div class="inbox-text assistant">${markdown(it.text)}</div>
     <div class="inbox-row"><button type="button" class="btn small" data-inbox-seen>Done</button>${open}</div></div>`;
@@ -12932,7 +12949,12 @@ const drawInboxPage = () => toolPage("Inbox", async (body) => {
   clear.type = "button";
   clear.onclick = async () => { try { draw((await command("inbox-seen", "all")).items); } catch (error) { showFailure(error); } };
   const list = body.appendChild(el("div", "inbox-list"));
+  // The notes come in one after another when the page opens, not again on
+  // each redraw.
+  let first = true;
   const draw = (items) => {
+    list.classList.toggle("arriving", first);
+    first = false;
     inboxCount = items.length; markInbox();
     clear.hidden = !items.some((i) => i.kind === "report");
     list.innerHTML = items.length ? items.map(inboxItem).join("") : `<p class="page-empty">Nothing waiting. Sparks, flows and extensions put their questions and notes here as they work.</p>`;
@@ -12962,7 +12984,19 @@ const drawInboxPage = () => toolPage("Inbox", async (body) => {
   };
 });
 function openSparkSafe(id) { if (typeof openSpark === "function") openSpark(id); else showPage("sparks"); }
-function markInbox() { const n = $("#inbox-n"); if (n) n.textContent = inboxCount > 0 ? String(inboxCount) : ""; }
+function markInbox() {
+  const n = $("#inbox-n");
+  if (!n) return;
+  n.textContent = inboxCount > 0 ? String(inboxCount) : "";
+  // A small bump when something new lands, not when the page first counts.
+  const was = markInbox.shown ?? -1;
+  if (was >= 0 && inboxCount > was && !calm.matches) {
+    n.classList.remove("bump");
+    void n.offsetWidth;
+    n.classList.add("bump");
+  }
+  markInbox.shown = inboxCount;
+}
 // Checked every minute and when sparks change: a new ask, with the page out of sight, is a notification.
 async function checkInbox() {
   let items; try { items = (await command("inbox")).items; } catch (_) { return; }
@@ -24385,7 +24419,8 @@ function foldedProjects() {
 
 function foldProject(id) {
   const folded = foldedProjects();
-  if (folded.has(id)) folded.delete(id); else folded.add(id);
+  // Opened, its chats unfold into place.
+  if (folded.has(id)) { folded.delete(id); renderChats.opened = `project:${id}`; } else folded.add(id);
   savePref("folded-projects", JSON.stringify([...folded]));
   renderChats();
 }
@@ -24433,6 +24468,9 @@ function foldRecents(fold, instant) {
 function renderChats() {
   // Redrawing would throw away the half-typed name; it catches up after.
   if (renamingChat) return;
+  // A section just opened from its label unfolds; only on this redraw.
+  const opened = renderChats.opened || "";
+  renderChats.opened = "";
   const nav = $("#chats");
   // Where each row was, so a chat that moves up the list can glide there.
   const was = new Map([...nav.querySelectorAll(".chat")].map((row) => [row.dataset.chat, row.getBoundingClientRect().top]));
@@ -24491,7 +24529,7 @@ function renderChats() {
     head.onclick = () => foldProject(pid);
     head.ondblclick = () => openProject(pid);
     head.dataset.tip = "Double-click to open the project";
-    const body = el("div", "group-body");
+    const body = el("div", "group-body" + (opened === `project:${pid}` ? " unfolding" : ""));
     group.append(head, body);
     projectsHolder.appendChild(group);
     for (const id of ids) places.push([id, body]);
@@ -24506,8 +24544,8 @@ function renderChats() {
     head.querySelector(".gcount").textContent = loose.length;
     head.setAttribute("aria-expanded", !fold);
     head.dataset.tip = fold ? "Show chats outside projects" : "Hide chats outside projects";
-    head.onclick = () => { savePref("loose-chats", fold ? "open" : "folded"); renderChats(); };
-    looseHolder = el("div", "loose-body");
+    head.onclick = () => { savePref("loose-chats", fold ? "open" : "folded"); if (fold) renderChats.opened = "loose"; renderChats(); };
+    looseHolder = el("div", "loose-body" + (opened === "loose" ? " unfolding" : ""));
     box.append(head, looseHolder);
     nav.appendChild(box);
   }
@@ -28749,6 +28787,7 @@ function briefCard(card, i) {
   const sec = el("section", "bf-card");
   sec.dataset.kind = card.kind;
   sec.dataset.i = i;
+  sec.style.setProperty("--i", i);
   if ((card.kind === "team" || card.kind === "ping") && card.colour) sec.style.setProperty("--team", card.colour);
   sec.setAttribute("aria-roledescription", "card");
   const when = card.kind === "reminder" ? `at ${new Date(card.at * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}` : card.at ? ago(card.at) : "";
@@ -28786,6 +28825,10 @@ function briefEnd() {
 }
 
 function drawBriefing() {
+  // The cards come in one after another when the briefing opens, not
+  // again when one is dismissed or marked read.
+  briefFeed.classList.toggle("arriving", Boolean(briefing.arriving));
+  briefing.arriving = false;
   briefFeed.replaceChildren(...briefing.cards.map(briefCard), briefEnd());
   briefFeed.querySelectorAll(".bf-card").forEach((c) => {
     const body = c.querySelector(".bf-body");
@@ -28846,6 +28889,7 @@ async function openBriefing(push = true) {
   briefEl.hidden = false;
   recede();
   briefFeed.focus({ preventScroll: true });
+  briefing.arriving = true;
   await loadBriefing(true);
   briefFeed.scrollTop = 0;
 }
