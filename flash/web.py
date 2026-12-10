@@ -8574,6 +8574,9 @@ def command(session: Session, body: dict, browser: str = "") -> dict:
                 # Extensions still being asked: shown as loading, and the
                 # menu asks again until they answer.
                 "loading": providers.loading(),
+                # Beside a model: the system it only runs on (Apple's, on
+                # macOS) and, when it can't answer here, why.
+                "notes": providers.notes(),
                 "favorites": workspace.favorite_models(ai.Config.host),
                 **_spark_default(models)}
 

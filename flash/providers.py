@@ -27,10 +27,11 @@ the message, the last with "done": true; Flash shows them as they
 arrive where it can. {"error": "..."} on stdout, or a non-zero exit,
 is a failure, shown to the user as Ollama's own errors are.
 
-Flash has one provider of its own: llama.cpp, once a llama-server's
-address is set (llamacpp.py). It answers in the same protocol, over HTTP
-rather than from a program, and an extension that calls its provider
-llamacpp takes its place.
+Flash has two providers of its own: llama.cpp, once a llama-server's
+address is set (llamacpp.py), which answers in the same protocol over
+HTTP rather than from a program, and on a Mac, Apple's own models
+(apple_models.py). An extension that calls its provider llamacpp or
+apple takes its place.
 """
 
 from __future__ import annotations
@@ -50,7 +51,7 @@ from typing import Any, Optional
 import ollama
 from ollama import ChatResponse, ListResponse, ResponseError, ShowResponse
 
-from . import extensions, llamacpp
+from . import apple_models, extensions, llamacpp
 
 PREFIX = "@"
 
@@ -95,6 +96,12 @@ def _all() -> list:
     if llamacpp.url() and not any(f.name == llamacpp.NAME for _, f in found):
         found.append((None, extensions.Provider(
             llamacpp.NAME, llamacpp.LABEL, [], llamacpp.CHAT_TIMEOUT)))
+    # Apple's own models, on a Mac that has them (apple_models.py).
+    if apple_models.offered() and not any(
+            f.name == apple_models.NAME for _, f in found):
+        found.append((None, extensions.Provider(
+            apple_models.NAME, apple_models.LABEL, [],
+            apple_models.CHAT_TIMEOUT)))
     return found
 
 
@@ -178,7 +185,9 @@ def _lines(extension, provider, request: dict) -> Iterator[dict]:
     EXTENSION) answers over HTTP instead."""
 
     if extension is None:
-        for found in llamacpp.lines(request, timeout=provider.timeout):
+        answers = (apple_models.lines if provider.name == apple_models.NAME
+                   else llamacpp.lines)
+        for found in answers(request, timeout=provider.timeout):
             _check(found, provider)
             yield found
         return
@@ -401,6 +410,23 @@ def every_model() -> list[str]:
                 lists[f.name] = provider_models(f.name, wait=False)
     return [name_of(f.name,
                     str(e["name"])) for f in found for e in lists[f.name]]
+
+
+def notes() -> dict[str, dict]:
+    """What the model menu shows beside a provider's model, from what it
+    last listed: the system it only runs on ("platform": "macos", tagged
+    so), whether it can answer here now, and if not, why. Never waits."""
+
+    found: dict[str, dict] = {}
+    with _models_lock:
+        kept = {name: listed for name, (_, listed) in _models.items()}
+    for provider, listed in kept.items():
+        for entry in listed:
+            note = {k: entry[k] for k in ("platform", "available", "why",
+                                          "label") if k in entry}
+            if note:
+                found[name_of(provider, str(entry.get("name")))] = note
+    return found
 
 
 def loading() -> list[dict]:

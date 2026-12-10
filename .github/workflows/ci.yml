@@ -116,6 +116,8 @@ jobs:
         run: swiftc -O -o /tmp/flash-window flash/window.swift -framework Cocoa -framework WebKit -framework AVFoundation -framework Speech -framework Contacts -framework ApplicationServices
       - name: Compile the listening helper
         run: swiftc -O -o /tmp/flash-listen flash/apple_listen.swift
+      - name: Compile the helper for Apple's models
+        run: swiftc -O -parse-as-library -o /tmp/flash-apple-model flash/apple_model.swift
       - uses: actions/upload-artifact@v4
         with:
           name: Install Flash (macOS)
