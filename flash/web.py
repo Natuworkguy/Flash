@@ -2388,6 +2388,8 @@ class Session:
     def close(self) -> None:
         self._stop_watching.set()
         self.always.stop()
+        if getattr(self, "home", None) is not None:
+            self.home.stop()
         self.tunnel.stop()
 
     def reopen(self) -> None:
@@ -7153,6 +7155,27 @@ def command(session: Session, body: dict, browser: str = "") -> dict:
                           str(arg or "").replace(" (AirPlay)", "").strip())
         return {"default": os.environ.get(media.DEFAULT_DEVICE, "")}
 
+    if name == "home-alerts":
+        from . import homewatch
+
+        if arg in homewatch.LEVELS:
+            ai.set_config_var(homewatch.LEVEL_SETTING, arg)
+        if "speak" in body:
+            ai.set_config_var(homewatch.SPEAK_SETTING,
+                              "1" if body.get("speak") else "0")
+        if "quiet" in body:
+            quiet = str(body.get("quiet") or "").strip()
+            if quiet and not re.fullmatch(r"\d{1,2}-\d{1,2}", quiet):
+                raise ValueError("Quiet hours are two hours, like 22-7.")
+            ai.set_config_var(homewatch.QUIET_SETTING, quiet)
+        home = getattr(session, "home", None)
+        return (home.snapshot() if home is not None else
+                {"level": homewatch.level(), "speak": homewatch.speaking(),
+                 "quiet": os.environ.get(homewatch.QUIET_SETTING,
+                                         homewatch.QUIET_DEFAULT),
+                 "watching": homewatch.watched(), "state": "off",
+                 "error": ""})
+
     if name == "smarthome-off":
         from . import smarthome, vault
 
@@ -10900,6 +10923,54 @@ def _switch_lan(server: "Server", lan: bool) -> None:
         announce(server.replacement)
 
 
+_home_speaking = threading.Lock()
+
+
+def _home_say(session: "Session", text: str, urgent: bool,
+              title: str = "Home") -> None:
+    """A home alert, everywhere the user might be: the page, the desktop
+    and the watch, and aloud here and on the TV unless quiet."""
+
+    from . import extensions, homewatch, notify
+
+    session.hub.publish({"type": "notify", "title": title, "text": text})
+    if not session.hub.watched():
+        notify.desktop(title, text)
+    if not homewatch.speaking() or (homewatch.quiet_now() and not urgent):
+        return
+    if extensions.find("tv") is not None:
+        session.hub.publish({"type": "extension-signal", "name": "tv",
+                             "signal": "say", "data": {"text": text}})
+
+    def speak() -> None:
+        with _home_speaking:
+            try:
+                voice.speak(text)
+            except Exception:  # noqa: BLE001, S110  # nosec B110
+                pass
+
+    threading.Thread(target=speak, name="home-say", daemon=True).start()
+
+
+def _home_watcher(session: "Session"):
+    from . import homewatch, routines
+
+    def arrived(kind: str) -> None:
+        for routine in routines.for_when(kind):
+            try:
+                did, said = routines.run_unattended(routine)
+            except Exception as exc:  # noqa: BLE001 (said, not raised)
+                did, said = [f"could not run: {exc}"], []
+            left = [d for d in did if "left for you" in d]
+            line = " ".join(said) or f"I ran {routine['name']}."
+            if left:
+                line += " " + " ".join(left)
+            _home_say(session, line, False, title=routine["name"])
+
+    return homewatch.Watcher(
+        lambda text, urgent: _home_say(session, text, urgent), arrived)
+
+
 def _attach(server: "Server", standalone: bool) -> None:
     """Give the page its handles on the process running SERVER."""
 
@@ -10918,6 +10989,10 @@ def _attach(server: "Server", standalone: bool) -> None:
 
     clock.on_change(lambda st: session.hub.publish({"type": "clock"}))
     clock.state()
+    # The home, heard as it changes: alerts said everywhere, and the
+    # routines set to run when someone comes home or leaves.
+    session.home = _home_watcher(session)
+    session.home.start()
     # The llama.cpp model file run last time is served again, in the
     # background, since a big one takes a while to load.
     if os.getenv(llamaserver.FILE_SETTING, "").strip():

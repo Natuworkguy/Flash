@@ -1,6 +1,6 @@
 ---
 name: control-the-smart-home
-description: Turn lights, plugs and fans on or off, set the thermostat, blinds and speakers, run scenes, and read sensors
+description: Lights, plugs, thermostat, blinds and speakers, scenes, routines like goodnight, watching devices, and sensors
 ---
 smart_home works through the user's Home Assistant, once it is connected (Settings, Connectors, or /smarthome connect <address>).
 
@@ -28,6 +28,18 @@ smart_home {"action": "set", "device": "thermostat", "temperature": 21}
 ```
 smart_home {"action": "activate", "device": "movie night"}
 ```
+
+## Routines
+
+Several steps by one phrase: routine.
+
+- "When I say goodnight, turn off all the lights and lock the front door": `routine {"action": "save", "name": "Goodnight", "phrases": ["goodnight", "going to bed"], "steps": [{"device": "living room lights", "action": "turn_off"}, {"device": "front door", "action": "lock"}, {"say": "Goodnight."}]}`. List devices first when unsure of their names.
+- "When I get home, turn on the hall light": add `"when": "arrive"`; `"leave"` runs as the last person leaves. Run like that, steps that unlock, open or disarm are skipped and the user is told.
+- The user says a routine's phrase ("I'm home", "goodnight"): `routine {"action": "run", "name": "goodnight"}`. Then say any "Say:" line it returns, nothing more.
+
+## Alerts
+
+Flash says by itself when a door opens, a lock is unlocked, or smoke, gas or water is found (Settings, Connectors, Home alerts). "Tell me when the washer finishes" or "let me know when the garage changes": `smart_home {"action": "watch", "device": "washer"}`; unwatch stops it.
 
 ## Radio, music and speakers
 

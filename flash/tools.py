@@ -3039,6 +3039,7 @@ def available_tools() -> list[dict[str, Any]]:
     home = smarthome.connected()
     return (
         [t for t in tools if home or t["function"]["name"] != "smart_home"]
+        + ([routine_tool()] if home else [])
         + (EMAIL_TOOLS if mail.configured() else [])
         + computer_tools()
         + (computer_use_tools() if computeruse.enabled() else [])
@@ -6616,6 +6617,21 @@ def smart_home(action: str = "list", device: str = "", brightness: Any = None,
             said = "\n".join(smarthome.describe(e) for e in found[:10])
             tool_result(said.splitlines()[0])
             return said
+        if action in ("watch", "unwatch"):
+            from . import homewatch
+
+            entity_id = found[0]["entity_id"]
+            now = (homewatch.watch if action == "watch"
+                   else homewatch.unwatch)(entity_id)
+            verb = "Watching" if action == "watch" else "Stopped watching"
+            said = (f"{verb} {smarthome.describe(found[0])}. Watched now: "
+                    f"{', '.join(now) or 'nothing'}.")
+            if homewatch.level() != "on":
+                said += (" Home alerts are set to "
+                         f"{homewatch.level()}, so changes to it are not "
+                         "said until they are on, in Settings.")
+            tool_result(said.split(". ")[0])
+            return said
         entity = found[0]
         value = {k: v for k, v in (
             ("brightness", brightness), ("color", color),
@@ -6644,6 +6660,110 @@ def smart_home(action: str = "list", device: str = "", brightness: Any = None,
     others = [e["entity_id"] for e in found[1:4]]
     return said + (f"\n(Also matched, left alone: {', '.join(others)}.)"
                    if others else "")
+
+
+def routine(action: str = "list", name: str = "", phrases: Any = None,
+            steps: Any = None, when: str = "") -> str:
+    """Routines: several smart home steps run by one phrase."""
+
+    from . import routines
+
+    action = str(action or "list").strip().lower()
+    tool_line(f"Routine({action}{' ' + name if name else ''})")
+    try:
+        if action == "list":
+            said = routines.listing()
+            tool_result(f"{len(routines.load())} routine"
+                        f"{plural(len(routines.load()))}")
+            return said
+        if action == "save":
+            if isinstance(steps, str):
+                steps = json.loads(steps)
+            if isinstance(phrases, str):
+                phrases = [phrases]
+            kept = routines.save(name, phrases, steps, when)
+            said = "Saved: " + routines.describe(kept)
+            tool_result(said)
+            return said
+        if action == "delete":
+            gone = routines.delete(name)
+            said = f"Deleted {name}." if gone else f"No routine {name!r}."
+            if gone:
+                tool_result(said)
+            else:
+                tool_result(said, style=WARN)
+            return said
+        if action == "run":
+            found = routines.find(name)
+            if found is None:
+                raise routines.RoutineError(
+                    f"no routine {name!r}; list them with action list")
+
+            def do(step: dict) -> str:
+                values = {k: step[k] for k in routines.VALUES if k in step}
+                return smart_home(step["action"], step["device"], **values)
+
+            did, say = routines.run(found, do)
+            said = "\n".join(did)
+            if say:
+                said += "\nSay: " + " ".join(say)
+            tool_result(f"{found['name']}: {len(did)} step"
+                        f"{plural(len(did))}")
+            return said
+        raise routines.RoutineError(
+            f"no action {action!r}; it is list, run, save or delete")
+    except (routines.RoutineError, ValueError, TypeError) as exc:
+        result = f"Error: {exc}"
+        tool_result(result, style=ERROR)
+        return result
+
+
+def routine_tool() -> dict[str, Any]:
+    """The routine tool, its description naming the routines there are,
+    so a phrase can run one in a single call."""
+
+    from . import routines
+
+    have = routines.load()
+    names = "; ".join(
+        f"{r['name']} ({', '.join(r.get('phrases', [])[:3])})"
+        for r in have[:20])
+    return {
+        "type": "function",
+        "function": {
+            "name": "routine",
+            "description": (
+                "Smart home routines: several steps run by one phrase "
+                "(\"I'm home\", \"goodnight\"). When the user says a "
+                "routine's phrase, run it by name. save makes or replaces "
+                "one: steps are smart_home steps ({\"device\", \"action\", "
+                "and brightness, color, temperature, mode, position, "
+                "percentage or volume}) or {\"say\": text}; when "
+                "\"arrive\" or \"leave\" also runs it as someone comes "
+                "home or leaves. Steps that unlock, open a garage or "
+                "disarm always ask, and are skipped when it runs by "
+                "itself. "
+                + (f"Routines: {names}." if have else "No routines yet.")
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "action": {"type": "string", "enum": [
+                        "list", "run", "save", "delete"]},
+                    "name": {"type": "string", "description": (
+                        "The routine's name, or a phrase of it.")},
+                    "phrases": {"type": "array", "items": {
+                        "type": "string"}, "description": (
+                        "For save: what the user says to run it.")},
+                    "steps": {"type": "array", "items": {
+                        "type": "object"}, "description": "For save."},
+                    "when": {"type": "string", "enum": [
+                        "", "arrive", "leave"]},
+                },
+                "required": ["action"],
+            },
+        },
+    }
 
 
 def _elsewhere_hint(device: str) -> str:
@@ -9753,7 +9873,9 @@ tools: list[dict[str, Any]] = [
                 "(0-100) or color, a thermostat's temperature or mode, "
                 "blinds' position, a fan's percentage or a speaker's "
                 "volume; activate runs a scene or script; lock, unlock, "
-                "open, close and stop. Name devices as the user does; a "
+                "open, close and stop; watch has Flash say whenever the "
+                "device changes (\"tell me when the washer finishes\"), "
+                "unwatch stops it. Name devices as the user does; a "
                 "change may ask the user first."
             ),
             "parameters": {
@@ -9762,7 +9884,7 @@ tools: list[dict[str, Any]] = [
                     "action": {"type": "string", "enum": [
                         "list", "state", "turn_on", "turn_off", "toggle",
                         "set", "activate", "lock", "unlock", "open",
-                        "close", "stop"]},
+                        "close", "stop", "watch", "unwatch"]},
                     "device": {"type": "string", "description": (
                         "Its name in Home Assistant (\"living room "
                         "lamp\"), or its entity id.")},
@@ -12392,6 +12514,7 @@ FUNCTIONS = {
     "learn_from_recording": learn_from_recording,
     "check_office_file": check_office_file,
     "smart_home": smart_home,
+    "routine": routine,
     "send_audio": send_audio,
     "plan": plan_tool,
     "check_step": check_step,

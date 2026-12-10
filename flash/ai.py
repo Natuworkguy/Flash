@@ -6114,8 +6114,9 @@ def _web_tunnel(arg: str) -> None:
 def _smarthome_command(arg: str) -> None:
     """/smarthome: the devices and how each is. /smarthome connect
     <address> connects Home Assistant (the token is asked for, and kept
-    in the vault); /smarthome off forgets it; anything else narrows the
-    list, like /smarthome kitchen."""
+    in the vault); /smarthome off forgets it; /smarthome alerts on,
+    safety or off sets what Flash says as the home changes; anything else
+    narrows the list, like /smarthome kitchen."""
 
     from . import smarthome, vault
 
@@ -6142,6 +6143,16 @@ def _smarthome_command(arg: str) -> None:
                 [x for x in smarthome.listing().splitlines() if x])
             console.print(Text(
                 f"Connected: {said}. {count} devices to control.",
+                style=DIM))
+            return
+        if words[:1] == ["alerts"]:
+            from . import homewatch
+
+            if words[1:2] and words[1] in homewatch.LEVELS:
+                set_config_var(homewatch.LEVEL_SETTING, words[1])
+            console.print(Text(
+                f"Home alerts: {homewatch.level()} (on, safety or off). "
+                "They are heard while Flash's web server runs.",
                 style=DIM))
             return
         if words == ["off"]:

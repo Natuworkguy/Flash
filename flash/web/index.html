@@ -885,6 +885,9 @@ body.empty #suggestions { display: flex; flex-wrap: wrap; justify-content: cente
    it; and never wider than its column, however long an option is. */
 .ui-field { min-width: 0; }
 .speakers-field { margin-top: 14px; max-width: 440px; }
+.home-alerts { display: flex; flex-direction: column; gap: 14px; margin-top: 18px; max-width: 440px; }
+.home-alerts .ui-field { margin: 0; }
+.home-alerts .alerts-quiet { max-width: 120px; }
 .ui-select { position: relative; display: grid; min-width: 0; }
 .ui-field .ui-select select { appearance: none; -webkit-appearance: none; width: 100%; min-width: 0; padding-right: 38px; text-overflow: ellipsis; }
 /* Every other dropdown: its arrow drawn inside, with room after it, never against the edge. */
@@ -19538,6 +19541,7 @@ async function drawSmartHome(box) {
     off.onclick = async () => { try { await command("smarthome-off"); drawSmartHome(box); } catch (error) { showFailure(error); } };
     actions.append(off);
     drawSpeakers(box);
+    drawHomeAlerts(box);
     return;
   }
   drawSpeakers(box);
@@ -19555,6 +19559,42 @@ async function drawSmartHome(box) {
       });
   };
   actions.append(connect);
+}
+
+// Home alerts: what Flash says as the home changes, and whether aloud.
+async function drawHomeAlerts(box) {
+  let r;
+  try { r = await command("home-alerts"); } catch (_) { return; }
+  if (!box.isConnected) return;
+  const wrap = el("div", "home-alerts");
+  wrap.innerHTML = `<label class="ui-field"><span>Home alerts</span><span class="ui-select"><select class="alerts-level"><option value="on">Safety and doors</option><option value="safety">Safety only</option><option value="off">Off</option></select></span><span class="settings-sub">Safety is smoke, gas, water, the alarm going off and a jammed lock, said even in quiet hours. Doors are a door or garage opening, a lock unlocked and the alarm armed or disarmed. Ask “tell me when the washer finishes” to add a device.</span></label>
+    <label class="ui-field"><span>Quiet hours</span><input class="alerts-quiet mono" placeholder="22-7" maxlength="5"><span class="settings-sub">Hours when only safety alerts are said aloud. Leave empty for none.</span></label>`;
+  const speak = el("button", "setting-row", `<span class="what"><b>Say alerts aloud</b><span>On this computer, and on the TV when Flash for TV is set up. They always show as notifications, on the watch too.</span></span><span class="switch" aria-hidden="true"></span>`);
+  speak.type = "button";
+  speak.setAttribute("role", "switch");
+  speak.setAttribute("aria-checked", r.speak !== false);
+  speak.onclick = async () => {
+    const on = speak.getAttribute("aria-checked") !== "true";
+    speak.setAttribute("aria-checked", on);
+    try { await command("home-alerts", "", null, { speak: on }); }
+    catch (error) { speak.setAttribute("aria-checked", !on); showFailure(error); }
+  };
+  wrap.append(speak);
+  const level = wrap.querySelector(".alerts-level"), quiet = wrap.querySelector(".alerts-quiet");
+  level.value = r.level || "on";
+  quiet.value = r.quiet || "";
+  level.onchange = async () => {
+    try { await command("home-alerts", level.value); toast(level.value === "off" ? "Home alerts off" : "Home alerts on"); }
+    catch (error) { showFailure(error); }
+  };
+  quiet.onchange = async () => {
+    try { await command("home-alerts", "", null, { quiet: quiet.value }); toast(quiet.value ? `Quiet ${quiet.value}` : "No quiet hours"); }
+    catch (error) { showFailure(error); }
+  };
+  if (r.state === "retrying" && r.error) {
+    wrap.append(el("p", "settings-sub home-alerts-error", `Not hearing the home right now: ${esc(r.error)}`));
+  }
+  box.append(wrap);
 }
 
 // Speakers: where "Hey Flash, play WBUR" plays when no speaker is named.
