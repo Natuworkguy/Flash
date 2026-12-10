@@ -1456,7 +1456,9 @@ class Updates:
 
     The same check and the same install as /update in the terminal; the
     difference is that the page watches the progress as events instead
-    of a spinner.
+    of a spinner. What's installed is the global Flash, the one the
+    `flash` command runs everywhere on this computer, from the channel
+    Dev builds picks: releases, or the dev branch.
     """
 
     def __init__(self, hub: "Hub") -> None:
@@ -1464,6 +1466,11 @@ class Updates:
         self.lock = threading.Lock()
         self.latest: Optional[str] = None
         self.checked = False
+        # What the last check found: see updater.status.
+        self.found: dict = {}
+        # Counts checks, so one that comes back after a newer one (Dev
+        # builds switched meanwhile) is let go.
+        self.checks = 0
         # idle, checking, updating, updated, failed, or restarting.
         self.state = "idle"
         self.step = ""
@@ -1474,13 +1481,21 @@ class Updates:
         self.can_restart = False
 
     def snapshot(self) -> dict:
+        have = updater.installed()
+        wanted = updater.channel()
+        found = self.found if self.found.get("channel") == wanted else {}
         return {
             "current": __version__,
             "latest": self.latest,
-            "available": bool(
-                self.latest and updater.is_newer(self.latest)
-            ),
-            "checked": self.checked,
+            "available": bool(found.get("available")),
+            "label": found.get("label", ""),
+            "switching": bool(found.get("switching")),
+            "checked": self.checked and bool(found),
+            "channel": wanted,
+            "dev_builds": wanted == updater.DEV,
+            "installed_branch": have["branch"],
+            "installed_commit": updater.short(have["commit"]),
+            "global": updater.running_globally(),
             "state": self.state,
             "step": self.step,
             "message": self.message,
@@ -1492,20 +1507,25 @@ class Updates:
         self.hub.publish({"type": "update", "update": self.snapshot()})
 
     def check(self) -> None:
-        """Ask GitHub what the newest version is. A failed check
+        """Ask GitHub what the channel's newest is. A failed check
         leaves what an earlier one found."""
 
         with self.lock:
             if self.state in ("updating", "restarting"):
                 return
             self.state = "checking"
+            self.checks += 1
+            mine = self.checks
         self._publish()
 
-        latest = updater.fetch_latest_version()
+        found = updater.status()
 
         with self.lock:
-            if latest is not None:
-                self.latest = latest
+            if mine != self.checks:
+                return
+            if found["ok"]:
+                self.found = found
+                self.latest = found["latest"]
                 self.checked = True
                 self.message = ""
             else:
@@ -1518,6 +1538,14 @@ class Updates:
 
     def check_in_background(self) -> None:
         threading.Thread(target=self.check, daemon=True).start()
+
+    def set_dev(self, on: bool) -> None:
+        """Dev builds on or off, then a fresh look at that channel."""
+
+        updater.set_dev_builds(on)
+        with self.lock:
+            self.message = ""
+        self.check_in_background()
 
     def start(self) -> None:
         """Install the newest version, on a thread of its own."""
@@ -1545,6 +1573,7 @@ class Updates:
         try:
             ok, message = updater.perform_update(
                 on_step=on_step, on_output=on_output,
+                branch=updater.channel(),
             )
         except Exception as exc:  # noqa: BLE001 -- shown, never raised
             ok, message = False, f"Update failed: {exc}"
@@ -1554,8 +1583,11 @@ class Updates:
             self.step = ""
             self.message = message
             if ok:
-                # What is installed now is what main had.
+                # What is installed now is what the channel had.
                 self.latest = self.latest or __version__
+                if self.found:
+                    self.found = {**self.found, "available": False,
+                                  "switching": False}
         self._publish()
 
     def restarting(self) -> None:
@@ -7238,6 +7270,12 @@ def command(session: Session, body: dict, browser: str = "") -> dict:
         session.updates.start()
         return session.updates.snapshot()
 
+    if name == "update-dev":
+        # Dev builds: updates follow the dev branch, or releases.
+        on = str(arg or body.get("on") or "").lower() in ("1", "on", "true")
+        session.updates.set_dev(on)
+        return session.updates.snapshot()
+
     if name == "update-restart":
         if session.restart is None:
             raise ValueError(
@@ -7247,8 +7285,10 @@ def command(session: Session, body: dict, browser: str = "") -> dict:
         if any(c.busy or c.queued for c in session.chats.values()):
             raise ValueError("Wait for the reply to finish first.")
         session.updates.restarting()
-        # Late enough that this answer reaches the page first.
-        threading.Timer(RESTART_DELAY, session.restart).start()
+        # Late enough that this answer reaches the page first. Into the
+        # global Flash, which is what the update installed.
+        threading.Timer(RESTART_DELAY, session.restart,
+                        kwargs={"installed": True}).start()
         return session.updates.snapshot()
 
     if name == "server-stop":
@@ -10872,6 +10912,7 @@ RESTART_DELAY = 0.4
 
 def _restart(
     server: "Server", why: str = "Restarting to finish the update.",
+    installed: bool = False,
 ) -> None:
     """Start this `flash --web` again as the version now installed.
 
@@ -10893,8 +10934,12 @@ def _restart(
     if "--no-open" not in args:
         args.append("--no-open")
     console.print(Text(why, style=DIM))
-    os.execv(  # nosec B606 -- this same interpreter, running Flash again
-        sys.executable, [sys.executable, "-m", "flash", *args]
+    # After an update, the global Flash it installed, even when this one
+    # runs from a clone; otherwise this same Flash again.
+    again = (updater.restart_command() if installed
+             else [sys.executable, "-m", "flash"])
+    os.execv(  # nosec B606 -- this Python or the installed Flash
+        again[0], [*again, *args]
     )
 
 
@@ -11074,7 +11119,8 @@ def _attach(server: "Server", standalone: bool) -> None:
             # Windows cannot replace a running Flash at all: its update
             # finishes after this one quits, so there is nothing to
             # restart.
-            session.restart = lambda *why: _restart(server, *why)
+            session.restart = lambda *why, **how: _restart(
+                server, *why, **how)
             session.updates.can_restart = True
     else:
         _background = server

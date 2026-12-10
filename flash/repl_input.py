@@ -150,7 +150,7 @@ COMMANDS = [
              "tunnel for anywhere: /web lan; port 1234)"),
     ("/extension", "list, install, remove, or set up extensions"),
     ("/version", "show the current version and check for updates"),
-    ("/update", "update Flash to the latest version (pipx installs)"),
+    ("/update", "update the flash command everywhere (dev or releases)"),
     ("/help", "show this help (alias: /?)"),
     ("/bye", "exit Flash"),
     ("/exit", "exit Flash"),

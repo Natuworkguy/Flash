@@ -34,6 +34,7 @@ def test_fetch_latest_version_network_failure(monkeypatch):
 
 
 def test_check_for_update_up_to_date(monkeypatch):
+    monkeypatch.setenv(updater.DEV_SETTING, "0")
     monkeypatch.setattr(
         "flash.updater.fetch_latest_version", lambda: __version__
     )
@@ -41,6 +42,7 @@ def test_check_for_update_up_to_date(monkeypatch):
 
 
 def test_check_for_update_available(monkeypatch):
+    monkeypatch.setenv(updater.DEV_SETTING, "0")
     monkeypatch.setattr(
         "flash.updater.fetch_latest_version", lambda: "99.0.0"
     )
@@ -56,7 +58,8 @@ def _installed_here(monkeypatch, tmp_path):
 
 
 def _fake_tools(monkeypatch):
-    monkeypatch.setattr(updater.shutil, "which", lambda name: f"/bin/{name}")
+    monkeypatch.setattr(updater.shutil, "which",
+                        lambda name, **_kw: f"/bin/{name}")
     monkeypatch.setattr(
         updater.tempfile, "mkdtemp", lambda **_kw: "/tmp/flash"  # nosec B108
     )
@@ -148,7 +151,8 @@ def test_perform_update_reports_what_the_failing_command_said(monkeypatch):
 
 def test_perform_update_needs_git(monkeypatch):
     monkeypatch.setattr(
-        updater.shutil, "which", lambda name: None if name == "git" else "/bin"
+        updater.shutil, "which",
+        lambda name, **_kw: None if name == "git" else "/bin"
     )
 
     ok, message = perform_update()
@@ -232,7 +236,7 @@ def test_perform_update_on_windows_needs_powershell(monkeypatch):
     monkeypatch.setattr(
         updater.shutil,
         "which",
-        lambda name: (
+        lambda name, **_kw: (
             None if name in ("powershell", "pwsh") else f"/bin/{name}"
         ),
     )
@@ -442,3 +446,185 @@ def test_an_update_makes_the_flash_app_again_with_the_new_flash(
     ran.clear()
     assert not updater._remake_app("/bin/pipx")  # nosec B101
     assert not ran  # nosec B101
+
+
+# Dev builds -------------------------------------------------------------
+
+
+def test_dev_builds_starts_on_for_a_flash_installed_from_dev():
+    assert updater.dev_builds() is False  # nosec B101
+    assert updater.channel() == "main"  # nosec B101
+    updater.record("dev", "abc")
+    assert updater.dev_builds() is True  # nosec B101
+    assert updater.channel() == "dev"  # nosec B101
+
+
+def test_the_dev_builds_setting_wins_over_where_flash_came_from(
+    monkeypatch, tmp_path
+):
+    from flash import paths
+
+    env = tmp_path / "flash.env"
+    monkeypatch.setattr(paths, "ENV_PATH", str(env))
+    updater.record("dev", "abc")
+    updater.set_dev_builds(False)
+    assert updater.channel() == "main"  # nosec B101
+    assert f"{updater.DEV_SETTING}=0" in env.read_text()  # nosec B101
+    updater.record("main", "")
+    updater.set_dev_builds(True)
+    assert updater.channel() == "dev"  # nosec B101
+    assert f"{updater.DEV_SETTING}=1" in env.read_text()  # nosec B101
+
+
+def test_an_update_follows_dev_builds_not_the_installed_branch(monkeypatch):
+    monkeypatch.setenv(updater.DEV_SETTING, "1")
+    _fake_posix(monkeypatch)
+    cloned = []
+
+    def stream(command, on_output=None):
+        cloned.append(command)
+        return 0, ""
+
+    monkeypatch.setattr(updater, "_stream", stream)
+    monkeypatch.setattr(updater, "_cloned_commit", lambda _f: "f" * 40)
+    ok, message = perform_update()
+    assert ok  # nosec B101
+    assert cloned[0][5] == "dev"  # nosec B101
+    assert "dev fffffff" in message  # nosec B101
+    assert "everywhere on this computer" in message  # nosec B101
+    assert updater.installed()["branch"] == "dev"  # nosec B101
+
+
+def test_status_on_releases(monkeypatch):
+    monkeypatch.setattr(updater, "fetch_latest_version", lambda: "99.0.0")
+    found = updater.status("main")
+    assert found["ok"] and found["available"]  # nosec B101
+    assert found["label"] == "v99.0.0"  # nosec B101
+    monkeypatch.setattr(updater, "fetch_latest_version", lambda: __version__)
+    assert updater.status("main")["available"] is False  # nosec B101
+    monkeypatch.setattr(updater, "fetch_latest_version", lambda: None)
+    assert updater.status("main")["ok"] is False  # nosec B101
+
+
+def test_status_on_dev_compares_commits(monkeypatch):
+    updater.record("dev", "a" * 40)
+    monkeypatch.setattr(updater, "remote_commit", lambda branch: "a" * 40)
+    assert updater.status("dev")["available"] is False  # nosec B101
+    monkeypatch.setattr(updater, "remote_commit", lambda branch: "b" * 40)
+    found = updater.status("dev")
+    assert found["available"] and not found["switching"]  # nosec B101
+    assert found["label"] == "dev bbbbbbb"  # nosec B101
+
+
+def test_switching_channel_is_always_something_to_install(monkeypatch):
+    # Installed from main, Dev builds just switched on: the same commit
+    # number or not, dev is something else to install.
+    updater.record("main", "a" * 40)
+    monkeypatch.setattr(updater, "remote_commit", lambda branch: "a" * 40)
+    found = updater.status("dev")
+    assert found["available"] and found["switching"]  # nosec B101
+    # And back: on dev, releases is something else, even at this version.
+    updater.record("dev", "a" * 40)
+    monkeypatch.setattr(updater, "fetch_latest_version", lambda: __version__)
+    found = updater.status("main")
+    assert found["available"] and found["switching"]  # nosec B101
+
+
+def test_check_for_update_on_dev_asks_the_api_quickly(monkeypatch):
+    monkeypatch.setenv(updater.DEV_SETTING, "1")
+    updater.record("dev", "a" * 40)
+    monkeypatch.setattr(updater, "_api_commit", lambda branch: "a" * 40)
+    assert check_for_update() is None  # nosec B101
+    monkeypatch.setattr(updater, "_api_commit", lambda branch: "c" * 40)
+    assert check_for_update() == "dev ccccccc"  # nosec B101
+
+
+def test_remote_commit_falls_back_to_the_api_without_git(monkeypatch):
+    monkeypatch.setattr(updater, "_which", lambda name: None)
+    monkeypatch.setattr(updater, "_api_commit", lambda branch: "e" * 40)
+    assert updater.remote_commit("dev") == "e" * 40  # nosec B101
+
+
+# The global install, from anywhere ---------------------------------------
+
+
+def test_pipx_off_path_is_still_found(monkeypatch, tmp_path):
+    # An app opened outside a terminal starts with a bare PATH: no
+    # ~/.local/bin, no /opt. The update still has to reach pipx.
+    monkeypatch.setattr(updater.os, "name", "posix")
+    monkeypatch.setattr(updater.Path, "home", lambda: tmp_path)
+    monkeypatch.setattr(updater.shutil, "which", lambda name, **_kw: None)
+    pipx = tmp_path / ".local" / "bin" / "pipx"
+    pipx.parent.mkdir(parents=True)
+    pipx.write_text("#!/bin/sh\n")
+    pipx.chmod(0o755)
+    assert updater.pipx_command() == [str(pipx)]  # nosec B101
+
+
+def test_no_pipx_anywhere_is_none(monkeypatch, tmp_path):
+    monkeypatch.setattr(updater.os, "name", "posix")
+    monkeypatch.setattr(updater.Path, "home", lambda: tmp_path)
+    monkeypatch.setattr(updater, "_bin_dirs", lambda: [str(tmp_path)])
+    monkeypatch.setattr(updater.shutil, "which", lambda name, **_kw: None)
+    assert updater.pipx_command() is None  # nosec B101
+
+
+def test_an_update_uses_the_pipx_it_found(monkeypatch):
+    _fake_posix(monkeypatch)
+    monkeypatch.setattr(updater, "pipx_command",
+                        lambda: ["/opt/tools/bin/pipx"])
+    ran = []
+
+    def stream(command, on_output=None):
+        ran.append(command)
+        return 0, ""
+
+    monkeypatch.setattr(updater, "_stream", stream)
+    ok, _ = perform_update()
+    assert ok  # nosec B101
+    assert ran[1][:3] == ["/opt/tools/bin/pipx", "install",
+                          "--force"]  # nosec B101
+    assert ran[2][:2] == ["/opt/tools/bin/pipx", "inject"]  # nosec B101
+
+
+def test_windows_handoff_runs_the_pipx_it_found(monkeypatch):
+    scheduled = _fake_windows(monkeypatch)
+    _record_commands(monkeypatch)
+    monkeypatch.setattr(updater, "pipx_command",
+                        lambda: [r"C:\Py\python.exe", "-m", "pipx"])
+    perform_update()
+    script = scheduled[0][-1]
+    assert r"& 'C:\Py\python.exe' '-m' 'pipx' install --force" in script  # nosec B101
+
+
+def test_children_see_the_usual_tool_folders(monkeypatch, tmp_path):
+    folder = tmp_path / "bin"
+    folder.mkdir()
+    monkeypatch.setattr(updater, "_bin_dirs", lambda: [str(folder)])
+    monkeypatch.setenv("PATH", "/usr/bin")
+    assert updater._child_env()["PATH"].split(updater.os.pathsep) == [  # nosec B101
+        "/usr/bin", str(folder)]
+
+
+def test_a_restart_after_an_update_opens_the_global_flash(
+    monkeypatch, tmp_path
+):
+    venv = tmp_path / "venvs" / "flash"
+    (venv / "bin").mkdir(parents=True)
+    (venv / "bin" / "flash").write_text("#!/bin/sh\n")
+    monkeypatch.setattr(updater.os, "name", "posix")
+    monkeypatch.setattr(updater, "_pipx_venvs", lambda: [tmp_path / "venvs"])
+    # Run from a clone: another prefix than the global venv.
+    monkeypatch.setattr(updater.sys, "prefix", str(tmp_path / "clone"))
+    assert updater.running_globally() is False  # nosec B101
+    assert updater.restart_command() == [  # nosec B101
+        str(venv / "bin" / "flash")]
+    # The global Flash itself restarts as it always has.
+    monkeypatch.setattr(updater.sys, "prefix", str(venv))
+    assert updater.restart_command()[1:] == ["-m", "flash"]  # nosec B101
+
+
+def test_no_global_flash_restarts_this_one(monkeypatch, tmp_path):
+    monkeypatch.setattr(updater, "_pipx_venvs", lambda: [tmp_path])
+    assert updater.running_globally() is True  # nosec B101
+    assert updater.restart_command()[1:] == ["-m", "flash"]  # nosec B101

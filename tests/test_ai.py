@@ -160,13 +160,13 @@ def test_trim_tool_output():
 
 
 def test_run_update_network_failure(monkeypatch):
-    monkeypatch.setattr("flash.ai.fetch_latest_version", lambda: None)
+    monkeypatch.setattr("flash.updater.fetch_latest_version", lambda: None)
     assert _run_update() is False  # nosec B101
 
 
 def test_run_update_already_up_to_date(monkeypatch):
     monkeypatch.setattr(
-        "flash.ai.fetch_latest_version", lambda: "0.0.1"
+        "flash.updater.fetch_latest_version", lambda: "0.0.1"
     )
 
     def _fail_if_called(**_kwargs):
@@ -177,7 +177,7 @@ def test_run_update_already_up_to_date(monkeypatch):
 
 
 def test_run_update_declined(monkeypatch):
-    monkeypatch.setattr("flash.ai.fetch_latest_version", lambda: "99.0.0")
+    monkeypatch.setattr("flash.updater.fetch_latest_version", lambda: "99.0.0")
     monkeypatch.setattr("builtins.input", lambda: "n")
 
     def _fail_if_called(**_kwargs):
@@ -188,7 +188,7 @@ def test_run_update_declined(monkeypatch):
 
 
 def test_run_update_confirmed(monkeypatch):
-    monkeypatch.setattr("flash.ai.fetch_latest_version", lambda: "99.0.0")
+    monkeypatch.setattr("flash.updater.fetch_latest_version", lambda: "99.0.0")
     monkeypatch.setattr("builtins.input", lambda: "y")
     monkeypatch.setattr(
         "flash.ai.perform_update", lambda **_kw: (True, "Flash updated.")
@@ -197,7 +197,7 @@ def test_run_update_confirmed(monkeypatch):
 
 
 def test_run_update_force_skips_check_and_confirmation(monkeypatch):
-    monkeypatch.setattr("flash.ai.fetch_latest_version", lambda: None)
+    monkeypatch.setattr("flash.updater.fetch_latest_version", lambda: None)
 
     def _fail_if_called():
         raise AssertionError("input should not be called with force")
@@ -210,12 +210,51 @@ def test_run_update_force_skips_check_and_confirmation(monkeypatch):
 
 
 def test_run_update_failure_propagates(monkeypatch):
-    monkeypatch.setattr("flash.ai.fetch_latest_version", lambda: "99.0.0")
+    monkeypatch.setattr("flash.updater.fetch_latest_version", lambda: "99.0.0")
     monkeypatch.setattr("builtins.input", lambda: "y")
     monkeypatch.setattr(
         "flash.ai.perform_update", lambda **_kw: (False, "pipx not found.")
     )
     assert _run_update() is False  # nosec B101
+
+
+def test_run_update_with_dev_builds_follows_the_dev_branch(monkeypatch):
+    from flash import updater
+
+    updater.record("dev", "a" * 40)
+    monkeypatch.setattr(updater, "remote_commit", lambda branch: "b" * 40)
+    monkeypatch.setattr("builtins.input", lambda: "y")
+    asked = []
+    monkeypatch.setattr(
+        "flash.ai.perform_update",
+        lambda **kw: (asked.append(kw["branch"]), (True, "Flash updated."))[1],
+    )
+    assert _run_update() is True  # nosec B101
+    assert asked == ["dev"]  # nosec B101
+
+
+def test_run_update_dev_turns_dev_builds_on_and_keeps_it(monkeypatch):
+    from flash import updater
+
+    monkeypatch.setattr(updater, "remote_commit", lambda branch: "c" * 40)
+    monkeypatch.setattr("builtins.input", lambda: "n")
+    assert updater.dev_builds() is False  # nosec B101
+    assert _run_update(dev=True) is True  # nosec B101
+    assert updater.dev_builds() is True  # nosec B101
+    assert updater.channel() == "dev"  # nosec B101
+
+
+def test_run_update_already_on_the_newest_dev_commit(monkeypatch):
+    from flash import updater
+
+    updater.record("dev", "d" * 40)
+    monkeypatch.setattr(updater, "remote_commit", lambda branch: "d" * 40)
+
+    def _fail_if_called(**_kwargs):
+        raise AssertionError("perform_update should not run")
+
+    monkeypatch.setattr("flash.ai.perform_update", _fail_if_called)
+    assert _run_update() is True  # nosec B101
 
 
 def test_message_without_images():

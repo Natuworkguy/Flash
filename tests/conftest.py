@@ -209,6 +209,13 @@ def isolated_home(tmp_path_factory, monkeypatch):
     from flash import computeruse
 
     monkeypatch.setattr(computeruse, "wake", lambda force=False: False)
+    # Which branch Flash was installed from, and Dev builds, in the temp
+    # home too: a test never reads or switches the developer's own.
+    from flash import updater
+
+    monkeypatch.setattr(updater, "INSTALLED", home / ".flash" / "install.json")
+    monkeypatch.setattr(paths, "ENV_PATH", str(home / ".flash.env"))
+    monkeypatch.delenv(updater.DEV_SETTING, raising=False)
     # The terminal's kept conversations, and the one it is on.
     monkeypatch.setattr(sessions, "FLASH_DIR", home / ".flash")
     monkeypatch.setattr(ai, "_session", None)

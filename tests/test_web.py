@@ -2717,7 +2717,8 @@ class TestUpdates:
 
         state = {"latest": "9.9.9", "ok": True}
 
-        def install(on_step=None, on_output=None):
+        def install(on_step=None, on_output=None, branch=None):
+            state["branch"] = branch
             on_step("Downloading the latest version")
             on_output("Cloning into '/tmp/flash-update'...")
             on_step("Installing")
@@ -2728,8 +2729,58 @@ class TestUpdates:
 
         monkeypatch.setattr(updater, "fetch_latest_version",
                             lambda: state["latest"])
+        monkeypatch.setattr(updater, "remote_commit",
+                            lambda branch: state.get("commit"))
         monkeypatch.setattr(updater, "perform_update", install)
         return state
+
+    def test_dev_builds_switches_what_a_check_looks_at(self, fake_updater):
+        fake_updater["commit"] = "1234567" + "0" * 33
+        session = web.Session()
+        session.updates.check_in_background = session.updates.check
+
+        found = web.command(session, {"name": "update-dev", "arg": "on"})
+
+        assert found["dev_builds"] is True and found["channel"] == "dev"
+        assert found["available"] is True and found["switching"] is True
+        assert found["label"] == "dev 1234567"
+        assert found["installed_branch"] == "main"
+
+        found = web.command(session, {"name": "update-dev", "arg": "off"})
+        assert found["dev_builds"] is False and found["channel"] == "main"
+        assert found["label"] == "v9.9.9"
+
+    def test_dev_builds_is_kept_in_the_settings_file(self, fake_updater):
+        from flash import paths
+
+        session = web.Session()
+        session.updates.check_in_background = lambda: None
+        web.command(session, {"name": "update-dev", "arg": "on"})
+
+        with open(paths.ENV_PATH, encoding="utf-8") as saved:
+            assert "FLASH_DEV_BUILDS=1" in saved.read()
+
+    def test_the_update_installs_from_the_channel(self, fake_updater):
+        from flash import updater
+
+        updater.set_dev_builds(True)
+        session = web.Session()
+
+        web.command(session, {"name": "update"})
+        wait_for(lambda: session.updates.state == "updated")
+
+        assert fake_updater["branch"] == "dev"
+
+    def test_the_snapshot_says_what_is_installed(self, fake_updater):
+        from flash import updater
+
+        updater.record("dev", "abcdef0123")
+        found = web.command(web.Session(), {"name": "update-check"})
+
+        assert found["installed_branch"] == "dev"
+        assert found["installed_commit"] == "abcdef0"
+        assert found["channel"] == "dev"
+        assert "global" in found
 
     def test_a_check_finds_a_newer_version(self, fake_updater):
         session = web.Session()
@@ -2797,12 +2848,15 @@ class TestUpdates:
         monkeypatch.setattr(web, "RESTART_DELAY", 0.01)
         session = web.Session()
         restarted = threading.Event()
-        session.restart = restarted.set
+        how = {}
+        session.restart = lambda **said: (how.update(said), restarted.set())
 
         result = web.command(session, {"name": "update-restart"})
 
         assert result["state"] == "restarting"
         assert restarted.wait(2)
+        # Into the Flash the update installed for the whole computer.
+        assert how == {"installed": True}
 
     def test_the_page_can_restart_the_server_with_a_new_link(
         self, monkeypatch

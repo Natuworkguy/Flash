@@ -553,7 +553,10 @@ def _banner_lines(update_version: Optional[str] = None) -> list:
     if Config.voice:
         notices.append("voice on, Enter on an empty line speaks")
     if update_version:
-        notices.append(f"v{update_version} available, run /update")
+        # A release's version, or with Dev builds on, "dev 1a2b3c4".
+        named = (f"v{update_version}" if update_version[:1].isdigit()
+                 else update_version)
+        notices.append(f"{named} available, run /update")
 
     if notices:
         block = Text()
@@ -7474,69 +7477,49 @@ def _handle_scheme_flags(args) -> None:
         sys.exit(1)
 
 
-def _run_update(*, force: bool = False, dev: bool = False) -> bool:
-    """Check for a newer Flash version and, if one exists (or FORCE),
-    install it. Returns False only on an actual failure. Installed from
-    the dev branch (or DEV), the newest commit there is what's newer: its
-    version number doesn't change with every change."""
+def _run_update(*, force: bool = False, dev: Optional[bool] = None) -> bool:
+    """Check the update channel for something newer and, if there is
+    (or FORCE), install it as the global Flash, the one `flash` runs
+    everywhere on this computer. Returns False only on an actual failure.
+
+    The channel is releases, or with Dev builds on, the dev branch, whose
+    version number doesn't change with every change, so there it is the
+    newest commit that's newer. DEV switches Dev builds on (True) or off
+    (False) first, and it stays that way."""
 
     from . import updater
 
-    was = updater.installed()
-    branch = "dev" if dev else was["branch"]
-    if branch != "main":
-        with console.status(
-            f"[bold {ACCENT}]Checking for updates{ELLIPSIS}",
-            spinner="bouncingBall", spinner_style=ACCENT
-        ):
-            newest = updater.remote_commit(branch)
-        if newest is None and not force:
-            warn("Could not check for updates "
-                 "(no network, GitHub unreachable, or git missing).")
-            return False
-        if (newest and newest == was["commit"] and branch == was["branch"]
-                and not force):
-            console.print(Text(f"Already up to date ({branch}, "
-                               f"{newest[:7]}).", style=DIM))
-            return True
-        if not force:
-            target = f"the latest {branch}" + (f" ({newest[:7]})"
-                                               if newest else "")
-            ask = Text(f"  Update Flash to {target}? ", style=DIM)
-            ask.append("y", style=f"bold {ACCENT}")
-            ask.append("/n ", style=DIM)
-            console.print(ask, end="")
-            try:
-                answer = yes_no()
-            except EOFError:
-                console.print()
-                return True
-            console.print()
-            if answer != "y":
-                console.print(Text("Update cancelled.", style=DIM))
-                return True
-        return _install_update(branch)
+    if dev is not None and dev != updater.dev_builds():
+        updater.set_dev_builds(dev)
+        console.print(Text(
+            "Dev builds on: updates follow the dev branch." if dev
+            else "Dev builds off: updates follow releases.", style=DIM))
+    branch = updater.channel()
+    have = updater.installed()
 
     with console.status(
         f"[bold {ACCENT}]Checking for updates{ELLIPSIS}",
         spinner="bouncingBall", spinner_style=ACCENT
     ):
-        latest = fetch_latest_version()
+        found = updater.status(branch)
 
-    if latest is None and not force:
+    if not found["ok"] and not force:
         warn(
             "Could not check for updates "
             "(no network or GitHub unreachable)."
         )
         return False
 
-    if latest is not None and not is_newer(latest) and not force:
-        console.print(Text("Already up to date.", style=DIM))
+    now = updater.label(have["branch"], __version__, have["commit"])
+    if found["ok"] and not found["available"] and not force:
+        console.print(Text(f"Already up to date ({now}).", style=DIM))
         return True
 
     if not force:
-        target = f"v{latest}" if latest else "the latest version"
-        ask = Text(f"  Update Flash {__version__} to {target}? ", style=DIM)
+        target = found["label"] or updater.label(branch)
+        verb = "Switch" if found["switching"] else "Update"
+        ask = Text(f"  {verb} Flash {now} to {target}, for the flash "
+                   "command everywhere? ", style=DIM)
         ask.append("y", style=f"bold {ACCENT}")
         ask.append("/n ", style=DIM)
         console.print(ask, end="")
@@ -7550,7 +7533,7 @@ def _run_update(*, force: bool = False, dev: bool = False) -> bool:
             console.print(Text("Update cancelled.", style=DIM))
             return True
 
-    return _install_update("main")
+    return _install_update(branch)
 
 
 def _install_update(branch: str) -> bool:
@@ -7655,7 +7638,8 @@ def _main() -> None:
 
     if args.update:
         sys.exit(0 if _run_update(force=args.force,
-                                  dev=getattr(args, "dev", False)) else 1)
+                                  dev=(True if getattr(args, "dev", False)
+                                       else None)) else 1)
 
     if args.command == "completion":
         from .cli import completion_script
@@ -8576,8 +8560,14 @@ def _main() -> None:
                     )
                 continue
 
-            if uin == "/update":
-                _run_update()
+            if uin == "/update" or uin.startswith("/update "):
+                # /update dev and /update releases switch Dev builds on
+                # or off, then update from that channel.
+                wanted = uin[len("/update"):].strip().lower()
+                if wanted in ("", "dev", "releases", "main"):
+                    _run_update(dev=None if not wanted else wanted == "dev")
+                else:
+                    warn("Use /update, /update dev or /update releases.")
                 continue
 
             if uin in ("/extension", "/extensions") or uin.startswith(

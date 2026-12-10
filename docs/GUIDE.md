@@ -431,7 +431,12 @@ python run.py
 - `/extension [install <source>|remove <name>]`: List, install, or
   remove extensions.
 - `/version`: Show the current version and check GitHub for updates.
-- `/update`: Update Flash to the latest version (requires pipx).
+- `/update`: Update the `flash` command everywhere on this computer to the
+  newest of its channel: releases, or with Dev builds on, the dev branch
+  (requires pipx). `/update dev` and `/update releases` switch Dev builds on
+  or off first. In the web UI, Settings, General, Updates has the same
+  Update button and a Dev builds switch, which starts on for a Flash
+  installed from dev.
 - `/bye`: Exit the application.
 
 ### Keys

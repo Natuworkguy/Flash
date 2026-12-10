@@ -7,11 +7,13 @@ noticeably delay the CLI, so every network failure here is swallowed and
 reported as "unknown" rather than raised.
 """
 
+import glob
 import json
 import os
 import re
 import shutil
 import subprocess  # nosec B404
+import sys
 import tempfile
 import urllib.request
 from collections.abc import Callable
@@ -21,6 +23,7 @@ from typing import Optional
 from .version import (
     INSTALL_SCRIPT_PS1_URL,
     INSTALL_SCRIPT_URL,
+    REPO,
     REPO_URL,
     VERSION_URL,
     __version__,
@@ -106,20 +109,257 @@ def record(branch: str, commit: str) -> None:
         pass
 
 
+# Dev builds: updates follow the dev branch, where changes land before a
+# release, instead of releases. Kept in Flash's settings file; until it
+# is set either way, it is on for a Flash installed from dev.
+DEV_SETTING = "FLASH_DEV_BUILDS"
+_ON = ("1", "true", "on", "yes")
+_OFF = ("0", "false", "off", "no")
+RELEASES = "main"
+DEV = "dev"
+
+
+def dev_builds() -> bool:
+    """Whether updates follow the dev branch."""
+
+    said = os.environ.get(DEV_SETTING, "").strip().lower()
+    if said in _ON:
+        return True
+    if said in _OFF:
+        return False
+    return installed()["branch"] == DEV
+
+
+def set_dev_builds(on: bool) -> None:
+    """Follow the dev branch from now on, or releases."""
+
+    from . import paths
+    from .envfile import set_env_var
+
+    os.environ[DEV_SETTING] = "1" if on else "0"
+    try:
+        set_env_var(paths.ENV_PATH, DEV_SETTING, os.environ[DEV_SETTING])
+    except OSError:
+        pass
+
+
+def channel() -> str:
+    """The branch updates come from: dev with Dev builds on, else main."""
+
+    return DEV if dev_builds() else RELEASES
+
+
+def _api_commit(branch: str) -> Optional[str]:
+    """The newest commit on BRANCH, asked of GitHub's API: no git needed."""
+
+    request = urllib.request.Request(  # nosec B310 -- a fixed https URL
+        f"https://api.github.com/repos/{REPO}/commits/{branch}",
+        headers={"Accept": "application/vnd.github.sha",
+                 "User-Agent": "flash-updater"},
+    )
+    try:
+        with urllib.request.urlopen(  # nosec B310
+            request, timeout=_TIMEOUT_SECONDS
+        ) as response:
+            body = response.read(100).decode("ascii", "replace").strip()
+    except (OSError, ValueError):
+        return None
+    return body if re.fullmatch(r"[0-9a-f]{40}", body) else None
+
+
 def remote_commit(branch: str) -> Optional[str]:
     """The newest commit on BRANCH of Flash's repository, or None."""
 
-    if not shutil.which("git"):
-        return None
+    if not _which("git"):
+        return _api_commit(branch)
     try:
         done = subprocess.run(  # nosec B603 B607
             ["git", "ls-remote", REPO_URL, f"refs/heads/{branch}"],
             capture_output=True, text=True, timeout=15, check=False,
+            env=_child_env(),
         )
     except (OSError, subprocess.SubprocessError):
-        return None
+        return _api_commit(branch)
     words = done.stdout.split()
-    return words[0] if done.returncode == 0 and words else None
+    if done.returncode == 0 and words:
+        return words[0]
+    return _api_commit(branch)
+
+
+def short(commit: str) -> str:
+    return (commit or "")[:7]
+
+
+def label(branch: str, version: Optional[str] = None,
+          commit: str = "") -> str:
+    """How a build is named to the user: v0.5.12, or dev 1a2b3c4."""
+
+    if branch == RELEASES:
+        return f"v{version}" if version else "the latest release"
+    return f"{branch} {short(commit)}".strip()
+
+
+def status(wanted: Optional[str] = None) -> dict:
+    """What is installed, what the channel has, and whether to update.
+
+    `available` is true when the channel has something other than what
+    is installed: a newer release, a newer dev commit, or the other
+    channel altogether (Dev builds switched on or off). `ok` is false
+    when the check could not reach GitHub.
+    """
+
+    wanted = wanted or channel()
+    have = installed()
+    found = {
+        "channel": wanted,
+        "installed": have,
+        "latest": None,
+        "commit": None,
+        "available": False,
+        "switching": have["branch"] != wanted,
+        "label": "",
+        "ok": False,
+    }
+    if wanted == RELEASES:
+        latest = fetch_latest_version()
+        found["latest"] = latest
+        if latest is None:
+            return found
+        found["ok"] = True
+        found["label"] = label(RELEASES, latest)
+        found["available"] = found["switching"] or is_newer(latest)
+        return found
+    commit = remote_commit(wanted)
+    found["commit"] = commit
+    if commit is None:
+        return found
+    found["ok"] = True
+    found["label"] = label(wanted, commit=commit)
+    found["available"] = found["switching"] or commit != have["commit"]
+    return found
+
+
+# Where pipx puts itself, and the global `flash` command, when PATH
+# doesn't say: an app opened outside a terminal, or a login agent,
+# starts with a bare PATH that leaves them all out.
+def _bin_dirs() -> list[str]:
+    home = Path.home()
+    dirs = [str(home / ".local" / "bin")]
+    if os.name == "nt":
+        for base in (os.environ.get("APPDATA"),
+                     os.environ.get("LOCALAPPDATA")):
+            if not base:
+                continue
+            for parts in (("Python", "*", "Scripts"),
+                          ("Programs", "Python", "*", "Scripts")):
+                dirs += sorted(glob.glob(os.path.join(base, *parts)),
+                               reverse=True)
+    else:
+        dirs += ["/opt/homebrew/bin", "/usr/local/bin",
+                 "/home/linuxbrew/.linuxbrew/bin", "/usr/bin"]
+    return dirs
+
+
+def _child_env() -> dict:
+    """This environment, with the usual tool folders on PATH, so pipx
+    and what it starts are found from an app as from a terminal."""
+
+    env = dict(os.environ)
+    have = env.get("PATH", "").split(os.pathsep)
+    extra = [d for d in _bin_dirs() if d not in have and os.path.isdir(d)]
+    env["PATH"] = os.pathsep.join([p for p in have if p] + extra)
+    return env
+
+
+def _which(name: str) -> Optional[str]:
+    """NAME on PATH, or in one of the usual tool folders."""
+
+    return shutil.which(name) or shutil.which(
+        name, path=_child_env()["PATH"]
+    )
+
+
+def pipx_command() -> Optional[list[str]]:
+    """How to run pipx here: `pipx` on PATH, pipx where it's usually put,
+    or a Python with pipx in it. None when there is no pipx at all."""
+
+    if shutil.which("pipx"):
+        return ["pipx"]
+    exe = "pipx.exe" if os.name == "nt" else "pipx"
+    for folder in _bin_dirs():
+        found = os.path.join(folder, exe)
+        if os.path.isfile(found) and os.access(found, os.X_OK):
+            return [found]
+    seen = set()
+    for name in ("python3", "python", "py"):
+        python = _which(name)
+        if not python or python in seen:
+            continue
+        seen.add(python)
+        try:
+            done = subprocess.run(  # nosec B603
+                [python, "-m", "pipx", "--version"], capture_output=True,
+                timeout=15, check=False, env=_child_env(),
+            )
+        except (OSError, subprocess.SubprocessError):
+            continue
+        if done.returncode == 0:
+            return [python, "-m", "pipx"]
+    return None
+
+
+def _pipx_venvs() -> list[Path]:
+    """Where pipx keeps its venvs, newest layout first."""
+
+    home = Path.home()
+    found = []
+    given = os.environ.get("PIPX_HOME")
+    if given:
+        found.append(Path(given) / "venvs")
+    found += [home / ".local" / "share" / "pipx" / "venvs",
+              home / ".local" / "pipx" / "venvs",
+              home / "pipx" / "venvs"]
+    if os.name == "nt" and os.environ.get("LOCALAPPDATA"):
+        found.append(Path(os.environ["LOCALAPPDATA"]) / "pipx" / "pipx"
+                     / "venvs")
+    return found
+
+
+def global_venv() -> Optional[Path]:
+    """The pipx venv the global `flash` command runs from, if any."""
+
+    for venvs in _pipx_venvs():
+        if (venvs / "flash").is_dir():
+            return venvs / "flash"
+    return None
+
+
+def running_globally() -> bool:
+    """Whether this Flash is the globally installed one (or there is no
+    other to tell it from)."""
+
+    venv = global_venv()
+    if venv is None:
+        return True
+    try:
+        return Path(sys.prefix).resolve() == venv.resolve()
+    except OSError:
+        return True
+
+
+def restart_command() -> list[str]:
+    """What runs the updated Flash: this Python when it is the global
+    one, and the global `flash` when this Flash runs from somewhere else
+    (a clone), so a restart after an update lands on the new version."""
+
+    here = [sys.executable, "-m", "flash"]
+    if running_globally():
+        return here
+    venv = global_venv()
+    assert venv is not None  # nosec B101 -- running_globally said so
+    launcher = venv / ("Scripts/flash.exe" if os.name == "nt"
+                       else "bin/flash")
+    return [str(launcher)] if launcher.is_file() else here
 
 
 def _cloned_commit(folder: str) -> str:
@@ -146,6 +386,17 @@ def _cloned_commit(folder: str) -> str:
     except OSError:
         pass
     return ""
+
+
+def _cloned_version(folder: str) -> Optional[str]:
+    """The version a fresh clone in FOLDER says it is."""
+
+    try:
+        text = Path(folder, "flash", "version.py").read_text(encoding="utf-8")
+    except OSError:
+        return None
+    match = _VERSION_RE.search(text)
+    return match.group(1) if match else None
 
 
 def _parse_version(text: str) -> tuple[int, ...]:
@@ -177,10 +428,20 @@ def fetch_latest_version() -> Optional[str]:
 
 
 def check_for_update() -> Optional[str]:
-    """Return the latest version string if newer than the running one."""
+    """What to update to, if there's something: the newer version on
+    releases ("0.6.0"), or with Dev builds on, "dev 1a2b3c4"."""
 
-    latest = fetch_latest_version()
-    return latest if latest and is_newer(latest) else None
+    if channel() == RELEASES:
+        latest = fetch_latest_version()
+        return latest if latest and is_newer(latest) else None
+    # Asked of GitHub's API, with the same short wait as a release
+    # check: this runs as Flash starts.
+    commit = _api_commit(DEV)
+    have = installed()
+    if commit is None or (have["branch"] == DEV
+                          and commit == have["commit"]):
+        return None
+    return label(DEV, commit=commit)
 
 
 def _tail(*outputs: str) -> str:
@@ -236,6 +497,7 @@ def _stream(
         # default encoding will not decode.
         encoding="utf-8",
         errors="replace",
+        env=_child_env(),
     ) as running:
         for raw in running.stdout or ():
             line = raw.rstrip()
@@ -249,7 +511,7 @@ def _stream(
     return code, "\n".join(lines)
 
 
-def _voice_commands() -> list[list[str]]:
+def _voice_commands(pipx: Optional[list[str]] = None) -> list[list[str]]:
     """The two commands that put the voice packages back, in order.
 
     `inject` leaves a package that is already in the venv at whatever
@@ -259,11 +521,12 @@ def _voice_commands() -> list[list[str]]:
     """
 
     packages = voice_packages()
+    pipx = pipx or ["pipx"]
 
     return [
-        ["pipx", "inject", "flash"] + packages,
-        [
-            "pipx", "runpip", "flash", "install",
+        pipx + ["inject", "flash"] + packages,
+        pipx + [
+            "runpip", "flash", "install",
             "--upgrade", "--force-reinstall",
         ] + packages,
     ]
@@ -271,10 +534,11 @@ def _voice_commands() -> list[list[str]]:
 
 def _install_voice(
     on_output: Optional[Callable[[str], None]] = None,
+    pipx: Optional[list[str]] = None,
 ) -> bool:
     """Reinstall the voice packages the update wiped. True if they took."""
 
-    for command in _voice_commands():
+    for command in _voice_commands(pipx):
         code, _output = _stream(command, on_output)
 
         if code != 0:
@@ -290,7 +554,7 @@ def _quoted(value: str) -> str:
     return f"'{escaped}'"
 
 
-def _handoff_command(shell: str, pipx: str, tmp_dir: str) -> list[str]:
+def _handoff_command(shell: str, pipx: list[str], tmp_dir: str) -> list[str]:
     """The command that installs the update once flash is gone.
 
     Waits out flash, gives Windows a moment to release the files,
@@ -302,6 +566,7 @@ def _handoff_command(shell: str, pipx: str, tmp_dir: str) -> list[str]:
 
     clone = _quoted(tmp_dir)
     packages = " ".join(voice_packages())
+    run = "& " + " ".join(_quoted(part) for part in pipx)
 
     # The reinstall wipes the injected voice packages, and this window is
     # the only thing still running once flash is gone, so they go back
@@ -310,8 +575,8 @@ def _handoff_command(shell: str, pipx: str, tmp_dir: str) -> list[str]:
     # exit code.
     voice = (
         "if ($code -eq 0) { "
-        f"& {_quoted(pipx)} inject flash {packages}; "
-        f"& {_quoted(pipx)} runpip flash install --upgrade "
+        f"{run} inject flash {packages}; "
+        f"{run} runpip flash install --upgrade "
         f"--force-reinstall {packages}; "
         "if ($LASTEXITCODE -ne 0) { "
         "Write-Host 'Voice packages failed to install. "
@@ -329,7 +594,7 @@ def _handoff_command(shell: str, pipx: str, tmp_dir: str) -> list[str]:
         f"Wait-Process -Timeout {_WAIT_SECONDS} "
         "-ErrorAction SilentlyContinue; "
         "Start-Sleep -Milliseconds 500; "
-        f"& {_quoted(pipx)} install --force {clone}; "
+        f"{run} install --force {clone}; "
         "$code = $LASTEXITCODE; "
         + voice +
         f"Remove-Item -Recurse -Force {clone} -ErrorAction SilentlyContinue; "
@@ -353,7 +618,7 @@ def _detached(command: list[str]) -> None:
     )
 
 
-def _remake_app(pipx: str,
+def _remake_app(pipx: "list[str] | str",
                 on_step: Optional[Callable[[str], None]] = None) -> bool:
     """The Flash app (flash --shortcut's), made again by the Flash just
     installed, where there is one. On a Mac it is built from that Flash's
@@ -368,9 +633,11 @@ def _remake_app(pipx: str,
     try:
         if not launcher.place().exists():
             return False
-        done = subprocess.run(  # nosec B603 -- pipx, found on PATH
-            [pipx, "environment", "--value", "PIPX_BIN_DIR"],
-            capture_output=True, text=True, timeout=30, check=False)
+        pipx = [pipx] if isinstance(pipx, str) else list(pipx)
+        done = subprocess.run(  # nosec B603 -- pipx, as pipx_command found it
+            [*pipx, "environment", "--value", "PIPX_BIN_DIR"],
+            capture_output=True, text=True, timeout=30, check=False,
+            env=_child_env())
         folder = done.stdout.strip() if done.returncode == 0 else ""
         flash = Path(folder or Path.home() / ".local" / "bin") / "flash"
         if not flash.is_file():
@@ -380,7 +647,8 @@ def _remake_app(pipx: str,
         # Building the app's window can take a few minutes.
         done = subprocess.run(  # nosec B603 -- the Flash just installed
             [str(flash), "--shortcut"],
-            capture_output=True, text=True, timeout=900, check=False)
+            capture_output=True, text=True, timeout=900, check=False,
+            env=_child_env())
     except (OSError, subprocess.SubprocessError):
         return False
     return done.returncode == 0
@@ -391,12 +659,14 @@ def perform_update(
     on_output: Optional[Callable[[str], None]] = None,
     branch: Optional[str] = None,
 ) -> tuple[bool, str]:
-    """Reinstall Flash from the latest of BRANCH (the one it was installed
-    from, unless given: `main`, or `dev`).
+    """Reinstall the global Flash, the one the `flash` command runs
+    everywhere on this computer, from the latest of BRANCH (the update
+    channel unless given: `main` for releases, `dev` with Dev builds on).
 
-    Mirrors install.sh: clone `main` to a temp dir, `pipx install
+    Mirrors install.sh: clone the branch to a temp dir, `pipx install
     --force` it, then put the voice packages that reinstall wiped back
-    in. Returns (success, message).
+    in. pipx is found off PATH too, so this works from an app opened
+    outside a terminal. Returns (success, message).
 
     `on_step` is called with a short label before each step, and
     `on_output` with every line git and pipx print, so the caller can
@@ -408,10 +678,10 @@ def perform_update(
         if on_step is not None:
             on_step(label)
 
-    if not shutil.which("git"):
+    if not _which("git"):
         return False, "git is required to update but was not found."
 
-    pipx = shutil.which("pipx")
+    pipx = pipx_command()
 
     if pipx is None:
         if os.name == "nt":
@@ -430,7 +700,7 @@ def perform_update(
 
     try:
         step("Downloading the latest version")
-        branch = branch or installed()["branch"]
+        branch = branch or channel()
         code, output = _stream(
             ["git", "clone", "--depth", "1", "--branch", branch, REPO_URL,
              tmp_dir],
@@ -441,6 +711,7 @@ def perform_update(
                 "Could not download the update", code, output
             )
         commit = _cloned_commit(tmp_dir)
+        got = label(branch, _cloned_version(tmp_dir), commit)
 
         # Windows locks every running executable, and reinstalling means
         # deleting two of them: the venv's python, which is this very
@@ -464,9 +735,10 @@ def perform_update(
             record(branch, commit)
 
             return True, (
-                "Flash will finish updating in a window of its own as "
-                "soon as you quit this one. Windows will not let it "
-                "replace flash while flash is running."
+                f"Flash ({got}) will finish installing for the whole "
+                "computer in a window of its own as soon as you quit "
+                "this one. Windows will not let it replace flash while "
+                "flash is running."
             )
 
         # `--force` reinstalls over whatever is already there, which is
@@ -475,7 +747,7 @@ def perform_update(
         # simply a step that buys nothing.
         step("Installing")
         code, output = _stream(
-            ["pipx", "install", "--force", tmp_dir],
+            pipx + ["install", "--force", tmp_dir],
             on_output,
         )
         if code != 0:
@@ -490,15 +762,14 @@ def perform_update(
         # a working update a failure.
         step("Restoring voice mode")
 
-        if not _install_voice(on_output):
-            return True, (
-                "Flash updated. Restart flash to use the new version. "
-                f"{_VOICE_FAILED}"
-            )
+        done = (f"Flash updated to {got}, for the flash command "
+                "everywhere on this computer. Restart flash to use the "
+                "new version.")
+        if not _install_voice(on_output, pipx):
+            return True, f"{done} {_VOICE_FAILED}"
+        return True, done
     except OSError as exc:
         return False, f"Update failed: {exc}"
     finally:
         if not keep_clone:
             shutil.rmtree(tmp_dir, ignore_errors=True)
-
-    return True, "Flash updated. Restart flash to use the new version."
