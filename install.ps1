@@ -83,7 +83,8 @@ function Stop-Install([string]$What, [string]$Hint = "") {
         Write-Host "  All of it: $Log" -ForegroundColor DarkGray
     }
     $Script:KeepLog = $true
-    exit 1
+    # The web launcher invokes this script in the caller's PowerShell session.
+    throw $What
 }
 
 # Runs a command with its output in the log; true when it worked.
@@ -306,13 +307,14 @@ function Uninstall-Flash {
 
 if ($Uninstall) {
     Uninstall-Flash
-    exit 0
+    return
 }
 
 $RepoUrl = "https://github.com/Natuworkguy/Flash"
 $TempDir = Join-Path ([System.IO.Path]::GetTempPath()) ("flash-install-" + [System.Guid]::NewGuid().ToString("N"))
 $RepoDir = Join-Path $TempDir "flash"
 
+$PushedRepo = $false
 New-Item -ItemType Directory -Path $TempDir -Force | Out-Null
 
 try {
@@ -334,6 +336,7 @@ try {
     }
     if (-not (Test-Path $RepoDir)) { Stop-Install "Flash's download is missing after cloning." }
     Push-Location $RepoDir
+    $PushedRepo = $true
     Complete-Step $Branch
 
     # --- 2. Python ----------------------------------------------------------------------
@@ -491,7 +494,7 @@ try {
         Write-Host ""
     }
 } finally {
-    Pop-Location -ErrorAction SilentlyContinue
+    if ($PushedRepo) { Pop-Location }
     Remove-Item -Recurse -Force $TempDir -ErrorAction SilentlyContinue
     if (-not $Script:KeepLog) { Remove-Item -Force $Log -ErrorAction SilentlyContinue }
 }
