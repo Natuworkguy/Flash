@@ -5736,10 +5736,12 @@ def outgoing(ai, text: str, files: Optional[list]) -> tuple[str, list]:
             notes.append(recording_note(info))
         else:
             notes.append(f"Attached file: {info['path']}")
+    # An image sent with no words goes as it is: the model sees just
+    # the picture, with nothing put in the user's mouth.
     asked = text or (
         RECORDING_PROMPT if recorded
         else meeting.PROMPT if met
-        else ai.DEFAULT_IMAGE_PROMPT if images else ""
+        else ""
     )
     content = "\n\n".join(
         part for part in (asked, "\n".join(notes), *pasted) if part

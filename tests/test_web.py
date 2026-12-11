@@ -4553,7 +4553,7 @@ class TestAttachments:
         assert [f["name"] for f in shown["files"]] == ["chart.png", "data.csv"]
         assert all("path" not in f for f in shown["files"])
 
-    def test_an_image_alone_still_asks_something(self):
+    def test_an_image_alone_goes_with_no_words_added(self):
         image = web.workspace.keep_upload("cat.jpg", b"\xff\xd8\xff fake")
         FakeClient.scripts = [[part("A cat."), part(done=True)]]
         session = web.Session()
@@ -4563,7 +4563,9 @@ class TestAttachments:
         wait_for(lambda: not (chat.busy or chat.queued))
 
         sent = FakeClient.requests[-1]["messages"][-1]
-        assert sent["content"] == ai.DEFAULT_IMAGE_PROMPT
+        assert sent["content"] == ""
+        assert sent["images"] == [
+            web.workspace.upload_info(image["id"])["path"]]
         assert chat.title == "cat.jpg"
 
     def test_unknown_ids_are_dropped(self):
