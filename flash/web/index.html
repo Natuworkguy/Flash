@@ -28779,6 +28779,8 @@ let modelsLoading = false;
 // Extensions still being asked for their models: [{provider, first}].
 let modelsPending = [], modelsPoll = null;
 let modelsReachable = true;
+// Why an extension's models could not be listed, by its name.
+let modelProblems = {};
 // System One's side of the menu: the System One models on this host,
 // scanned when the menu opens, and which is in use.
 let systemOne = { loading: false, models: [], model: "", problem: "", too_old: false };
@@ -28789,6 +28791,10 @@ const folded = { host: pref("fold-host", "0") === "1", model: pref("fold-model",
 // The picker that is showing: in the box on a new chat, at the top of
 // the chat once one is going.
 const modelAnchor = () => (document.body.classList.contains("empty") || document.body.classList.contains("on-page") ? $("#model-btn") : $("#top-model"));
+
+// What of the model menu's answer shows: the same again draws nothing.
+const modelsShown = (r) => JSON.stringify([r.models || [], r.favorites || [], r.fits || {}, r.notes || {},
+  r.reachable !== false, (r.loading || []).map((p) => [p.provider, !!p.first]), r.problems || {}, !!r.hostLoading]);
 
 // The menu opens at once with the hosts. The models and the hosts' dots
 // fill in as each answers, so a host that is down never holds it shut.
@@ -28802,17 +28808,44 @@ async function openModels(focusHosts = false) {
   systemOne = { ...systemOne, loading: true };
   drawModelMenu(focusHosts);
   const stillOpen = () => menuEl && !slashOpen && menuEl.dataset.kind === "models";
-  const take = (r) => { models = r.models || []; favorites = r.favorites || []; modelFits = r.fits || {}; modelNotes = r.notes || {}; machineSaid = r.machine || ""; modelsReachable = r.reachable !== false; modelsPending = r.loading || []; };
-  command("model").then(take, () => { modelsReachable = false; modelsPending = []; }).finally(() => {
-    modelsLoading = false;
+  // Each source fills in as it answers: the extensions' and the Mac's own at once, the host's whenever it does, so
+  // a slow host never holds the others up. hostOwn is the host's own models once it has answered.
+  let hostOwn = null;
+  const take = (r) => {
+    if (!r.partial) {
+      hostOwn = (r.models || []).filter((m) => !m.startsWith("@"));
+      modelFits = r.fits || {}; machineSaid = r.machine || ""; modelsReachable = r.reachable !== false;
+    }
+    const theirs = (r.models || []).filter((m) => m.startsWith("@"));
+    models = [...theirs, ...(hostOwn || [])];
+    favorites = r.favorites || []; modelNotes = r.notes || {}; modelProblems = r.problems || {}; modelsPending = r.loading || [];
+  };
+  const state = () => ({ models, favorites, fits: modelFits, notes: modelNotes, reachable: modelsReachable,
+    loading: modelsPending, problems: modelProblems, hostLoading: modelsLoading });
+  // Drawn again only when something it shows changed, so the list stays still under the pointer and where it was
+  // scrolled to.
+  let shownBefore = modelsShown(state());
+  let drawnOnce = hadModels || focusHosts;
+  const show = () => {
+    const now = modelsShown(state());
+    if (now === shownBefore || !stillOpen()) return;
+    shownBefore = now;
     // Where the highlight goes if nothing had loaded to put it on yet.
-    if (stillOpen()) drawModelMenu(focusHosts, hadModels || focusHosts);
-    // Extensions still answering: asked again until they have, while the menu stays open.
+    drawModelMenu(focusHosts, drawnOnce);
+    drawnOnce = true;
+  };
+  const extensionsOnly = () => command("model", null, current, { source: "extensions" });
+  extensionsOnly().then((r) => { if (hostOwn === null) { take(r); show(); } }, () => {});
+  command("model").then(take, () => { modelsReachable = false; }).finally(() => {
+    modelsLoading = false;
+    show();
+    // Extensions still answering: asked again, quickly and without the host, until they have, while the menu stays
+    // open.
     clearTimeout(modelsPoll);
     let tries = 0;
     const again = () => {
       if (!modelsPending.length || !stillOpen() || ++tries > 40) return;
-      modelsPoll = setTimeout(() => command("model").then((r) => { take(r); if (stillOpen()) drawModelMenu(focusHosts, true); again(); }, () => {}), 1500);
+      modelsPoll = setTimeout(() => extensionsOnly().then((r) => { take(r); show(); again(); }, () => {}), 1500);
     };
     again();
   });
@@ -28923,7 +28956,13 @@ function drawModelMenu(focusHosts, keepSelection) {
       }
       if (hiddenCount) rows.push({ toggleHidden: true, keep: true, cls: "add", html: `${icon(showHiddenModels ? "eyeOff" : "eye")}<span class="label">${showHiddenModels ? "Hide them again" : `Show ${hiddenCount} hidden model${hiddenCount === 1 ? "" : "s"}`}</span>` });
       for (const p of modelsPending) rows.push({ header: true, html: `<span class="menu-note ext-loading"><span class="ext-spin"></span>@${esc(p.provider)}: ${p.first ? "loading its models…" : "checking for new models…"}</span>` });
-      if (!chatty.length && !modelsPending.length && modelsReachable) rows.push({ header: true, html: '<span class="menu-note">No models on this host</span>' });
+      // One that listed nothing says why, in place of its models.
+      for (const [p, why] of Object.entries(modelProblems)) {
+        if (modelsPending.some((q) => q.provider === p) || models.some((m) => providerOf(m) === p)) continue;
+        rows.push({ header: true, html: `<span class="menu-note">${esc(why.startsWith("@") ? why : `@${p}: ${why}`)}</span>` });
+      }
+      if (modelsLoading) rows.push({ header: true, html: '<span class="menu-note ext-loading"><span class="ext-spin"></span>Loading this host\'s models…</span>' });
+      if (!chatty.length && !modelsPending.length && modelsReachable && !modelsLoading) rows.push({ header: true, html: '<span class="menu-note">No models on this host</span>' });
       // This chat's own model, for every new one too.
       if (using && !sameModel(using, info.model)) rows.push({ html: `${icon("check")}<span class="label">Make <b>${esc(using === "auto" ? "Auto" : shortModel(using))}</b> the default</span>`, makeDefault: using, cls: "add" });
       if (using && using !== "auto") rows.push({ html: `${icon("retry")}<span class="label">Fallbacks for <b>${esc(shortModel(using))}</b>…</span>`, fallbacks: using, cls: "add" });
@@ -28944,6 +28983,8 @@ function drawModelMenu(focusHosts, keepSelection) {
   // Drawn again in place, as a section folds or a list fills in: the
   // old one goes at once rather than shrinking away under the new.
   const redrawn = keepSelection && menuEl;
+  // Drawn again, it stays scrolled where it was: a list that fills in never sends the reader back to the top.
+  const scrolled = redrawn ? menuEl.scrollTop : 0;
   if (redrawn) { menuEl.remove(); menuEl = null; }
   const anchor = modelAnchor();
   openMenu(anchor, rows, pickModelRow, "", anchor.id === "top-model");
@@ -28953,6 +28994,7 @@ function drawModelMenu(focusHosts, keepSelection) {
   if (previous !== null) { menuSel = Math.min(previous, rows.length - 1); menuEl.redraw(); }
   else if (focusHosts) { menuSel = rows.findIndex((r) => r.host && r.current); menuEl.redraw(); }
   else { const at = rows.findIndex((r) => r.value && r.current); if (at >= 0) { menuSel = at; menuEl.redraw(); } }
+  if (redrawn) menuEl.scrollTop = Math.min(scrolled, Math.max(0, menuEl.scrollHeight - menuEl.clientHeight));
 }
 
 async function pickSystemOne(name) {

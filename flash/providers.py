@@ -288,6 +288,8 @@ def _check(found: dict, provider) -> None:
 _models: dict[str, tuple[float, list[dict]]] = {}
 _models_lock = threading.Lock()
 _asking: set = set()
+# Why each provider's last listing failed, while it has: for the menu.
+_failed: dict[str, str] = {}
 MODELS_FILE = "provider-models.json"
 # How long a listing waits for a provider asked for its models the first time.
 FIRST_WAIT = 1.5
@@ -298,7 +300,8 @@ def _ask_models(provider: str) -> list[dict]:
 
     try:
         extension, found = _find(provider)
-    except ResponseError:
+    except ResponseError as exc:
+        _failed[provider] = str(getattr(exc, "error", "") or exc)
         return []
     asked = type(found)(
         found.name, found.description, found.run,
@@ -312,8 +315,10 @@ def _ask_models(provider: str) -> list[dict]:
                     entry = {"name": entry}
                 if isinstance(entry, dict) and entry.get("name"):
                     listed.append(entry)
-    except ResponseError:
-        listed = []
+    except ResponseError as exc:
+        _failed[provider] = str(getattr(exc, "error", "") or exc)
+        return []
+    _failed.pop(provider, None)
     return listed
 
 
@@ -330,6 +335,12 @@ def _saved_models() -> dict:
 def _refresh(provider: str) -> list[dict]:
     listed = _ask_models(provider)
     with _models_lock:
+        if not listed:
+            # A listing that failed (a slow start, a hiccup) never wipes
+            # the models it gave before: they stay, and are asked again
+            # when they are next due.
+            listed = (_models.get(provider) or (0, []))[1] or (
+                _saved_models().get(provider) or [])
         _models[provider] = (time.monotonic(), listed)
         _asking.discard(provider)
     if listed:
@@ -382,6 +393,7 @@ def provider_models(provider: str, wait: bool = True) -> list[dict]:
 def forget_models() -> None:
     with _models_lock:
         _models.clear()
+        _failed.clear()
 
 
 def refresh_models(provider: str) -> list[dict]:
@@ -427,6 +439,14 @@ def notes() -> dict[str, dict]:
             if note:
                 found[name_of(provider, str(entry.get("name")))] = note
     return found
+
+
+def problems() -> dict[str, str]:
+    """Why a provider's models could not be listed, by its name, for each
+    whose last try failed: the menu says so beside its models, or in
+    their place."""
+
+    return dict(_failed)
 
 
 def loading() -> list[dict]:

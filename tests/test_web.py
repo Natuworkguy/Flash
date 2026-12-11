@@ -3831,6 +3831,25 @@ class TestSlowHosts:
         assert result["reachable"] is False
         assert result["models"] == ["@chatgpt/gpt-6.1-sol"]
 
+    def test_extensions_models_come_first_without_asking_the_host(
+            self, monkeypatch):
+        class Never:
+            def __init__(self, host=None):
+                raise AssertionError("the host was asked")
+
+        monkeypatch.setattr(ollama, "Client", Never)
+        monkeypatch.setattr(web.providers, "every_model",
+                            lambda: ["@chatgpt/gpt-6.1-sol"])
+        monkeypatch.setattr(web.providers, "problems",
+                            lambda: {"claude": "No key set."})
+
+        result = web.command(web.Session(), {"name": "model",
+                                             "source": "extensions"})
+
+        assert result["partial"] is True
+        assert result["models"] == ["@chatgpt/gpt-6.1-sol"]
+        assert result["problems"] == {"claude": "No key set."}
+
     def test_a_host_that_answers_lists_its_models(self, monkeypatch):
         class Up:
             def __init__(self, host=None):

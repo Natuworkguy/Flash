@@ -469,3 +469,33 @@ def test_a_model_written_another_way_keeps_what_it_can_do(monkeypatch):
         "vision"
         not in providers.show_payload("@claude/haiku-9")["capabilities"]
     )
+
+
+def test_a_listing_that_fails_keeps_the_models_and_says_why(monkeypatch):
+    from ollama import ResponseError
+
+    said = {"models": [{"name": "kept-1"}]}
+
+    def lines(_extension, _found, _ask):
+        if "error" in said:
+            raise ResponseError(said["error"], 401)
+        yield said
+
+    monkeypatch.setattr(providers, "_find", lambda name: (
+        None, providers.extensions.Provider("p", "", ["x"], 20)))
+    monkeypatch.setattr(providers, "_lines", lines)
+    monkeypatch.setattr(providers, "_saved_models", lambda: {})
+    providers.forget_models()
+    try:
+        assert providers.refresh_models("p") == [{"name": "kept-1"}]  # nosec B101
+        assert providers.problems() == {}  # nosec B101
+        said["error"] = "Codex is not signed in."
+        # The menu keeps what it had, and is told why it is not new.
+        assert providers.refresh_models("p") == [{"name": "kept-1"}]  # nosec B101
+        assert providers.problems() == {  # nosec B101
+            "p": "Codex is not signed in."}
+        del said["error"]
+        providers.refresh_models("p")
+        assert providers.problems() == {}  # nosec B101
+    finally:
+        providers.forget_models()

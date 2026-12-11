@@ -8661,6 +8661,15 @@ def command(session: Session, body: dict, browser: str = "") -> dict:
         if arg:
             ai.set_config_var("MODEL", arg)
             session.hub.publish({"type": "status"})
+        if body.get("source") == "extensions":
+            # The extensions' and the Mac's own, at once, without waiting
+            # on the host: the menu shows these while the host is asked.
+            return {"model": ai.Config.model or "",
+                    "models": _provider_models_only(), "partial": True,
+                    "loading": providers.loading(),
+                    "notes": providers.notes(),
+                    "problems": providers.problems(),
+                    "favorites": workspace.favorite_models(ai.Config.host)}
         models = list_models(ai)
         from . import hardware
 
@@ -8681,6 +8690,8 @@ def command(session: Session, body: dict, browser: str = "") -> dict:
                 # Beside a model: the system it only runs on (Apple's, on
                 # macOS) and, when it can't answer here, why.
                 "notes": providers.notes(),
+                # Why a provider listed nothing, when it failed to.
+                "problems": providers.problems(),
                 "favorites": workspace.favorite_models(ai.Config.host),
                 **_spark_default(models)}
 
