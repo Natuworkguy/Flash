@@ -208,10 +208,7 @@ def _ask(request: dict, timeout: float) -> Iterator[dict]:
             yield {"error": str(exc), "status": 503}
         return
     try:
-        done = subprocess.run(  # nosec B603 -- our own helper
-            [str(helper)], input=json.dumps(request), capture_output=True,
-            text=True, encoding="utf-8", errors="replace", timeout=timeout,
-            check=False)
+        out, err = _run_helper(helper, request, timeout)
     except subprocess.TimeoutExpired:
         yield {"error": "Apple's model took too long to answer."}
         return
@@ -219,7 +216,7 @@ def _ask(request: dict, timeout: float) -> Iterator[dict]:
         yield {"error": f"Could not start the helper: {exc}"}
         return
     found = False
-    for line in done.stdout.splitlines():
+    for line in out.splitlines():
         try:
             answer = json.loads(line)
         except ValueError:
@@ -228,9 +225,31 @@ def _ask(request: dict, timeout: float) -> Iterator[dict]:
             found = True
             yield answer
     if not found:
-        said = (done.stderr.strip().splitlines() or [""])[-1]
+        said = (err.strip().splitlines() or [""])[-1]
         yield {"error": "Apple's model gave no answer"
                         + (f": {said}" if said else ".")}
+
+
+def _run_helper(helper, request: dict, timeout: float) -> tuple[str, str]:
+    """The helper's answer to REQUEST: (what it printed, its errors). It
+    runs as the turn's, so Stop ends it mid-answer. Raises TimeoutExpired,
+    after ending it, when it takes longer than TIMEOUT."""
+
+    from . import tools  # deferred: tools imports half of Flash
+
+    process = subprocess.Popen(  # nosec B603 -- our own helper
+        [str(helper)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE, text=True, encoding="utf-8",
+        errors="replace", **tools.own_group())
+    with tools.owned_process(process):
+        try:
+            out, err = process.communicate(json.dumps(request),
+                                           timeout=timeout)
+        except BaseException:
+            process.kill()
+            process.wait()
+            raise
+    return out or "", err or ""
 
 
 def platform_of(model: str) -> str:

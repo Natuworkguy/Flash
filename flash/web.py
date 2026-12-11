@@ -4859,6 +4859,79 @@ def stream_reply(
                 return Streamed(stopped=True)
 
 
+# How often a turn waiting on the model looks whether it was stopped.
+STOP_LOOK = 0.05
+
+
+def read_until_stopped(stop: threading.Event, client: Any,
+                       start: Callable[[], Any],
+                       ready: Optional[Callable[[], None]] = None):
+    """The parts of the stream START asks the model for, read on a thread
+    of their own, so Stop ends the wait at once: before the first word
+    too, and while a slow model is between two. READY runs once the call
+    is under way. What the call raises is raised here.
+
+    The thread runs as this one's owner, so a program a provider runs
+    for it is the turn's, for Stop to end; and with this thread's
+    fallbacks for the turn, so a model that took over goes on doing so.
+    Stopped, the stream is closed at its next part, which tells the model
+    to stop answering."""
+
+    owner = _tools().current_owner()
+    holder = getattr(client, "_held", None)
+    if not hasattr(holder, "__dict__"):
+        holder = None
+    held = getattr(holder, "models", None) if holder is not None else None
+    box: "Queue[tuple[str, Any]]" = Queue()
+    quit_ = threading.Event()
+
+    def work() -> None:
+        parts = None
+        try:
+            with _tools().running_as(owner):
+                if holder is not None and held is not None:
+                    holder.models = held
+                parts = start()
+                box.put(("ready", getattr(holder, "models", None)
+                         if holder is not None else None))
+                for part in parts:
+                    if quit_.is_set():
+                        break
+                    box.put(("part", part))
+        except BaseException as exc:  # noqa: BLE001 -- handed over
+            box.put(("error", exc))
+            return
+        finally:
+            close = getattr(parts, "close", None)
+            if close is not None:
+                with contextlib.suppress(Exception):
+                    close()
+        box.put(("end", None))
+
+    threading.Thread(target=work, daemon=True, name="flash-model").start()
+    try:
+        while True:
+            try:
+                kind, value = box.get(timeout=STOP_LOOK)
+            except Empty:
+                if stop.is_set():
+                    return
+                continue
+            if kind == "ready":
+                if holder is not None and value is not None:
+                    holder.models = value
+                if ready is not None:
+                    ready()
+            elif kind == "part":
+                yield value
+            elif kind == "error":
+                raise value
+            else:
+                return
+    finally:
+        quit_.set()
+
+
 def _stream_once(
     session: Session,
     chat: Chat,
@@ -4895,26 +4968,26 @@ def _stream_once(
         think = think_harder(model or ai.Config.model or "")
         if think is not None:
             asked["think"] = think
-    parts = client.chat(
-        model=model or ai.Config.model,
-        messages=messages,
-        tools=tools_arg,
-        options=ai._chat_options(),
-        stream=True,
-        **asked,
-    )
-    # Auto's pick, or a model that failed and the one that took over.
-    for said in modelchain.notes(client):
-        session.emit(chat, {"type": "note", "text": said})
+    options = ai._chat_options()
 
+    def start():
+        return client.chat(
+            model=model or ai.Config.model,
+            messages=messages,
+            tools=tools_arg,
+            options=options,
+            stream=True,
+            **asked,
+        )
+
+    def ready() -> None:
+        # Auto's pick, or a model that failed and the one that took over.
+        for said in modelchain.notes(client):
+            session.emit(chat, {"type": "note", "text": said})
+
+    parts = read_until_stopped(chat.stop, client, start, ready)
     try:
         for part in parts:
-            # Leaving the loop closes the stream, which is what tells
-            # Ollama to stop generating.
-            if chat.stop.is_set():
-                out.stopped = True
-                break
-
             message = getattr(part, "message", None)
             thought = getattr(message, "thinking", "") or ""
             text = getattr(message, "content", "") or ""
@@ -4934,11 +5007,18 @@ def _stream_once(
                 out.seconds = (
                     int(getattr(part, "eval_duration", 0) or 0) / 1e9
                 )
+            # What came before Stop is shown; nothing after it. Leaving
+            # the loop closes the stream, which is what tells the model
+            # to stop answering.
+            if chat.stop.is_set():
+                break
     finally:
         close = getattr(parts, "close", None)
         if close is not None:
             close()
 
+    if chat.stop.is_set():
+        out.stopped = True
     rest = content.flush()
     if rest:
         show(rest)

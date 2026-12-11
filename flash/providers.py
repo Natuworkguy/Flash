@@ -196,7 +196,11 @@ def _lines(extension, provider, request: dict) -> Iterator[dict]:
             _check(found, provider)
             yield found
         return
+    from . import tools  # deferred: tools imports half of Flash
+
     try:
+        # In a process group of its own, the turn's: Stop ends it and all
+        # it started at once, mid-answer.
         process = subprocess.Popen(  # nosec B603
             extensions.argv(extension, provider.run),
             stdin=subprocess.PIPE,
@@ -206,13 +210,21 @@ def _lines(extension, provider, request: dict) -> Iterator[dict]:
             encoding="utf-8",
             errors="replace",
             env=extensions.environment(extension),
+            **tools.own_group(),
         )
     except OSError as exc:
         raise ResponseError(
             f"Could not start the @{provider.name} provider: {exc}", 500,
         ) from None
+    with tools.owned_process(process):
+        yield from _read_lines(process, provider, request)
 
-    timer = threading.Timer(provider.timeout, process.kill)
+
+def _read_lines(process: subprocess.Popen, provider,
+                request: dict) -> Iterator[dict]:
+    """What _lines gives: PROCESS's answer, a JSON object at a time."""
+
+    timer = threading.Timer(provider.timeout, _kill_group, args=(process,))
     timer.daemon = True
     timer.start()
     errors: list[str] = []
@@ -263,8 +275,22 @@ def _lines(extension, provider, request: dict) -> Iterator[dict]:
     finally:
         timer.cancel()
         if process.poll() is None:
-            process.kill()
+            _kill_group(process)
             process.wait()
+
+
+def _kill_group(process: subprocess.Popen) -> None:
+    """End PROCESS, and on a Mac or Linux what it started too."""
+
+    if os.name != "nt":
+        import signal
+
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+            return
+        except (ProcessLookupError, PermissionError):
+            pass
+    process.kill()
 
 
 def _what_failed(stderr: str) -> str:

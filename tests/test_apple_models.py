@@ -23,7 +23,9 @@ def _mac(monkeypatch, tmp_path, version="27.0"):
             built.append(argv)
             Path(argv[argv.index("-o") + 1]).write_bytes(b"binary")
             return subprocess.CompletedProcess(argv, 0, "", "")
-        asked = json.loads(kw["input"])
+        raise AssertionError(f"ran {argv}")
+
+    def helper(path, asked, timeout):
         if asked["action"] == "models":
             said = {"models": [
                 {"name": "on-device", "platform": "macos",
@@ -31,9 +33,10 @@ def _mac(monkeypatch, tmp_path, version="27.0"):
         else:
             said = {"message": {"role": "assistant", "content": "Hello."},
                     "done": True}
-        return subprocess.CompletedProcess(argv, 0, json.dumps(said), "")
+        return json.dumps(said), ""
 
     monkeypatch.setattr(apple_models.subprocess, "run", run)
+    monkeypatch.setattr(apple_models, "_run_helper", helper)
     return built
 
 
@@ -147,14 +150,13 @@ def test_too_long_is_cut_again_not_asked_again(monkeypatch, tmp_path):
     monkeypatch.setattr(apple_models, "build", lambda: tmp_path / "helper")
     sent = []
 
-    def run(argv, **kw):
-        asked = json.loads(kw["input"])
+    def helper(path, asked, timeout):
         sent.append(sum(len(m["content"]) for m in asked["messages"]))
         said = {"error": "The Apple model could not answer: The session's "
                          "transcript exceeded the model's context size."}
-        return subprocess.CompletedProcess(argv, 0, json.dumps(said), "")
+        return json.dumps(said), ""
 
-    monkeypatch.setattr(apple_models.subprocess, "run", run)
+    monkeypatch.setattr(apple_models, "_run_helper", helper)
     messages = [{"role": "user", "content": "w " * 8000}
                 for _ in range(6)]
 

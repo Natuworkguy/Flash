@@ -1424,3 +1424,32 @@ def test_print_always_asks_and_sparks_have_it():
     assert "print" in tools.ALWAYS_ASK_TOOL_NAMES  # nosec B101
     assert "print" in tools.SPARK_TOOL_NAMES  # nosec B101
     assert "print" not in tools.SUBAGENT_TOOL_NAMES  # nosec B101
+
+
+@pytest.mark.skipif(not hasattr(__import__("os"), "killpg"),
+                    reason="process groups are POSIX")
+def test_stop_goes_on_at_once_and_ends_what_the_turn_runs(monkeypatch):
+    import subprocess
+    import time
+
+    monkeypatch.setattr(tools, "STOP_GRACE", 0.3)
+    # A provider's program that will not end when asked, and has started
+    # one of its own.
+    proc = subprocess.Popen(
+        ["sh", "-c", "trap '' TERM; sleep 30 & sleep 30; wait"],
+        **tools.own_group())
+    try:
+        with tools.running_as("chat9"), tools.owned_process(proc):
+            # Not a command: the Background panel does not list it.
+            assert all(row["pid"] != proc.pid  # nosec B101
+                       for row in tools.running_shells())
+            started = time.monotonic()
+            # Not a command, so not counted; ended all the same.
+            assert tools.stop_commands("chat9") == 0  # nosec B101
+            assert time.monotonic() - started < 0.2  # nosec B101
+            proc.wait(timeout=5)
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+    # Not left behind for the next Stop.
+    assert not tools._helpers.get("chat9")  # nosec B101

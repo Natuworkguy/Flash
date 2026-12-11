@@ -763,17 +763,67 @@ def halted(owner: str, since: float) -> bool:
     return _halted.get(owner, 0.0) > since
 
 
+# Programs a turn runs on the way that are not commands: a provider an
+# extension runs to answer, the helper for the on-device model. Stop ends
+# them with the commands, but the Background panel does not list them.
+_helpers: dict[str, set] = {}
+
+
+@contextlib.contextmanager
+def owned_process(proc: subprocess.Popen):
+    """PROC, started in a process group of its own, is the current
+    owner's meanwhile: Stop ends it, and all it started, with the
+    owner's commands."""
+
+    owner = getattr(_owner, "name", "")
+    with _running_lock:
+        _helpers.setdefault(owner, set()).add(proc)
+    try:
+        yield proc
+    finally:
+        with _running_lock:
+            _helpers.get(owner, set()).discard(proc)
+
+
+def own_group() -> dict:
+    """What Popen takes to start a program in a process group of its
+    own, so Stop can end it and all it started at once."""
+
+    return ({"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP}
+            if os.name == "nt" else {"start_new_session": True})
+
+
 def stop_commands(owner: str) -> int:
-    """End every command OWNER is running, and what each started. How
-    many there were."""
+    """End every command OWNER is running, and what each started, and the
+    programs its turn runs on the way (owned_process). How many commands
+    there were. It does not wait: each is asked to end at once, and made
+    to on a thread of its own if it has not after a moment."""
 
     _halted[owner] = time.time()
     with _running_lock:
         procs = list(_running.get(owner, ()))
+        helpers = list(_helpers.get(owner, ()))
         _stopped.update(p.pid for p in procs)
-    for proc in procs:
-        _end_tree(proc)
+    for proc in (*procs, *helpers):
+        _end_tree_soon(proc)
     return len(procs)
+
+
+def _end_tree_soon(proc: subprocess.Popen) -> None:
+    """Ask PROC and what it started to end now, and make them, if they
+    have not, after STOP_GRACE: on a thread of its own, so the caller
+    goes on at once."""
+
+    if proc.poll() is not None:
+        return
+    if os.name == "nt":
+        threading.Thread(target=_end_tree, args=(proc,), daemon=True).start()
+        return
+    import signal
+
+    with contextlib.suppress(ProcessLookupError, PermissionError):
+        os.killpg(proc.pid, signal.SIGTERM)
+    threading.Thread(target=_end_tree, args=(proc,), daemon=True).start()
 
 
 def running_shells() -> list[dict]:
@@ -841,8 +891,7 @@ def _run_owned(args, *, shell: bool, seconds: int,
     code, whether Stop ended it). Raises TimeoutExpired, after ending it,
     when it runs too long."""
 
-    group = ({"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP}
-             if os.name == "nt" else {"start_new_session": True})
+    group = own_group()
     proc = subprocess.Popen(  # nosec B602 B603 -- the agent's command
         args, shell=shell, stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
@@ -6583,6 +6632,29 @@ def _call_model(messages: list[dict]) -> str:
     answer = ai._client().chat(model=ai.Config.model, messages=messages,
                                options=ai._chat_options())
     return str(answer.message.content or "")
+
+
+def _call_model_stream(messages: list[dict]):
+    """_call_model's answer a piece at a time, as the model writes it: a
+    call speaks its first sentence while the rest is still written."""
+
+    from . import ai  # deferred: ai imports half of Flash
+
+    parts = ai._client().chat(model=ai.Config.model, messages=messages,
+                              options=ai._chat_options(), stream=True)
+    try:
+        for part in parts:
+            message = getattr(part, "message", None)
+            text = getattr(message, "content", "") or ""
+            if text:
+                yield str(text)
+    finally:
+        close = getattr(parts, "close", None)
+        if close is not None:
+            close()
+
+
+_call_model.stream = _call_model_stream  # type: ignore[attr-defined]
 
 
 def phone_call(action: str = "call", who: str = "", goal: str = "",

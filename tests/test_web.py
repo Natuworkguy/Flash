@@ -284,6 +284,89 @@ class TestTurns:
         assert final["text"] == "partial "
         assert "never shown" not in json.dumps(chat.log)
 
+    def test_stop_ends_a_model_that_has_not_said_a_word(self):
+        session = web.Session()
+        chat = session.new_chat()
+        gate = threading.Event()
+
+        def silent():
+            # A model that would think for a minute before its first word.
+            gate.wait(60)
+            yield part("never shown")
+
+        FakeClient.scripts = [silent]
+        session.send(chat, "long answer")
+        deadline = time.monotonic() + 5
+        while not chat.busy:
+            assert time.monotonic() < deadline
+            time.sleep(0.01)
+        time.sleep(0.2)
+        stopped = time.monotonic()
+        session.halt(chat)
+        while chat.busy or chat.queued:
+            assert time.monotonic() - stopped < 2, "Stop waited on the model"
+            time.sleep(0.01)
+        gate.set()
+        assert "never shown" not in json.dumps(chat.log)
+
+    def test_stop_gives_nothing_the_model_says_after(self):
+        stop = threading.Event()
+        gate = threading.Event()
+        closed = threading.Event()
+
+        def stream():
+            try:
+                yield 1
+                gate.wait(10)
+                yield 2
+            finally:
+                closed.set()
+
+        parts = web.read_until_stopped(stop, object(), stream)
+        assert next(parts) == 1
+        stop.set()
+        started = time.monotonic()
+        assert list(parts) == []
+        assert time.monotonic() - started < 1
+        gate.set()
+        # The stream is closed once it says its next word.
+        assert closed.wait(5)
+
+    def test_the_model_call_runs_as_the_turn(self):
+        seen = []
+
+        def stream():
+            seen.append(web._tools().current_owner())
+            yield 1
+
+        with web._tools().running_as("chat-x"):
+            got = list(web.read_until_stopped(
+                threading.Event(), object(), stream))
+        assert got == [1] and seen == ["chat-x"]
+
+    def test_a_model_that_took_over_holds_for_the_turn(self):
+        class Holding:
+            def __init__(self):
+                self._held = threading.local()
+
+        client = Holding()
+        client._held.models = {}
+
+        def stream():
+            client._held.models["a"] = "b"
+            yield 1
+
+        list(web.read_until_stopped(threading.Event(), client, stream))
+        assert client._held.models == {"a": "b"}
+
+    def test_what_the_model_call_raises_is_raised(self):
+        def stream():
+            raise ValueError("broke")
+            yield 1
+
+        with pytest.raises(ValueError, match="broke"):
+            list(web.read_until_stopped(threading.Event(), object(), stream))
+
     def test_stop_while_asking_denies(self):
         session = web.Session()
         chat = session.new_chat()

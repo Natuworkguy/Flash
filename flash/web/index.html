@@ -21443,7 +21443,9 @@ function drawStreaming() {
   // animations over on every event; left alone, it keeps going.
   if (waiting && streamNode && streamNode.classList.contains("loading") && streamNode === messagesEl.lastElementChild && (streamNode.dataset.speaker || "") === (chat.speaker || "") && (streamNode.querySelector(".loader")?.dataset.activity || "") === activityOf(chat)) return;
   if (streamNode) { streamNode.remove(); streamNode = null; }
-  if (!chat || !(chat.busy || chat.queued)) return;
+  // Stopped: what it had said stays, with no cursor, until Flash keeps it.
+  const stopped = chat && chat.stopping && chat.partial;
+  if (!chat || !(chat.busy || chat.queued || stopped)) return;
   streamNode = el("div", "streaming");
   const tag = chat.speaker ? speakerTag(chat.speaker) : null;
   if (tag) {
@@ -21462,9 +21464,11 @@ function drawStreaming() {
     // The reply is drawn again for every few tokens, which would restart
     // the cursor's pulse each time and freeze it. Starting each new one
     // part way through, in step with the clock, keeps it breathing.
-    const cursor = el("span", "cursor");
-    cursor.style.animationDelay = `-${Math.round(performance.now() % 1000)}ms`;
-    tail.appendChild(cursor);
+    if (!stopped) {
+      const cursor = el("span", "cursor");
+      cursor.style.animationDelay = `-${Math.round(performance.now() % 1000)}ms`;
+      tail.appendChild(cursor);
+    }
     wrap.appendChild(body);
     streamNode.appendChild(wrap);
   } else if (waiting) {
@@ -24405,16 +24409,17 @@ function apply(event) {
 
   switch (event.type) {
     case "pending": chat.pending = event.pending; if (event.chat === current) { renderPending(); updateSend(); } return;
-    case "token": chat.partial += event.text; if (here) scheduleStream(); return;
+    case "token": if (chat.stopping) return; chat.partial += event.text; if (here) scheduleStream(); return;
     case "partial-reset":
       // A call that broke off is asked again: what it showed so far goes.
       chat.partial = event.partial || ""; chat.thinking = event.thinking || "";
       if (here) drawStreaming();
       return;
-    case "thinking": chat.thinking += event.text; if (here) scheduleStream(); return;
+    case "thinking": if (chat.stopping) return; chat.thinking += event.text; if (here) scheduleStream(); return;
     case "speaker": chat.speaker = event.spark; if (here) drawStreaming(); return;
     case "busy":
       chat.busy = event.busy;
+      chat.stopping = false;
       if (event.busy) startedWaiting(chat.id); else { const lazed = lazyNow(chat.id); busySince.delete(chat.id); runs.delete(chat.id); if (procrastinating.delete(chat.id) && lazed && here) lingerProcrastinating(chat.id); }
       if (event.busy) chat.queued = false;
       else { chat.partial = ""; chat.thinking = ""; chat.speaker = ""; refreshContext(); }
@@ -24631,7 +24636,7 @@ function refreshLite() {
     const ids = state.chats.map((c) => c.id);
     for (const c of state.chats) {
       const known = chats.get(c.id);
-      if (known) Object.assign(known, { title: c.title, busy: c.busy, queued: c.queued, pending: c.pending || [], project: c.project, projects: c.projects || [], spark: c.spark, model: c.model || "", updated: c.updated, waiting: c.waiting || [] });
+      if (known) Object.assign(known, { title: c.title, busy: c.busy && !known.stopping, queued: c.queued && !known.stopping, pending: c.pending || [], project: c.project, projects: c.projects || [], spark: c.spark, model: c.model || "", updated: c.updated, waiting: c.waiting || [] });
       else chats.set(c.id, { ...c, log: [], partial: "", thinking: "" });
     }
     for (const id of [...chats.keys()]) if (!ids.includes(id)) chats.delete(id);
@@ -25616,10 +25621,28 @@ async function createChat(project = "", spark = "") {
   drawChat();
 }
 
+// Stop pressed: the chat reads as stopped now, not once Flash has ended
+// all it had going. Its next "busy" event, from Flash, takes over again.
+function stoppedHere(chat) {
+  chat.stopping = true;
+  chat.busy = false;
+  chat.queued = false;
+  chat.thinking = "";
+  chat.speaker = "";
+  if (chat.id !== current) { renderChats(); return; }
+  renderChats();
+  drawStreaming();
+  updateSend();
+  markLatest();
+}
+
 function stopReply() {
   const chat = chats.get(current);
   if (stopDebate()) return true;
   if (!chat || !(chat.busy || chat.queued)) return false;
+  // Shown stopped at once: what it had said stays, and nothing more of
+  // it is drawn, while Flash ends the rest.
+  stoppedHere(chat);
   command("stop").then((r) => {
     // Anything that was waiting comes back to the box, not lost.
     const back = (r && r.restored) || [];

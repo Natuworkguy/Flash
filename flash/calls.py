@@ -26,14 +26,16 @@ import contextlib
 import io
 import json
 import os
+import re
 import shutil
 import subprocess  # nosec B404
 import threading
 import time
 import wave
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
+from queue import Empty, Queue
 from typing import Optional
 
 from . import computer, voice
@@ -186,6 +188,19 @@ GET_USER = "[get the user]"
 JOIN_WAIT = 90.0
 RATE = voice.SAMPLE_RATE
 BLOCK = 0.1  # seconds of sound read at a time
+# How long the other side has to talk over Flash before what they said is
+# listened to: a shorter sound is a click or a breath, never a word.
+BARGE_LEAST = 0.4
+# What a listening model writes for a noise on the line: alone, these are
+# not anyone saying something.
+NOISE_WORDS = {"uh", "um", "umm", "hm", "hmm", "mm", "mmm", "ah", "er",
+               "erm", "eh", "the", "a"}
+# Said while someone else talks, to show they are listening: these never
+# stop Flash mid-sentence, as they would not stop a person.
+BACKCHANNEL = {"yeah", "yes", "yep", "yup", "ok", "okay", "right", "sure",
+               "mhm", "mhmm", "mm-hm", "mm-hmm", "uh-huh", "uhhuh", "huh", "oh", "alright", "cool",
+               "nice", "great", "i", "see", "got", "it", "ah", "wow",
+               "really", "true", "totally", "exactly"}
 CALLS_DIR = FLASH_DIR / "calls"
 
 # Both scripts below read the call's alerts and windows a level at a
@@ -1159,6 +1174,99 @@ def _hide_call_app() -> None:
 # --- Sound ----------------------------------------------------------------
 
 
+def words_in(text: str) -> list[str]:
+    """TEXT's words, as a listening model wrote them: lower case, no
+    marks."""
+
+    return re.findall(r"[a-z0-9]+(?:['-][a-z0-9]+)*", (text or "").lower())
+
+
+def said_something(text: str) -> bool:
+    """Whether TEXT, what was heard, has a word in it someone said, not
+    only a noise on the line written down as one."""
+
+    return any(word not in NOISE_WORDS for word in words_in(text))
+
+
+def cuts_in(heard: str, saying: str) -> bool:
+    """Whether HEARD, said while Flash was SAYING its reply, is the other
+    side cutting in: words of their own, not an "mm-hm", a noise, or
+    Flash's own voice coming back down the line."""
+
+    mine = set(words_in(saying))
+    meant = [w for w in words_in(heard) if w not in NOISE_WORDS]
+    theirs = [w for w in meant if w not in mine and w not in BACKCHANNEL]
+    # An echo heard a little wrong still has most of Flash's own words.
+    return bool(theirs) and len(theirs) * 2 >= len(meant)
+
+
+class _Barge:
+    """Listens to the other side while Flash speaks: once they have
+    talked for a moment, what they said is written down, on a thread of
+    its own, and Flash stops only if it was words of their own."""
+
+    def __init__(self, line: "Line", saying: str) -> None:
+        self.line = line
+        self.saying = saying
+        self.heard = bytearray()
+        self.loud = 0.0
+        self.quiet = 0.0
+        self.checking: Optional[threading.Thread] = None
+        self.verdict: Optional[bool] = None
+        base = voice.silence_threshold()
+        floor = getattr(line, "floor", None)
+        self.bar = max(base, (floor or 0.0) * 2.5)
+
+    def _check(self, pcm: bytes) -> None:
+        try:
+            text, why = voice.transcribe(
+                voice._resample(pcm, self.line.device_rate, RATE))
+        except Exception:  # noqa: BLE001 -- never in Flash's way
+            text, why = "", "failed"
+        self.verdict = not why and cuts_in(text, self.saying)
+
+    def look(self) -> bool:
+        """Whether Flash should stop now: they cut in with words."""
+
+        if self.verdict is not None:
+            if self.verdict:
+                return True
+            # Not words of theirs: Flash carries on, listening afresh.
+            self.verdict, self.checking = None, None
+            self.heard.clear()
+            self.loud = self.quiet = 0.0
+        stream = getattr(self.line, "stream", None)
+        frames = int(self.line.device_rate * BLOCK)
+        try:
+            available = int(stream.read_available)
+        except Exception:  # noqa: BLE001 -- a stream that cannot say
+            return False
+        while available >= frames:
+            block, _ = stream.read(frames)
+            block = bytes(block)
+            available -= frames
+            if self.checking is not None:
+                self.heard += block
+                continue
+            if voice._level(block) > self.bar:
+                self.heard += block
+                self.loud += BLOCK
+                self.quiet = 0.0
+            elif self.heard:
+                self.heard += block
+                self.quiet += BLOCK
+                if self.quiet >= 0.5 and self.loud < BARGE_LEAST:
+                    # A click or a breath, and quiet again.
+                    self.heard.clear()
+                    self.loud = self.quiet = 0.0
+        if self.checking is None and self.loud >= BARGE_LEAST:
+            self.checking = threading.Thread(
+                target=self._check, args=(bytes(self.heard),), daemon=True,
+                name="call barge-in")
+            self.checking.start()
+        return False
+
+
 class Line:
     """The call's sound, both ways: what the other side says, heard a
     sentence at a time, and Flash's voice into the call."""
@@ -1257,13 +1365,19 @@ class Line:
                 self.monitor.write(pcm)
 
     def _play(self, write: Callable[[bytes], None], pcm: bytes,
-              rate: int) -> bool:
-        """PCM through WRITE a block at a time, so a halt or a pause cuts
-        it short. Whether it all played."""
+              rate: int, barge: Optional[_Barge] = None) -> bool:
+        """PCM through WRITE a block at a time, so a halt, a pause, or
+        the other side cutting in with words (BARGE) cuts it short.
+        Whether it all played."""
 
         step = max(1, int(rate * BLOCK)) * 2
         for at in range(0, len(pcm), step):
-            if self._halted() or self._paused():
+            if self._halted() or self._paused() or \
+                    getattr(self, "barged", b""):
+                return False
+            if barge is not None and barge.look():
+                # What they said so far is the start of what is heard.
+                self.barged = bytes(barge.heard)
                 return False
             write(pcm[at:at + step])
         return True
@@ -1273,6 +1387,19 @@ class Line:
         """What the other side says next, once they pause: "" if they
         say nothing for LONGEST seconds."""
 
+        until = time.monotonic() + longest
+        while True:
+            text = self._hear_once(max(BLOCK, until - time.monotonic()),
+                                   stopping)
+            # A noise written down as a word is not their turn: Flash
+            # keeps listening, rather than answering nobody.
+            if not text or said_something(text):
+                return text
+            if time.monotonic() >= until:
+                return ""
+
+    def _hear_once(self, longest: float,
+                   stopping: Callable[[], bool]) -> str:
         base = voice.silence_threshold()
         pause = pause_seconds()
         # The line's own hiss sets the bar too, so a noisy line is not
@@ -1280,7 +1407,9 @@ class Line:
         # the first moments of the line, and kept up after.
         floor = getattr(self, "floor", None)
         learning: list[float] = []
-        heard = bytearray()
+        # Cut in on Flash: what they said over it starts their turn.
+        heard = bytearray(getattr(self, "barged", b"") or b"")
+        self.barged = b""
         quiet = 0.0
         waited = 0.0
         frames = int(self.device_rate * BLOCK)
@@ -1330,11 +1459,61 @@ class Line:
             raise CallError(why)
         self.play(wav)
 
-    def play(self, wav: bytes) -> None:
-        """WAV, already spoken, into the call."""
+    def say_all(self, items: Iterable[tuple[str, Optional[bytes]]]
+                ) -> tuple[list[str], bool]:
+        """Each of ITEMS, (a sentence, its WAV or None to speak it here),
+        into the call the moment it is ready: the next is written and
+        spoken while this one plays, so Flash starts talking after one
+        short sentence, not the whole reply. What was said, and whether
+        all of it was (not when the other side cut in with words, or
+        Flash was halted or paused)."""
+
+        made: Queue = Queue()
+        done = threading.Event()
+
+        def make() -> None:
+            try:
+                for text, wav in items:
+                    if done.is_set() or self._halted() or self._paused():
+                        break
+                    why = ""
+                    if wav is None:
+                        wav, why = voice.synthesize(voice.speakable(text))
+                    made.put((text, wav, why))
+            except Exception as exc:  # noqa: BLE001 -- handed over
+                made.put((None, b"", exc))
+            finally:
+                made.put(None)
+
+        threading.Thread(target=make, daemon=True, name="call voice").start()
+        said: list[str] = []
+        try:
+            while True:
+                try:
+                    job = made.get(timeout=BLOCK)
+                except Empty:
+                    if self._halted() or self._paused():
+                        return said, False
+                    continue
+                if job is None:
+                    return said, True
+                text, wav, why = job
+                if isinstance(why, BaseException):
+                    raise why
+                if why:
+                    raise CallError(why)
+                said.append(text)
+                if not self.play(wav, saying=" ".join(said)):
+                    return said, False
+        finally:
+            done.set()
+
+    def play(self, wav: bytes, saying: str = "") -> bool:
+        """WAV, already spoken, into the call. Said as SAYING, the other
+        side can cut in on it with words. Whether it all played."""
 
         if not wav or self._halted() or self._paused():
-            return
+            return not wav and not self._halted() and not self._paused()
         with wave.open(io.BytesIO(wav)) as read:
             rate = read.getframerate()
             pcm = read.readframes(read.getnframes())
@@ -1344,18 +1523,23 @@ class Line:
         heard = threading.Thread(target=self._play, daemon=True, args=(
             self._monitor, voice._resample(pcm, rate, self.device_rate),
             self.device_rate))
+        barge = _Barge(self, saying) if saying else None
         with out:
             heard.start()
-            if self._play(out.write, pcm, rate):
+            played = self._play(out.write, pcm, rate, barge)
+            if played:
                 # Played out before the next word is listened for.
                 time.sleep(0.15)
         heard.join(timeout=5)
+        if getattr(self, "barged", b""):
+            return False
         # Its own voice, still on its way back through the call, is not
         # what the other side said.
         with contextlib.suppress(Exception):
             frames = int(self.device_rate * BLOCK)
             while self.stream.read_available >= frames:
                 self.stream.read(frames)
+        return played
 
 
 # --- Talking ----------------------------------------------------------------
@@ -1441,9 +1625,10 @@ def _instructions(call: Call, user: str, greeted: str = "") -> str:
                  "greet or introduce yourself again: carry straight on "
                  "with why, in a sentence or two. ")
     else:
-        first = ("- First, say plainly that you are an automated assistant "
-                 f"calling (or answering) for {user}, and why, in a short "
-                 "greeting. ")
+        first = ("- Your first words, the moment they pick up: one short "
+                 "sentence saying plainly that you are an automated "
+                 f"assistant calling (or answering) for {user}, and why. "
+                 "Then stop and let them answer. ")
     return (
         f"You are an AI assistant on a phone call. {opening} "
         f"What {user} wants from it: "
@@ -1451,6 +1636,15 @@ def _instructions(call: Call, user: str, greeted: str = "") -> str:
         f"{first}Never claim to be {user} or a person.\n"
         "- Talk as people do on the phone: one or two short sentences, "
         "then let them answer. No lists, no markdown, nothing to read.\n"
+        "- Start each reply with a short first sentence of a few words "
+        "that reacts to what they just said (\"Oh, okay.\", \"Got it.\", "
+        "\"Sure, one sec.\", \"Ah, I see.\"), varied, never the same twice "
+        "in a row: it is said aloud while you finish the rest.\n"
+        "- Sound like a relaxed, friendly person: contractions, plain "
+        "words, answer what they asked first, one question at a time, "
+        "and never repeat back everything they said.\n"
+        "- If you are told they cut in on you, do not start over: answer "
+        "what they said, and only finish your point if it still matters.\n"
         f"- Agree to nothing {user} did not ask for: no payments, no "
         "personal details, no promises. Say you will pass it on.\n"
         f"- If they ask to speak to {user} themselves, or something needs "
@@ -1521,6 +1715,24 @@ def _join_timed_out(call: Call, line, user: str) -> bool:
 
 def _reply(call: Call, user: str, ask: Callable[[list[dict]], str],
            greeted: str = "") -> str:
+    return "".join(_reply_pieces(call, user, ask, greeted)).strip()
+
+
+def _reply_pieces(call: Call, user: str, ask: Callable[[list[dict]], str],
+                  greeted: str = "") -> Iterator[str]:
+    """Flash's next words on CALL, as the model writes them: a piece at a
+    time where ASK can (its `stream`), so they can be spoken from the
+    first sentence on."""
+
+    messages = _messages(call, user, greeted)
+    streamed = getattr(ask, "stream", None)
+    if callable(streamed):
+        yield from streamed(messages)
+    else:
+        yield ask(messages)
+
+
+def _messages(call: Call, user: str, greeted: str = "") -> list[dict]:
     messages = [{"role": "system",
                  "content": _instructions(call, user, greeted)}]
     for who, said in call.lines:
@@ -1531,7 +1743,52 @@ def _reply(call: Call, user: str, ask: Callable[[list[dict]], str],
                          "content": said})
     if not call.lines or call.lines[-1][0] in ("Flash", NOTE):
         messages.append({"role": "user", "content": "(silence on the line)"})
-    return ask(messages).strip()
+    return messages
+
+
+# Where one sentence ends and the next begins, as it is written.
+_SENTENCE_END = re.compile(r"(?<=[.!?])[\"')\]]*\s+")
+
+
+def sentences_of(pieces: Iterable[str]) -> Iterator[str]:
+    """PIECES of a reply, as the model writes them, a whole sentence at a
+    time: each as soon as it is finished, the rest at the end."""
+
+    rest = ""
+    for piece in pieces:
+        rest += str(piece or "")
+        found = _SENTENCE_END.split(rest)
+        for sentence in found[:-1]:
+            if sentence.strip():
+                yield sentence.strip()
+        rest = found[-1]
+    if rest.strip():
+        yield rest.strip()
+
+
+_MARKERS = (HANG_UP, GET_USER, STAY_SILENT)
+
+
+def plain(text: str) -> str:
+    """TEXT with the markers Flash's reply may carry taken out: what is
+    said aloud."""
+
+    for marker in _MARKERS:
+        text = re.sub(re.escape(marker), "", text, flags=re.I)
+    return " ".join(text.split())
+
+
+def _first_items(call: Call, user: str, ask: Callable[[list[dict]], str]
+                 ) -> Iterator[tuple[str, Optional[bytes]]]:
+    """What Flash says first on CALL, a sentence at a time, to be spoken:
+    the fixed greeting first, without waiting on the model."""
+
+    greeting = _greeting(call, user)
+    if greeting:
+        yield greeting, None
+    for sentence in sentences_of(
+            _reply_pieces(call, user, ask, greeted=greeting)):
+        yield sentence, None
 
 
 def _first_words(call: Call, user: str,
@@ -1549,36 +1806,97 @@ def _first_words(call: Call, user: str,
 class _Opening:
     """Flash's first words on CALL, written and spoken on a thread of their
     own while the call is still dialling or being set up, so they are said
-    the moment it is live, with no silence first."""
+    the moment it is live, with no silence first. A fixed greeting is
+    spoken at once, without waiting on the model; the model's words follow
+    a sentence at a time."""
 
     def __init__(self, call: Call, user: str,
                  ask: Callable[[list[dict]], str]) -> None:
-        self.got: Optional[tuple[str, bytes]] = None
         self.since = time.monotonic()
+        self.made: Queue = Queue()
+        self.failed = False
+        self.first = threading.Event()
         self._thread = threading.Thread(
             target=self._ready, args=(call, user, ask), daemon=True,
             name="call opening")
         self._thread.start()
 
+    def _add(self, sentence: str) -> None:
+        said = plain(sentence)
+        wav = b""
+        if said:
+            wav, why = voice.synthesize(voice.speakable(said))
+            if why:
+                wav = b""
+        self.made.put((sentence, wav or None))
+        self.first.set()
+
     def _ready(self, call: Call, user: str,
                ask: Callable[[list[dict]], str]) -> None:
         try:
-            said = _first_words(call, user, ask)
-            plain = said.replace(HANG_UP, "").replace(
-                HANG_UP.title(), "").strip()
-            wav = b""
-            if plain:
-                wav, why = voice.synthesize(voice.speakable(plain))
-                if why:
-                    wav = b""
-            self.got = (said, wav or b"")
-            _mark("first words ready", self.since)
+            greeting = _greeting(call, user)
+            if greeting:
+                self._add(greeting)
+            first = True
+            for sentence in sentences_of(
+                    _reply_pieces(call, user, ask, greeted=greeting)):
+                self._add(sentence)
+                if first:
+                    _mark("first words ready", self.since)
+                    first = False
         except Exception:  # noqa: BLE001  (talk() asks again, as before)
-            self.got = None
+            self.failed = True
+        finally:
+            self.made.put(None)
+            self.first.set()
 
-    def get(self) -> Optional[tuple[str, bytes]]:
-        self._thread.join(timeout=60)
-        return self.got
+    def wait(self, seconds: float = 60) -> None:
+        """Until its first sentence can be said (or it failed)."""
+
+        self.first.wait(seconds)
+
+    def items(self) -> Iterator[tuple[str, Optional[bytes]]]:
+        """Each sentence of the opening and its WAV (None when it could
+        not be spoken ahead), as it is ready."""
+
+        while True:
+            try:
+                got = self.made.get(timeout=60)
+            except Empty:
+                self.failed = True
+                return
+            if got is None:
+                return
+            yield got
+
+
+def _say_turn(line, items: Iterable[tuple[str, Optional[bytes]]]
+              ) -> tuple[str, str, bool]:
+    """ITEMS, a reply's sentences and their WAVs where already made, said
+    into the call: (the whole reply as written, markers and all; what was
+    said aloud; whether all of it was, not cut off)."""
+
+    written: list[str] = []
+
+    def spoken() -> Iterator[tuple[str, Optional[bytes]]]:
+        for text, wav in items:
+            written.append(text)
+            said = plain(text)
+            if said:
+                yield said, wav
+
+    if hasattr(line, "say_all"):
+        said, whole = line.say_all(spoken())
+        return " ".join(written), " ".join(said), whole
+    # A line that can only say a whole reply, or play one made ahead.
+    parts = list(spoken())
+    words = " ".join(text for text, _ in parts)
+    if parts and all(wav for _, wav in parts) and hasattr(line, "play"):
+        for _, wav in parts:
+            line.play(wav)
+    elif words:
+        line.say(words)
+    return " ".join(written), words, True
 
 
 def talk(call: Call, line: Line, user: str, ask: Callable[[list[dict]], str],
@@ -1626,29 +1944,30 @@ def talk(call: Call, line: Line, user: str, ask: Callable[[list[dict]], str],
                 call.say(call.who or "Them", heard)
             continue
         # The first words may be ready already (see _Opening).
-        ready = opening.get() if opening is not None and not call.lines \
-            else None
-        if opening is not None:
+        if opening is not None and not call.lines:
             _mark("talking starts", opening.since)
-        opening = None
-        if ready:
-            said, wav = ready
+            written, said, whole = _say_turn(line, opening.items())
+            if not written and opening.failed:
+                written, said, whole = _say_turn(
+                    line, _first_items(call, user, ask))
         elif not call.lines:
-            said, wav = _first_words(call, user, ask), b""
+            written, said, whole = _say_turn(
+                line, _first_items(call, user, ask))
         else:
-            said, wav = _reply(call, user, ask), b""
-        done = HANG_UP in said.lower()
-        wants_user = GET_USER in said.lower()
-        for marker in (HANG_UP, GET_USER, STAY_SILENT):
-            said = said.replace(marker, "").replace(marker.title(), "")
+            written, said, whole = _say_turn(line, (
+                (sentence, None) for sentence in sentences_of(
+                    _reply_pieces(call, user, ask))))
+        opening = None
+        # Cut off: what they said over it is theirs to answer next, not
+        # a goodbye or a hand-over Flash never got to say.
+        done = whole and HANG_UP in written.lower()
+        wants_user = whole and GET_USER in written.lower()
         # Choosing to say nothing: it only listens, this turn.
-        said = said.strip()
         if said:
             call.say("Flash", said)
-            if wav and hasattr(line, "play"):
-                line.play(wav)
-            else:
-                line.say(said)
+        if not whole and not stopping() and not held():
+            call.lines.append((NOTE, "They cut in before you finished "
+                                     "saying that."))
         if done:
             call.ended = "the call was done"
             break
@@ -1719,7 +2038,7 @@ def place(who: str, goal: str, user: str,
     # First words written and spoken before dialling, so they are said the
     # moment the call is picked up, not seconds into it.
     tell(f"Getting ready to call {shown}…")
-    opening.get()
+    opening.wait()
     if stopping():
         call.ended = "you stopped it"
         return call

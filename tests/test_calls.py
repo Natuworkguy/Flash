@@ -913,8 +913,8 @@ def test_the_first_words_are_ready_before_the_call_is_live(monkeypatch):
 
     # Written and spoken while dialling, before any line is open.
     opening = calls._Opening(call, "Sam", model)
-    assert opening.get() == ("Hi John, this is Flash, calling for Sam.",
-                             b"WAV:Hi John, this is Flash, calling for Sam.")
+    opening.wait()
+    assert opening.first.is_set() and len(asked) == 1
 
     class PlayLine(FakeLine):
         played = []
@@ -1113,3 +1113,163 @@ def test_flash_goes_back_on_when_the_user_does_not_join(monkeypatch):
     assert any("can't come to the phone" in m["content"] for m in asked[-1]
                if m["role"] == "system")  # nosec B101
     assert line.said[-1].startswith("Sorry, Sam can't come")  # nosec B101
+
+
+# --- Quicker, and cut off only by words ----------------------------------
+
+
+def test_a_reply_is_spoken_a_sentence_at_a_time_as_it_is_written():
+    pieces = ["Oh, ok", "ay. Sam is runn", "ing late! Be there ", "soon"]
+    assert list(calls.sentences_of(pieces)) == [
+        "Oh, okay.", "Sam is running late!", "Be there soon"]
+    assert calls.plain("Bye now. [hang up]") == "Bye now."
+    assert calls.plain("[Stay Silent]") == ""
+
+
+def test_the_model_is_asked_a_piece_at_a_time_where_it_can():
+    call = calls.Call(who="Ann", number="1", goal="say hi", incoming=False)
+
+    def model(messages):
+        raise AssertionError("asked whole")
+
+    model.stream = lambda messages: iter(["Hi ", "there."])
+    assert calls._reply(call, "Sam", model) == "Hi there."
+
+
+def test_a_fixed_greeting_never_waits_on_the_model(monkeypatch):
+    monkeypatch.setenv("CALL_GREETING_MODE", "default")
+    monkeypatch.setattr(calls.voice, "synthesize",
+                        lambda text: (b"WAV:" + text.encode(), ""))
+    gate = calls.threading.Event()
+
+    def model(messages):
+        gate.wait(10)
+        return "Sam is running late."
+
+    call = calls.Call(who="John", number="1", goal="say I'm late",
+                      incoming=False)
+    opening = calls._Opening(call, "Sam", model)
+    opening.wait(5)
+    # Ready to say while the model is still writing.
+    assert opening.first.is_set() and not gate.is_set()
+    first = next(opening.items())
+    assert first[0].startswith("Hi, this is an automated assistant")
+    gate.set()
+    assert [text for text, _ in opening.items()] == ["Sam is running late."]
+
+
+def test_flash_starts_talking_before_the_reply_is_written(monkeypatch):
+    line = _bare_line()
+    out = Out()
+    line.sd = type("SD", (), {"RawOutputStream": lambda self, **k: out})()
+    line.stream = FakeStream([0] * 100)
+    monkeypatch.setattr(calls.voice, "synthesize", lambda t: (_wav(300), ""))
+    monkeypatch.setattr(calls.time, "sleep", lambda s: None)
+    gate = calls.threading.Event()
+    heard_first = []
+
+    def written():
+        yield "Okay.", None
+        # The first sentence is already being said.
+        deadline = calls.time.monotonic() + 5
+        while not out.wrote and calls.time.monotonic() < deadline:
+            gate.wait(0.01)
+        heard_first.append(bool(out.wrote))
+        yield "Here is the rest.", None
+
+    said, whole = line.say_all(written())
+    assert heard_first == [True] and whole
+    assert said == ["Okay.", "Here is the rest."]
+
+
+def test_what_cuts_in_is_words_of_their_own():
+    saying = "Sam is running about fifteen minutes late."
+    assert calls.cuts_in("wait hold on", saying)
+    assert calls.cuts_in("no", saying)
+    # Listening noises, and noises, never stop Flash.
+    assert not calls.cuts_in("mm-hm yeah", saying)
+    assert not calls.cuts_in("uh", saying)
+    assert not calls.cuts_in("", saying)
+    # Its own voice coming back down the line, heard a little wrong.
+    assert not calls.cuts_in("sam is running about fifteen minute", saying)
+
+
+def test_a_noise_written_down_is_not_their_turn(monkeypatch):
+    line = calls.Line.__new__(calls.Line)
+    line.device_rate = 1000
+    # A click, quiet, then someone talking, then quiet.
+    line.stream = FakeStream([0] * 10 + [6000] * 3 + [0] * 20
+                             + [6000] * 10 + [0] * 2000)
+    monkeypatch.setattr(calls.voice, "silence_threshold", lambda: 500.0)
+    said = iter(["the", "Hi, who is this?"])
+    monkeypatch.setattr(calls.voice, "transcribe",
+                        lambda pcm: (next(said), ""))
+    assert line.hear(longest=60) == "Hi, who is this?"
+
+
+class Talking:
+    """The call's sound while Flash speaks: someone talking over it."""
+
+    def __init__(self, loud):
+        self.loud = loud
+        self.left = 50000
+
+    @property
+    def read_available(self):
+        return min(1000, self.left)
+
+    def read(self, frames):
+        import array
+        self.left -= frames
+        return array.array("h", [self.loud] * frames).tobytes(), False
+
+
+def _talked_over(monkeypatch, heard):
+    line = _bare_line()
+    out = Out()
+    line.sd = type("SD", (), {"RawOutputStream": lambda self, **k: out})()
+    line.stream = Talking(6000)
+    monkeypatch.setattr(calls.voice, "silence_threshold", lambda: 500.0)
+    monkeypatch.setattr(calls.voice, "transcribe", lambda pcm: (heard, ""))
+    monkeypatch.setattr(calls.time, "sleep", lambda s: None)
+    played = line.play(_wav(20000), saying="Sam is running late today.")
+    return line, out, played
+
+
+def test_flash_stops_when_they_cut_in_with_words(monkeypatch):
+    line, out, played = _talked_over(monkeypatch, "wait, which Sam?")
+    assert not played and len(out.wrote) < 200
+    # What they said over it is kept for their turn.
+    assert line.barged
+
+
+def test_flash_talks_on_over_its_own_echo_and_an_mm_hm(monkeypatch):
+    for heard in ("sam is running late", "mm-hm", ""):
+        line, out, played = _talked_over(monkeypatch, heard)
+        assert played and not getattr(line, "barged", b"")
+
+
+def test_cut_off_flash_answers_what_they_said_not_a_goodbye():
+    call = calls.Call(who="Ann", number="1", goal="say hi", incoming=False)
+
+    class CutLine(FakeLine):
+        def __init__(self, heard):
+            super().__init__(heard)
+            self.cut = True
+
+        def say_all(self, items):
+            items = list(items)
+            if self.cut:
+                self.cut = False
+                return [items[0][0]], False
+            self.said.extend(text for text, _ in items)
+            return [text for text, _ in items], True
+
+    replies = iter(["Hi Ann. I'm calling for Sam. Bye! [hang up]",
+                    "Sure, I'm an assistant. Bye! [hang up]"])
+    line = CutLine(["Sorry, who?"])
+    calls.talk(call, line, "Sam", lambda m: next(replies))
+    assert call.lines[0] == ("Flash", "Hi Ann.")
+    assert call.lines[1][0] == calls.NOTE
+    assert call.lines[2] == ("Ann", "Sorry, who?")
+    assert call.ended == "the call was done"
