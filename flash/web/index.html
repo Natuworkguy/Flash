@@ -5725,7 +5725,18 @@ window.addEventListener("popstate", () => {
 });
 
 function pref(key, fallback) { try { return localStorage.getItem("flash-" + key) ?? fallback; } catch (_) { return fallback; } }
-function savePref(key, value) { try { localStorage.setItem("flash-" + key, value); } catch (_) { /* per viewer only */ } }
+// Settings the page once kept in each browser. Flash keeps them now, so
+// every page and /settings in the terminal share them; this browser keeps
+// a copy, for the moment before Flash answers.
+const SHARED_PREFS = ["theme", "look", "voice-look", "chess-style", "model-tree", "tree-bare", "hidden-models", "wake", "developer"];
+function savePref(key, value) {
+  try { localStorage.setItem("flash-" + key, value); } catch (_) { /* per viewer only */ }
+  const kept = info.page_prefs;
+  if (SHARED_PREFS.includes(key) && kept && kept[key] !== String(value)) {
+    kept[key] = String(value);
+    command("page-prefs", "set", null, { key, value: String(value) }).catch(() => { /* this browser keeps it */ });
+  }
+}
 document.documentElement.dataset.chessStyle = pref("chess-style", "carved");
 
 // ---------------------------------------------------------------------------
@@ -18717,7 +18728,7 @@ const DEV_KEY = "flash-developer";
 const DEV_TAPS = 7;
 const devTaps = { count: 0, last: 0 };
 function devOn() { try { return localStorage.getItem(DEV_KEY) === "1"; } catch (_) { return false; } }
-function setDev(on) { try { if (on) localStorage.setItem(DEV_KEY, "1"); else localStorage.removeItem(DEV_KEY); } catch (_) { /* this visit */ } }
+function setDev(on) { savePref("developer", on ? "1" : ""); }
 function tapVersion() {
   if (devOn()) { toast("Developer mode is already on. The Developer tab is in Settings."); return; }
   const now = Date.now();
@@ -24668,6 +24679,7 @@ async function loadState() {
   for (const c of state.chats) chats.set(c.id, c);
   order = state.chats.map((c) => c.id);
   info = state.status;
+  takeSharedPrefs();
   // A palette an extension brings is only known once the server says.
   if (!PALETTES.some((p) => p.id === look.palette)) applyLook();
   projects = state.projects || [];
@@ -24693,6 +24705,49 @@ async function loadState() {
 }
 let checkedRings = false;
 
+// What Flash keeps for the page, changed in another page or the terminal:
+// taken into this browser and shown. A browser that has its own from
+// before Flash kept them hands each over the first time.
+const offeredPrefs = new Set();
+function takeSharedPrefs() {
+  const kept = info.page_prefs;
+  if (!kept) return;
+  for (const key of SHARED_PREFS) {
+    let mine = null;
+    try { mine = localStorage.getItem("flash-" + key); } catch (_) { /* nothing kept here */ }
+    if (!(key in kept)) {
+      if (mine !== null && !offeredPrefs.has(key)) {
+        offeredPrefs.add(key);
+        command("page-prefs", "set", null, { key, value: mine }).catch(() => { /* this browser keeps it */ });
+      }
+      continue;
+    }
+    if (mine === kept[key]) continue;
+    try { localStorage.setItem("flash-" + key, kept[key]); } catch (_) { /* shown this visit */ }
+    showSharedPref(key, kept[key]);
+  }
+}
+
+function showSharedPref(key, value) {
+  if (key === "theme") {
+    themeChoice = value || "system";
+    markThemeCards();
+    const next = resolveTheme(themeChoice);
+    if (next !== document.documentElement.dataset.theme) wipeTheme(next);
+  } else if (key === "look") {
+    look = readLook();
+    applyLook();
+    followScene();
+    document.querySelector(".palette-grid")?.redraw?.();
+  } else if (key === "chess-style") {
+    document.documentElement.dataset.chessStyle = value || "carved";
+  } else if (key === "voice-look") {
+    drawVoiceLook();
+  } else if (key === "wake") {
+    if (value === "on") startWake(); else if (wake.on) stopWake();
+  }
+}
+
 let liteTimer = null;
 function refreshLite() {
   clearTimeout(liteTimer);
@@ -24700,6 +24755,7 @@ function refreshLite() {
     const state = await api("/api/state?lite=1").catch(() => null);
     if (!state) return;
     info = state.status;
+    takeSharedPrefs();
     if (!PALETTES.some((p) => p.id === look.palette)) applyLook();
     projects = state.projects || [];
     sparkList = state.sparks || [];

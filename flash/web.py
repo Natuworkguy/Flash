@@ -91,6 +91,7 @@ from . import (
     meeting,
     memory,
     modelchain,
+    page_prefs,
     paths,
     pings,
     progress,
@@ -6464,6 +6465,9 @@ def status(ai) -> dict:
         # turns, and every one there is to pick from.
         "loader": loaders.chosen(),
         "loader_morph": loaders.morphing(),
+        # What the page once kept in each browser: its look, voice
+        # mode's, chess pieces, the model picker, listening in the page.
+        "page_prefs": page_prefs.read(),
         "loader_eggs": loaders.eggs_on(),
         "loader_tasks": loaders.tasks_shown(),
         "think_auto": tools_think_auto(),
@@ -8699,6 +8703,19 @@ def command(session: Session, body: dict, browser: str = "") -> dict:
         computeruse.set_enabled(arg in ("on", "1", "true"))
         session.hub.publish({"type": "status"})
         return _computer_use()
+
+    if name == "page-prefs":
+        # The page's look and the like, kept by Flash so every page and
+        # the terminal share them: "set" with a key and value, or read.
+        if arg == "set":
+            try:
+                prefs = page_prefs.put(str(body.get("key") or ""),
+                                       body.get("value"))
+            except page_prefs.PrefError as exc:
+                raise ValueError(str(exc)) from None
+            session.hub.publish({"type": "status"})
+            return {"page_prefs": prefs}
+        return {"page_prefs": page_prefs.read()}
 
     if name == "keep-awake-setting":
         # Keep the Mac awake while Flash serves, for the watch and calls.

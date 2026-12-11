@@ -441,7 +441,7 @@ def run(panel: Optional[sp.Panel] = None, page: str = "",
             return
         kind = setting.kind
         if kind == "browser":
-            tell("The page keeps this in each browser: set it in the page.")
+            tell("Only the page can do this: it uses the browser itself.")
         elif kind == "info":
             tell(row.shows)
         elif kind == "switch":

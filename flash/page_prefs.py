@@ -1,0 +1,164 @@
+"""Settings the web page once kept in each browser, now kept by Flash.
+
+The look (theme, palette, accent, fonts and layout), voice mode's look,
+chess pieces, the model picker's layout, listening for the wake word in
+the page and developer mode. Kept here, every page and /settings in the
+terminal see and change the same ones. Each value is the text the page
+keeps for it; the page still caches them in its browser.
+"""
+
+from __future__ import annotations
+
+import json
+import threading
+from collections.abc import Callable
+from typing import Any
+
+from . import workspace
+
+FILE = "page-prefs.json"
+
+THEMES = ("system", "light", "dark")
+VOICE_LOOKS = ("orb", "companion")
+CHESS_STYLES = ("carved", "metal", "classic")
+
+# The look's parts and what each may be. A palette can come from an
+# extension, so any short id is kept, and the page falls back to Flash's.
+LOOK_CHOICES = {
+    "font": ("sans", "rounded", "serif", "mono", "system"),
+    "size": ("s", "m", "l", "xl"),
+    "width": ("narrow", "default", "wide", "full"),
+    "density": ("compact", "default", "roomy"),
+    "corners": ("square", "default", "round"),
+}
+LOOK_DEFAULT = {"palette": "flash", "accent": "", "font": "sans",
+                "size": "m", "width": "default", "density": "default",
+                "corners": "default"}
+
+_lock = threading.Lock()
+
+
+class PrefError(ValueError):
+    """A key the page doesn't keep, or a value it can't use."""
+
+
+def _one_of(*allowed: str) -> Callable[[str], str]:
+    def check(value: str) -> str:
+        if value not in allowed:
+            raise PrefError("Pick one of: " + ", ".join(
+                a or '""' for a in allowed) + ".")
+        return value
+    return check
+
+
+def _id(value: Any) -> str:
+    text = str(value or "").strip()
+    if len(text) > 64 or not all(c.isalnum() or c in "-_." for c in text):
+        raise PrefError(f"{text!r} isn't a palette name.")
+    return text
+
+
+def _color(value: Any) -> str:
+    text = str(value or "").strip().lower()
+    if text and not (len(text) == 7 and text[0] == "#" and all(
+            c in "0123456789abcdef" for c in text[1:])):
+        raise PrefError("An accent is a color like #4f8ef7, or empty for "
+                        "the palette's own.")
+    return text
+
+
+def _look(value: str) -> str:
+    try:
+        given = json.loads(value or "{}")
+    except ValueError:
+        raise PrefError("The look is a JSON object.") from None
+    if not isinstance(given, dict):
+        raise PrefError("The look is a JSON object.")
+    kept: dict[str, Any] = {}
+    for key, part in given.items():
+        if key in ("palette", "beforeScene"):
+            kept[key] = _id(part)
+        elif key == "accent":
+            kept[key] = _color(part)
+        elif key == "syncScene":
+            kept[key] = bool(part)
+        elif key in LOOK_CHOICES:
+            if part not in LOOK_CHOICES[key]:
+                raise PrefError(f"{key} is one of: "
+                                + ", ".join(LOOK_CHOICES[key]) + ".")
+            kept[key] = part
+    return json.dumps(kept, separators=(",", ":"))
+
+
+def _models(value: str) -> str:
+    try:
+        given = json.loads(value or "[]")
+    except ValueError:
+        raise PrefError("Hidden models are a JSON list of names.") from None
+    if not isinstance(given, list) or not all(
+            isinstance(m, str) and m.strip() for m in given):
+        raise PrefError("Hidden models are a JSON list of names.")
+    return json.dumps(sorted({m.strip() for m in given})[:500],
+                      separators=(",", ":"))
+
+
+# Each key the page keeps, by its own name, and how a value is checked.
+KEYS: dict[str, Callable[[str], str]] = {
+    "theme": _one_of(*THEMES),
+    "look": _look,
+    "voice-look": _one_of(*VOICE_LOOKS),
+    "chess-style": _one_of(*CHESS_STYLES),
+    "model-tree": _one_of("0", "1"),
+    "tree-bare": _one_of("0", "1"),
+    "hidden-models": _models,
+    "wake": _one_of("on", ""),
+    "developer": _one_of("1", ""),
+}
+
+
+def _path():
+    return workspace.store() / FILE
+
+
+def read() -> dict[str, str]:
+    """Every key that has been set, with its value."""
+
+    try:
+        found = json.loads(_path().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(found, dict):
+        return {}
+    return {k: v for k, v in found.items()
+            if k in KEYS and isinstance(v, str)}
+
+
+def put(key: str, value: Any) -> dict[str, str]:
+    """Set KEY to VALUE, checked; returns them all."""
+
+    if key not in KEYS:
+        raise PrefError(f"The page keeps no setting called {key!r}.")
+    checked = KEYS[key](str(value if value is not None else ""))
+    with _lock:
+        prefs = read()
+        prefs[key] = checked
+        path = _path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temp = path.with_suffix(".tmp")
+        temp.write_text(json.dumps(prefs, indent=1), encoding="utf-8")
+        temp.replace(path)
+    return prefs
+
+
+def look() -> dict[str, Any]:
+    """The look, with every part filled in."""
+
+    try:
+        given = json.loads(read().get("look") or "{}")
+    except ValueError:
+        given = {}
+    return {**LOOK_DEFAULT, **(given if isinstance(given, dict) else {})}
+
+
+def set_look(**change: Any) -> dict[str, str]:
+    return put("look", json.dumps({**look(), **change}))

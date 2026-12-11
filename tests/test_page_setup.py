@@ -49,6 +49,7 @@ const closeTeamChat = () => {
 const openPhone = () => said.opened.push("phone");
 const showSettings = (tab) => said.opened.push(`settings:${tab}`);
 const openForm = () => said.opened.push("form");
+const savePref = (key, value) => localStorage.setItem("flash-" + key, value);
 
 function addNode(parent, tag, attrs) {
   const n = document.createElement(tag);

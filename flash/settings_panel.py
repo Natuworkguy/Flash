@@ -7,10 +7,11 @@ those same commands. `/settings` in the terminal draws from it
 (settings_view), so a setting has one home and one way to change it,
 whichever side changes it.
 
-A few things the page keeps in the browser itself (its theme, colors,
-fonts, model picker layout, the microphone it listens on). Those are
-listed too, marked as kept in the browser, so nothing in the page is
-missing here without a word.
+The look, the model picker's layout and the like, once kept in each
+browser, are kept by Flash now (page_prefs) and change here too. What
+only a browser can do (its notification permission, recording from its
+microphone) is listed, marked as done in the page, so nothing in the
+page is missing here without a word.
 
 Where the commands run: in the web server this terminal started, if it
 did; else in the web server running on this computer, over its own API,
@@ -29,7 +30,7 @@ from typing import Any, Optional
 # What each kind of setting is: a switch is on or off; a choice is one of
 # its choices; a number is within LOW and HIGH; text and secret are typed
 # (a secret is never shown); an action is a button; a form asks for its
-# fields, then runs; info only shows; browser is kept in the browser.
+# fields, then runs; info only shows; browser is done in the page.
 KINDS = ("switch", "choice", "number", "text", "secret", "action", "form",
          "info", "browser")
 
@@ -260,7 +261,7 @@ class Setting:
         if self.kind in ("action", "form"):
             return ""
         if self.kind == "browser":
-            return "kept in the browser"
+            return "done in the page"
         value = self.value(panel)
         if self.kind == "switch":
             return "on" if value else "off"
@@ -378,9 +379,97 @@ def _note(id: str, label: str, about: str = "") -> Setting:
 
 
 def _browser(id: str, label: str, about: str) -> Setting:
-    return Setting(id, label, about + " The page keeps this in each "
-                   "browser, so it's set in the page itself.",
-                   kind="browser")
+    return Setting(id, label, about, kind="browser")
+
+
+# What the page once kept in each browser, now kept by Flash for every
+# page and the terminal (flash/page_prefs.py).
+def _prefs(panel: Panel) -> dict[str, str]:
+    return panel.info.get("page_prefs") or {}
+
+
+def _pref_read(key: str, default: str) -> Reader:
+    def read(panel: Panel) -> Any:
+        found = _prefs(panel).get(key)
+        return default if found is None else found
+    return read
+
+
+def _pref_write(key: str) -> Callable[[Panel, Any], Any]:
+    return lambda p, v: p.run("page-prefs", "set", key=key, value=str(v))
+
+
+def _pref(id: str, label: str, about: str, key: str, default: str,
+          choices: Any) -> Setting:
+    return Setting(id, label, about, kind="choice", choices=choices,
+                   read=_pref_read(key, default), write=_pref_write(key))
+
+
+def _pref_switch(id: str, label: str, about: str, key: str, on: str,
+                 off: str, default: bool = False) -> Setting:
+    return Setting(
+        id, label, about,
+        read=lambda p: _prefs(p).get(key, on if default else off) == on,
+        write=lambda p, v: p.run("page-prefs", "set", key=key,
+                                 value=on if v else off))
+
+
+def _look(panel: Panel) -> dict[str, Any]:
+    from . import page_prefs
+
+    try:
+        given = json.loads(_prefs(panel).get("look") or "{}")
+    except ValueError:
+        given = {}
+    return {**page_prefs.LOOK_DEFAULT,
+            **(given if isinstance(given, dict) else {})}
+
+
+def _set_look(panel: Panel, **change: Any) -> Any:
+    return panel.run("page-prefs", "set", key="look",
+                     value=json.dumps({**_look(panel), **change}))
+
+
+def _look_part(id: str, label: str, about: str, part: str,
+               choices: Any) -> Setting:
+    return Setting(id, label, about, kind="choice", choices=choices,
+                   read=lambda p: _look(p).get(part),
+                   write=lambda p, v: _set_look(p, **{part: v}))
+
+
+PALETTES = [("flash", "Flash"), ("ocean", "Ocean"), ("forest", "Forest"),
+            ("grape", "Grape"), ("rose", "Rose"), ("sunset", "Sunset"),
+            ("sunrise", "Sunrise"), ("midnight", "Midnight"),
+            ("graphite", "Graphite"), ("contrast", "High contrast")]
+
+
+def _palettes(panel: Panel) -> list[tuple[str, str]]:
+    return PALETTES + [(str(t.get("id")), str(t.get("name") or t.get("id")))
+                       for t in panel.info.get("themes") or []]
+
+
+def _follow_scene(panel: Panel, on: bool) -> Any:
+    look = _look(panel)
+    if on:
+        return _set_look(panel, syncScene=True,
+                         beforeScene=look.get("palette") or "flash")
+    return _set_look(panel, syncScene=False, beforeScene="",
+                     palette=look.get("beforeScene") or look.get("palette")
+                     or "flash")
+
+
+def _hidden_read(panel: Panel) -> str:
+    try:
+        found = json.loads(_prefs(panel).get("hidden-models") or "[]")
+    except ValueError:
+        found = []
+    return ", ".join(str(m) for m in found if isinstance(m, str))
+
+
+def _hidden_write(panel: Panel, value: Any) -> Any:
+    names = [n.strip() for n in str(value).replace("\n", ",").split(",")]
+    return panel.run("page-prefs", "set", key="hidden-models",
+                     value=json.dumps([n for n in names if n]))
 
 
 def _onoff(on: Any) -> str:
@@ -639,11 +728,31 @@ def _modes(panel: Panel) -> list[tuple[str, str]]:
 
 GENERAL = Page("general", "General", [
     Section("Appearance", [
-        _browser("general.theme", "Theme",
-                 "Light, dark or the system's."),
-        _browser("general.colors", "Colors, accent, text and layout",
-                 "The page's palette, its accent color, its fonts and "
-                 "how roomy it is."),
+        _pref("general.theme", "Theme", "Light, dark or the system's.",
+              "theme", "system",
+              [("system", "System"), ("light", "Light"), ("dark", "Dark")]),
+        _look_part("general.palette", "Palette", "The page's colors.",
+                   "palette", _palettes),
+        Setting("general.accent", "Accent color",
+                "A color like #4f8ef7, or empty for the palette's own.",
+                kind="text", read=lambda p: _look(p).get("accent") or "",
+                write=lambda p, v: _set_look(p, accent=str(v).strip())),
+        _look_part("general.font", "Text", "The font chats are written in.",
+                   "font", [("sans", "Default"), ("rounded", "Rounded"),
+                            ("serif", "Serif"), ("mono", "Mono"),
+                            ("system", "System")]),
+        _look_part("general.size", "Text size", "", "size",
+                   [("s", "Small"), ("m", "Default"), ("l", "Large"),
+                    ("xl", "Larger")]),
+        _look_part("general.width", "Chat width", "", "width",
+                   [("narrow", "Narrow"), ("default", "Default"),
+                    ("wide", "Wide"), ("full", "Full")]),
+        _look_part("general.density", "Spacing", "Room between blocks.",
+                   "density", [("compact", "Compact"),
+                               ("default", "Default"), ("roomy", "Roomy")]),
+        _look_part("general.corners", "Corners", "", "corners",
+                   [("square", "Square"), ("default", "Default"),
+                    ("round", "Round")]),
         Setting("general.loader", "Loading animation",
                 "What spins while Flash works, here and in the page.",
                 kind="choice", choices=_loaders, read=_key("loader", ""),
@@ -661,8 +770,10 @@ GENERAL = Page("general", "General", [
                 choices=_scenes,
                 read=lambda p: p.info.get("background") or "off",
                 write=lambda p, v: p.run("background", v)),
-        _browser("general.background-colors", "Colors follow the "
-                 "background", "The page takes its colors from the scene."),
+        Setting("general.background-colors", "Colors follow the "
+                "background", "The palette changes with the scene.",
+                read=lambda p: bool(_look(p).get("syncScene")),
+                write=_follow_scene),
     ]),
     Section("Custom instructions", [
         Setting("general.instructions", "Custom instructions",
@@ -809,7 +920,8 @@ GENERAL = Page("general", "General", [
                 read=_notify_read,
                 write=lambda p, v: p.run("notify-limit", str(v).strip())),
         _browser("general.notify-browser", "Notifications in this browser",
-                 "Whether the page shows notifications."),
+                 "Whether a browser shows them is its own permission, so "
+                 "it's allowed in the page."),
         Setting("general.checkin-interests", "What to tell you about",
                 "What check-ins bring up.", kind="text",
                 read=lambda p: p.read("checkins").get("interests") or "",
@@ -857,8 +969,9 @@ GENERAL = Page("general", "General", [
                 "team_brief", "brief-teams-setting", default=True),
     ]),
     Section("Voice", [
-        _browser("general.wake-page", "Listen for the wake word in the page",
-                 "The page listens on this browser's microphone."),
+        _pref_switch("general.wake-page", "Listen for the wake word in "
+                     "the page", "While a page is open, it listens on its "
+                     "browser's microphone.", "wake", "on", ""),
         _read_switch("general.wake-always", "Listen even with no page open",
                      "Flash listens for the wake word on this computer's "
                      "own microphone.", "wake-always"),
@@ -874,7 +987,7 @@ GENERAL = Page("general", "General", [
                 write=lambda p, v: p.run("wake-word", v)),
         _browser("general.wake-teach", "Your voice",
                  "Teaching Flash how you say the wake word uses the "
-                 "page's microphone."),
+                 "page's microphone, so it's done in the page."),
         Setting("general.interrupt-voice", "Interrupting Flash",
                 "In voice mode, what stops Flash mid-sentence.",
                 kind="choice",
@@ -900,12 +1013,16 @@ GENERAL = Page("general", "General", [
         Setting("general.remove-emojis", "Remove emojis",
                 read=lambda p: bool(p.read("remove-dashes").get("emojis")),
                 write=lambda p, on: p.run("remove-emojis", _onoff(on))),
-        _browser("general.voice-look", "Voice mode look",
-                 "How voice mode looks in the page."),
-        _browser("general.chess-pieces", "Chess pieces",
-                 "The pieces chess lessons are drawn with."),
+        _pref("general.voice-look", "Voice mode look",
+              "The orb, or a companion with a face.", "voice-look", "orb",
+              [("orb", "Orb"), ("companion", "Companion")]),
+        _pref("general.chess-pieces", "Chess pieces",
+              "How the pieces look when you play chess.", "chess-style",
+              "carved", [("carved", "Carved"), ("metal", "Gold and silver"),
+                         ("classic", "Classic")]),
         _browser("general.voice-print", "Who's talking",
-                 "Recording your voice print uses the page's microphone."),
+                 "Recording your voice print uses the page's microphone, "
+                 "so it's done in the page."),
     ]),
     Section("Calls", [
         _read_switch("general.call-monitor", "Hear calls on this computer",
@@ -990,8 +1107,15 @@ GENERAL = Page("general", "General", [
                 confirm="Anyone with the link can reach this Flash. Go on?"),
     ]),
     Section("Model picker", [
-        _browser("general.model-tree", "Model picker layout",
-                 "Tree view, shorter names and hidden models."),
+        _pref_switch("general.model-tree", "Extensions' models as a tree",
+                     "Each extension's models under its own name.",
+                     "model-tree", "1", "0"),
+        _pref_switch("general.tree-bare", "Shorter names in the tree",
+                     "Models under an extension without its name in front.",
+                     "tree-bare", "1", "0", default=True),
+        Setting("general.hidden-models", "Hidden models",
+                "Left out of the picker; names separated by commas.",
+                kind="text", read=_hidden_read, write=_hidden_write),
     ]),
     Section("Updates", [
         Setting("general.update-state", "Flash", kind="info",
@@ -1561,8 +1685,9 @@ DEVELOPER = Page("developer", "Developer", [
                 kind="action", write=lambda p, _v: p.run("llamacpp-forget"),
                 shown=lambda p: bool(p.read("dev-info").get("llamacpp")),
                 confirm="Forget the llama.cpp server?"),
-        _browser("developer.mode", "Developer mode",
-                 "Shows this tab in the page, and onboarding tools."),
+        _pref_switch("developer.mode", "Developer mode",
+                     "Shows this tab in the page, and onboarding tools.",
+                     "developer", "1", ""),
     ], rows=_dev_rows),
 ])
 

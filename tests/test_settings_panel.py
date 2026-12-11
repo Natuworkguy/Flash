@@ -7,6 +7,7 @@ command here is one the page's server answers, and a change made here is
 the one the page then shows.
 """
 
+import json
 import re
 import threading
 import time
@@ -164,11 +165,11 @@ def test_every_setting_reads(panel):
 
 
 def test_browser_only_settings_say_so(panel):
-    theme = sp.find(panel, "general.theme")
-    assert theme.kind == "browser"
-    assert theme.shows(panel) == "kept in the browser"
+    mic = sp.find(panel, "general.voice-print")
+    assert mic.kind == "browser"
+    assert mic.shows(panel) == "done in the page"
     with pytest.raises(sp.SettingError):
-        theme.parse(panel, "dark")
+        mic.parse(panel, "on")
 
 
 def test_find_takes_an_id_a_name_or_the_end_of_an_id(panel):
@@ -370,3 +371,66 @@ def test_the_panel_runs_with_keys(panel):
         sv.run(panel)
     panel.forget()
     assert sp.find(panel, "general.think-auto").value(panel) is not before
+
+
+# ------------------------------------------- what the page kept per browser
+
+def test_page_prefs_round_trip_through_the_command(panel):
+    sp.find(panel, "general.theme").change(panel, "light")
+    sp.find(panel, "general.palette").change(panel, "ocean")
+    sp.find(panel, "general.size").change(panel, "xl")
+    sp.find(panel, "general.chess-pieces").change(panel, "metal")
+    sp.find(panel, "general.voice-look").change(panel, "companion")
+    sp.find(panel, "general.model-tree").change(panel, True)
+    sp.find(panel, "general.tree-bare").change(panel, False)
+    sp.find(panel, "general.hidden-models").change(panel, "b, a,,a")
+    sp.find(panel, "general.wake-page").change(panel, True)
+    sp.find(panel, "developer.mode").change(panel, True)
+    again = sp.Panel(sp._Here(web.Session(watch=False), False))
+    kept = again.info["page_prefs"]
+    assert kept["theme"] == "light"
+    assert json.loads(kept["look"])["palette"] == "ocean"
+    assert json.loads(kept["look"])["size"] == "xl"
+    assert kept["chess-style"] == "metal"
+    assert kept["voice-look"] == "companion"
+    assert kept["model-tree"] == "1" and kept["tree-bare"] == "0"
+    assert json.loads(kept["hidden-models"]) == ["a", "b"]
+    assert kept["wake"] == "on" and kept["developer"] == "1"
+    assert sp.find(again, "general.size").value(again) == "xl"
+    assert sp.find(again, "general.hidden-models").value(again) == "a, b"
+    assert sp.find(again, "general.tree-bare").value(again) is False
+
+
+def test_colors_follow_the_background_keeps_the_palette_to_go_back_to(panel):
+    sp.find(panel, "general.palette").change(panel, "grape")
+    sp.find(panel, "general.background-colors").change(panel, True)
+    look = sp._look(panel)
+    assert look["syncScene"] is True and look["beforeScene"] == "grape"
+    sp._set_look(panel, palette="sunset")
+    sp.find(panel, "general.background-colors").change(panel, False)
+    look = sp._look(panel)
+    assert look["syncScene"] is False and look["palette"] == "grape"
+
+
+def test_page_prefs_refuse_what_the_page_cant_use(panel):
+    with pytest.raises(sp.SettingError):
+        sp.find(panel, "general.accent").change(panel, "red")
+    with pytest.raises(ValueError):
+        web.command(web.Session(watch=False),
+                    {"name": "page-prefs", "arg": "set", "key": "nope",
+                     "value": "1"})
+    sp.find(panel, "general.accent").change(panel, "#4F8EF7")
+    assert sp._look(panel)["accent"] == "#4f8ef7"
+
+
+def test_the_page_shares_the_keys_flash_keeps():
+    page = (Path(web.__file__).parent / "web" / "index.html").read_text()
+    found = re.search(r"const SHARED_PREFS = \[([^\]]*)\]", page)
+    assert found
+    keys = re.findall(r'"([^"]+)"', found.group(1))
+    from flash import page_prefs
+    assert sorted(keys) == sorted(page_prefs.KEYS)
+    # Every one the page saves goes through savePref, so Flash hears it.
+    for key in keys:
+        assert f'pref("{key}"' in page or key == "developer", key
+    assert 'savePref("developer"' in page
