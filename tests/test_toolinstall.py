@@ -1,6 +1,8 @@
 # pylint: disable=C0114,C0116
 """Installing and upgrading Ollama and Docker from Settings."""
 
+import time
+
 import pytest
 
 from flash import installer, toolinstall
@@ -10,17 +12,94 @@ def _which(*present):
     return lambda name: f"/usr/bin/{name}" if name in present else None
 
 
+def _brew_has(*installed):
+    """brew's answer to whether it installed a cask or formula: only
+    INSTALLED, as "cask:name" or "formula:name"."""
+
+    return lambda brew, cask, name: \
+        f"{'cask' if cask else 'formula'}:{name}" in installed
+
+
 def test_ollama_on_a_mac_with_homebrew():
     assert toolinstall.steps("ollama", "install", "Darwin",
-                             _which("brew")) == [
+                             _which("brew"), has=_brew_has()) == [
         ["/usr/bin/brew", "install", "ollama"]]
     assert toolinstall.steps("ollama", "upgrade", "Darwin",
-                             _which("brew")) == [
+                             _which("brew"),
+                             has=_brew_has("formula:ollama")) == [
         ["/usr/bin/brew", "upgrade", "ollama"]]
 
 
+def test_a_docker_brew_installed_upgrades_with_brew():
+    assert toolinstall.steps("docker", "upgrade", "Darwin",
+                             _which("brew"),
+                             has=_brew_has("cask:docker-desktop")) == [
+        ["/usr/bin/brew", "upgrade", "--cask", "docker-desktop"]]
+    assert toolinstall.steps("docker", "upgrade", "Darwin",
+                             _which("brew"),
+                             has=_brew_has("cask:docker")) == [
+        ["/usr/bin/brew", "upgrade", "--cask", "docker"]]
+
+
+def test_a_docker_downloaded_from_its_maker_upgrades_as_the_app():
+    # brew is here but did not install Docker: brew's upgrade would say
+    # it is not installed. The app is replaced with the newest one.
+    [step] = toolinstall.steps("docker", "upgrade", "Darwin",
+                               _which("brew"), machine="arm64",
+                               has=_brew_has())
+    assert step[:2] == ["/bin/sh", "-c"]
+    assert "/arm64/Docker.dmg" in step[2]
+    assert "brew" not in step[2]
+    # The one there is quit, and moved aside before the new one goes in,
+    # and put back if the new one cannot.
+    assert step[2].index("quit app") < step[2].index('"$t/old.app"')
+    assert 'mv "$t/old.app" "/Applications/Docker.app"' in step[2]
+
+
+def test_an_ollama_app_from_its_maker_upgrades_as_the_app():
+    [step] = toolinstall.steps("ollama", "upgrade", "Darwin",
+                               _which("brew"), has=_brew_has())
+    assert toolinstall.OLLAMA_MAC_ZIP in step[2]
+    assert "brew" not in step[2]
+
+
+def test_brews_own_noise_is_off_and_a_failed_upgrade_says_it_is_kept():
+    env = toolinstall.env()
+    assert env["HOMEBREW_NO_AUTO_UPDATE"] == "1"
+    assert env["HOMEBREW_NO_ENV_HINTS"] == "1"
+    worked, failed = toolinstall.outcome("docker", "upgrade")
+    assert worked == "Upgraded Docker."
+    assert "still installed" in failed
+    assert "Not installed" not in failed
+
+
+def test_the_app_swap_keeps_the_old_one_if_the_new_cannot_go_in(
+        tmp_path):
+    import os
+    import subprocess  # nosec B404
+
+    apps = tmp_path / "Apps"
+    (apps / "Docker.app").mkdir(parents=True)
+    (apps / "Docker.app" / "v").write_text("old")
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    for name, code in (("osascript", 0), ("open", 0), ("pgrep", 1)):
+        (bin_dir / name).write_text(f"#!/bin/sh\nexit {code}\n")
+        (bin_dir / name).chmod(0o755)
+    swap = toolinstall._swap_in("Docker").replace("/Applications",
+                                                  str(apps))
+    # No new app to put in: the move fails.
+    script = 'set -e; t="$(mktemp -d)"; ' + swap
+    done = subprocess.run(  # nosec B603 B607
+        ["sh", "-c", script], check=False,
+        env={**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}"})
+    assert done.returncode != 0
+    assert (apps / "Docker.app" / "v").read_text() == "old"
+
+
 def test_ollama_on_a_mac_without_homebrew_is_the_app():
-    [step] = toolinstall.steps("ollama", "install", "Darwin", _which())
+    [step] = toolinstall.steps("ollama", "install", "Darwin", _which(),
+                               has=_brew_has())
     assert step[:2] == ["/bin/sh", "-c"]
     assert toolinstall.OLLAMA_MAC_ZIP in step[2]
     assert "/Applications" in step[2]
@@ -96,10 +175,21 @@ def test_steps_run_in_the_one_installer():
     for _ in range(200):
         if not done.running:
             break
-        import time
         time.sleep(0.01)
     assert done.ok and done.packages == ["Docker"]
     assert heard[-1] == {"state": "done", "ok": True, "packages": ["Docker"]}
+
+    said = []
+    again = installer.Installer(said.append, run=lambda *a, **k: Ran())
+    Ran.stdout = iter([])
+    again.run_steps(["Docker"], [["true"]], env={"HOMEBREW_X": "1"},
+                    said=toolinstall.outcome("docker", "upgrade"))
+    for _ in range(200):
+        if not again.running:
+            break
+        time.sleep(0.01)
+    assert again.lines[-1] == "Upgraded Docker."
+    assert said[-1]["said"] == "Upgraded Docker."
 
 
 def test_docker_sandbox_runs_in_a_fresh_container(tmp_path, monkeypatch):

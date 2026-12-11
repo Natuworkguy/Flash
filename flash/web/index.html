@@ -20751,7 +20751,7 @@ function installHeard(event) {
   }
   if (event.state === "done") {
     Object.assign(installRun, { running: false, ok: event.ok });
-    toast(event.ok ? `Installed ${event.packages.join(", ")}` : `${event.packages.join(", ")} did not install. The logs say why.`);
+    toast(event.said ? event.said : event.ok ? `Installed ${event.packages.join(", ")}` : `${event.packages.join(", ")} did not install. The logs say why.`);
   }
   for (const item of [...installers]) {
     if (!item.box.isConnected) { installers.delete(item); continue; }
@@ -20788,7 +20788,7 @@ function toolWidget(tool, refresh) {
     box.classList.toggle("running", here && installRun.running);
     const can = (tool.can || []).includes(action);
     if (here && installRun.running) { what.textContent = `${action === "install" ? "Installing" : "Upgrading"} ${tool.name}…`; go.disabled = true; }
-    else if (here && installRun.ok === false) { what.textContent = `${tool.name} did not ${action}. The logs say why.`; go.disabled = !can; }
+    else if (here && installRun.ok === false) { what.textContent = `${tool.name} did not ${action}. ${tool.installed ? `The one you have${tool.version ? `, ${tool.version},` : ""} is still installed. ` : ""}The logs say why.`; go.disabled = !can; }
     else {
       what.textContent = tool.installed ? `${tool.name}${tool.version ? ` ${tool.version}` : ""} is installed.` : `${tool.name} isn't installed.`;
       if (!can) what.textContent += ` Flash can't ${action} it here: get it from ${tool.tool === "docker" ? "docker.com" : "ollama.com"}.`;

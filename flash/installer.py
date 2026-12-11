@@ -14,6 +14,7 @@ are kept, for a page that opens its logs later.
 """
 
 import importlib
+import os
 import re
 import shutil
 import subprocess  # nosec B404
@@ -39,6 +40,8 @@ PACKAGES: dict[str, list[list[str]]] = {
     "python-docx": [],
 }
 KEPT_LINES = 400
+# A package install's last line in its log, when it worked and when not.
+DONE_LINES = ("Installed.", "Not installed.")
 LINE_CHARS = 2000
 
 
@@ -176,9 +179,14 @@ class Installer:
             raise InstallError("Say which package to install.")
         return self.run_steps(wanted, commands(wanted))
 
-    def run_steps(self, names: list[str], steps: list[list[str]]) -> dict:
+    def run_steps(self, names: list[str], steps: list[list[str]],
+                  env: Optional[dict] = None,
+                  said: tuple[str, str] = DONE_LINES,
+                  ) -> dict:
         """Run STEPS, fixed commands, one after another, as the install of
-        NAMES: what the page shows it as."""
+        NAMES: what the page shows it as. ENV is added to the
+        environment they run in; SAID is the log's last line when they
+        worked, and when not."""
 
         with self._lock:
             if self.running:
@@ -192,7 +200,8 @@ class Installer:
             self.started = time.time()
             # As it starts: a quick one may be over before this returns.
             begun = self.snapshot()
-        threading.Thread(target=self._go, args=(list(names), steps),
+        threading.Thread(target=self._go,
+                         args=(list(names), steps, env, said),
                          daemon=True).start()
         return begun
 
@@ -202,7 +211,10 @@ class Installer:
         del self.lines[:-KEPT_LINES]
         self._told({"line": line})
 
-    def _go(self, packages: list[str], steps: list[list[str]]) -> None:
+    def _go(self, packages: list[str], steps: list[list[str]],
+            env: Optional[dict] = None,
+            said: tuple[str, str] = DONE_LINES,
+            ) -> None:
         ok = True
         try:
             for command in steps:
@@ -213,6 +225,7 @@ class Installer:
                         command, stdout=subprocess.PIPE,
                         stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
                         text=True, errors="replace", bufsize=1,
+                        **({"env": {**os.environ, **env}} if env else {}),
                     )
                 except OSError as exc:
                     self._say(f"Could not run it: {exc}")
@@ -230,8 +243,11 @@ class Installer:
             ok = False
         # What was just installed is importable from now on.
         importlib.invalidate_caches()
-        self._say("Installed." if ok else "Not installed.")
+        self._say(said[0] if ok else said[1])
         with self._lock:
             self.running = False
             self.ok = ok
-        self._told({"state": "done", "ok": ok, "packages": packages})
+        done = {"state": "done", "ok": ok, "packages": packages}
+        if said != DONE_LINES:
+            done["said"] = said[0] if ok else said[1]
+        self._told(done)

@@ -76,8 +76,8 @@ from . import (
     extensions,
     greetings,
     heyflash,
-    incognito,
     humanvoice,
+    incognito,
     installer,
     instructions,
     interrupt,
@@ -4882,7 +4882,7 @@ def read_until_stopped(stop: threading.Event, client: Any,
     if not hasattr(holder, "__dict__"):
         holder = None
     held = getattr(holder, "models", None) if holder is not None else None
-    box: "Queue[tuple[str, Any]]" = Queue()
+    box: Queue[tuple[str, Any]] = Queue()
     quit_ = threading.Event()
 
     def work() -> None:
@@ -7918,7 +7918,9 @@ def command(session: Session, body: dict, browser: str = "") -> dict:
             steps = toolinstall.steps(tool, action)
             sandbox.forget_docker()
             return session.installer.run_steps(
-                [toolinstall.NAMES[tool.lower()]], steps)
+                [toolinstall.NAMES[tool.lower()]], steps,
+                env=toolinstall.env(),
+                said=toolinstall.outcome(tool.lower(), action))
         except installer.InstallError as exc:
             raise ValueError(str(exc)) from None
 
