@@ -25,8 +25,11 @@ def mac(monkeypatch):
     calls.answers = {}
 
     def run(argv, given="", timeout=None):
-        calls.append(list(argv))
         script = " ".join(argv)
+        if not script.endswith("is running"):
+            # Whether an app is open is asked around many scripts:
+            # answered, but not kept, so the last call is the script.
+            calls.append(list(argv))
         for key, answer in calls.answers.items():
             if key in script:
                 if isinstance(answer, Exception):
@@ -79,8 +82,86 @@ def test_apple_events_are_read_with_the_rest(mac):
     assert event.end.startswith("2026-11-03T10:00")  # nosec B101
     assert event.where == "Main St"  # nosec B101
     # The window crosses as seconds, never as date text.
-    argv = mac[-1]
+    argv = next(a for a in mac if "every event of c" in " ".join(a))
     assert argv[-2:] == [seconds("2026-11-02"), seconds("2026-11-09")]  # nosec
+
+
+def test_reading_calendar_quits_it_when_it_was_closed(mac):
+    calendars.apple_connect(True)
+    mac.answers["is running"] = "false"
+    mac.answers["every event of c"] = ""
+    calendars.events("2026-11-02", "2026-11-09")
+    # Closed before, so closed again: never left open in the Dock.
+    assert not any("to quit" in " ".join(a) for a in mac)  # nosec B101
+
+    running = iter(["false", "true"] * 4)
+    mac.answers["is running"] = lambda argv: next(running)
+    del mac[:]
+    calendars.events("2026-11-02", "2026-11-09")
+    assert any("com.apple.iCal\" to quit" in " ".join(a)  # nosec B101
+               for a in mac)
+
+
+def test_an_open_calendar_is_left_open(mac):
+    calendars.apple_connect(True)
+    mac.answers["is running"] = "true"
+    calendars.events("2026-11-02", "2026-11-09")
+    assert not any("to quit" in " ".join(a) for a in mac)  # nosec B101
+
+
+def test_the_reader_reads_without_the_calendar_app(mac, monkeypatch):
+    calendars.apple_connect(True)
+    start = calendars.parse_time("2026-11-03T09:00").timestamp()
+    asked = []
+
+    def read(*argv):
+        asked.append(argv)
+        return {"events": [{"calendar": "Work", "uid": "ABC-1",
+                            "title": "Dentist", "start": start,
+                            "end": start + 3600, "all_day": False,
+                            "location": "Main St", "notes": ""}]}
+
+    monkeypatch.setattr(calendars, "_read", read)
+    del mac[:]
+    found = calendars.events("2026-11-02", "2026-11-09")
+    assert [e.id for e in found] == ["apple:Work:ABC-1"]  # nosec B101
+    assert found[0].start.startswith("2026-11-03T09:00")  # nosec B101
+    assert found[0].where == "Main St"  # nosec B101
+    # The Calendar app is never asked, so it never opens.
+    assert not any("Calendar" in " ".join(a) for a in mac)  # nosec B101
+
+
+def test_a_reader_that_cannot_read_falls_back(mac, monkeypatch):
+    calendars.apple_connect(True)
+
+    def read(*argv):
+        raise calendars._NoReader("not allowed")
+
+    monkeypatch.setattr(calendars, "_read", read)
+    row = FS.join(["Work", "ABC-1", "Dentist",
+                   seconds("2026-11-03T09:00"), seconds("2026-11-03T10:00"),
+                   "false", "", ""])
+    mac.answers["every event of c"] = row + RS
+    found = calendars.events("2026-11-02", "2026-11-09")
+    assert [e.title for e in found] == ["Dentist"]  # nosec B101
+
+
+def test_a_denied_reader_is_not_asked_again(monkeypatch, tmp_path):
+    monkeypatch.setattr(calendars, "_reader_off", "")
+    helper = tmp_path / "reader"
+    helper.write_text("")
+    monkeypatch.setattr(calendars, "_reader", lambda: helper)
+    runs = []
+
+    class Done:
+        returncode = 3
+        stdout = '{"error": "no", "denied": true}\n'
+
+    monkeypatch.setattr(calendars.subprocess, "run",
+                        lambda *a, **k: runs.append(a) or Done())
+    with pytest.raises(calendars._NoReader):
+        calendars._read("calendars")
+    assert calendars._reader_off == "no"  # nosec B101
 
 
 def test_a_failing_apple_calendar_is_a_problem_not_a_crash(mac):

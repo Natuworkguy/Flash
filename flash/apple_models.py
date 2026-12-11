@@ -49,14 +49,24 @@ def offered() -> bool:
 
     if platform.system() != "Darwin" or _mac_version() < (26,):
         return False
-    return _target().exists() or bool(shutil.which("swiftc"))
+    try:
+        return _target().exists() or bool(shutil.which("swiftc"))
+    except AppleModelError:
+        # Its source is not here (an install that left it out): still
+        # listed, with why, but never in the way of another model.
+        return True
 
 
 def _target() -> Path:
     from . import paths
 
-    tag = hashlib.sha1(SOURCE.read_bytes(),
-                       usedforsecurity=False).hexdigest()[:10]
+    try:
+        source = SOURCE.read_bytes()
+    except OSError:
+        raise AppleModelError(
+            "The helper for Apple's model is missing from this install of "
+            "Flash. Update Flash to get it.") from None
+    tag = hashlib.sha1(source, usedforsecurity=False).hexdigest()[:10]
     return paths.FLASH_DIR / "bin" / f"flash-apple-model-{tag}"
 
 

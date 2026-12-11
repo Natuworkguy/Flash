@@ -128,7 +128,7 @@ def allowed_tool_names() -> tuple[str, ...]:
     return tuple(
         name for name in flash_tools.SUBAGENT_TOOL_NAMES
         if name in available and (
-            flash_tools.NO_COMMAND_CONFIRMATION
+            flash_tools.auto_mode()
             or name not in flash_tools.CONFIRMED_TOOL_NAMES
         )
     )
@@ -286,7 +286,16 @@ def start(task: str) -> str:
     with _lock:
         _agents[entry.id] = entry
 
-    threading.Thread(target=_run, args=(entry,), daemon=True).start()
+    from . import tools as flash_tools  # deferred: avoids a module cycle
+
+    # It works in the mode of the chat that started it.
+    mode = flash_tools.turn_mode()
+
+    def run() -> None:
+        with flash_tools.mode_for_turn(mode):
+            _run(entry)
+
+    threading.Thread(target=run, daemon=True).start()
 
     return entry.id
 

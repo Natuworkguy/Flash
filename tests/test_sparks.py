@@ -1088,6 +1088,27 @@ def test_a_step_that_asks_first_waits_for_the_user(model, fake_shell):
     assert sparks.shift(made.id) is None
 
 
+def test_with_nobody_there_a_step_that_asks_is_denied_not_waited_on(
+        model, fake_shell, monkeypatch):
+    monkeypatch.setattr(sparks, "deny_unattended", lambda: True)
+    made = sparks.create("Scout", "Keep the repo current.")
+    client = FakeClient([
+        _reply("", ("shell", {"command": "git pull"})),
+        _reply("Could not pull: it needs your yes."),
+    ])
+
+    report = sparks.shift(made.id, client=client)
+
+    assert not report.approval  # nosec B101
+    assert report.text == "Could not pull: it needs your yes."  # nosec B101
+    assert fake_shell == []  # nosec B101
+    kept = sparks.find(made.id)
+    assert not kept.waiting and kept.status != sparks.WAITING  # nosec B101
+    told = [m for m in client.calls[1]["messages"] if m["role"] == "tool"]
+    assert told[-1]["content"].startswith("Denied: nobody")  # nosec B101
+    assert any("denied" in step for step in report.steps)  # nosec B101
+
+
 def test_a_yes_carries_the_shift_on_from_that_step(model, fake_shell):
     made = sparks.create("Scout", "Keep the repo current.")
     sparks.shift(made.id, client=FakeClient([

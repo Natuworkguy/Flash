@@ -24,14 +24,18 @@ this computer's.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import secrets
+import shutil
+import subprocess  # nosec B404 -- our own helper, built from our source
 import threading
 import time
 import uuid
 from dataclasses import asdict, dataclass, field
 from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
 from typing import Any, Optional
 from urllib.parse import quote, urlencode
 
@@ -43,6 +47,12 @@ FILE = "calendar.json"
 FEEDS_FILE = "calendar-feeds.json"
 APPLE_FILE = "calendar-apple.json"
 APPLE_TIMEOUT = 60
+# The Calendar app's bundle id: opened by a script that asks it something,
+# and closed again afterwards when the user hadn't opened it.
+CALENDAR_APP = "com.apple.iCal"
+# Reads calendars on a Mac with no app opened; built once with swiftc.
+READER_SOURCE = Path(__file__).with_name("calendar_read.swift")
+READER_BUILD_SECONDS = 180
 FEED_SECONDS = 10 * 60
 MOST_EVENTS = 200
 GOOGLE_API = "https://www.googleapis.com/calendar/v3"
@@ -549,6 +559,81 @@ def apple_connect(on: bool = True) -> None:
     workspace._write(APPLE_FILE, {"on": bool(on)})
 
 
+class _NoReader(Exception):
+    """The reader can't answer here; the Calendar app is asked instead."""
+
+
+_reader_lock = threading.Lock()
+# Why the reader can't be used, once known (no swiftc, no access): the
+# Calendar app is asked from then on, until Flash restarts.
+_reader_off = ""
+
+
+def _reader() -> Path:
+    """The calendar reader, compiled the first time."""
+
+    global _reader_off
+
+    from . import paths
+
+    with _reader_lock:
+        if _reader_off:
+            raise _NoReader(_reader_off)
+        try:
+            source = READER_SOURCE.read_bytes()
+        except OSError:
+            _reader_off = "the calendar reader is missing from this install"
+            raise _NoReader(_reader_off) from None
+        tag = hashlib.sha1(source, usedforsecurity=False).hexdigest()[:10]
+        target = paths.FLASH_DIR / "bin" / f"flash-calendar-read-{tag}"
+        if target.exists():
+            return target
+        swiftc = shutil.which("swiftc")
+        if not swiftc:
+            _reader_off = "no swiftc to build the calendar reader"
+            raise _NoReader(_reader_off)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            done = subprocess.run(  # nosec B603 -- our own source
+                [swiftc, "-O", "-parse-as-library", str(READER_SOURCE),
+                 "-o", str(target)],
+                capture_output=True, text=True,
+                timeout=READER_BUILD_SECONDS, check=False)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            _reader_off = f"couldn't build the calendar reader: {exc}"
+            raise _NoReader(_reader_off) from None
+        if done.returncode != 0 or not target.exists():
+            _reader_off = "couldn't build the calendar reader"
+            raise _NoReader(_reader_off)
+        return target
+
+
+def _read(*argv: str) -> dict:
+    """What the reader says for ARGV; _NoReader when it can't say."""
+
+    global _reader_off
+
+    helper = _reader()
+    try:
+        done = subprocess.run(  # nosec B603 -- our own helper
+            [str(helper), *argv], capture_output=True, text=True,
+            encoding="utf-8", errors="replace", timeout=APPLE_TIMEOUT,
+            check=False)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise _NoReader(str(exc)) from None
+    try:
+        said = json.loads(done.stdout.strip().splitlines()[-1])
+    except (ValueError, IndexError):
+        said = {}
+    if not isinstance(said, dict) or said.get("error") or done.returncode:
+        if isinstance(said, dict) and said.get("denied"):
+            # Not allowed: asked once, so not tried again this run.
+            _reader_off = str(said.get("error") or "not allowed")
+        raise _NoReader(str(said.get("error") if isinstance(said, dict)
+                            else "") or "the calendar reader failed")
+    return said
+
+
 def _apple(script: tuple, *argv: str) -> str:
     from . import computer
 
@@ -556,7 +641,10 @@ def _apple(script: tuple, *argv: str) -> str:
     for line in script:
         command += ["-e", line]
     try:
-        return computer._run([*command, *argv], timeout=APPLE_TIMEOUT)
+        # Asking Calendar something opens it: closed again afterwards
+        # when the user hadn't opened it, so it never stays in the Dock.
+        with computer._as_found(CALENDAR_APP):
+            return computer._run([*command, *argv], timeout=APPLE_TIMEOUT)
     except computer.ComputerError as exc:
         if computer._not_allowed(exc, "Calendar"):
             raise CalendarError(
@@ -583,11 +671,45 @@ def _apple_moment(seconds: str) -> datetime:
 
 
 def apple_calendars() -> list[dict]:
+    try:
+        return [{"name": str(c.get("name") or ""),
+                 "writable": bool(c.get("writable"))}
+                for c in _read("calendars").get("calendars") or []
+                if isinstance(c, dict)]
+    except _NoReader:
+        pass
     return [{"name": r[0], "writable": r[1:2] == ["true"]}
             for r in _records(_apple(_APPLE_CALENDARS))]
 
 
+def _reader_events(start: datetime, end: datetime) -> list[Event]:
+    out = []
+    said = _read(str(int(start.timestamp())), str(int(end.timestamp()) + 1))
+    for item in said.get("events") or []:
+        if not isinstance(item, dict):
+            continue
+        cal, uid = str(item.get("calendar") or ""), str(item.get("uid") or "")
+        try:
+            moment = datetime.fromtimestamp(float(item["start"])).astimezone()
+            stop = datetime.fromtimestamp(float(item["end"])).astimezone()
+        except (KeyError, TypeError, ValueError, OverflowError, OSError):
+            continue
+        out.append(Event(
+            id=f"apple:{cal}:{uid}", title=str(item.get("title") or "")
+            or "(untitled)", start=_iso(moment), end=_iso(stop),
+            all_day=bool(item.get("all_day")),
+            where=str(item.get("location") or ""),
+            notes=str(item.get("notes") or "")[:1000],
+            calendar=f"apple:{cal}"))
+    return out
+
+
 def _apple_events(start: datetime, end: datetime) -> list[Event]:
+    try:
+        # Read without the Calendar app, when Flash may.
+        return _reader_events(start, end)
+    except _NoReader:
+        pass
     out = []
     for row in _records(_apple(_APPLE_READ, str(_apple_seconds(start)),
                                str(_apple_seconds(end)))):

@@ -134,6 +134,19 @@ def no_siri_helper(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def no_calendar_reader(monkeypatch):
+    """No test builds or runs the Mac calendar reader: Apple Calendar is
+    read through the faked osascript unless a test stands in a reader."""
+
+    from flash import calendars  # pylint: disable=import-outside-toplevel
+
+    def none():
+        raise calendars._NoReader("not in tests")
+
+    monkeypatch.setattr(calendars, "_reader", none)
+
+
+@pytest.fixture(autouse=True)
 def no_folder_memory(monkeypatch):
     """The terminal's loop turns a folder's project memory on, and sets
     the project its thread is in: neither outlasts the test that ran it."""

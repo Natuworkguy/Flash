@@ -134,6 +134,7 @@ from .theme import (
     answer_from,
     capture_tool_output,
     console,
+    deny_unattended,
     offered_draft,
     offered_rule,
     set_edited_draft,
@@ -862,6 +863,9 @@ class Chat:
     seen: int = 0
     # The model it talks to; "" for Flash's default (MODEL).
     model: str = ""
+    # Its own permission mode, for this chat only ("ask", "careful",
+    # "auto" or "ultra"); "" goes by Flash's.
+    mode: str = ""
     # The git worktree it works in instead of its project's folder, if
     # one was picked (worktrees.py).
     worktree: str = ""
@@ -892,6 +896,7 @@ class Chat:
             "updated": self.updated,
             "pinned": self.pinned,
             "model": self.model,
+            "mode": self.mode,
             "worktree": self.worktree,
             "incognito": self.incognito,
             "forks": len(self.forks),
@@ -920,6 +925,7 @@ class Chat:
             "fork": self.fork,
             "seen": self.seen,
             "model": self.model,
+            "mode": self.mode,
             "worktree": self.worktree,
         }
 
@@ -942,6 +948,7 @@ class Chat:
             fork=str(data.get("fork") or ""),
             seen=int(data.get("seen") or 0),
             model=str(data.get("model") or ""),
+            mode=_chat_mode(data.get("mode")),
             worktree=str(data.get("worktree") or ""),
         )
 
@@ -978,6 +985,13 @@ def _int(value: Any, default: int = 0) -> int:
         return int(value)
     except (TypeError, ValueError):
         return default
+
+
+def _chat_mode(said: Any) -> str:
+    """A chat's own permission mode, as kept: one there is, or ""."""
+
+    said = str(said or "").strip().lower()
+    return said if said in _tools().TURN_MODES else ""
 
 
 def chat_model(chat: Optional[Chat]) -> str:
@@ -3783,7 +3797,8 @@ class Session:
                         self.emit(chat, {"type": "note", "text": "Stopped."})
                     else:
                         # Its commands are this chat's, for Stop to end.
-                        with _tools().running_as(chat.id):
+                        with _tools().running_as(chat.id), \
+                                _tools().mode_for_turn(chat.mode):
                             run_turn(self, chat, text, found, files,
                                      resume=bool(following.get("resume")))
                     progress.end(*_outcome(chat, begun))
@@ -4392,7 +4407,7 @@ def _command_allowed(wait: "waits.Wait") -> bool:
     from . import tools as flash_tools  # deferred: tools imports a lot
 
     every = f"every {wait.every} minute{'s' if wait.every != 1 else ''}"
-    return not wait.command or flash_tools.NO_COMMAND_CONFIRMATION or \
+    return not wait.command or flash_tools.auto_mode() or \
         flash_tools.ultra_auto() or flash_tools._user_allows(
             f"Wait for this, running it {every} until it succeeds?\n"
             f"{wait.command}"
@@ -6226,6 +6241,8 @@ def status(ai) -> dict:
         "auto": bool(ai.Config.no_command_confirmation),
         "mode": ai.mode(),
         "ultra_allowed": bool(ai.Config.ultra_allowed),
+        # Asks with nobody there to answer are denied, not waited on.
+        "deny_unattended": deny_unattended(),
         "system_one": systemone.enabled(),
         "system_one_model": systemone.model() if systemone.enabled() else "",
         "compact": bool(ai.Config.auto_compact),
@@ -6599,6 +6616,8 @@ def _extension_info(ext: "extensions.Extension") -> dict:
         "contents": ext.contents(),
         "commands": [f"/{c.name}" for c in ext.commands],
         "tools": [t.name for t in ext.tools],
+        # How much each tool asks first: as it says, and as it is now.
+        "tool_permissions": extensions.tool_permissions(ext),
         # Its own settings panel: each choice, and what the user picked.
         "settings": [s.summary() for s in ext.settings],
         "values": extensions.shown_values(ext) if ext.settings else {},
@@ -7290,6 +7309,22 @@ def command(session: Session, body: dict, browser: str = "") -> dict:
         session.save(chat)
         session.hub.publish({"type": "chats", "chat": chat.id})
         return {"model": chat.model, "default": ai.Config.model or ""}
+
+    if name == "chat-mode":
+        # This chat's own permission mode, for it alone; "" goes back to
+        # Flash's.
+        chat = session.chat(chat_id)
+        mode = _chat_mode(arg)
+        if arg.strip() and not mode:
+            raise ValueError(
+                f"{arg!r} is not a mode: ask, careful, auto or ultra.")
+        if mode == "ultra" and not ai.Config.ultra_allowed:
+            raise ValueError(
+                "UltraAuto is not allowed yet: turn it on in Settings first.")
+        chat.mode = mode
+        session.save(chat)
+        session.hub.publish({"type": "chats", "chat": chat.id})
+        return {"mode": chat.mode, "flash": ai.mode()}
 
     if name == "chat-projects":
         # The projects it is in, the one it works in first; none takes it
@@ -8027,6 +8062,31 @@ def command(session: Session, body: dict, browser: str = "") -> dict:
             session.hub.publish({"type": "extension-setting", "name": ext.name,
                                  "id": setting, "value": values.get(setting)})
         return {"values": values}
+
+    if name == "tool-permission":
+        # How much one of an extension's tools asks first, from its panel:
+        # "" goes back to what the extension says.
+        ext = extensions.find(arg)
+        if ext is None:
+            raise ValueError(f"No extension called {arg!r}.")
+        try:
+            now = extensions.set_tool_permission(
+                ext, str(body.get("tool") or ""),
+                str(body.get("level") or ""))
+        except extensions.ExtensionError as exc:
+            raise ValueError(str(exc)) from None
+        return {"now": now,
+                "tool_permissions": extensions.tool_permissions(ext)}
+
+    if name == "deny-unattended":
+        # Settings: deny a permission request with nobody there to answer
+        # (a spark's shift, a sub-agent, work on its own) at once, rather
+        # than waiting for the user.
+        ai.set_config_var("DENY_UNATTENDED_ASKS",
+                          "1" if arg in ("on", "1", "true") else "0")
+        if session is not None:
+            session.hub.publish({"type": "status"})
+        return {"deny_unattended": deny_unattended()}
 
     if name == "phone":
         # Settings, Phone: what is set, and what is still missing.

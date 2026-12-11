@@ -172,6 +172,12 @@ and to signal it (`extension-signal`).
 Set `"confirm": true` on a tool that changes things. Flash then asks
 before each call, unless autonomous mode (`/auto`) is on.
 
+Set `"permission": true` on a tool that needs the user's permission
+every time: Flash asks before each call in Auto too, and only UltraAuto
+runs it unasked. `"permission": "always"` asks even in UltraAuto. The
+user can change either for each tool in the extension's Settings, and
+give a tool that has neither its own permission.
+
 Extension tools are available to the main conversation only, not to
 sub-agents. A tool named after a built-in tool is ignored.
 

@@ -4049,6 +4049,25 @@ def _set_activity(
     _changed()
 
 
+# Said back to the model for a step that would have waited for the
+# user's yes, with Settings saying to deny those in work on its own.
+DENIED_UNATTENDED = (
+    "Denied: nobody was there to say yes, and the user's setting denies "
+    "permission requests in work that runs on its own. Do not try it "
+    "again this shift. Carry on without it, or say in your report what "
+    "you would need.")
+
+
+def deny_unattended() -> bool:
+    """Whether a step that would wait for the user's yes is denied at
+    once in a spark's shift, a flow or any work with nobody there (their
+    switch in Settings), rather than holding it until they answer."""
+
+    from . import theme  # deferred: only a gated step needs it
+
+    return theme.deny_unattended()
+
+
 class NeedsApproval(Exception):
     """A shift reached a step that asks first: it stops, to carry on
     with the user's answer. LATER are the calls after it, not run."""
@@ -5390,7 +5409,13 @@ def _work(
             # Half written ("x", "placeholder"): back to the model to
             # finish, never put to the user like that.
             why = flash_tools.unfinished(name, args)
-            if not why:
+            if not why and deny_unattended():
+                # The user said to deny what would wait for them rather
+                # than hold the shift: a no, and the shift goes on.
+                why = DENIED_UNATTENDED
+                steps.append(f"{describe(name, args)[0]} (denied: nobody "
+                             "was there to say yes)")
+            elif not why:
                 raise NeedsApproval(name, args, step["calls"][at + 1:])
         result = why or _call(
             name, args, allowed + ((name,) if connected(name) else ()),

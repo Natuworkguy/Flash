@@ -348,6 +348,84 @@ class TestWiring:
             "Blocked by user"
         )
 
+    def _with_permission(self, tmp_path, permission):
+        folder = full(tmp_path / "src")
+        manifest = json.loads((folder / extensions.MANIFEST).read_text(
+                encoding="utf-8"))
+        if permission is not None:
+            manifest["tools"][0]["permission"] = permission
+        (folder / extensions.MANIFEST).write_text(json.dumps(manifest),
+                                                  encoding="utf-8")
+        return install(tmp_path, folder)
+
+    def test_a_tool_that_needs_permission_asks_in_auto_too(
+            self, tmp_path, monkeypatch):
+        self._with_permission(tmp_path, True)
+        asked = []
+        monkeypatch.setattr(tools, "yes_no", lambda: asked.append(1) or "n")
+        monkeypatch.setattr(tools, "NO_COMMAND_CONFIRMATION", True)
+        monkeypatch.setattr(tools, "ultra_auto", lambda: False)
+
+        assert tools.run_tool(("echo_word", {"word": "x"})) == (
+            "Blocked by user")
+        assert asked  # nosec B101
+        # UltraAuto: it runs, unasked.
+        monkeypatch.setattr(tools, "ultra_auto", lambda: True)
+        asked.clear()
+        assert tools.run_tool(("echo_word", {"word": "x"})) == "got x demo"
+        assert not asked  # nosec B101
+
+    def test_always_asks_even_in_ultra_auto(self, tmp_path, monkeypatch):
+        self._with_permission(tmp_path, "always")
+        monkeypatch.setattr(tools, "yes_no", lambda: "n")
+        monkeypatch.setattr(tools, "NO_COMMAND_CONFIRMATION", True)
+        monkeypatch.setattr(tools, "ultra_auto", lambda: True)
+
+        assert tools.run_tool(("echo_word", {"word": "x"})) == (
+            "Blocked by user")
+
+    def test_the_user_can_switch_a_tool_s_permission(
+            self, tmp_path, monkeypatch):
+        ext = self._with_permission(tmp_path, None)
+        asked = []
+        monkeypatch.setattr(tools, "yes_no", lambda: asked.append(1) or "y")
+        monkeypatch.setattr(tools, "NO_COMMAND_CONFIRMATION", True)
+        monkeypatch.setattr(tools, "ultra_auto", lambda: False)
+        assert extensions.tool_permissions(ext)[0]["own"] == "off"
+
+        # Added to a tool its extension did not mark.
+        assert extensions.set_tool_permission(
+            ext, "echo_word", "ask") == "ask"
+        assert tools.run_tool(("echo_word", {"word": "x"})) == "got x demo"
+        assert asked  # nosec B101
+        # Back to what the extension says: it runs unasked again.
+        assert extensions.set_tool_permission(ext, "echo_word", "") == "off"
+        asked.clear()
+        tools.run_tool(("echo_word", {"word": "x"}))
+        assert not asked  # nosec B101
+        with pytest.raises(extensions.ExtensionError):
+            extensions.set_tool_permission(ext, "echo_word", "sometimes")
+        with pytest.raises(extensions.ExtensionError):
+            extensions.set_tool_permission(ext, "nope", "ask")
+
+    def test_a_confirmed_tool_switched_off_asks_nothing(
+            self, tmp_path, monkeypatch):
+        folder = full(tmp_path / "src")
+        manifest = json.loads((folder / extensions.MANIFEST).read_text(
+                encoding="utf-8"))
+        manifest["tools"][0]["confirm"] = True
+        (folder / extensions.MANIFEST).write_text(json.dumps(manifest),
+                                                  encoding="utf-8")
+        ext = install(tmp_path, folder)
+        monkeypatch.setattr(tools, "yes_no", lambda: "n")
+        extensions.set_tool_permission(ext, "echo_word", "off")
+
+        assert tools.run_tool(("echo_word", {"word": "x"})) == "got x demo"
+
+    def test_a_permission_that_is_not_one_is_refused(self, tmp_path):
+        with pytest.raises(extensions.ExtensionError, match="permission"):
+            self._with_permission(tmp_path, "sometimes")
+
     def test_the_prompt_goes_inside_the_system_prompt(self, tmp_path):
         install(tmp_path)
 

@@ -11880,6 +11880,20 @@ function drawGeneral(body) {
   body.appendChild(ultraRow);
   body.appendChild(ultraWarn);
 
+  // Work with nobody there to answer: a request for permission is a no at once,
+  // rather than a wait for you.
+  const denyRow = el("button", "setting-row deny-unattended-row", `<span class="what"><b>Deny permission requests when nobody is there</b><span>In sparks' shifts, sub-agents and anything else running on its own, a step that needs your yes is denied at once and the work goes on without it, instead of waiting for you. Off, it waits for your answer.</span></span><span class="switch" aria-hidden="true"></span>`);
+  denyRow.type = "button";
+  denyRow.setAttribute("role", "switch");
+  denyRow.setAttribute("aria-checked", !!info.deny_unattended);
+  denyRow.onclick = async () => {
+    const on = denyRow.getAttribute("aria-checked") !== "true";
+    denyRow.setAttribute("aria-checked", on);
+    try { Object.assign(info, await command("deny-unattended", on ? "on" : "off")); }
+    catch (error) { denyRow.setAttribute("aria-checked", !on); showFailure(error); }
+  };
+  body.appendChild(denyRow);
+
   // Simple things on this computer, when asked: off until turned on.
   body.insertAdjacentHTML("beforeend", `<h2 class="settings-section settings-gap">Your computer</h2><p class="settings-sub">Simple things Flash can do on the computer it runs on when you ask: play, pause and skip music, set the volume, open and quit apps, open links and files, lock the screen, copy to the clipboard, switch dark mode, and on a Mac, read your recent iMessages and send one once you say yes to it. It never clicks, types or runs commands this way.</p>`);
   const computerRow = el("button", "setting-row computer-row", `<span class="what"><b>Let Flash act on this computer</b><span>“Stop the music”, “turn it down”, “open Spotify”. Off, Flash is not offered any of it. On, switch off anything you’d rather it didn’t do.</span></span><span class="switch" aria-hidden="true"></span>`);
@@ -17854,7 +17868,8 @@ async function drawExtensions(body) {
     for (const c of ext.commands) chips.appendChild(el("span", "chip")).textContent = c;
     for (const t of ext.tools) chips.appendChild(el("span", "chip")).textContent = `tool ${t}`;
     let panel = null;
-    if (ext.settings.some((s) => !s.hidden)) {
+    // Settings: its own, and how much each of its tools asks first.
+    if (ext.settings.some((s) => !s.hidden) || (ext.tool_permissions || []).length) {
       const open = el("button", "btn small", "Settings");
       open.type = "button";
       open.setAttribute("aria-expanded", "false");
@@ -18025,7 +18040,46 @@ function extensionPanel(ext) {
     }
     panel.appendChild(row);
   }
+  for (const t of ext.tool_permissions || []) panel.appendChild(toolPermissionRow(ext, t));
   return shell;
+}
+
+// How much each of an extension's tools asks first: as the extension says, or
+// as picked here for that tool alone.
+const PERMISSION_WORDS = {
+  off: "Doesn't ask",
+  confirm: "Asks in Ask first only",
+  ask: "Needs permission, not in UltraAuto",
+  always: "Needs permission, even in UltraAuto",
+};
+function toolPermissionRow(ext, tool) {
+  const row = el("div", "setting-row static", `<span class="what"><b></b><span></span></span><span class="side"><select></select></span>`);
+  row.querySelector("b").textContent = `Tool ${tool.name}`;
+  const about = row.querySelector(".what span");
+  const words = () => {
+    about.textContent = (tool.now === tool.own ? "As the extension says. " : `The extension says: ${PERMISSION_WORDS[tool.own]}. `)
+      + "Needs permission asks before every call, in Auto too.";
+  };
+  const select = row.querySelector("select");
+  select.setAttribute("aria-label", `How much ${tool.name} asks first`);
+  for (const [level, label] of Object.entries(PERMISSION_WORDS)) {
+    const option = select.appendChild(el("option"));
+    option.value = level;
+    option.textContent = level === tool.own ? `${label} (default)` : label;
+  }
+  select.value = tool.now;
+  words();
+  select.onchange = async () => {
+    const before = tool.now;
+    try {
+      const r = await command("tool-permission", ext.name, null, { tool: tool.name, level: select.value === tool.own ? "" : select.value });
+      tool.now = r.now;
+      toast(`${tool.name}: ${PERMISSION_WORDS[tool.now]}`);
+    } catch (error) { tool.now = before; showFailure(error); }
+    select.value = tool.now;
+    words();
+  };
+  return row;
 }
 
 // A button an extension's manifest lists (Log in, say): pressing it runs
@@ -24847,13 +24901,16 @@ function renderInfo() {
   syncScene();
   $("#settings-btn").classList.toggle("has-update", !!(info.update && info.update.available && !["updated", "restarting"].includes(info.update.state)));
   renderModelButtons();
-  const auto = !!info.auto;
-  const ultra = info.mode === "ultra";
+  // The open chat's own mode, where it has one, over Flash's.
+  const shownMode = modeNow();
+  const ownMode = shownMode !== (info.mode || (info.auto ? "auto" : "ask"));
+  const auto = shownMode !== "ask";
+  const ultra = shownMode === "ultra";
   const autoBtn = $("#auto-btn");
   const was = autoBtn.classList.contains("on");
   autoBtn.classList.toggle("on", auto && !ultra);
   autoBtn.classList.toggle("ultra", ultra);
-  autoBtn.innerHTML = icon("bolt") + `<span>${MODE_WORDS[info.mode] || (auto ? "Auto" : "Ask first")}</span>`;
+  autoBtn.innerHTML = icon("bolt") + `<span>${MODE_WORDS[shownMode] || (auto ? "Auto" : "Ask first")}${ownMode ? " · this chat" : ""}</span>`;
   if (auto && !was && autoBtn.dataset.ready) flash(autoBtn, "zap", 520);
   autoBtn.dataset.ready = "1";
   autoBtn.dataset.tip = ultra
@@ -28021,6 +28078,21 @@ async function setMode(mode) {
   renderInfo();
 }
 
+// This chat's own mode, for it alone: "" goes back to Flash's.
+async function setChatMode(mode) {
+  const chat = current && chats.get(current);
+  if (!chat) return;
+  try { chat.mode = (await command("chat-mode", mode)).mode; }
+  catch (error) { showFailure(error); }
+  renderInfo();
+}
+
+// The mode the chat open now goes by: its own, or Flash's.
+function modeNow() {
+  const chat = current && chats.get(current);
+  return (chat && chat.mode) || info.mode || (info.auto ? "auto" : "ask");
+}
+
 // Shift Tab: round the modes there are, UltraAuto once it is allowed.
 async function toggleAuto() { await setMode("toggle"); }
 
@@ -28032,11 +28104,25 @@ function modeMenu() {
     auto: "Runs commands and edits without asking. Email, iMessages, hires and Computer Use still ask.",
     ultra: "Never stops to ask about anything. Nothing it sends or changes can be taken back.",
   };
-  const rows = Object.keys(MODE_WORDS).filter((mode) => mode !== "ultra" || info.ultra_allowed).map((mode) => ({
-    mode, current: (info.mode || (info.auto ? "auto" : "ask")) === mode,
+  const chat = current && chats.get(current);
+  const own = (chat && chat.mode) || "";
+  const offered = Object.keys(MODE_WORDS).filter((mode) => mode !== "ultra" || info.ultra_allowed);
+  const rows = [];
+  if (chat) rows.push({ header: true, html: '<span class="menu-note">Every chat</span>' });
+  rows.push(...offered.map((mode) => ({
+    mode, current: !own && (info.mode || (info.auto ? "auto" : "ask")) === mode,
     html: `<span class="mode-row${mode === "ultra" ? " ultra" : ""}"><b>${MODE_WORDS[mode]}</b><small>${about[mode]}</small></span>`,
-  }));
-  openMenu($("#auto-btn"), rows, (row) => setMode(row.mode), "", true);
+  })));
+  if (chat) {
+    // Its own mode, for this chat alone, over the one every chat goes by.
+    rows.push({ header: true, rule: true, html: '<span class="menu-note">This chat only</span>' });
+    rows.push(...offered.map((mode) => ({
+      mode, only: true, current: own === mode,
+      html: `<span class="mode-row${mode === "ultra" ? " ultra" : ""}"><b>${MODE_WORDS[mode]}</b><small>Here alone, whatever the others use.</small></span>`,
+    })));
+    if (own) rows.push({ mode: "", only: true, html: `<span class="mode-row"><b>Like every chat</b><small>Back to ${MODE_WORDS[info.mode] || "Flash's mode"}.</small></span>` });
+  }
+  openMenu($("#auto-btn"), rows, (row) => (row.only ? setChatMode(row.mode) : setMode(row.mode)), "", true);
 }
 
 // The models to try, in order, when MODEL fails, before giving up: added

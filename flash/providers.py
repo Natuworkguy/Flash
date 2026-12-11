@@ -96,8 +96,13 @@ def _all() -> list:
     if llamacpp.url() and not any(f.name == llamacpp.NAME for _, f in found):
         found.append((None, extensions.Provider(
             llamacpp.NAME, llamacpp.LABEL, [], llamacpp.CHAT_TIMEOUT)))
-    # Apple's own models, on a Mac that has them (apple_models.py).
-    if apple_models.offered() and not any(
+    # Apple's own models, on a Mac that has them (apple_models.py). Never
+    # in the way of a chat on another model, whatever goes wrong there.
+    try:
+        apple = apple_models.offered()
+    except Exception:  # noqa: BLE001
+        apple = False
+    if apple and not any(
             f.name == apple_models.NAME for _, f in found):
         found.append((None, extensions.Provider(
             apple_models.NAME, apple_models.LABEL, [],

@@ -388,11 +388,65 @@ def init(config, ):
     MAX_TOOL_OUTPUT_CHARS = config.max_tool_output_chars
 
 
+# A permission mode for the turn running on this thread, set for one
+# chat only (its own, in place of Flash's): "" goes by Flash's.
+_turn = threading.local()
+TURN_MODES = ("ask", "careful", "auto", "ultra")
+
+
+@contextlib.contextmanager
+def mode_for_turn(mode: str):
+    """The turn run on this thread meanwhile goes by MODE (one of
+    TURN_MODES), one chat's own, in place of Flash's. "" or anything else
+    leaves Flash's. UltraAuto only while it is allowed in Settings."""
+
+    before = getattr(_turn, "mode", "")
+    if mode == "ultra" and not ultra_allowed():
+        mode = "auto"
+    _turn.mode = mode if mode in TURN_MODES else before
+    try:
+        yield
+    finally:
+        _turn.mode = before
+
+
+def turn_mode() -> str:
+    """This thread's own mode, from mode_for_turn, or "" for Flash's."""
+
+    return getattr(_turn, "mode", "")
+
+
+def auto_mode() -> bool:
+    """Whether commands and edits run without asking on this thread: its
+    chat's own mode, or else Flash's."""
+
+    mode = turn_mode()
+    return mode != "ask" if mode else NO_COMMAND_CONFIRMATION
+
+
+def careful_mode() -> bool:
+    """Whether high-stakes commands still ask on this thread."""
+
+    mode = turn_mode()
+    return mode == "careful" if mode else CAREFUL
+
+
+def ultra_allowed() -> bool:
+    """Whether UltraAuto is offered at all, in Settings."""
+
+    return sparks._saved_on(  # pylint: disable=W0212
+        "ULTRA_AUTO_ALLOWED", bool(ULTRA_AUTO))
+
+
 def ultra_auto() -> bool:
     """Whether UltraAuto is on, as the user last set it: from the env
     file, as a spark reads autonomous mode, so a keeper serving sparks
-    goes by what was switched in another Flash."""
+    goes by what was switched in another Flash. A chat with a mode of its
+    own goes by that."""
 
+    mode = turn_mode()
+    if mode:
+        return mode == "ultra" and ultra_allowed()
     return sparks.ultra()
 
 
@@ -904,7 +958,7 @@ def shell_tool(command: str, timeout=None, is_user=False,
         # the user allowed that: what it can do is walled in.
         from . import stakes
 
-        risky = stakes.why(command) if CAREFUL else ""
+        risky = stakes.why(command) if careful_mode() else ""
         # The user's own standing rules (rules.py): a never is refused
         # in every mode, an ask asks even in Auto, and an allow lets a
         # plain command through without asking.
@@ -916,7 +970,7 @@ def shell_tool(command: str, timeout=None, is_user=False,
             return result
         must_ask = bool(rule and rule["verdict"] == "ask"
                         and not ultra_auto())
-        asks = (not NO_COMMAND_CONFIRMATION or risky) and not (
+        asks = (not auto_mode() or risky) and not (
             walled and walls.auto_allow())
         if rule and rule["verdict"] == "allow" and asks and not risky:
             asks = False
@@ -1523,7 +1577,7 @@ def _ask_change(
         tool_result(result, style=WARN)
         return result
     must_ask = bool(rule and rule["verdict"] == "ask" and not ultra_auto())
-    if NO_COMMAND_CONFIRMATION and not must_ask:
+    if auto_mode() and not must_ask:
         return None
     if rule and rule["verdict"] == "allow" and not must_ask:
         tool_result(f"Allowed by your rule: {rules.words(rule)}", style=DIM)
@@ -3199,9 +3253,12 @@ def _extension_tool(name: str, args: dict) -> Optional[str]:
     shown = json.dumps(args, ensure_ascii=False)
     tool_line(f"{name}({shown})")
 
-    if tool.confirm and not NO_COMMAND_CONFIRMATION and not _user_allows(
-        f"Let {extension.name} run {name}?"
-    ):
+    # How much it asks: as the user set it for this tool, or as its
+    # extension says.
+    level = extensions.tool_permission(extension, tool)
+    asks = (level == "always" or (level == "ask" and not ultra_auto())
+            or (level == "confirm" and not auto_mode()))
+    if asks and not _user_allows(f"Let {extension.name} run {name}?"):
         return "Blocked by user"
 
     from . import vault
@@ -3270,7 +3327,7 @@ def _connector_tool(name: str, args: dict) -> Optional[str]:
     shown = json.dumps(args, ensure_ascii=False)
     tool_line(f"{name}({shown[:300]})")
 
-    if not connectors.read_only(tool) and not NO_COMMAND_CONFIRMATION \
+    if not connectors.read_only(tool) and not auto_mode() \
             and not _user_allows(
                 f"Let the {server.name} connector run {tool['name']}?"
             ):
@@ -3662,7 +3719,7 @@ def make_spark(
 
     # It goes on working after this conversation is over, so it is the
     # person's to agree to, as a command would be.
-    if not NO_COMMAND_CONFIRMATION:
+    if not auto_mode():
         notify_needs_input()
         question = (
             f"Make a spark called {name} that works on this "
@@ -6809,7 +6866,7 @@ def smart_home(action: str = "list", device: str = "", brightness: Any = None,
             entity["entity_id"]
         guarded = smarthome.guarded(entity, action)
         if (guarded and not ultra_auto()) or (
-                not guarded and not NO_COMMAND_CONFIRMATION):
+                not guarded and not auto_mode()):
             details = ", ".join(f"{k} {v}" for k, v in value.items())
             question = (f"{SMART_HOME_VERBS.get(action, action)} {name}"
                         + (f" ({details})" if details else "") + "?")
@@ -6971,7 +7028,7 @@ def verify(commands: Any = None, folder: str = "") -> str:
         return result
     # The ones found are the project's own; ones the model wrote are
     # commands like any other, so asked about like shell's.
-    if not NO_COMMAND_CONFIRMATION:
+    if not auto_mode():
         listed = "\n".join(checks)
         if not _user_allows(f"Run these checks in {root}?\n{listed}",
                             ask_why=True):
@@ -8401,7 +8458,7 @@ def calendar_tool(action: str = "list", start: str = "", end: str = "",
             if apple and not ultra_auto() and not _user_allows(
                     f"Add {title!r} at {start} to Apple Calendar?"):
                 return "The user said no to adding it."
-            if not apple and not NO_COMMAND_CONFIRMATION and not _user_allows(
+            if not apple and not auto_mode() and not _user_allows(
                     f"Add {title!r} at {start} to your calendar?"):
                 return "The user said no to adding it."
             made = calendars.add(title, start, end, _truthy(all_day), where,
@@ -8607,7 +8664,7 @@ def tutor(action: str = "plan", subject: str = "",
                       + f"; review in {said['review_in_days']} days.")
         elif action == "check":
             task = graph.exercise(subject, id)
-            if not NO_COMMAND_CONFIRMATION and not ultra_auto() and \
+            if not auto_mode() and not ultra_auto() and \
                     not _user_allows(
                         f"Run your {task['language']} answer to "
                         f"{graph._key(id)} on this computer, to check it?"):
@@ -8721,7 +8778,7 @@ def chat_project(action: str, project: str = "") -> str:
     }[action]
     # Asked in ask-first mode; in auto, a chat's place is Flash's to
     # change, as the user would by hand.
-    if not NO_COMMAND_CONFIRMATION and not _user_allows(question):
+    if not auto_mode() and not _user_allows(question):
         return "Blocked by user"
     said = tool_chat_projects(action, found.id if found else "")
     if said is None:

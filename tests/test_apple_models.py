@@ -84,3 +84,37 @@ def test_a_helper_that_wont_build_is_listed_with_why(monkeypatch, tmp_path):
     assert listed[0]["models"][0]["why"] == "No Swift here."  # nosec B101
     said = list(apple_models.lines({"action": "chat", "messages": []}))
     assert said == [{"error": "No Swift here.", "status": 503}]  # nosec B101
+
+
+def test_a_missing_helper_never_breaks_a_chat(monkeypatch, tmp_path):
+    monkeypatch.setattr(apple_models.platform, "system", lambda: "Darwin")
+    monkeypatch.setattr(apple_models.platform, "mac_ver",
+                        lambda: ("26.1", ("", "", ""), "arm64"))
+    monkeypatch.setattr(apple_models, "SOURCE", tmp_path / "gone.swift")
+    monkeypatch.setattr(apple_models, "_built", None)
+    providers.forget_models()
+
+    # Still listed, as not available here, with why.
+    assert apple_models.offered()  # nosec B101
+    [listed] = list(apple_models.lines({"action": "models"}))
+    model = listed["models"][0]
+    assert model["available"] is False  # nosec B101
+    assert "missing from this install" in model["why"]  # nosec B101
+    # Asked to chat, it says so, as an error, not a crash.
+    [said] = list(apple_models.lines({"action": "chat"}))
+    assert "missing" in said["error"]  # nosec B101
+    providers.forget_models()
+
+
+def test_every_swift_helper_goes_in_the_install():
+    from pathlib import Path
+
+    import tomllib
+
+    root = Path(apple_models.__file__).parent
+    data = tomllib.loads((root.parent / "pyproject.toml").read_text(
+        encoding="utf-8"))
+    kept = data["tool"]["setuptools"]["package-data"]["flash"]
+    for source in root.glob("*.swift"):
+        assert any(Path(source.name).match(pattern) for pattern in kept), \
+            source.name  # nosec B101

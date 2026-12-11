@@ -44,10 +44,8 @@ flash = [
     "design_prompt.txt",
     "thinking_states.json",
     "suggestions.json",
-    "apple_listen.swift",
-    "calltap.swift",
-    "siri_voice.swift",
-    "window.swift",
+    # Every Swift helper, so a new one is never left out of the install.
+    "*.swift",
     "backgrounds/*.scene",
     "games/*.html",
     "games/*.js",

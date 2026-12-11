@@ -6,6 +6,7 @@ consistently through one Console instance.
 """
 
 import json
+import os
 import sys
 import threading
 from collections.abc import Callable, Iterator
@@ -383,6 +384,24 @@ def someone_to_ask() -> bool:
         _sink() is None)
 
 
+UNATTENDED_WHY = ("Nobody was there to say yes, and the user's setting "
+                  "denies permission requests in work that runs on its "
+                  "own. Carry on without it, or say what it needs.")
+
+
+def deny_unattended() -> bool:
+    """Whether a permission request with nobody there to answer (a spark's
+    shift, a sub-agent, anything running on its own) is denied at once
+    rather than waiting for the user: their switch in Settings."""
+
+    from . import sparks  # deferred: it imports this module
+
+    return sparks._saved_on(  # pylint: disable=W0212
+        "DENY_UNATTENDED_ASKS",
+        (os.environ.get("DENY_UNATTENDED_ASKS") or "0").strip()
+        not in ("", "0", "off", "false", "no"))
+
+
 def remote_answer(question: str) -> Optional[str]:
     """The answer from this thread's answerer, or None to ask here.
     Asked from the terminal and the web alike, it is where a turn is
@@ -392,6 +411,12 @@ def remote_answer(question: str) -> Optional[str]:
     answerer = getattr(_capture, "answerer", None)
 
     if answerer is None:
+        if _sink() is not None and deny_unattended():
+            # Nobody is here to answer (a spark's shift, a sub-agent, a
+            # job on its own), and the user said to deny such asks
+            # rather than wait: a no, at once.
+            _capture.why = UNATTENDED_WHY
+            return "n"
         return None
 
     said, _, why = (answerer(question) or "").strip().partition("\n")

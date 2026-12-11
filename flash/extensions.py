@@ -200,6 +200,11 @@ class Tool:
     run: list[str]
     timeout: int = DEFAULT_TIMEOUT
     confirm: bool = False
+    # Whether it needs the user's permission, as its extension says: ""
+    # not beyond confirm, "ask" before every call, autonomous mode or not
+    # (UltraAuto aside), "always" even in UltraAuto. The user can change
+    # it (tool_permission).
+    permission: str = ""
 
 
 @dataclass
@@ -758,6 +763,11 @@ def _tool(entry: Any, root: Path, index: int) -> Tool:
     if not isinstance(confirm, bool):
         raise ExtensionError(f'{where}: "confirm" has to be true or false')
 
+    permission = entry.get("permission", False)
+    if permission not in (True, False, "ask", "always"):
+        raise ExtensionError(
+            f'{where}: "permission" is true, false or "always"')
+
     return Tool(
         name=name,
         description=_text(
@@ -767,6 +777,7 @@ def _tool(entry: Any, root: Path, index: int) -> Tool:
         run=_argv(entry.get("run"), root, where),
         timeout=_timeout(entry.get("timeout"), where),
         confirm=confirm,
+        permission="ask" if permission is True else permission or "",
     )
 
 
@@ -1561,6 +1572,79 @@ def find_tool(
     return next(
         ((e, t) for e, t in tools(reserved) if t.name == name), None
     )
+
+
+# How much a tool asks first, as the user can set it for one: "off" never,
+# "confirm" only in Ask first mode, "ask" in every mode but UltraAuto,
+# "always" even in UltraAuto.
+PERMISSIONS = ("off", "confirm", "ask", "always")
+PERMISSION_WORDS = {
+    "off": "Doesn't ask",
+    "confirm": "Asks in Ask first only",
+    "ask": "Needs permission, not in UltraAuto",
+    "always": "Needs permission, even in UltraAuto",
+}
+
+
+def own_permission(tool: Tool) -> str:
+    """What TOOL's extension says it asks: one of PERMISSIONS."""
+
+    return tool.permission or ("confirm" if tool.confirm else "off")
+
+
+def _permissions_path() -> Path:
+    return FLASH_DIR / "tool-permissions.json"
+
+
+def _chosen_permissions() -> dict[str, str]:
+    try:
+        saved = json.loads(_permissions_path().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(saved, dict):
+        return {}
+    return {str(k): str(v) for k, v in saved.items() if v in PERMISSIONS}
+
+
+def tool_permission(extension: Extension, tool: Tool) -> str:
+    """How much TOOL asks first: the user's choice for it, or else what
+    its extension says. One of PERMISSIONS."""
+
+    return _chosen_permissions().get(
+        f"{extension.name}/{tool.name}") or own_permission(tool)
+
+
+def set_tool_permission(extension: Extension, tool_name: str,
+                        level: str) -> str:
+    """Set how much EXTENSION's tool TOOL_NAME asks first, for good; ""
+    goes back to what the extension says. What it is now."""
+
+    tool = next((t for t in extension.tools if t.name == tool_name), None)
+    if tool is None:
+        raise ExtensionError(f"{extension.name} has no tool {tool_name!r}")
+    if level and level not in PERMISSIONS:
+        raise ExtensionError(
+            f"{level!r} is not one of {', '.join(PERMISSIONS)}")
+    chosen = _chosen_permissions()
+    key = f"{extension.name}/{tool_name}"
+    if level and level != own_permission(tool):
+        chosen[key] = level
+    else:
+        chosen.pop(key, None)
+    path = _permissions_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(chosen, indent=2), encoding="utf-8")
+    return tool_permission(extension, tool)
+
+
+def tool_permissions(extension: Extension) -> list[dict]:
+    """Each of EXTENSION's tools, with how much it asks first: as its
+    extension says, and as it is now."""
+
+    return [{"name": t.name, "description": t.description,
+             "own": own_permission(t),
+             "now": tool_permission(extension, t)}
+            for t in extension.tools]
 
 
 def system_prompt() -> str:
