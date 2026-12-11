@@ -259,6 +259,15 @@ body.side-compact #side-nav > .side-row .count:empty, body.side-compact #side-na
 .pinned-chats.folded .group-label i, .projects-section.folded .group-label i { opacity: 1; transform: rotate(-90deg); }
 .pinned-chats.folded .group-label .gcount, .projects-section.folded .group-label .gcount { opacity: 1; }
 .pinned-body, .projects-body { animation: rise 0.2s var(--ease) both; }
+.archived-chats { margin: 10px 12px 6px; padding-top: 6px; border-top: 1px solid var(--border); }
+.archived-chats .group-label { width: 100%; margin: 4px 0 2px; }
+.archived-chats .group-label > svg { width: 12px; height: 12px; }
+.archived-chats .archived-body { margin: 0 -12px; animation: rise 0.2s var(--ease) both; }
+.archived-chats .archived-body .chat .name { opacity: 0.75; }
+.archived-chats.folded .archived-body { display: none; }
+.archived-chats.folded .group-label i { opacity: 1; transform: rotate(-90deg); }
+.archived-chats.folded .group-label .gcount { opacity: 1; }
+.menu .item.danger { color: var(--del); }
 .group-label { display: flex; align-items: center; gap: 4px; width: calc(100% - 16px); margin: 10px 8px 2px; padding: 5px 10px; border-radius: 8px; font-size: 12px; font-weight: 500; color: var(--text-3); text-align: left; transition: background 0.14s, color 0.14s; }
 .group-label:hover { background: var(--hover); color: var(--text-2); }
 .group-label .gcount { margin-left: auto; order: 2; font-variant-numeric: tabular-nums; opacity: 0; transition: opacity 0.2s; }
@@ -5475,6 +5484,7 @@ const ICON = {
   branch: '<circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="7" r="2"/><path d="M6 7v10M18 9a6 6 0 0 1-6 6H8"/>',
   folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/>',
   download: '<path d="M12 4v11M7 10.5l5 5 5-5M5 20h14"/>',
+  archive: '<path d="M4 5h16v4H4zM5.5 9v10h13V9M10 13h4"/>',
   external: '<path d="M14 4h6v6M20 4l-9 9M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4"/>',
   camera: '<path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3Z"/><circle cx="12" cy="13" r="3.5"/>',
   cameraFlip: '<path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3Z"/><path d="M8.8 12.2a3.3 3.3 0 0 1 5.9-1.4"/><path d="M15.2 13.8a3.3 3.3 0 0 1-5.9 1.4"/><path d="M15 8.6v2.4h-2.4"/><path d="M9 17.4V15h2.4"/>',
@@ -24685,7 +24695,7 @@ function refreshLite() {
     const ids = state.chats.map((c) => c.id);
     for (const c of state.chats) {
       const known = chats.get(c.id);
-      if (known) Object.assign(known, { title: c.title, busy: c.busy && !known.stopping, queued: c.queued && !known.stopping, pending: c.pending || [], project: c.project, projects: c.projects || [], spark: c.spark, model: c.model || "", updated: c.updated, waiting: c.waiting || [] });
+      if (known) Object.assign(known, { title: c.title, busy: c.busy && !known.stopping, queued: c.queued && !known.stopping, pending: c.pending || [], project: c.project, projects: c.projects || [], spark: c.spark, model: c.model || "", updated: c.updated, waiting: c.waiting || [], pinned: c.pinned, archived: !!c.archived });
       else chats.set(c.id, { ...c, log: [], partial: "", thinking: "" });
     }
     for (const id of [...chats.keys()]) if (!ids.includes(id)) chats.delete(id);
@@ -24888,6 +24898,24 @@ function renderChats() {
     nav.appendChild(box);
   }
   for (const id of loose) places.push([id, looseHolder]);
+  // Archived chats last, folded until opened.
+  const archived = archivedChats();
+  if (archived.length) {
+    const box = el("div", "archived-chats");
+    const body = el("div", "archived-body" + (opened === "archived" ? " unfolding" : ""));
+    const head = sectionHead("Archived", archived.length, "archived-chats", box, icon("archive"));
+    if (pref("archived-chats", "folded") === "folded") {
+      box.classList.add("folded");
+      head.setAttribute("aria-expanded", "false");
+      head.dataset.tip = "Show archived";
+      head.onclick = () => { savePref("archived-chats", "open"); renderChats.opened = "archived"; renderChats(); };
+    } else {
+      head.onclick = () => { savePref("archived-chats", "folded"); renderChats(); };
+    }
+    box.append(head, body);
+    nav.appendChild(box);
+    for (const id of archived) places.push([id, body]);
+  }
   for (const [id, holder] of places) {
     const chat = chats.get(id);
     shownChats.add(id);
@@ -28199,7 +28227,12 @@ function switchTo(id, nav) {
 }
 
 function visibleChats() {
-  return [...chats.values()].filter((c) => c.log.length || c.busy || c.queued).sort(byRecent).map((c) => c.id);
+  return [...chats.values()].filter((c) => !c.archived && (c.log.length || c.busy || c.queued)).sort(byRecent).map((c) => c.id);
+}
+
+// Chats put away: out of the list and of stepping through it, kept whole.
+function archivedChats() {
+  return [...chats.values()].filter((c) => c.archived).sort(byRecent).map((c) => c.id);
 }
 
 function stepChat(delta) {
@@ -28661,6 +28694,50 @@ function openChatProjects(id, anchor) {
     // The list was drawn again: open by the row's new button, if it shows.
     const again = [...document.querySelectorAll(`#chats .chat[data-chat="${id}"] .acts button[data-tip="Projects"]`)].find((b) => b.offsetParent);
     if (row.keep && menuEl) openChatProjects(id, again || (anchor && anchor.isConnected ? anchor : $("#chats")));
+  }, "", true);
+}
+
+async function archiveChat(id = current) {
+  const chat = chats.get(id);
+  if (!chat) return;
+  const was = { archived: chat.archived, pinned: chat.pinned };
+  chat.archived = !chat.archived;
+  if (chat.archived) chat.pinned = false;
+  renderChats();
+  try { Object.assign(chat, await command("archive", chat.archived ? "on" : "off", id)); }
+  catch (error) { Object.assign(chat, was); renderChats(); showFailure(error); return; }
+  renderChats();
+  toast(chat.archived ? "Archived" : "Back in your chats");
+}
+
+// The chat as a file: Markdown to read, or the whole record as JSON.
+async function downloadChat(id, kind) {
+  try {
+    const got = await command(kind === "json" ? "chat-json" : "chat-export", "", id);
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([got.text], { type: kind === "json" ? "application/json" : "text/markdown" }));
+    a.download = got.name;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  } catch (error) { showFailure(error); }
+}
+
+function chatRowMenu(id, anchor) {
+  const chat = chats.get(id);
+  if (!chat) return;
+  openMenu(anchor, [
+    { act: "pin", html: icon(chat.pinned ? "unpin" : "pin") + `<span>${chat.pinned ? "Unpin" : "Pin"}</span>` },
+    { act: "rename", html: icon("edit") + "<span>Rename</span>" },
+    { act: "md", rule: true, html: icon("download") + "<span>Download as Markdown</span>" },
+    { act: "json", html: icon("download") + "<span>Download as JSON</span>" },
+    { act: "archive", rule: true, html: icon("archive") + `<span>${chat.archived ? "Unarchive" : "Archive"}</span>` },
+    { act: "delete", cls: "danger", html: icon("x") + "<span>Delete</span>" },
+  ].filter((r) => !(r.act === "pin" && chat.archived)), (row) => {
+    if (row.act === "pin") pinChat(id);
+    else if (row.act === "rename") { const r = document.querySelector(`#chats .chat[data-chat="${id}"]`); if (r) renameInSide(id, r); }
+    else if (row.act === "md" || row.act === "json") downloadChat(id, row.act);
+    else if (row.act === "archive") archiveChat(id);
+    else if (row.act === "delete") deleteChat(id, anchor);
   }, "", true);
 }
 
@@ -31326,6 +31403,13 @@ $("#side-more").onclick = (e) => {
   btn.dataset.up = menuEl && menuEl.getBoundingClientRect().top < btn.getBoundingClientRect().top ? "1" : "";
 };
 // right-click any row of the layout, an extension's too (theirs are made later, so this listens on the sidebar)
+// right-click a chat in the list for what can be done with it
+$("#chats").addEventListener("contextmenu", (e) => {
+  const row = e.target.closest(".chat[data-chat]");
+  if (!row || e.target.closest("input")) return;
+  e.preventDefault();
+  chatRowMenu(row.dataset.chat, row);
+});
 $("#sidebar").addEventListener("contextmenu", (e) => {
   const row = e.target.closest(".side-row");
   const id = row?.id;

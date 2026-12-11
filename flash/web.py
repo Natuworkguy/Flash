@@ -834,6 +834,8 @@ class Chat:
     named: bool = False
     # Kept at the top of the list, under Pinned.
     pinned: bool = False
+    # Out of the list, under Archived, until taken back out: kept whole.
+    archived: bool = False
     # The model ended the spoken conversation this turn belongs to: voice
     # mode goes off once its reply is said.
     voice_ended: bool = False
@@ -901,6 +903,7 @@ class Chat:
             "spark": self.spark,
             "updated": self.updated,
             "pinned": self.pinned,
+            "archived": self.archived,
             "model": self.model,
             "mode": self.mode,
             "worktree": self.worktree,
@@ -927,6 +930,7 @@ class Chat:
             "branches": self.branches,
             "named": self.named,
             "pinned": self.pinned,
+            "archived": self.archived,
             "forks": self.forks,
             "fork": self.fork,
             "seen": self.seen,
@@ -950,6 +954,7 @@ class Chat:
             branches=dict(data.get("branches") or {}),
             named=bool(data.get("named")),
             pinned=bool(data.get("pinned")),
+            archived=bool(data.get("archived")),
             forks=dict(data.get("forks") or {}),
             fork=str(data.get("fork") or ""),
             seen=int(data.get("seen") or 0),
@@ -5749,6 +5754,39 @@ def outgoing(ai, text: str, files: Optional[list]) -> tuple[str, list]:
     return content, images
 
 
+def export_name(title: str) -> str:
+    """A file name for a chat called TITLE: safe on every system."""
+
+    name = re.sub(r'[\\/:*?"<>|\x00-\x1f]+', " ", str(title or "")).strip()
+    return (" ".join(name.split())[:80] or "Chat") + ".md"
+
+
+def chat_markdown(chat: "Chat") -> str:
+    """CHAT as Markdown: its title, then each message of the user's and
+    each reply, in order. Tool steps and what only the model saw stay
+    out; a file sent along is named."""
+
+    parts = [f"# {chat.title or 'Chat'}", ""]
+    stamp = time.strftime("%B %-d, %Y", time.localtime(chat.created))
+    parts += [f"_{stamp}_", ""]
+    for entry in chat.log:
+        kind = entry.get("type")
+        if kind == "user":
+            text = str(entry.get("text") or "").strip()
+            files = [str(f.get("name") or "") for f in entry.get("files")
+                     or [] if isinstance(f, dict)]
+            if files:
+                text = (text + "\n\n" if text else "") + "\n".join(
+                    f"(attached: {name})" for name in files if name)
+            if text:
+                parts += ["## You", "", text, ""]
+        elif kind == "assistant":
+            text = str(entry.get("text") or "").strip()
+            if text:
+                parts += ["## Flash", "", text, ""]
+    return "\n".join(parts).rstrip() + "\n"
+
+
 def run_turn(
     session: Session,
     chat: Chat,
@@ -7539,6 +7577,23 @@ def command(session: Session, body: dict, browser: str = "") -> dict:
         session.save(chat)
         session.hub.publish({"type": "chats", "chat": chat.id})
         return {"pinned": chat.pinned}
+
+    if name == "archive":
+        # "on" or "off", or nothing to flip it. An archived chat leaves
+        # the list for Archived, and comes off Pinned.
+        chat = session.chat(chat_id)
+        chat.archived = not chat.archived if arg in ("", "toggle") else \
+            arg in ("on", "1", "true")
+        if chat.archived:
+            chat.pinned = False
+        session.save(chat)
+        session.hub.publish({"type": "chats", "chat": chat.id})
+        return {"archived": chat.archived, "pinned": chat.pinned}
+
+    if name == "chat-export":
+        # The chat as a Markdown file to download: what each side said.
+        chat = session.chat(chat_id)
+        return {"name": export_name(chat.title), "text": chat_markdown(chat)}
 
     if name == "clear":
         session.clear_chat(session.chat(chat_id))
