@@ -1,6 +1,7 @@
 # pylint: disable=C0114,C0115,C0116
 
 import io
+import threading
 import wave
 
 import pytest
@@ -1226,7 +1227,9 @@ class Talking:
 
 def _talked_over(monkeypatch, heard):
     line = _bare_line()
-    out = Out()
+    # A real device takes its time over each block, so the words heard
+    # over it are written down while it still plays.
+    out = Out(on_write=lambda: threading.Event().wait(0.003))
     line.sd = type("SD", (), {"RawOutputStream": lambda self, **k: out})()
     line.stream = Talking(6000)
     monkeypatch.setattr(calls.voice, "silence_threshold", lambda: 500.0)

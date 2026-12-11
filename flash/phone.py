@@ -1,30 +1,21 @@
 """Flash's own phone number: texts and calls, in and out.
 
-Off until FLASH_PHONE names one of two ways (in ~/.flash.env, or
-Settings, Phone):
-
-twilio
-    A number on the user's own Twilio account. TWILIO_ACCOUNT_SID,
-    TWILIO_AUTH_TOKEN and FLASH_PHONE_NUMBER say which. Texts and calls
-    go out through Twilio's REST API; texts and calls coming in reach
-    Flash at /phone/sms and /phone/voice, through a tunnel (tunnel.py),
-    with Twilio's signature checked on every one. point_here() tells
-    Twilio to send them to the tunnel's address.
-
-google-voice
-    Google Voice has no API, and driving its web page by program is
-    what gets accounts flagged. What it does offer is mail: with
-    "Forward messages to email" on, each text it gets comes to the
-    Google account's email, and a reply to that email goes back as a
-    text. So Flash reads and answers those emails through the mail
-    account connected for that address (mail.py). Texts only, and a
-    text can only answer someone who texted first: no calls.
+A number on the user's own Twilio account, off until FLASH_PHONE is
+"twilio" (in ~/.flash.env, or Settings, Connectors, Phone).
+TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN and FLASH_PHONE_NUMBER say which.
+Texts and calls go out through Twilio's REST API; texts and calls coming
+in reach Flash at /phone/sms and /phone/voice..., through a tunnel
+(tunnel.py), with Twilio's signature checked on every one. point_here()
+tells Twilio to send them to the tunnel's address.
 
 FLASH_PHONE_OWNER lists the user's own numbers. Only a text from one of
 them is answered by Flash as a message from the user; anyone else's is
-kept for the user to read, never acted on. A call coming in is only
-taken from one of them, and only after FLASH_PHONE_PIN is keyed in,
-since a caller's number is easy to fake.
+shown to the user, never acted on. A call from one of them reaches Flash
+itself only after FLASH_PHONE_PIN is keyed in, since a caller's number is
+easy to fake. Anyone else who calls gets Flash as an assistant that takes
+a message (Talk, unless FLASH_PHONE_ANSWER is "off"), and so does anyone
+Flash calls: it talks with them, with no tools, the way it does on its
+calls through the Mac (calls.py), and the user is told what was said.
 """
 
 from __future__ import annotations
@@ -32,36 +23,30 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
-import json
 import os
 import re
 import threading
-import time
 from collections.abc import Callable
 from typing import Any, Optional
 from xml.sax.saxutils import escape, quoteattr
 
 import httpx
 
-from .paths import FLASH_DIR
-
 SETTING = "FLASH_PHONE"
-SERVICES = ("twilio", "google-voice")
+SERVICES = ("twilio",)
 SID = "TWILIO_ACCOUNT_SID"
 TOKEN = "TWILIO_AUTH_TOKEN"  # nosec B105 -- the setting's name
 NUMBER = "FLASH_PHONE_NUMBER"
 OWNER = "FLASH_PHONE_OWNER"
 PIN = "FLASH_PHONE_PIN"
+ANSWER = "FLASH_PHONE_ANSWER"
 API = "https://api.twilio.com/2010-04-01"
 TIMEOUT = 30
 TEXT_CHARS = 1500
-# Google Voice's address for the texts it forwards, and the line it ends
-# each with.
-GV_DOMAIN = "txt.voice.google.com"
-GV_FOOTER = re.compile(r"\n\s*(To respond to this text message|YOUR ACCOUNT"
-                       r"|Google LLC)", re.I)
-GV_EVERY = 60.0
-SEEN_FILE = FLASH_DIR / "phone" / "seen.json"
+# Most turns on one call with someone else, and how long Flash waits
+# for its own words before the line hears a pause.
+TALK_TURNS = 40
+TALK_WAIT = 8.0
 
 
 class PhoneError(Exception):
@@ -72,7 +57,7 @@ class PhoneError(Exception):
 
 
 def service() -> str:
-    """"twilio", "google-voice", or "" while it is off."""
+    """"twilio", or "" while it is off (an old "google-voice" too)."""
 
     chosen = os.environ.get(SETTING, "").strip().lower()
     return chosen if chosen in SERVICES else ""
@@ -120,29 +105,30 @@ def settings() -> dict:
         "number": own_number(),
         "owners": sorted(owners()),
         "pin": bool(os.environ.get(PIN, "")),
+        "answer": answers_others(),
     }
+
+
+def answers_others() -> bool:
+    """Whether Flash answers calls from numbers not the user's own, and
+    takes a message."""
+
+    return os.environ.get(ANSWER, "").strip().lower() not in (
+        "off", "0", "no", "false")
 
 
 def missing() -> str:
     """What still has to be set for the chosen way to work, "" if
     nothing."""
 
-    chosen = service()
-    if not chosen:
-        return "Flash's phone is off. Pick Twilio or Google Voice in "\
-            "Settings, Phone."
-    if chosen == "twilio":
-        gaps = [label for label, name in (
-            ("the Account SID", SID), ("the Auth Token", TOKEN),
-            ("Flash's number", NUMBER)) if not os.environ.get(name)]
-        if gaps:
-            return "Twilio needs " + ", ".join(gaps) + " in Settings, Phone."
-        return ""
-    from . import mail
-
-    if not mail.configured():
-        return ("Google Voice texts come through email: connect the "
-                "Google account's mail in Settings, Mail.")
+    if not service():
+        return "Flash's phone is off. Turn it on in Settings, Connectors, "\
+            "Phone."
+    gaps = [label for label, name in (
+        ("the Account SID", SID), ("the Auth Token", TOKEN),
+        ("Flash's number", NUMBER)) if not os.environ.get(name)]
+    if gaps:
+        return "Add " + ", ".join(gaps) + " in Settings, Connectors, Phone."
     return ""
 
 
@@ -182,11 +168,15 @@ def say(text: str) -> str:
     return f"<Say>{escape(str(text or '')[:TEXT_CHARS])}</Say>"
 
 
-def listen(action: str, prompt: str = "", digits: int = 0) -> str:
-    """A Gather: what is said next (or DIGITS keyed in) goes to ACTION."""
+def listen(action: str, prompt: str = "", digits: int = 0,
+           empty: bool = False) -> str:
+    """A Gather: what is said next (or DIGITS keyed in) goes to ACTION;
+    with EMPTY, so does saying nothing."""
 
     how = (f'input="dtmf" numDigits="{digits}"' if digits
            else 'input="speech" speechTimeout="auto"')
+    if empty:
+        how += ' actionOnEmptyResult="true"'
     inner = say(prompt) if prompt else ""
     return (f"<Gather {how} action={quoteattr(action)} method=\"POST\">"
             f"{inner}</Gather>")
@@ -222,11 +212,13 @@ def point_here(base: str) -> str:
     _twilio("POST", f"IncomingPhoneNumbers/{numbers[0]['sid']}.json", data={
         "SmsUrl": f"{base}/phone/sms", "SmsMethod": "POST",
         "VoiceUrl": f"{base}/phone/voice", "VoiceMethod": "POST",
+        "StatusCallback": f"{base}/phone/voice/status",
+        "StatusCallbackMethod": "POST",
     })
     return f"{own_number()} now reaches Flash at {base}."
 
 
-# Both ways ----------------------------------------------------------------
+# Texts and calls --------------------------------------------------------
 
 
 def send_text(to: str, text: str) -> str:
@@ -235,9 +227,6 @@ def send_text(to: str, text: str) -> str:
     text = str(text or "").strip()[:TEXT_CHARS]
     if not text:
         raise PhoneError("The text has nothing in it.")
-    chosen = service()
-    if chosen == "google-voice":
-        return _gv_reply(to, text)
     target = number(to)
     if not target:
         raise PhoneError(f"{to!r} is not a phone number.")
@@ -246,22 +235,25 @@ def send_text(to: str, text: str) -> str:
     return target
 
 
-def call(to: str, words: str, converse: str = "") -> str:
+def call(to: str, words: str, converse: str = "", ended: str = "") -> str:
     """Call TO from Flash's number and say WORDS. With CONVERSE, the
-    address of /phone/voice/heard, what they say back goes to Flash."""
+    address what they say back goes to (/phone/voice/heard for the
+    user, /phone/talk for anyone else); with ENDED, the address told
+    when the call is over."""
 
-    if service() != "twilio":
-        raise PhoneError("Calls need Twilio: Google Voice can only text "
-                         "through email.")
     target = number(to)
     if not target:
         raise PhoneError(f"{to!r} is not a phone number.")
     words = str(words or "").strip()
     if not words:
         raise PhoneError("There is nothing to say on the call.")
-    body = say(words) + (listen(converse) if converse else "")
-    _twilio("POST", "Calls.json",
-            data={"From": own_number(), "To": target, "Twiml": twiml(body)})
+    # Someone else saying nothing is still a turn: Flash decides.
+    body = say(words) + (listen(converse, empty="/phone/talk" in converse)
+                         if converse else "")
+    data = {"From": own_number(), "To": target, "Twiml": twiml(body)}
+    if ended:
+        data.update(StatusCallback=ended, StatusCallbackMethod="POST")
+    _twilio("POST", "Calls.json", data=data)
     return target
 
 
@@ -270,8 +262,6 @@ def texts(limit: int = 20) -> list[dict]:
     which way, what, when."""
 
     limit = max(1, min(int(limit or 20), 50))
-    if service() == "google-voice":
-        return _gv_texts(limit)
     found = _twilio("GET", "Messages.json", params={"PageSize": limit * 2})
     mine = own_number()
     shown = []
@@ -288,109 +278,111 @@ def texts(limit: int = 20) -> list[dict]:
     return shown[:limit]
 
 
-# Google Voice, through the mail -------------------------------------------
+# Talking with someone else --------------------------------------------------
 
 
-def _gv_sender(item: dict) -> str:
-    """Who sent a text Google Voice forwarded: the name it shows is
-    their number, or the address carries it."""
+class Talk:
+    """A call on Flash's number with someone who is not the user: one
+    Flash made (towards GOAL) or one that came in (to take a message).
+    Flash talks a turn at a time, through ASK, the model with no tools,
+    told what calls.py tells it on a call; each turn is worked out on a
+    thread of its own, so the call's webhook can wait for it a moment
+    and then keep the line open."""
 
-    said = str(item.get("from") or "")
-    shown = number(said.split("<")[0])
-    if shown:
-        return shown
-    address = said.split("<")[-1].rstrip(">")
-    parts = [number(p) for p in address.split("@")[0].split(".")]
-    others = [p for p in parts if p and p != own_number()]
-    return others[-1] if others else ""
+    def __init__(self, who: str, goal: str, incoming: bool, user: str,
+                 ask: Callable[[list[dict]], str]) -> None:
+        from . import calls
 
+        self.calls = calls
+        self.call = calls.Call(who=who, number=who, goal=goal,
+                               incoming=incoming)
+        self.user = user
+        self.ask = ask
+        self.turns = 0
+        self.ready = threading.Event()
+        self.ready.set()
+        self.said = ""
+        self.over = False
+        first = calls._first_name(user) or "the user"
+        self.call.lines.append((calls.NOTE, (
+            f"This call is on Flash's own phone number. You cannot bring "
+            f"{first} on the line: when they want {first}, offer to pass "
+            "a message on instead.")))
 
-def _gv_text(body: str) -> str:
-    return GV_FOOTER.split(str(body or ""), maxsplit=1)[0].strip()
+    def opening(self) -> str:
+        """The first words on a call that came in: the fixed greeting
+        calls.py says, or one saying who Flash is."""
 
+        greeted = self.calls._greeting(self.call, self.user)
+        if not greeted:
+            first = self.calls._first_name(self.user)
+            greeted = ("Hi, you've reached an automated assistant"
+                       + (f" for {first}" if first else "")
+                       + ". How can I help?")
+        self.call.lines.append(("Flash", greeted))
+        return greeted
 
-def _gv_mail(limit: int, unread: bool = False) -> list[dict]:
-    from . import mail
+    def started(self, words: str) -> None:
+        """Flash's first words on a call it made."""
 
-    try:
-        found = mail.inbox(unread=unread, query=GV_DOMAIN, limit=limit)
-    except mail.MailError as exc:
-        raise PhoneError(str(exc)) from None
-    return [m for m in found if GV_DOMAIN in str(m.get("from", "")).lower()]
+        self.call.lines.append(("Flash", words))
 
+    def heard(self, said: str) -> None:
+        """What they said ("" for a pause): Flash's answer is worked out
+        in the background."""
 
-def _gv_texts(limit: int) -> list[dict]:
-    return [{"who": _gv_sender(m), "way": "in",
-             "text": _gv_text(m.get("preview") or m.get("snippet", "")),
-             "at": str(m.get("date", ""))} for m in _gv_mail(limit)]
+        said = " ".join(str(said or "").split())
+        if said:
+            self.call.lines.append((self.call.who or "Them", said))
+        else:
+            self.call.lines.append((self.calls.NOTE, (
+                "The line was quiet for a few seconds.")))
+        self.turns += 1
+        self.ready.clear()
 
-
-def _gv_reply(to: str, text: str) -> str:
-    from . import mail
-
-    target = number(to)
-    for item in _gv_mail(30):
-        if _gv_sender(item) == target:
+        def work() -> None:
             try:
-                original = mail.read(item["uid"], account=item["account"])
-                mail.send(mail.compose(body=text, reply_to=original))
-            except mail.MailError as exc:
-                raise PhoneError(str(exc)) from None
-            return target
-    raise PhoneError(
-        f"Google Voice can only answer someone who texted first, and "
-        f"there is no text from {to} in the mail.")
+                written = self.calls._reply(self.call, self.user, self.ask)
+            except Exception:  # noqa: BLE001 -- the call goes on
+                written = ("Sorry, I lost my train of thought. Could you "
+                           "say that again?")
+            self.said = written
+            self.ready.set()
 
+        threading.Thread(target=work, name="phone-talk", daemon=True).start()
 
-def _seen() -> set[str]:
-    try:
-        return set(json.loads(SEEN_FILE.read_text(encoding="utf-8")))
-    except (OSError, ValueError, TypeError):
-        return set()
+    def answer(self, wait: float = TALK_WAIT) -> Optional[tuple[str, bool]]:
+        """Flash's next words and whether it hangs up after them, once
+        they are ready within WAIT seconds; None while they are not.
+        "" is Flash keeping quiet, still listening."""
 
+        if not self.ready.wait(wait):
+            return None
+        written = self.said or ""
+        lowered = written.lower()
+        ends = self.calls.HANG_UP in lowered or self.turns >= TALK_TURNS
+        quiet = self.calls.STAY_SILENT in lowered
+        spoken = self.calls.plain(written)
+        if quiet and not spoken:
+            return "", ends
+        if spoken:
+            self.call.lines.append(("Flash", spoken))
+        return spoken, ends
 
-def _keep_seen(seen: set[str]) -> None:
-    SEEN_FILE.parent.mkdir(parents=True, exist_ok=True)
-    SEEN_FILE.write_text(json.dumps(sorted(seen)[-500:]), encoding="utf-8")
+    def end(self, why: str) -> str:
+        """The call is over: its transcript kept, and what happened, for
+        the user. "" if it was already ended."""
 
-
-def gv_look(answer: Callable[[str, str], None], first: bool) -> None:
-    """One look for new Google Voice texts: each from the user's own
-    number goes to ANSWER(number, text). The FIRST look only learns
-    what is already there."""
-
-    seen = _seen()
-    fresh = [m for m in _gv_mail(20)
-             if f"{m['account']}:{m['uid']}" not in seen]
-    for item in reversed(fresh):
-        seen.add(f"{item['account']}:{item['uid']}")
-        who = _gv_sender(item)
-        if not first and is_owner(who):
-            text = _gv_text(item.get("preview") or item.get("snippet", ""))
-            if text:
-                answer(who, text)
-    _keep_seen(seen)
-
-
-_watching = threading.Event()
-
-
-def gv_watch(answer: Callable[[str, str], None]) -> None:
-    """Look for Google Voice texts every minute while it is chosen."""
-
-    if _watching.is_set():
-        return
-    _watching.set()
-
-    def run() -> None:
-        first = not SEEN_FILE.exists()
-        while True:
-            if service() == "google-voice" and owners():
-                try:
-                    gv_look(answer, first)
-                    first = False
-                except PhoneError:
-                    pass
-            time.sleep(GV_EVERY)
-
-    threading.Thread(target=run, name="phone-gv", daemon=True).start()
+        if self.over:
+            return ""
+        self.over = True
+        self.call.ended = why
+        self.call.lines = [line for line in self.call.lines
+                           if line[0] != self.calls.NOTE]
+        path = self.calls._keep(self.call)
+        heard = [said for who, said in self.call.lines if who != "Flash"]
+        which = "from" if self.call.incoming else "to"
+        if not heard:
+            return f"Call {which} {self.call.who}: nothing was said."
+        return (f"Call {which} {self.call.who}, {why}. They said: "
+                + " / ".join(heard)[:600] + f" (transcript: {path.name})")

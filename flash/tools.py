@@ -4331,9 +4331,6 @@ def number_tools() -> list[dict[str, Any]]:
                     "Text someone from Flash's own phone number, as Flash, "
                     "not in the user's name. The user sees it and says yes "
                     "or no before it goes."
-                    + (" Through Google Voice a text can only answer "
-                       "someone who texted Flash's number first."
-                       if phone.service() == "google-voice" else "")
                 ),
                 "parameters": {
                     "type": "object",
@@ -4348,7 +4345,7 @@ def number_tools() -> list[dict[str, Any]]:
             },
         },
     ]
-    if phone.service() == "twilio":
+    if phone.service():
         found.append({
             "type": "function",
             "function": {
@@ -4357,7 +4354,10 @@ def number_tools() -> list[dict[str, Any]]:
                     "Call a phone number from Flash's own number and say "
                     "a message, in Flash's voice. When it is one of the "
                     "user's own numbers, what they say back comes to Flash "
-                    "as a message. The user says yes or no before it is "
+                    "as a message. Anyone else, Flash talks with, as an "
+                    "assistant calling for the user, towards what the "
+                    "message is for, and the user is told what they said "
+                    "once it ends. The user says yes or no before it is "
                     "made."
                 ),
                 "parameters": {
@@ -4437,17 +4437,31 @@ def call_number(to: str = "", say: str = "") -> str:
     if going is None:
         tool_result("Not called: the user said no", style=WARN)
         return "Not called: the user said no. Do not call again."
-    base = ""
-    if phone.is_owner(to) and _BRIEFING_SESSION[0] is not None:
-        tunnel_url = getattr(_BRIEFING_SESSION[0].tunnel, "url", "")
-        base = f"{tunnel_url.rstrip('/')}/phone/voice/heard" \
-            if tunnel_url else ""
+    base, ended, token = "", "", ""
+    session = _BRIEFING_SESSION[0]
+    tunnel_url = getattr(getattr(session, "tunnel", None), "url", "") \
+        if session is not None else ""
+    tunnel_url = (tunnel_url or "").rstrip("/")
+    if tunnel_url and phone.is_owner(to):
+        base = f"{tunnel_url}/phone/voice/heard"
+    elif tunnel_url and hasattr(session, "phone_talk"):
+        # Anyone else: Flash talks with them, towards what it said.
+        token = session.phone_talk(phone.number(to) or to, going["text"],
+                                   incoming=False)
+        session.phone_talks[token].started(going["text"])
+        base = f"{tunnel_url}/phone/talk?t={token}"
+        ended = f"{tunnel_url}/phone/talk/end?t={token}"
     try:
-        called = phone.call(to, going["text"], converse=base)
+        called = phone.call(to, going["text"], converse=base, ended=ended)
     except phone.PhoneError as exc:
+        if token:
+            session.phone_talks.pop(token, None)
         tool_result(str(exc), style=ERROR)
         return f"Error: {exc}"
     tool_result(f"Calling {called}")
+    if token:
+        return (f"Calling {called}. Flash talks with them on the call, and "
+                "the user is told what they said once it ends.")
     return f"Calling {called}." + (
         " What they say back comes to you as a message." if base else "")
 
