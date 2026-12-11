@@ -282,7 +282,11 @@ body.side-compact #side-nav > .side-row .count:empty, body.side-compact #side-na
    room. */
 .chat .acts { position: absolute; right: 4px; top: 50%; translate: 0 -50%; display: flex; gap: 2px; opacity: 0; pointer-events: none; transition: opacity 0.14s; }
 .chat:hover .acts, .chat:focus-within .acts { opacity: 1; pointer-events: auto; }
-.chat:hover .open, .chat:focus-within .open { padding-right: 90px; }
+/* Room for all four buttons (26px each, 2px apart, 4px from the edge)
+   and a gap before them, so neither the title nor the working dot sits
+   under one. */
+.chat { --acts-room: 124px; }
+.chat:hover .open, .chat:focus-within .open { padding-right: var(--acts-room); }
 .chat .acts button { width: 26px; height: 26px; border-radius: 7px; display: grid; place-items: center; color: var(--text-3); transition: background 0.14s, color 0.14s; }
 .chat .acts button:hover { color: var(--text); background: var(--hover); }
 .chat .acts svg { width: 14px; height: 14px; }
@@ -294,7 +298,7 @@ body.side-compact #side-nav > .side-row .count:empty, body.side-compact #side-na
 .chat .live { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); margin-right: 12px; animation: pulse 1.2s ease-in-out infinite; transition: margin-right 0.14s; }
 /* Pointed at, a working chat's dot moves aside for the row's buttons,
    and the title makes room for both. */
-.chat:hover :is(.live, .waits), .chat:focus-within :is(.live, .waits) { margin-right: 92px; }
+.chat:hover :is(.live, .waits), .chat:focus-within :is(.live, .waits) { margin-right: var(--acts-room); }
 .chat:has(.live, .waits):hover .open, .chat:has(.live, .waits):focus-within .open { padding-right: 10px; }
 @media (hover: none) {
   .chat:hover :is(.live, .waits), .chat:focus-within :is(.live, .waits) { margin-right: 8px; }
