@@ -5052,7 +5052,8 @@ body.empty #ext-head, body.on-page #ext-head { display: none; }
 .vp-role { align-self: flex-start; font-size: 11.5px; padding: 1px 8px; border-radius: 999px; background: var(--line, rgba(127,127,127,.16)); color: var(--text-2, var(--text)); }
 .vp-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
 .vp-buttons { display: flex; flex-wrap: wrap; gap: 10px; }
-.vp-buttons .btn .i { margin-right: 6px; }
+.vp-buttons .btn { display: inline-flex; align-items: center; gap: 8px; }
+.vp-buttons .btn .i { width: 16px; height: 16px; flex: none; }
 .vp-train { display: flex; flex-direction: column; gap: 16px; min-width: min(460px, 80vw); }
 .vp-train h2 { margin: 0; }
 .vp-who, .vp-read, .vp-result { display: flex; flex-direction: column; gap: 14px; }
@@ -20981,16 +20982,16 @@ async function voiceTrainer({ ask = false, person = "", name = "", add = false, 
         <p class="vp-tip"></p>
       </div>
       <div class="vp-result" hidden></div>
-      <div class="dialog-buttons"><button type="button" class="btn" data-cancel>Cancel</button><button type="button" class="btn vp-skip" hidden>Different line</button><button type="button" class="btn primary vp-go"></button></div>
+      <div class="dialog-buttons"><button type="button" class="btn" data-cancel>Cancel</button><button type="button" class="btn vp-back" hidden>Redo last line</button><button type="button" class="btn vp-skip" hidden>Different line</button><button type="button" class="btn primary vp-go"></button></div>
     </div>`, async () => false);
   const $f = (q) => form.querySelector(q);
   const pills = [...form.querySelectorAll(".vp-pills span")];
   const bars = [...form.querySelectorAll(".vp-meter i")];
-  const go = $f(".vp-go"), skip = $f(".vp-skip"), tip = $f(".vp-tip");
+  const go = $f(".vp-go"), skip = $f(".vp-skip"), back = $f(".vp-back"), tip = $f(".vp-tip");
   const trust = $f(".vp-trust");
   trust.onclick = () => trust.setAttribute("aria-checked", trust.getAttribute("aria-checked") !== "true");
   const clips = [];
-  let stopMic = null, at = 0, finished = false, trying = test;
+  let stopMic = null, at = 0, finished = false, trying = test, stopListening = null, reading = false;
   const quit = () => { finished = true; if (stopMic) { stopMic(); stopMic = null; } };
   $f("[data-cancel]").onclick = () => { quit(); closeForm(); };
   // The window closed any other way: the microphone goes with it.
@@ -21007,6 +21008,7 @@ async function voiceTrainer({ ask = false, person = "", name = "", add = false, 
     $f(".vp-line").textContent = lines[at];
     pills.forEach((p, i) => { p.className = i < clips.length ? "done" : i === at ? "now" : ""; });
     skip.hidden = trying || !spare.length;
+    back.hidden = trying || !clips.length;
   };
   const join = (parts) => {
     const out = new Int16Array(parts.reduce((n, part) => n + part.length, 0));
@@ -21016,6 +21018,8 @@ async function voiceTrainer({ ask = false, person = "", name = "", add = false, 
   };
   // One line, from the first word to a second of quiet after it.
   const listen = () => new Promise(async (resolve) => {
+    // Redo last line ends this listen early.
+    stopListening = () => { if (stopMic) { stopMic(); stopMic = null; } quietMeter(); resolve("redo"); };
     let floor = 0.004, speaking = false, heardFor = 0, quietFor = 0, loudFor = 0, before = [], current = [], waited = 0;
     try {
       stopMic = await voiceMic((part, rms) => {
@@ -21045,13 +21049,20 @@ async function voiceTrainer({ ask = false, person = "", name = "", add = false, 
   const b64 = (pcm) => base64Of(new Uint8Array(pcm.buffer));
   // Read, check, and on to the next, hands free once started.
   const readLines = async () => {
+    if (reading) return;
+    reading = true;
+    try { await readEach(); } finally { reading = false; stopListening = null; }
+  };
+  const readEach = async () => {
     go.disabled = true;
     while (!finished && clips.length < WANT) {
       showLine();
       setTip("Listening. Read the line at your normal pace.", "live");
       go.textContent = "Listening…";
       const pcm = await listen();
+      stopListening = null;
       if (finished) return;
+      if (pcm === "redo") continue;
       if (pcm === undefined) { go.disabled = false; go.textContent = "Try again"; return; }
       if (pcm === null) { setTip("Didn't hear anything. Tap Start when you're ready.", "warn"); go.disabled = false; go.textContent = "Start"; return; }
       if (test) { await tryIt(pcm); return; }
@@ -21066,12 +21077,30 @@ async function voiceTrainer({ ask = false, person = "", name = "", add = false, 
       setTip(`Got it. ${clips.length < WANT ? "Next line…" : ""}`, "good");
       at += 1;
       if (clips.length < WANT) await new Promise((r) => setTimeout(r, 650));
+      else {
+        // A moment to redo the last line before Flash learns.
+        back.hidden = false;
+        setTip("Got it. Learning in a moment, or redo the last line.", "good");
+        const redone = await new Promise((r) => { stopListening = () => r(true); setTimeout(() => r(false), 2600); });
+        stopListening = null;
+        if (redone) continue;
+      }
     }
     if (!finished) learn();
+  };
+  // Fumbled a line and it went on: take that take back and read it again.
+  back.onclick = () => {
+    if (!clips.length || trying || (reading && !stopListening)) return;
+    clips.pop();
+    at = Math.max(0, at - 1);
+    setTip("Read that line again.", "live");
+    if (stopListening) { const stop = stopListening; stopListening = null; stop(); }
+    else { showLine(); readLines(); }
   };
   const learn = async () => {
     $f(".vp-read").hidden = true;
     skip.hidden = true;
+    back.hidden = true;
     go.disabled = true;
     go.textContent = "Learning…";
     const result = $f(".vp-result");
