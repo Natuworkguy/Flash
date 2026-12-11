@@ -1836,7 +1836,11 @@ class Session:
     confirmation setting are shared by the whole of Flash.
     """
 
-    def __init__(self, hub: Optional[Hub] = None) -> None:
+    def __init__(self, hub: Optional[Hub] = None,
+                 watch: bool = True) -> None:
+        """WATCH False makes one that changes settings only (the
+        terminal's /settings): it leaves waits for the real one to watch."""
+
         self.hub = hub or Hub()
         self.lan = False
         # Documents the user edited in the page since each chat's last
@@ -1939,7 +1943,7 @@ class Session:
         # Waits being checked now, on threads of their own.
         self._checking: set[str] = set()
         # Waits set before a restart carry on.
-        if waits.waiting():
+        if watch and waits.waiting():
             self.ensure_watching()
 
     # Chats ---------------------------------------------------------

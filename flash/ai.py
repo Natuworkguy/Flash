@@ -8587,6 +8587,15 @@ def _main() -> None:
                     )
                 continue
 
+            if uin == "/settings" or uin.startswith("/settings "):
+                # The web page's Settings, every page of it, full screen
+                # (settings_view), changed through the page's own
+                # commands so both show the same.
+                from . import settings_view
+
+                settings_view.command(uin[len("/settings"):])
+                continue
+
             if uin == "/update" or uin.startswith("/update "):
                 # /update dev and /update releases switch Dev builds on
                 # or off, then update from that channel.

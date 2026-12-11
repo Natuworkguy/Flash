@@ -151,6 +151,8 @@ COMMANDS = [
     ("/extension", "list, install, remove, or set up extensions"),
     ("/version", "show the current version and check for updates"),
     ("/update", "update the flash command everywhere (dev or releases)"),
+    ("/settings", "every setting of the web page's Settings, here (a page, "
+                  "words to search, get ID, set ID VALUE, list)"),
     ("/help", "show this help (alias: /?)"),
     ("/bye", "exit Flash"),
     ("/exit", "exit Flash"),
