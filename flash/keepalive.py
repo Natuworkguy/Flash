@@ -68,6 +68,28 @@ class KeepAliveError(RuntimeError):
     """Sparks could not be set to run always on this machine."""
 
 
+class OpenElsewhere(KeepAliveError):
+    """The sparks are with a Flash open on screen, which a takeover
+    doesn't close without being told to: nothing is wrong."""
+
+
+def _open_flash_name(pid: int) -> str:
+    """How to call the open Flash in process PID: Flash.app when the Mac
+    app started it (its running.json says so), else "a Flash"."""
+
+    from . import workspace
+
+    try:
+        found = json.loads((workspace.store() / "running.json").read_text(
+            encoding="utf-8"))
+    except (OSError, ValueError):
+        return "a Flash"
+    if isinstance(found, dict) and found.get("pid") == pid and found.get(
+            "app"):
+        return "Flash.app"
+    return "a Flash"
+
+
 def _host() -> str:
     if os.name == "nt":
         return "windows"
@@ -470,6 +492,9 @@ def take_over_if_wanted(say=None) -> str:
     try:
         take_over()
         said = f"Took over your sparks from {other}."
+    except OpenElsewhere as exc:
+        # Not a failure: they are running, just in the Flash on screen.
+        said = str(exc)
     except KeepAliveError as exc:
         said = f"Could not take over your sparks: {exc}"
     if say is not None:
@@ -571,10 +596,10 @@ def take_over(force: bool = False) -> dict:
     pid = int(beat.get("pid") or 0)
     headless = beat.get("always") or _headless_keeper(pid)
     if not headless and not force:
-        raise KeepAliveError(
-            f"Your sparks are being run by a Flash that is open, in "
-            f"process {pid}: {_other(beat)}. Close it, or stop it from "
-            "here (/sparks takeover stop), and this one takes over."
+        raise OpenElsewhere(
+            f"Your sparks keep running in {_open_flash_name(pid)} (process "
+            f"{pid}), which is open, so this one leaves them there. To "
+            "move them here, close it or use /sparks takeover stop."
         )
     if not headless:
         _stop_open_flash(pid)

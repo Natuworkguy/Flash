@@ -314,9 +314,26 @@ class TestTakeOver:
         stopped = []
         monkeypatch.setattr(keepalive, "_stop_process", stopped.append)
 
-        with pytest.raises(keepalive.KeepAliveError, match="Close it"):
+        with pytest.raises(keepalive.OpenElsewhere, match="close it"):
             keepalive.take_over()
         assert stopped == [] and self.done == []
+
+    def test_the_mac_app_is_named_and_it_is_no_failure(
+            self, monkeypatch, tmp_path):
+        from flash import workspace
+
+        monkeypatch.setattr(sparks, "keeper", lambda: dict(self.OTHER))
+        monkeypatch.setattr(keepalive, "_headless_keeper", lambda pid: False)
+        monkeypatch.setattr(workspace, "store", lambda: tmp_path)
+        (tmp_path / "running.json").write_text(json.dumps(
+            {"pid": 4242, "app": "/Applications/Flash.app"}),
+            encoding="utf-8")
+        monkeypatch.setenv("SPARKS_AUTO_TAKEOVER", "1")
+
+        said = keepalive.take_over_if_wanted()
+
+        assert said.startswith("Your sparks keep running in Flash.app")
+        assert "Could not" not in said
 
     def test_an_open_flash_is_stopped_when_the_user_says_so(
             self, monkeypatch, tmp_path):
