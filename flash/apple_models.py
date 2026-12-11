@@ -90,13 +90,26 @@ def build() -> Path:
         return target
 
 
+def unavailable(name: str, why: str) -> dict:
+    """NAME as the menu lists it when it can't answer here, and WHY."""
+
+    return {"name": name, "label": "Apple on-device",
+            "capabilities": ["completion"], "platform": "macos",
+            "available": False, "why": why}
+
+
 def lines(request: dict, timeout: float = CHAT_TIMEOUT) -> Iterator[dict]:
     """REQUEST answered by the helper: each JSON object it prints."""
 
     try:
         helper = build()
     except AppleModelError as exc:
-        yield {"error": str(exc), "status": 503}
+        if request.get("action") == "models":
+            # Still listed, with why it can't answer: an empty list would
+            # leave the model menu with no word of it at all.
+            yield {"models": [unavailable(name, str(exc)) for name in MODELS]}
+        else:
+            yield {"error": str(exc), "status": 503}
         return
     try:
         done = subprocess.run(  # nosec B603 -- our own helper

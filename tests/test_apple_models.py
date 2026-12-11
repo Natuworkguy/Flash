@@ -69,3 +69,18 @@ def test_they_are_models_like_any_other_with_a_macos_note(
                             [{"role": "user", "content": "Hi"}])
     assert answer.message.content == "Hello."  # nosec B101
     providers.forget_models()
+
+
+def test_a_helper_that_wont_build_is_listed_with_why(monkeypatch, tmp_path):
+    _mac(monkeypatch, tmp_path)
+
+    def fails():
+        raise apple_models.AppleModelError("No Swift here.")
+
+    monkeypatch.setattr(apple_models, "build", fails)
+    listed = list(apple_models.lines({"action": "models"}))
+    assert listed[0]["models"][0]["name"] == "on-device"  # nosec B101
+    assert listed[0]["models"][0]["available"] is False  # nosec B101
+    assert listed[0]["models"][0]["why"] == "No Swift here."  # nosec B101
+    said = list(apple_models.lines({"action": "chat", "messages": []}))
+    assert said == [{"error": "No Swift here.", "status": 503}]  # nosec B101

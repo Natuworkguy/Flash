@@ -3807,6 +3807,30 @@ class TestSlowHosts:
         assert time.monotonic() - started < 1
         assert result["models"] == [] and result["reachable"] is False
 
+    def test_extensions_models_still_show_while_the_host_is_silent(
+            self, monkeypatch):
+        release = threading.Event()
+
+        class Silent:
+            def __init__(self, host=None):
+                pass
+
+            def list(self):
+                release.wait(5)
+                return SimpleNamespace(models=[])
+
+        monkeypatch.setattr(ollama, "Client", Silent)
+        monkeypatch.setattr(web, "MODEL_LIST_SECONDS", 0.1)
+        monkeypatch.setattr(web.providers, "every_model",
+                            lambda: ["@chatgpt/gpt-6.1-sol"])
+        try:
+            result = web.command(web.Session(), {"name": "model"})
+        finally:
+            release.set()
+
+        assert result["reachable"] is False
+        assert result["models"] == ["@chatgpt/gpt-6.1-sol"]
+
     def test_a_host_that_answers_lists_its_models(self, monkeypatch):
         class Up:
             def __init__(self, host=None):

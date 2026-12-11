@@ -18878,17 +18878,24 @@ async function restartServer() {
 }
 
 // The server goes away and comes back as the new version, with the same
-// link. Once it answers again, the page loads fresh from it.
+// link. Once the new one answers, the page loads fresh from it. A restart
+// can be over between two looks, so the new Flash is known by its boot,
+// or by no longer saying it is restarting, not only by having gone away.
 async function waitForRestart() {
   if (waitingForRestart) return;
   waitingForRestart = true;
   const started = Date.now();
   let wentAway = false;
+  let boot = null;
+  try { boot = (await api("/api/state?lite=1")).boot || null; } catch (_) { wentAway = true; }
   while (Date.now() - started < 90000) {
     await new Promise((resolve) => setTimeout(resolve, 700));
     try {
-      await api("/api/state?lite=1");
-      if (wentAway) { location.reload(); return; }
+      const now = await api("/api/state?lite=1");
+      const update = (now.status || {}).update || {};
+      if (wentAway || (boot && now.boot && now.boot !== boot) || update.state !== "restarting") {
+        location.reload(); return;
+      }
     } catch (error) {
       if (error.message === "forbidden") { location.reload(); return; }
       wentAway = true;
@@ -28864,8 +28871,10 @@ function drawModelMenu(focusHosts, keepSelection) {
   if (!folded.model) {
     if (modelsLoading && !models.length) rows.push({ header: true, html: '<span class="menu-note">Loading models…</span>' });
     else if (!modelsReachable && !modelsLoading && activeHost && activeHost.refused) rows.push({ header: true, html: '<span class="menu-note">This host wants an API key. Add it again with its key under Add host.</span>' });
-    else if (!modelsReachable && !modelsLoading) rows.push({ header: true, html: '<span class="menu-note">This host is not answering. Pick another above.</span>' });
+    else if (!modelsReachable && !modelsLoading && !models.length && !modelsPending.length) rows.push({ header: true, html: '<span class="menu-note">This host is not answering. Pick another above.</span>' });
     else {
+      // The host is down or slow, but extensions' and the Mac's own models are still here to pick.
+      if (!modelsReachable && !modelsLoading) rows.push({ header: true, html: '<span class="menu-note">This host is not answering, so only extensions\' models show. Start it, or pick another above.</span>' });
       // A model that can only judge is System One's, below: it cannot chat.
       const every = models.filter((m) => m === using || m === info.model || !(systemOne.judge_only || []).includes(m));
       // Hidden ones (Settings, Model picker) left out, but never the one in use or the default.
@@ -28914,7 +28923,7 @@ function drawModelMenu(focusHosts, keepSelection) {
       }
       if (hiddenCount) rows.push({ toggleHidden: true, keep: true, cls: "add", html: `${icon(showHiddenModels ? "eyeOff" : "eye")}<span class="label">${showHiddenModels ? "Hide them again" : `Show ${hiddenCount} hidden model${hiddenCount === 1 ? "" : "s"}`}</span>` });
       for (const p of modelsPending) rows.push({ header: true, html: `<span class="menu-note ext-loading"><span class="ext-spin"></span>@${esc(p.provider)}: ${p.first ? "loading its models…" : "checking for new models…"}</span>` });
-      if (!chatty.length && !modelsPending.length) rows.push({ header: true, html: '<span class="menu-note">No models on this host</span>' });
+      if (!chatty.length && !modelsPending.length && modelsReachable) rows.push({ header: true, html: '<span class="menu-note">No models on this host</span>' });
       // This chat's own model, for every new one too.
       if (using && !sameModel(using, info.model)) rows.push({ html: `${icon("check")}<span class="label">Make <b>${esc(using === "auto" ? "Auto" : shortModel(using))}</b> the default</span>`, makeDefault: using, cls: "add" });
       if (using && using !== "auto") rows.push({ html: `${icon("retry")}<span class="label">Fallbacks for <b>${esc(shortModel(using))}</b>…</span>`, fallbacks: using, cls: "add" });

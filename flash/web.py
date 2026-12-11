@@ -1023,6 +1023,9 @@ STEER_NOTE = "[Sent while you were working. Take it into account from here.]"
 # Carry the token, and the browsers signed in with it, from a server to
 # the one that replaces it after an update, across the exec that starts
 # the new version.
+# This run of Flash, in a word the page can compare: a restart keeps the
+# same port and link, so the page tells the new Flash from the old by it.
+BOOT = secrets.token_hex(8)
 TOKEN_ENV = "FLASH_WEB_TOKEN"  # nosec B105 -- a variable name
 # Where this Flash's web API is, for an extension's programs: with the token,
 # a tool can ask Flash things (its paired devices) and signal its device.
@@ -2147,6 +2150,7 @@ class Session:
 
         return {
             "seq": self.hub.seq,
+            "boot": BOOT,
             "chats": summaries,
             "projects": [asdict(p) for p in workspace.projects()],
             # The picture behind a new chat, drawn by the page: sent
@@ -6394,6 +6398,16 @@ def _engines(ai) -> dict:
     }
 
 
+def _provider_models_only() -> list[str]:
+    """The extensions' and the Mac's own models, without the host's: what
+    the model menu still offers while the host isn't answering."""
+
+    try:
+        return sorted(providers.every_model())
+    except Exception:  # noqa: BLE001  (a broken extension lists nothing)
+        return []
+
+
 def list_models(ai) -> Optional[list[str]]:
     """The models on the current host, or None if it did not answer."""
 
@@ -8650,10 +8664,13 @@ def command(session: Session, body: dict, browser: str = "") -> dict:
         models = list_models(ai)
         from . import hardware
 
-        return {"model": ai.Config.model or "", "models": models or [],
+        # A host that doesn't answer in time still leaves the extensions'
+        # and the Mac's own models to pick from: only its own are missing.
+        shown = models if models is not None else _provider_models_only()
+        return {"model": ai.Config.model or "", "models": shown,
                 # The ones that would not run quickly here, and why.
                 "fits": {m: hardware.fit(MODEL_SIZES.get(m, 0))
-                         for m in models or []
+                         for m in shown
                          if hardware.fit(MODEL_SIZES.get(m, 0)) in (
                              hardware.TIGHT, hardware.TOO_BIG)},
                 "machine": hardware.machine().describe(),
