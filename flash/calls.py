@@ -201,6 +201,13 @@ BACKCHANNEL = {"yeah", "yes", "yep", "yup", "ok", "okay", "right", "sure",
                "mhm", "mhmm", "mm-hm", "mm-hmm", "uh-huh", "uhhuh", "huh", "oh", "alright", "cool",
                "nice", "great", "i", "see", "got", "it", "ah", "wow",
                "really", "true", "totally", "exactly"}
+# Said as someone picks up or answers a greeting: "Hello?" over Flash's
+# hello is not cutting in on it.
+GREETINGS = {"hello", "hi", "hey", "hiya", "hullo", "yo", "speaking",
+             "thanks", "thank", "you", "this", "is", "it's", "its", "who's"}
+# One word alone stops Flash only when it is one of these: "wait", "no".
+STOP_WORDS = {"wait", "stop", "no", "nope", "hold", "hang", "sorry",
+              "pardon", "what", "excuse", "actually", "but"}
 CALLS_DIR = FLASH_DIR / "calls"
 
 # Both scripts below read the call's alerts and windows a level at a
@@ -1195,7 +1202,12 @@ def cuts_in(heard: str, saying: str) -> bool:
 
     mine = set(words_in(saying))
     meant = [w for w in words_in(heard) if w not in NOISE_WORDS]
-    theirs = [w for w in meant if w not in mine and w not in BACKCHANNEL]
+    theirs = [w for w in meant if w not in mine and w not in BACKCHANNEL
+              and w not in GREETINGS]
+    # One word alone is a cough or a stray "hello" written down, unless
+    # it is a word people stop someone with.
+    if len(theirs) == 1 and theirs[0] not in STOP_WORDS:
+        return False
     # An echo heard a little wrong still has most of Flash's own words.
     return bool(theirs) and len(theirs) * 2 >= len(meant)
 
@@ -1523,7 +1535,10 @@ class Line:
         heard = threading.Thread(target=self._play, daemon=True, args=(
             self._monitor, voice._resample(pcm, rate, self.device_rate),
             self.device_rate))
-        barge = _Barge(self, saying) if saying else None
+        # Flash's first words on a call are never cut off: people say
+        # "Hello?" as they pick up, over them.
+        barge = _Barge(self, saying) if saying and not getattr(
+            self, "greeting", False) else None
         with out:
             heard.start()
             played = self._play(out.write, pcm, rate, barge)
@@ -1943,7 +1958,9 @@ def talk(call: Call, line: Line, user: str, ask: Callable[[list[dict]], str],
             if heard:
                 call.say(call.who or "Them", heard)
             continue
-        # The first words may be ready already (see _Opening).
+        # The first words may be ready already (see _Opening). They are
+        # said whole, whatever is said over them as the call is picked up.
+        line.greeting = not call.lines
         if opening is not None and not call.lines:
             _mark("talking starts", opening.since)
             written, said, whole = _say_turn(line, opening.items())

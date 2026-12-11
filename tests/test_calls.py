@@ -1246,6 +1246,20 @@ def test_flash_stops_when_they_cut_in_with_words(monkeypatch):
     assert line.barged
 
 
+def test_a_hello_as_they_pick_up_never_cuts_off_the_greeting(monkeypatch):
+    greeting = "Hi, this is an automated assistant calling for Nathan."
+    assert not calls.cuts_in("Hello?", greeting)
+    assert not calls.cuts_in("Hello, this is Dana.", greeting)
+    assert not calls.cuts_in("Thank you.", greeting)
+    # A lone word is not cutting in, unless it is one that stops people.
+    assert not calls.cuts_in("dana", greeting)
+    assert calls.cuts_in("wait", greeting)
+    # The first words are said whole, whatever is said over them.
+    monkeypatch.setattr(calls.Line, "greeting", True, raising=False)
+    line, out, played = _talked_over(monkeypatch, "wait, which Sam?")
+    assert played and not getattr(line, "barged", b"")
+
+
 def test_flash_talks_on_over_its_own_echo_and_an_mm_hm(monkeypatch):
     for heard in ("sam is running late", "mm-hm", ""):
         line, out, played = _talked_over(monkeypatch, heard)
