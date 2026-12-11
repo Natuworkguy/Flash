@@ -463,7 +463,54 @@ _listeners: list[Callable[[str], None]] = []
 _busy: set[str] = set()
 # The latest message for each team sent while its last was answered.
 _waiting: dict[str, dict] = {}
+# Every message sent while the team was answering, for the sparks still
+# answering to read as they go (each takes them in once), and which of
+# them read each one, by its number.
+_meanwhile: dict[str, list[dict]] = {}
+_read_meanwhile: dict[str, dict[int, set[str]]] = {}
 _busy_lock = threading.Lock()
+
+# How a message sent mid-answer reaches the spark answering.
+MEANWHILE_NOTE = (
+    "[The user sent this in the chat while you were answering. Take it "
+    "into account in what you do and say from here:]"
+)
+
+
+def _heard_meanwhile(team_id: str, spark_id: str, thread: int):
+    """What SPARK_ID, answering in TEAM_ID's chat (THREAD), has not yet
+    read of the messages sent since it began: each taken once."""
+
+    # Those already in the chat it was shown as it began: not again.
+    with _busy_lock:
+        taken = {int(m.get("id") or 0) for m in _meanwhile.get(team_id, [])}
+
+    def take() -> list[str]:
+        with _busy_lock:
+            new = [m for m in _meanwhile.get(team_id, [])
+                   if int(m.get("id") or 0) not in taken
+                   and int(m.get("thread") or 0) == thread]
+            for m in new:
+                number = int(m.get("id") or 0)
+                taken.add(number)
+                _read_meanwhile.setdefault(team_id, {}).setdefault(
+                    number, set()).add(spark_id)
+        return [str(m.get("text") or "") for m in new
+                if str(m.get("text") or "").strip()]
+
+    return take
+
+
+def _answered_meanwhile(team_id: str, message: dict) -> bool:
+    """Whether MESSAGE, sent while the team answered, was already read
+    mid-answer by everyone it was for: no one named, or each it named.
+    Then it needs no round of its own."""
+
+    read = _read_meanwhile.get(team_id, {}).get(int(message.get("id") or 0))
+    if not read or message.get("call"):
+        return False
+    named = _named(team_id, message.get("text", ""), set(), everyone=True)
+    return all(s.id in read for s in named)
 
 
 class TeamChatError(ValueError):
@@ -2400,6 +2447,9 @@ def _reply(
                 sparks.MAX_CHAT_ROUNDS, sparks.CHAT_LAST_WORD, client,
                 names=_ultra_tools() if ultra else None,
                 audit_as="team chat", quiet_ok=True,
+                # What the user says while it answers, read as it goes.
+                steering=_heard_meanwhile(team.id, spark.id, thread),
+                steer_note=MEANWHILE_NOTE,
             )
         text = timesense.unstamp(text or "").strip()
         said = "" if not text or _quiet(text) else text
@@ -2562,6 +2612,8 @@ def answer(team_key: str, message: dict, client=None) -> list[dict]:
     with _busy_lock:
         if team.id in _busy:
             _waiting[team.id] = message
+            # And told to the sparks answering now, at their next step.
+            _meanwhile.setdefault(team.id, []).append(message)
             return []
         _busy.add(team.id)
     posted: list[dict] = []
@@ -2570,6 +2622,12 @@ def answer(team_key: str, message: dict, client=None) -> list[dict]:
             posted += _round(team, message, client)
             with _busy_lock:
                 message = _waiting.pop(team.id, None)
+                if message is not None and _answered_meanwhile(
+                        team.id, message):
+                    # Read and answered as it came in: not asked again.
+                    message = None
+                _meanwhile.pop(team.id, None)
+                _read_meanwhile.pop(team.id, None)
                 if message is None:
                     _busy.discard(team.id)
                     return posted
@@ -2577,6 +2635,8 @@ def answer(team_key: str, message: dict, client=None) -> list[dict]:
         with _busy_lock:
             _busy.discard(team.id)
             _waiting.pop(team.id, None)
+            _meanwhile.pop(team.id, None)
+            _read_meanwhile.pop(team.id, None)
         raise
 
 

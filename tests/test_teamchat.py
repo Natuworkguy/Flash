@@ -1934,3 +1934,28 @@ def test_a_plain_message_comes_with_none(team):
     teamchat.answer("desk", message, FakeClient([_reply("All quiet.")]))
 
     assert "presets" not in _said(team.id, teamchat.SPARK)[0]
+
+
+def test_a_message_sent_while_a_spark_answers_reaches_it_mid_answer(team):
+    first = teamchat.say("desk", "Can you look at the budget?")
+
+    class Meanwhile(FakeClient):
+        def chat(self, model, messages, tools=None, options=None):
+            if len(self.calls) == 0:
+                # Sent while Lead is still writing its first answer.
+                second = teamchat.say("desk", "Also check March.")
+                assert teamchat.answer("desk", second, self) == []  # nosec
+            return super().chat(model, messages, tools, options)
+
+    client = Meanwhile([_reply("Looking at the budget."),
+                        _reply("Budget is fine, March too.")])
+    posted = teamchat.answer("desk", first, client)
+
+    # Lead read it before its answer stood, and answered both at once.
+    told = client.calls[1]["messages"][-1]["content"]
+    assert teamchat.MEANWHILE_NOTE in told  # nosec B101
+    assert "Also check March." in told  # nosec B101
+    assert [e["text"] for e in posted] == [  # nosec B101
+        "Budget is fine, March too."]
+    # Not asked a second time: no round of its own.
+    assert len(client.calls) == 2  # nosec B101

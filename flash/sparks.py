@@ -5256,6 +5256,7 @@ def _work(
     audit_as: str = "shift",
     steering: Optional[Callable[[], list[str]]] = None,
     quiet_ok: bool = False,
+    steer_note: str = "",
 ) -> str:
     """One agent run for SPARK: the model and its tools, back and forth,
     until it answers. OWN are the tools only a spark has, each answered
@@ -5402,7 +5403,7 @@ def _work(
     def steer(convo: list) -> None:
         for change in steering() if steering is not None else []:
             convo.append({"role": "user",
-                          "content": f"{STEER_NOTE}\n{change}"})
+                          "content": f"{steer_note or STEER_NOTE}\n{change}"})
 
     def after(convo: list, _calls: list) -> None:
         # Frames a tool attached (watch_youtube), for the model to see.
@@ -5411,6 +5412,11 @@ def _work(
             convo.append({"role": "user", "content": TOOL_IMAGES_NOTE,
                           "images": images})
         steer(convo)
+
+    def late(_answer: str) -> str:
+        news = steering() if steering is not None else []
+        note = steer_note or STEER_NOTE
+        return "\n\n".join(f"{note}\n{change}" for change in news)
 
     with capture_tool_output(record):
         steer(messages)
@@ -5424,7 +5430,10 @@ def _work(
             # join), an empty reply is not asked for again.
             retries=0 if quiet_ok else loop.EMPTY_RETRIES,
             # A shift's report: its figures say where they came from.
-            review=_cited if audit_as == "shift" else None,
+            # Elsewhere, what was said while it wrote its answer is
+            # read before that answer stands, and it answers again.
+            review=_cited if audit_as == "shift" else (
+                late if steering is not None else None),
         )
     final = done.reply.content
 
