@@ -416,6 +416,25 @@ class MailProvider:
     web: str = ""
 
 
+@dataclass
+class VideoCallEngine:
+    """What places and holds video calls for Flash, which has no way of
+    its own to: run once per step of a call, with {"action", ...} as
+    JSON on stdin, it writes one JSON answer, {"ok": true, ...} or {"ok":
+    false, "error"} (docs/EXTENSIONS.md, Video call engines, has the
+    protocol)."""
+
+    name: str
+    label: str
+    run: list[str]
+    timeout: int = 60
+
+
+# What a video call engine is asked to do, and the statuses a call has.
+VIDEO_CALL_ACTIONS = ("call", "say", "listen", "status", "hang_up")
+VIDEO_CALL_STATUSES = ("ringing", "connected", "ended")
+
+
 # A domain an email address can be at: labels of letters, digits and
 # inner hyphens, with at least one dot.
 MAIL_DOMAIN_RE = re.compile(
@@ -522,6 +541,7 @@ class Extension:
     briefing: Optional[Briefing] = None
     inbox: Optional[Inbox] = None
     mail: list[MailProvider] = field(default_factory=list)
+    video_calls: list[VideoCallEngine] = field(default_factory=list)
     services: list[Service] = field(default_factory=list)
     # A folder of guides for the knowledge base (skills.knowledge).
     knowledge: Optional[Path] = None
@@ -618,6 +638,8 @@ class Extension:
                 f"email accounts: {provider.label}, for "
                 + ", ".join(provider.domains)
                 + " addresses (Settings > Email, or /email connect)")
+        for engine in self.video_calls:
+            lines.append(f"video calls: {engine.label}")
         if self.ui is not None:
             lines += self.ui.contents()
 
@@ -1028,6 +1050,27 @@ def _mail(entry: Any, root: Path, index: int) -> MailProvider:
     )
 
 
+def _video_call(entry: Any, root: Path, index: int) -> VideoCallEngine:
+    where = f"video_calls[{index}]"
+    if not isinstance(entry, dict):
+        raise ExtensionError(f"{where} has to be an object")
+    name = _text(entry.get("name"), f"{where}.name", required=True).lower()
+    if not NAME_RE.match(name):
+        raise ExtensionError(
+            f"{where}: {name!r} is not a video call engine name (lowercase "
+            "letters, digits, - and _)")
+    where = f"video call engine {name}"
+    timeout = 60
+    if entry.get("timeout") is not None:
+        timeout = _timeout(entry.get("timeout"), where)
+    return VideoCallEngine(
+        name=name,
+        label=_text(entry.get("label"), f"{where}.label") or name,
+        run=_argv(entry.get("run"), root, where),
+        timeout=timeout,
+    )
+
+
 def _setting(entry: Any, index: int, root: Path) -> Setting:
     where = f"setting {index + 1}"
     if not isinstance(entry, dict):
@@ -1315,6 +1358,11 @@ def load(root: Path) -> Extension:
         for index, entry in enumerate(_entries(manifest, "mail"))
     ]
     _unique([m.name for m in mail], "mail provider")
+    video_calls = [
+        _video_call(entry, root, index)
+        for index, entry in enumerate(_entries(manifest, "video_calls"))
+    ]
+    _unique([v.name for v in video_calls], "video call engine")
 
     ui = None
     if manifest.get("ui") is not None:
@@ -1329,12 +1377,12 @@ def load(root: Path) -> Extension:
     if not (commands or tools or prompt or backgrounds or providers
             or themes or loaders or events or voice or ui or speech
             or system_one or tunnels or briefing or inbox or knowledge
-            or services or device or mail):
+            or services or device or mail or video_calls):
         raise ExtensionError(
             f"{MANIFEST} declares nothing: no commands, tools, prompt, "
             "backgrounds, providers, themes, loaders, events, voice, "
-            "speech, system_one, tunnels, briefing, inbox, mail, ui, "
-            "knowledge, services or device"
+            "speech, system_one, tunnels, briefing, inbox, mail, "
+            "video_calls, ui, knowledge, services or device"
         )
 
     try:
@@ -1366,6 +1414,7 @@ def load(root: Path) -> Extension:
         briefing=briefing,
         inbox=inbox,
         mail=mail,
+        video_calls=video_calls,
         services=services,
         network=_network(manifest.get("network", False)),
         device=device,
@@ -2244,24 +2293,33 @@ def call_mail(extension: Extension, provider: MailProvider,
     """PROVIDER's answer to REQUEST: {"ok": True, ...}, or {"ok": False,
     "error"} however it went wrong."""
 
+    return _ask_program(extension, provider.run, provider.label,
+                        provider.timeout, request)
+
+
+def _ask_program(extension: Extension, run: list[str], label: str,
+                 timeout: int, request: dict) -> dict:
+    """RUN's answer to REQUEST, sent as JSON on its stdin: the last JSON
+    line it writes, {"ok": True, ...}, or {"ok": False, "error"} however
+    it went wrong."""
+
     try:
         result = subprocess.run(  # nosec B603
-            argv(extension, provider.run),
+            argv(extension, run),
             input=json.dumps(request),
             capture_output=True,
             text=True,
             encoding="utf-8",
             errors="replace",
-            timeout=provider.timeout,
+            timeout=timeout,
             check=False,
             env=environment(extension),
         )
     except subprocess.TimeoutExpired:
-        return {"ok": False, "error": f"{provider.label} took longer than "
-                f"{provider.timeout} seconds to answer."}
+        return {"ok": False, "error": f"{label} took longer than "
+                f"{timeout} seconds to answer."}
     except OSError as exc:
-        return {"ok": False,
-                "error": f"Could not start {provider.label}: {exc}"}
+        return {"ok": False, "error": f"Could not start {label}: {exc}"}
     lines = [line for line in result.stdout.strip().splitlines() if line]
     try:
         found = json.loads(lines[-1]) if lines else None
@@ -2269,13 +2327,53 @@ def call_mail(extension: Extension, provider: MailProvider,
         found = None
     if not isinstance(found, dict):
         said = (result.stderr.strip().splitlines() or [""])[-1]
-        return {"ok": False, "error": f"{provider.label} gave no answer"
+        return {"ok": False, "error": f"{label} gave no answer"
                 + (f": {said}" if said else ".")}
     if not found.get("ok"):
         found["ok"] = False
         found["error"] = str(found.get("error") or
-                             f"{provider.label} did not say what went "
-                             "wrong.")
+                             f"{label} did not say what went wrong.")
+    return found
+
+
+def video_call_engines() -> list[tuple[Extension, VideoCallEngine]]:
+    """Every installed extension's video call engines, the first to claim
+    a name winning."""
+
+    taken: set[str] = set()
+    found = []
+    for extension in installed():
+        for engine in extension.video_calls:
+            if engine.name not in taken:
+                taken.add(engine.name)
+                found.append((extension, engine))
+    return found
+
+
+def find_video_call_engine(name: str = ""
+                           ) -> Optional[tuple[Extension, VideoCallEngine]]:
+    """The engine called NAME (as "name" or "@extension/name"), or with
+    none, the first installed."""
+
+    name = name.strip().lower().lstrip("@")
+    for extension, engine in video_call_engines():
+        if not name or name in (engine.name, f"{extension.name}/{engine.name}"):
+            return extension, engine
+    return None
+
+
+def call_video_engine(extension: Extension, engine: VideoCallEngine,
+                      request: dict) -> dict:
+    """ENGINE's answer to REQUEST, one step of a video call."""
+
+    if request.get("action") not in VIDEO_CALL_ACTIONS:
+        return {"ok": False, "error": f"No video call action "
+                f"{request.get('action')!r}."}
+    found = _ask_program(extension, engine.run, engine.label,
+                         engine.timeout, request)
+    if found.get("ok") and found.get("status") is not None and \
+            found["status"] not in VIDEO_CALL_STATUSES:
+        found["status"] = str(found["status"])[:40]
     return found
 
 
@@ -2527,6 +2625,7 @@ def asks(extension: Extension) -> set[str]:
     wants |= {f"provider:{p.name}" for p in extension.providers}
     wants |= {f"speech:{s.name}" for s in extension.speech}
     wants |= {f"tunnel:{t.name}" for t in extension.tunnels}
+    wants |= {f"video call:{v.name}" for v in extension.video_calls}
     for flag, on in (("events", extension.events), ("voice", extension.voice),
                      ("briefing", extension.briefing),
                      ("inbox", extension.inbox),

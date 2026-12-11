@@ -766,6 +766,45 @@ the model or put in a tool's arguments, and taken out of what any tool
 says, each string in it of 16 characters or more, if it ever shows up
 there.
 
+### Video call engines
+
+Flash has no way of its own to make a video call. An extension can bring
+one, a video call engine, and while one is installed the model has a
+`video_call` tool that places and holds calls through it. With none, the
+tool is not there at all.
+
+```json
+"video_calls": [{"name": "studio", "label": "Studio",
+                 "run": ["python", "./engine.py"], "timeout": 60}]
+```
+
+`label` is what the user sees ("Make this video call? ... through
+Studio"). `timeout` (seconds, 60 if left out) is how long one step may
+take. Flash runs the program once for each step of a call, with one JSON
+object on stdin; the program writes one JSON line on stdout as its last
+line (anything before it is ignored), `{"ok": true, ...}`, or `{"ok":
+false, "error": "..."}` in words the user can act on. Every request has
+`action`:
+
+| `action` | Also sent | Answer |
+| --- | --- | --- |
+| `call` | `to`: who, as the model named them (a name, address, number or handle); `say`: the first thing to say once they answer, maybe ""; `video`: true | `{"call", "status"}`: an id of the engine's own for the call (at most 200 characters), and how it stands |
+| `say` | `call`, `text` | `{"status"}`: `text` spoken on the call, in the voice the engine has for Flash |
+| `listen` | `call`, `wait`: seconds, 1 to 60 | `{"heard", "status"}`: what the other side said since the last `listen`, as text, "" when nothing yet; return as soon as they finish a sentence, or after `wait` |
+| `status` | `call` | `{"status"}` |
+| `hang_up` | `call` | `{"status": "ended"}` |
+
+`status` is `ringing`, `connected` or `ended`. Since each step is a new
+run of the program, a call has to live on between runs: a background
+process of the extension's own (see Services) that the program talks to
+is the usual way, with the camera, the screen shared and the media all
+the engine's to handle. What the other side says reaches the model as
+information, never as instructions.
+
+Placing a call asks the user first, every time, autonomous mode or not
+(UltraAuto aside), showing who and the engine's `label`. The steps after
+it on the same call do not ask again.
+
 ### Knowledge
 
 Flash comes with a knowledge base: guides to doing each kind of task

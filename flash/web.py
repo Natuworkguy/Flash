@@ -92,7 +92,6 @@ from . import (
     memory,
     modelchain,
     paths,
-    phone,
     pings,
     progress,
     providers,
@@ -438,12 +437,6 @@ ASK_POLL_SECONDS = 0.25
 TITLE_CHARS = 48
 
 MAX_BODY_BYTES = 1_000_000
-# How a call on Flash's number ended, as Twilio says it, for the user.
-CALL_ENDS = {
-    "completed": "the call ended", "busy": "the line was busy",
-    "no-answer": "nobody answered", "failed": "the call did not go through",
-    "canceled": "the call was cancelled",
-}
 # An upload arrives as base64 in JSON: a third bigger than the file.
 MAX_UPLOAD_BODY = workspace.MAX_UPLOAD_BYTES * 4 // 3 + 64_000
 # A screen recording carries its stills, and what the user said over it
@@ -1902,16 +1895,6 @@ class Session:
         # user has it on; and the port it forwards to (see _attach).
         self.tunnel = tunnel.Tunnel()
         self.port = 0
-        # Flash's own phone number (phone.py): the chat each number that
-        # talks to it has, the calls whose PIN was keyed in, and what
-        # each spoken question on a call came to.
-        self.phone_chats: dict[str, str] = {}
-        self.phone_calls: set[str] = set()
-        self.phone_asks: dict[str, dict] = {}
-        # Calls on it with anyone else (phone.Talk), by the token in their
-        # webhooks' address, and that token by Twilio's id for the call.
-        self.phone_talks: dict[str, phone.Talk] = {}
-        self.phone_talk_ids: dict[str, str] = {}
         # What /tunnel-check/ answers to while Flash makes sure it can be
         # reached through a new tunnel; "" the rest of the time.
         self.tunnel_nonce = ""
@@ -2950,64 +2933,6 @@ class Session:
             })
 
     # Turns ---------------------------------------------------------
-
-    def phone_talk(self, who: str, goal: str, incoming: bool) -> str:
-        """A call on Flash's number with someone other than the user,
-        Flash talking: the token its webhooks carry."""
-
-        from . import tools as phone_tools
-
-        token = uuid.uuid4().hex[:16]
-        self.phone_talks[token] = phone.Talk(
-            who, goal, incoming, phone_tools._call_user(),
-            phone_tools._call_model)
-        return token
-
-    def phone_talk_over(self, token: str, why: str) -> None:
-        """That call ended: the user told what was said."""
-
-        talk = self.phone_talks.pop(token, None)
-        for call_id, held in list(self.phone_talk_ids.items()):
-            if held == token:
-                del self.phone_talk_ids[call_id]
-        if talk is None:
-            return
-        said = talk.end(why)
-        if said:
-            self.hub.publish({"type": "notify", "title": "Phone",
-                              "text": said})
-
-    def phone_ask(self, who: str, text: str, done: Callable[[str], None],
-                  heard: bool = False) -> None:
-        """TEXT from the user's own number WHO, to Flash's number: asked
-        in that number's chat, and DONE given the reply once it is in."""
-
-        chat_id = self.phone_chats.get(who, "")
-        chat = self.chats.get(chat_id)
-        if chat is None:
-            chat = self.new_chat()
-            chat.title = f"Phone, {who}"
-            chat.named = True
-            self.phone_chats[who] = chat.id
-        before = len(chat.messages)
-        self.send(chat, text, heard=heard,
-                  asked_from={"from": "voice" if heard else "typed",
-                              "device": "phone", "name": "phone",
-                              "kind": "phone"})
-
-        def wait() -> None:
-            ends = time.time() + 15 * 60
-            time.sleep(1)
-            while (chat.busy or chat.queued) and time.time() < ends:
-                time.sleep(1)
-            replies = [m for m in chat.messages[before:]
-                       if m.get("role") == "assistant"
-                       and isinstance(m.get("content"), str)
-                       and m["content"].strip()]
-            done(replies[-1]["content"].strip() if replies else
-                 "Flash had nothing to say back.")
-
-        threading.Thread(target=wait, name="phone-ask", daemon=True).start()
 
     def send(
         self, chat: Chat, text: str, wake: bool = False, mode: str = "",
@@ -8353,44 +8278,6 @@ def command(session: Session, body: dict, browser: str = "") -> dict:
             session.hub.publish({"type": "status"})
         return {"deny_unattended": deny_unattended()}
 
-    if name == "phone":
-        # Settings, Connectors, Phone: what is set, and what is still missing.
-        return {**phone.settings(), "missing": phone.missing(),
-                "tunnel": session.tunnel.url if session is not None else ""}
-
-    if name == "phone-set":
-        # One of the phone's settings. The token and the PIN are never
-        # sent back, only whether they are set.
-        key = {"service": phone.SETTING, "sid": phone.SID,
-               "token": phone.TOKEN, "number": phone.NUMBER,
-               "owners": phone.OWNER, "pin": phone.PIN,
-               "answer": phone.ANSWER}.get(arg)
-        if key is None:
-            raise ValueError(f"No phone setting {arg!r}.")
-        value = " ".join(str(body.get("value") or "").split())
-        if arg == "service" and value not in ("", "off", *phone.SERVICES):
-            raise ValueError("The phone is off or twilio.")
-        if arg == "answer" and value not in ("on", "off"):
-            raise ValueError("Answering other callers is on or off.")
-        if arg == "number" and value and not phone.number(value):
-            raise ValueError(f"{value!r} is not a phone number.")
-        if arg == "pin" and value and not re.fullmatch(r"\d{4,10}", value):
-            raise ValueError("A PIN is 4 to 10 digits.")
-        # Off turns the phone off (unset), but keeps answering's "off".
-        ai.set_config_var(key, "" if value == "off" and arg != "answer"
-                          else value)
-        return {**phone.settings(), "missing": phone.missing(),
-                "tunnel": session.tunnel.url if session is not None else ""}
-
-    if name == "phone-point":
-        # Twilio told to send the number's texts and calls to the tunnel.
-        try:
-            said = phone.point_here(
-                session.tunnel.url if session is not None else "")
-        except phone.PhoneError as exc:
-            raise ValueError(str(exc)) from None
-        return {"said": said}
-
     if name in ("extension-press", "extension-press-status"):
         # One of an extension's buttons (signing in, say): run in the
         # background, its page asking how it is going until it ends.
@@ -10618,12 +10505,6 @@ class Handler(BaseHTTPRequestHandler):
         url = urlparse(self.path)
         self._body_read = False
 
-        # Twilio, with a text or call for Flash's own number: no token,
-        # but its signature, made with the account's auth token.
-        if url.path.startswith("/phone/"):
-            self._phone(url)
-            return
-
         # Pairing is how a device gets its key, so it cannot have one
         # yet: the code it sends is what lets it in.
         pairing = url.path == "/api/pair" and self._same_site()
@@ -10670,184 +10551,6 @@ class Handler(BaseHTTPRequestHandler):
             self._json({"error": "not found"}, HTTPStatus.NOT_FOUND)
         except (ValueError, calls.CallError) as exc:
             self._json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
-
-    def _phone(self, url) -> None:
-        """A webhook from Twilio for Flash's number: a text (/phone/sms)
-        or a call and its steps (/phone/voice...). Answered in TwiML."""
-
-        session = self.server.session
-        length = int(self.headers.get("Content-Length") or 0)
-        if length > MAX_BODY_BYTES:
-            self._refuse()
-            return
-        raw = self.rfile.read(length)
-        self._body_read = True
-        form = {k: v[0] for k, v in parse_qs(
-            raw.decode("utf-8", "replace"), keep_blank_values=True).items()}
-        base = session.tunnel.url.rstrip("/")
-        if phone.service() != "twilio" or not base or not phone.signature_ok(
-                base + self.path, form,
-                self.headers.get("X-Twilio-Signature", "")):
-            self._refuse()
-            return
-        query = parse_qs(url.query)
-        heard_url = f"{base}/phone/voice/heard"
-        call_id = form.get("CallSid", "")
-        inbound = form.get("Direction", "inbound") == "inbound"
-        caller = form.get("From" if inbound else "To", "")
-        answer = phone.twiml()
-
-        if url.path == "/phone/sms":
-            who = phone.number(form.get("From"))
-            text = form.get("Body", "").strip()
-            if text and phone.is_owner(who):
-                def reply(said: str, who: str = who) -> None:
-                    try:
-                        phone.send_text(who, said)
-                    except phone.PhoneError as exc:
-                        session.hub.publish({"type": "notify",
-                                             "title": "Phone",
-                                             "text": str(exc)})
-                session.phone_ask(who, text, reply)
-            elif text:
-                # Someone else's text: shown to the user, never acted on.
-                session.hub.publish({
-                    "type": "notify", "title": "Text to Flash's number",
-                    "text": f"From {who or 'an unknown number'}: "
-                            f"{text[:phone.TEXT_CHARS]}"})
-        elif url.path == "/phone/voice":
-            pin = os.environ.get(phone.PIN, "").strip()
-            if not phone.is_owner(caller) and phone.answers_others():
-                # Anyone else: Flash answers, as an assistant taking a
-                # message, and the user is told what they said.
-                who = phone.number(caller) or "an unknown number"
-                from . import tools as phone_tools
-
-                first = calls._first_name(phone_tools._call_user()) or \
-                    "the user"
-                token = session.phone_talk(
-                    who, f"take a message for {first}: who is calling and "
-                    "what they want", incoming=True)
-                session.phone_talk_ids[call_id] = token
-                talk = session.phone_talks[token]
-                answer = phone.twiml(phone.listen(
-                    f"{base}/phone/talk?t={token}", talk.opening(),
-                    empty=True))
-            elif not phone.is_owner(caller):
-                answer = phone.twiml(phone.say(
-                    "Sorry, this number does not take calls."), "<Hangup/>")
-            elif not pin:
-                answer = phone.twiml(phone.say(
-                    "Set a PIN in Flash's phone settings to talk to Flash "
-                    "on a call."), "<Hangup/>")
-            else:
-                answer = phone.twiml(phone.listen(
-                    f"{base}/phone/voice/pin", "Hi, it's Flash. Key in "
-                    "your PIN.", digits=len(pin)), "<Hangup/>")
-        elif url.path == "/phone/voice/pin":
-            pin = os.environ.get(phone.PIN, "").strip()
-            if pin and hmac.compare_digest(form.get("Digits", ""), pin) \
-                    and phone.is_owner(caller):
-                session.phone_calls.add(call_id)
-                answer = phone.twiml(phone.listen(heard_url, "Go ahead."),
-                                     phone.say("Bye."))
-            else:
-                answer = phone.twiml(phone.say("That PIN is wrong."),
-                                     "<Hangup/>")
-        elif url.path == "/phone/voice/heard":
-            # On a call Flash made to the user's own number, they are who
-            # answers; on one that came in, the PIN said so.
-            trusted = call_id in session.phone_calls or (
-                not inbound and phone.is_owner(caller))
-            said = form.get("SpeechResult", "").strip()
-            if not trusted:
-                answer = phone.twiml("<Hangup/>")
-            elif not said:
-                answer = phone.twiml(phone.listen(heard_url, "Go ahead."),
-                                     phone.say("Bye."))
-            else:
-                ask = uuid.uuid4().hex[:12]
-                session.phone_asks[ask] = {"done": False, "reply": ""}
-
-                def done(reply: str, ask: str = ask) -> None:
-                    session.phone_asks[ask] = {"done": True, "reply": reply}
-
-                session.phone_ask(phone.number(caller), said, done,
-                                  heard=True)
-                answer = phone.twiml(phone.say("One moment."),
-                                     f"<Redirect>{base}/phone/voice/wait?"
-                                     f"ask={ask}&amp;n=0</Redirect>")
-        elif url.path in ("/phone/talk", "/phone/talk/wait"):
-            # A turn on a call with someone else: what they said, then
-            # Flash's answer once it is ready.
-            token = (query.get("t") or [""])[0]
-            talk = session.phone_talks.get(token)
-            if talk is None or talk.over:
-                answer = phone.twiml("<Hangup/>")
-            else:
-                if call_id:
-                    session.phone_talk_ids[call_id] = token
-                tries = int((query.get("n") or ["0"])[0] or 0)
-                if url.path == "/phone/talk":
-                    talk.heard(form.get("SpeechResult", ""))
-                answer = self._talk_turn(talk, base, token, tries)
-        elif url.path in ("/phone/voice/status", "/phone/talk/end"):
-            # Twilio saying how a call ended.
-            token = (query.get("t") or [""])[0] or \
-                session.phone_talk_ids.get(call_id, "")
-            status = form.get("CallStatus", "")
-            if token and status in CALL_ENDS:
-                session.phone_talk_over(token, CALL_ENDS[status])
-            session.phone_calls.discard(call_id)
-        elif url.path == "/phone/voice/wait":
-            ask = (query.get("ask") or [""])[0]
-            tries = int((query.get("n") or ["0"])[0] or 0)
-            state = session.phone_asks.get(ask)
-            if state is None:
-                answer = phone.twiml("<Hangup/>")
-            elif state["done"]:
-                session.phone_asks.pop(ask, None)
-                answer = phone.twiml(phone.say(state["reply"]),
-                                     phone.listen(heard_url),
-                                     phone.say("Bye."))
-            elif tries >= 90:
-                answer = phone.twiml(phone.say(
-                    "This is taking a while. It will be in Flash when it "
-                    "is done."), "<Hangup/>")
-            else:
-                answer = phone.twiml('<Pause length="2"/>',
-                                     f"<Redirect>{base}/phone/voice/wait?"
-                                     f"ask={ask}&amp;n={tries + 1}"
-                                     "</Redirect>")
-        else:
-            self._refuse()
-            return
-        self._send(HTTPStatus.OK, answer.encode(), "text/xml; charset=utf-8")
-
-    def _talk_turn(self, talk: "phone.Talk", base: str, token: str,
-                   tries: int) -> str:
-        """TwiML for Flash's next turn on a call with someone else: its
-        words and the line kept open, or a short wait while they are
-        still being worked out."""
-
-        session = self.server.session
-        here = f"{base}/phone/talk?t={token}"
-        got = talk.answer()
-        if got is None:
-            if tries >= 6:
-                session.phone_talk_over(token, "Flash took too long to "
-                                        "answer, so it hung up")
-                return phone.twiml(phone.say(
-                    "Sorry, I have to go. I'll pass on what you said."),
-                    "<Hangup/>")
-            return phone.twiml(f"<Redirect>{base}/phone/talk/wait?"
-                               f"t={token}&amp;n={tries + 1}</Redirect>")
-        words, ends = got
-        if ends:
-            session.phone_talk_over(token, "Flash hung up")
-            return phone.twiml(phone.say(words) if words else "",
-                               "<Hangup/>")
-        return phone.twiml(phone.listen(here, words, empty=True))
 
     def _post(self, path: str, body: dict) -> dict:
         session = self.server.session

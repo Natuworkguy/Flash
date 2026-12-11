@@ -4646,23 +4646,6 @@ body.resizing-viewer iframe { pointer-events: none; }
 .menu .item.tree-leaf { padding-left: 30px; }
 .menu .item.tree-branch { padding-left: 16px; }
 .menu .item.tree-branch.open .picked { display: block; }
-/* Settings, Connectors, Phone */
-.phone-box { display: flex; flex-direction: column; gap: 14px; max-width: 620px; }
-.phone-box .setting-row + .setting-row { margin-top: 0; }
-.phone-box .setting-row { flex-wrap: wrap; row-gap: 12px; }
-.phone-box .setting-row .what { flex: 1 1 240px; min-width: 0; }
-.phone-box .side { flex: 0 1 auto; min-width: 0; max-width: 100%; }
-.phone-box .side input { width: 250px; max-width: 100%; font: 13.5px var(--sans); color: var(--text); background: var(--bg); border: 1px solid var(--border-strong); border-radius: 9px; padding: 8px 11px; outline: 0; }
-.phone-box .side input::placeholder { color: var(--text-3); }
-.phone-box .side input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent); }
-.phone-fields { display: flex; flex-direction: column; gap: 10px; }
-.phone-steps { list-style: none; margin: 0; padding: 16px; display: flex; flex-direction: column; gap: 14px; border: 1px solid var(--border); border-radius: 14px; background: var(--surface); }
-.phone-steps li { display: flex; align-items: flex-start; gap: 12px; }
-.phone-step-num { flex: none; width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; font-size: 12.5px; font-weight: 600; color: var(--text-2); border: 1px solid var(--border-strong); }
-.phone-steps li.done .phone-step-num { color: #fff; background: var(--accent); border-color: var(--accent); }
-.phone-step-what b { display: block; font-size: 14px; font-weight: 500; color: var(--text); margin-bottom: 3px; }
-.phone-step-what span { font-size: 13px; color: var(--text-3); line-height: 1.45; }
-.phone-connect .btn { white-space: nowrap; }
 /* Settings, Model picker */
 .picker-box { display: flex; flex-direction: column; gap: 12px; }
 .picker-hide { display: flex; flex-direction: column; gap: 8px; }
@@ -19990,11 +19973,10 @@ async function drawConnectors(body, given = null) {
     try { c = await command("connectors"); } catch (error) { showFailure(error); return; }
   }
   if (!body.isConnected) return;
-  body.innerHTML = `<h2 class="settings-section">Connectors</h2><p class="settings-sub">Other programs' tools, through the Model Context Protocol: GitHub, Notion, a database, your files, anything with an MCP server. Each one's tools join Flash's own. A tool its server marks read-only runs straight away; any other asks you first, unless autonomous mode is on. The usual <code>mcpServers</code> config works pasted into <code></code> as it is.</p><div class="email-list conn-list"></div><div class="buttons email-buttons"></div><div class="conn-form-host"></div><div class="cal-box"></div><div class="home-box"></div><h2 class="settings-section settings-gap">Phone</h2><p class="settings-sub">A phone number of Flash's own, for texts and calls. Only your own numbers can talk to Flash through it; anyone else's text is kept for you to read and never acted on. Every text or call Flash makes asks you first.</p><div class="phone-box"></div>`;
+  body.innerHTML = `<h2 class="settings-section">Connectors</h2><p class="settings-sub">Other programs' tools, through the Model Context Protocol: GitHub, Notion, a database, your files, anything with an MCP server. Each one's tools join Flash's own. A tool its server marks read-only runs straight away; any other asks you first, unless autonomous mode is on. The usual <code>mcpServers</code> config works pasted into <code></code> as it is.</p><div class="email-list conn-list"></div><div class="buttons email-buttons"></div><div class="conn-form-host"></div><div class="cal-box"></div><div class="home-box"></div>`;
   body.querySelectorAll(".settings-sub code")[1].textContent = shortPath(c.path);
   drawCalendarSettings(body.querySelector(".cal-box"));
   drawSmartHome(body.querySelector(".home-box"));
-  drawPhone(body.querySelector(".phone-box"));
   const list = body.querySelector(".conn-list");
   for (const server of c.connectors) list.appendChild(connectorCard(body, server));
   const add = el("button", "btn with-icon", `${icon("plus")}<span>Add a connector</span>`);
@@ -28428,76 +28410,6 @@ let modelFits = {};
 // Beside a model, from its provider: the system it only runs on ("macos": Apple's, tagged), and whether it can
 // answer here now, with why not.
 let modelNotes = {};
-// Settings, Connectors, Phone: which way Flash has a number, what it needs, and Twilio told where to send texts and calls.
-async function drawPhone(box) {
-  let state;
-  try { state = await command("phone"); } catch (error) { box.textContent = String(error.message || error); return; }
-  box.textContent = "";
-  const save = async (id, value) => {
-    try { state = await command("phone-set", id, null, { value }); toast("Saved"); drawPhone(box); }
-    catch (error) { showFailure(error); }
-  };
-  const on = state.service === "twilio";
-  // A switch for the whole thing, then (once it is on) the steps, the boxes and the button that connects it.
-  const toggle = (label, help, checked, flip) => {
-    const r = el("button", "setting-row phone-switch", `<span class="what"><b></b><span></span></span><span class="switch" aria-hidden="true"></span>`);
-    r.type = "button";
-    r.setAttribute("role", "switch");
-    r.setAttribute("aria-checked", checked ? "true" : "false");
-    r.querySelector("b").textContent = label;
-    r.querySelector(".what span").textContent = help;
-    r.onclick = flip;
-    return box.appendChild(r);
-  };
-  toggle("Flash's phone", "A number of Flash's own, on your Twilio account. Flash calls and texts from it, and takes calls and texts on it.", on, () => save("service", on ? "off" : "twilio"));
-  if (!on) return;
-  const done = [Boolean(state.sid && state.token), Boolean(state.number), Boolean(state.tunnel)];
-  const steps = box.appendChild(el("ol", "phone-steps"));
-  for (const [i, [title, how]] of [
-    ["Make a Twilio account", "Sign up at twilio.com. A trial works, but it only reaches numbers you verify there."],
-    ["Get a number with Voice and SMS", "In Twilio's console, Phone Numbers, Buy a number. That number becomes Flash's."],
-    ["Paste in its details", "The Account SID and Auth Token from the console's front page, and the number, in the boxes below."],
-    ["Connect it to Flash", "Turn on a tunnel in Settings, General, Network, then press Connect below, so calls and texts reach Flash."],
-  ].entries()) {
-    const li = steps.appendChild(el("li", "", `<span class="phone-step-num"></span><span class="phone-step-what"><b></b><span></span></span>`));
-    const ok = i === 0 ? done[0] : i === 1 ? done[1] : i === 2 ? done[0] && done[1] : done[2] && !state.missing;
-    li.classList.toggle("done", ok);
-    li.querySelector(".phone-step-num").textContent = ok ? "\u2713" : String(i + 1);
-    li.querySelector("b").textContent = title;
-    li.querySelector(".phone-step-what span").textContent = how;
-  }
-  const fields = box.appendChild(el("div", "phone-fields"));
-  const field = (id, label, help, value, placeholder, secret) => {
-    const r = fields.appendChild(el("label", "setting-row static phone-field", `<span class="what"><b></b><span></span></span><span class="side"><input></span>`));
-    r.querySelector("b").textContent = label;
-    r.querySelector(".what span").textContent = help;
-    const input = r.querySelector("input");
-    input.type = secret ? "password" : "text";
-    input.spellcheck = false;
-    input.autocomplete = "off";
-    input.placeholder = secret && value ? "Saved. Paste a new one to change it" : placeholder;
-    if (!secret) input.value = value || "";
-    input.onchange = () => { const v = input.value.trim(); if (secret && !v) return; save(id, v); };
-  };
-  field("sid", "Account SID", "On the Twilio console's front page.", state.sid, "AC followed by 32 letters and digits", false);
-  field("token", "Auth Token", "Beside the SID. Kept in ~/.flash.env and never shown again.", state.token, "Paste it here", true);
-  field("number", "Flash's number", "The Twilio number Flash calls and texts from.", state.number, "+1 555 010 0000", false);
-  field("owners", "Your numbers", "Your own phones, with commas between. Texts from these are you talking to Flash.", (state.owners || []).join(", "), "+1 555 010 1234, +1 555 010 5678", false);
-  field("pin", "Call PIN", "You key it in when you call Flash, since a caller's number is easy to fake.", state.pin, "4 to 10 digits", true);
-  toggle("Answer other callers", "Anyone else who calls gets Flash as an assistant that takes a message, and you're told what they said. Off, they hear that the number takes no calls. Texts from them are shown to you and never acted on.", state.answer !== false, () => save("answer", state.answer === false ? "on" : "off"));
-  const connect = box.appendChild(el("div", "setting-row static phone-connect", `<span class="what"><b>Connect</b><span></span></span><span class="side"><button type="button" class="btn primary">Connect</button></span>`));
-  const button = connect.querySelector("button");
-  connect.querySelector(".what span").textContent = state.missing ? state.missing
-    : state.tunnel ? `Sends the number's calls and texts to Flash at ${state.tunnel}. Press it again whenever the tunnel's address changes.`
-    : "Turn on a tunnel first, in Settings, General, Network: Twilio reaches Flash through it.";
-  button.disabled = Boolean(state.missing) || !state.tunnel;
-  button.onclick = async () => {
-    button.disabled = true;
-    try { toast((await command("phone-point")).said); } catch (error) { showFailure(error); }
-    button.disabled = false;
-  };
-}
-
 // The model picker's own settings (Settings, General, Model picker), kept for this browser: extensions' models as a
 // tree under each extension, and models hidden from the menu.
 const modelTree = () => pref("model-tree", "0") === "1";
