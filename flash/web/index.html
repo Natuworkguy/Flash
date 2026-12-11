@@ -5149,6 +5149,39 @@ html.mac-app:not(.mac-full) :is(.course.full, .chess.full) { padding-top: max(24
 html.mac-app:not(.mac-full) #briefing { padding-top: max(5vh, calc(var(--title-bar) * var(--mu))); }
 html.mac-app:not(.mac-full) .overlay { padding-top: max(14vh, calc((var(--title-bar) + 8px) * var(--mu))); }
 html.mac-app:not(.mac-full) :is(#call-elsewhere, #public-banner, .sc-wrap.mini .sc) { max-width: calc(100vw - 2 * var(--lights-end) * var(--mu)); }
+/* More motion, second batch -------------------------------------- */
+/* Settings: a tab's rows come in one after another as it opens. */
+.page.settings :is(.tab-body, .search-body) > * { animation: rise 0.3s var(--ease) backwards; }
+.page.settings :is(.tab-body, .search-body) > :nth-child(2) { animation-delay: 30ms; }
+.page.settings :is(.tab-body, .search-body) > :nth-child(3) { animation-delay: 60ms; }
+.page.settings :is(.tab-body, .search-body) > :nth-child(4) { animation-delay: 90ms; }
+.page.settings :is(.tab-body, .search-body) > :nth-child(5) { animation-delay: 120ms; }
+.page.settings :is(.tab-body, .search-body) > :nth-child(6) { animation-delay: 150ms; }
+.page.settings :is(.tab-body, .search-body) > :nth-child(7) { animation-delay: 180ms; }
+.page.settings :is(.tab-body, .search-body) > :nth-child(8) { animation-delay: 210ms; }
+.page.settings :is(.tab-body, .search-body) > :nth-child(9) { animation-delay: 240ms; }
+.page.settings :is(.tab-body, .search-body) > :nth-child(10) { animation-delay: 270ms; }
+.page.settings :is(.tab-body, .search-body) > :nth-child(n+11) { animation-delay: 300ms; }
+/* A switch's knob stretches while it is held, and springs back as it goes. */
+.switch::after { border-radius: 9px; transition: transform 0.28s var(--spring), width 0.2s var(--ease); }
+:is(.setting-row:not([disabled], .static):active .switch, .connector-card .switch:active)::after { width: 23px; }
+:is(.setting-row[aria-checked="true"]:not([disabled], .static):active .switch, .connector-card .switch[aria-checked="true"]:active)::after { transform: translateX(11px); }
+/* The model's name slides in when it changes. */
+.model-pick.swapped .name { animation: name-in 0.32s var(--ease) backwards; }
+/* A tool's summary fades in as its result lands; a failed or stopped one's icon pops. */
+.tool .summary.came { animation: fade 0.3s var(--ease) backwards; }
+.tool:is(.failed, .blocked) .ico svg { animation: icon-in 0.34s var(--spring) backwards; }
+/* A field that says no gives a small shake. */
+.field small.bad { animation: shake-x 0.36s var(--ease); }
+/* Nothing to show fades in rather than blinking on. */
+.page-empty { animation: fade 0.3s var(--ease) backwards; }
+@keyframes name-in { from { opacity: 0; transform: translateY(5px); filter: blur(2px); } }
+@keyframes shake-x { 20% { translate: -4px 0; } 40% { translate: 4px 0; } 60% { translate: -2px 0; } 80% { translate: 2px 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .page.settings :is(.tab-body, .search-body) > *, .model-pick.swapped .name, .tool .summary.came, .tool:is(.failed, .blocked) .ico svg,
+  .field small.bad, .page-empty { animation: none; }
+  .switch::after { transition: none; }
+}
 </style>
 </head>
 <body class="empty">
@@ -7458,7 +7491,7 @@ function addResult(card, text, error, warn) {
     first = parts.title || parts.kind;
   }
   const summary = card.querySelector(".summary");
-  if (!summary.textContent) summary.textContent = first.slice(0, 80);
+  if (!summary.textContent && first) { summary.textContent = first.slice(0, 80); summary.classList.add("came"); }
   if (!text) return;
   if (pulled.cards) slideBox(card).appendChild(el("div", "", pulled.cards).firstChild);
   text = pulled.rest;
@@ -24966,8 +24999,16 @@ function renderModelButtons() {
   const full = chatModel();
   const html = `<span class="name">${local ? "" : `<span class="host">${esc(info.host_name)} · </span>`}${esc(full === "auto" ? "Auto" : shortModel(full) || "No model")}</span>` +
     (info.system_one && info.system_one_model ? `<span class="s1">${esc(shortModel(info.system_one_model))}</span>` : "") + icon("chevDown");
+  // The name slides in when it changes, not on every redraw.
+  const shown = `${info.host_name || ""}|${full}`;
   for (const b of document.querySelectorAll(".model-pick")) {
-    b.innerHTML = html;
+    // Drawn again only when it changes, so a slide under way is not cut short.
+    if (b.drawnHtml !== html) {
+      b.innerHTML = html;
+      b.classList.toggle("swapped", b.dataset.shown !== undefined && b.dataset.shown !== shown);
+      b.drawnHtml = html;
+    }
+    b.dataset.shown = shown;
     b.dataset.tip = full ? `Switch model · ${full}` + (info.system_one && info.system_one_model ? ` · System One ${info.system_one_model}` : "") : "Switch model";
   }
 }

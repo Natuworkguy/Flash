@@ -69,3 +69,64 @@ console.log(JSON.stringify(seen));
     )
     want = [["2", 0], ["3", 1], ["3", 1], ["1", 1], ["4", 1]]
     assert json.loads(out.stdout) == want
+
+
+def _second(page):
+    start = page.index("/* More motion, second batch")
+    return page[start:page.index("</style>", start)]
+
+
+def test_second_batch_is_off_with_reduce_motion():
+    block = _second(PAGE.read_text(encoding="utf-8"))
+    calm = block[block.index("@media (prefers-reduced-motion: reduce)"):]
+    names = (
+        ".page.settings :is(.tab-body, .search-body) > *",
+        ".model-pick.swapped .name",
+        ".tool .summary.came",
+        ".tool:is(.failed, .blocked) .ico svg",
+        ".field small.bad",
+        ".page-empty",
+        ".switch::after { transition: none; }",
+    )
+    for name in names:
+        assert name in calm, name
+    for name in ("name-in", "shake-x"):
+        page = PAGE.read_text(encoding="utf-8")
+        assert len(re.findall(rf"@keyframes {name} ", page)) == 1, name
+
+
+@pytest.mark.skipif(NODE is None, reason="needs node")
+def test_model_name_slides_in_only_when_it_changes():
+    page = PAGE.read_text(encoding="utf-8")
+    start = page.index("function renderModelButtons() {")
+    end = page.index("\n}\n", start) + 3
+    script = """
+const info = { host_name: "" };
+let model = "a";
+const chatModel = () => model;
+const shortModel = (m) => m;
+const esc = (t) => t;
+const icon = () => "";
+const renderExtStatus = () => {};
+let writes = 0;
+const classes = new Set();
+const classList = {
+  toggle(name, on) { if (on) classes.add(name); else classes.delete(name); },
+};
+const button = { dataset: {}, classList };
+Object.defineProperty(button, "innerHTML", { set() { writes += 1; } });
+const document = { querySelectorAll: () => [button] };
+""" + page[start:end] + """
+const seen = [];
+for (const next of ["a", "a", "b", "b", "a"]) {
+  model = next;
+  renderModelButtons();
+  seen.push([writes, classes.has("swapped")]);
+}
+console.log(JSON.stringify(seen));
+"""
+    out = subprocess.run(
+        [NODE, "-e", script], capture_output=True, text=True, check=True
+    )
+    want = [[1, False], [1, False], [2, True], [2, True], [3, True]]
+    assert json.loads(out.stdout) == want
