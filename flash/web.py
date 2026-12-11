@@ -1622,6 +1622,13 @@ class Updates:
         # Whether a finished update can restart into the new version
         # from the page (see Session.restart).
         self.can_restart = False
+        # What is running now, in a few words each (set by the Session):
+        # a finished update restarts by itself only when it is nothing.
+        self.running_now: Callable[[], list[str]] = list
+        # Called once an update finishes well (set by the Session).
+        self.after: Optional[Callable[[], None]] = None
+        # Restart by itself once nothing is running, as the user asked.
+        self.when_done = False
 
     def snapshot(self) -> dict:
         have = updater.installed()
@@ -1644,7 +1651,17 @@ class Updates:
             "message": self.message,
             "log": self.log[-UPDATE_LOG_LINES:],
             "can_restart": self.can_restart,
+            # Only after an update: what a restart now would stop.
+            "running": (self._running() if self.state == "updated"
+                        and self.can_restart else []),
+            "when_done": self.when_done,
         }
+
+    def _running(self) -> list[str]:
+        try:
+            return list(self.running_now())
+        except Exception:  # noqa: BLE001 -- a guess is no reason to fail
+            return []
 
     def _publish(self) -> None:
         self.hub.publish({"type": "update", "update": self.snapshot()})
@@ -1732,11 +1749,14 @@ class Updates:
                     self.found = {**self.found, "available": False,
                                   "switching": False}
         self._publish()
+        if ok and self.after is not None:
+            self.after()
 
     def restarting(self) -> None:
         with self.lock:
             self.state = "restarting"
             self.message = ""
+            self.when_done = False
         self._publish()
 
 
@@ -1855,6 +1875,8 @@ class Session:
         # ended. Set by whatever runs the server (see _attach).
         self.relink: Optional[Callable[[], None]] = None
         self.updates = Updates(self.hub)
+        self.updates.running_now = self.running_now
+        self.updates.after = self.after_update
         # An extension fetched and shown, waiting for the user's yes:
         # (id, checkout, source). One at a time.
         self.staged: Optional[tuple[str, Path, str]] = None
@@ -2644,6 +2666,65 @@ class Session:
         ]
         return {"agents": agents, "chats": chats, "sparks": working,
                 "shells": shells, "waits": waiting}
+
+    def running_now(self) -> list[str]:
+        """What a restart now would stop, in a few words each: replies
+        being written, sub-agents, spark shifts, commands, background
+        tasks and dreams. Waits are left out: they outlast a restart."""
+
+        now = self.background()
+        busy = {c["id"] for c in now["chats"]}
+        out = [f"A reply in {c['title'] or 'a chat'}" for c in now["chats"]]
+        out += [f"Sub-agent: {a['task'][:60]}" for a in now["agents"]]
+        out += [f"{sp['name']}'s shift" for sp in now["sparks"]]
+        # A command of a chat mid-reply is part of that reply.
+        out += [f"Command: {row['command'][:60]}" for row in now["shells"]
+                if row["owner"] not in busy]
+        from . import bgtasks, dreams
+
+        out += [f"Background task: {(t.description or t.command)[:60]}"
+                for t in bgtasks.running()]
+        if dreams.running():
+            out.append("A dream")
+        return out
+
+    def restart_after_update(self) -> None:
+        """Into the version just installed, once this answer is out."""
+
+        with self.updates.lock:
+            if self.restart is None or self.updates.state == "restarting":
+                return
+        self.updates.restarting()
+        threading.Timer(RESTART_DELAY, self.restart,
+                        kwargs={"installed": True}).start()
+
+    def after_update(self) -> None:
+        """An update finished: straight into it when nothing is running.
+        Otherwise the page says what is, and the user picks now or when
+        it's done."""
+
+        if self.restart is None or self.running_now():
+            self.hub.publish({"type": "update",
+                              "update": self.updates.snapshot()})
+            return
+        self.restart_after_update()
+
+    def restart_when_done(self) -> None:
+        """Restart once nothing is running, looked at every few
+        seconds, unless the user says otherwise meanwhile."""
+
+        if self.updates.when_done:
+            return
+        self.updates.when_done = True
+
+        def watch() -> None:
+            while self.updates.when_done and self.updates.state == "updated":
+                if not self.running_now():
+                    self.restart_after_update()
+                    return
+                time.sleep(UPDATE_WAIT_LOOK)
+
+        threading.Thread(target=watch, daemon=True).start()
 
     def stop_background(self, what: str) -> int:
         """Stop one thing the Background panel lists, named
@@ -7505,13 +7586,22 @@ def command(session: Session, body: dict, browser: str = "") -> dict:
                 "This Flash runs beside a terminal session. Quit it there "
                 "and start it again to use the new version."
             )
-        if any(c.busy or c.queued for c in session.chats.values()):
-            raise ValueError("Wait for the reply to finish first.")
-        session.updates.restarting()
+        when = str(body.get("when") or arg or "now")
+        if when == "cancel":
+            session.updates.when_done = False
+            session.updates._publish()
+            return session.updates.snapshot()
+        running = session.running_now()
+        if when == "done" and running:
+            # Restarts by itself once all of it has finished.
+            session.restart_when_done()
+            session.updates._publish()
+            return session.updates.snapshot()
+        if running and not body.get("force"):
+            raise ValueError("Still running: " + "; ".join(running) + ".")
         # Late enough that this answer reaches the page first. Into the
         # global Flash, which is what the update installed.
-        threading.Timer(RESTART_DELAY, session.restart,
-                        kwargs={"installed": True}).start()
+        session.restart_after_update()
         return session.updates.snapshot()
 
     if name == "server-stop":
@@ -11349,6 +11439,8 @@ def _listen(
 
 # How long a restart waits, so the page hears it is coming.
 RESTART_DELAY = 0.4
+# How often a restart waiting for work to finish looks again, in seconds.
+UPDATE_WAIT_LOOK = 3.0
 
 
 def _restart(
@@ -11368,20 +11460,35 @@ def _restart(
     from . import services
 
     services.stop()
-    # As it is now, which a LAN switch may have changed since it began.
-    args = [a for a in sys.argv[1:] if a != "--lan"]
-    if server.lan:
-        args.append("--lan")
-    if "--no-open" not in args:
-        args.append("--no-open")
+    args = restart_args(server.port, server.lan)
     console.print(Text(why, style=DIM))
     # After an update, the global Flash it installed, even when this one
     # runs from a clone; otherwise this same Flash again.
     again = (updater.restart_command() if installed
              else [sys.executable, "-m", "flash"])
-    os.execv(  # nosec B606 -- this Python or the installed Flash
-        again[0], [*again, *args]
-    )
+    try:
+        os.execv(  # nosec B606 -- this Python or the installed Flash
+            again[0], [*again, *args]
+        )
+    except OSError:
+        # The installed one can't be run: this same Flash again, rather
+        # than no Flash at all.
+        os.execv(  # nosec B606 -- this Python
+            sys.executable, [sys.executable, "-m", "flash", *args])
+
+
+def restart_args(port: int, lan: bool) -> list[str]:
+    """What a restarted Flash is started with: the web UI again, on the
+    same port, as reachable as it is now, with no new browser window.
+    Never what this one was started with as it was: started by the Mac
+    app or a flash:// link it was `--uri flash://open`, and that with
+    --no-open is refused before anything listens, leaving the page
+    waiting for a Flash that is gone."""
+
+    args = ["--web", "--port", str(port), "--no-open"]
+    if lan:
+        args.append("--lan")
+    return args
 
 
 # How long a LAN switch waits, so the page hears the answer first.

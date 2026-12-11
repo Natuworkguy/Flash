@@ -48,6 +48,9 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
     var base: URL?
     var pendingPrompt: String?
     var ran: [String] = []                              // the command that started Flash, for what a failure says
+    var starting = false                                // waiting for a Flash this app has just started
+    var misses = 0                                      // looks in a row that the open page's Flash didn't answer
+    var gaveUp = false                                  // Flash couldn't be started: said once, not tried again
     var full = false                                    // in full screen, or on the way in
     var lights: (right: CGFloat, mid: CGFloat)?         // where the window's own buttons are (measureLights)
     let launch: Launch = {
@@ -92,6 +95,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
         NSApp.activate(ignoringOtherApps: true)
         tellPage()
         start()
+        Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in self?.look() }
     }
 
     // ----- the window's own buttons, over the page's top left corner -----
@@ -197,8 +201,34 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
         return nil
     }
 
+    // ----- Flash gone quiet: found again, or started again -----
+    // Every few seconds, whether the open page's Flash still answers. A restart is over in seconds, so a Flash
+    // silent for 20 is gone. The window then opens the one running.json names, if that answers (it came back on
+    // another link), or starts Flash again, so it never sits on "Reconnecting" for good. Not when Flash was stopped
+    // on purpose: a clean stop takes running.json with it, and says 0.
+    func look() {
+        guard let base = base, !starting, !gaveUp else { return }
+        answers(base) { ok in DispatchQueue.main.async {
+            if ok { self.misses = 0; return }
+            self.misses += 1
+            if self.misses < 4 { return }
+            self.misses = 0
+            if let url = self.runningURL(), url != base {
+                self.answers(url) { up in DispatchQueue.main.async { up ? self.open(url) : self.relaunch() } }
+            } else { self.relaunch() }
+        } }
+    }
+
+    func relaunch() {
+        let code = ((try? String(contentsOfFile: launch.status, encoding: .utf8)) ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let gone = FileManager.default.fileExists(atPath: launch.running) || (!code.isEmpty && code != "0")
+        if gone { startFlash() }
+    }
+
     func startFlash() {
         let fm = FileManager.default
+        starting = true
         guard let command = runnable() else {
             fail("The Python Flash runs on is gone (\(launch.command.first ?? "")), and no flash command is in "
                  + "~/.local/bin, /opt/homebrew/bin or /usr/local/bin: Flash was moved or updated. "
@@ -255,6 +285,9 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
     }
 
     func open(_ url: URL) {
+        starting = false
+        gaveUp = false
+        misses = 0
         base = url
         var target = url.absoluteString
         if let prompt = pendingPrompt, let enc = prompt.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) {
@@ -264,6 +297,8 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
     }
 
     func fail(_ text: String) {
+        starting = false
+        gaveUp = true
         let alert = NSAlert(); alert.messageText = "Flash can't start"; alert.informativeText = text
         alert.alertStyle = .critical; alert.runModal()
     }

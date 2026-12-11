@@ -2841,7 +2841,7 @@ class TestUpdates:
         session.restart = lambda: None
         session.new_chat().busy = True
 
-        with pytest.raises(ValueError, match="Wait for the reply"):
+        with pytest.raises(ValueError, match="Still running: A reply"):
             web.command(session, {"name": "update-restart"})
 
     def test_restart_runs_once_the_page_has_its_answer(self, monkeypatch):
@@ -2857,6 +2857,72 @@ class TestUpdates:
         assert restarted.wait(2)
         # Into the Flash the update installed for the whole computer.
         assert how == {"installed": True}
+
+    def test_an_update_restarts_by_itself_when_nothing_runs(
+            self, fake_updater, monkeypatch):
+        monkeypatch.setattr(web, "RESTART_DELAY", 0.01)
+        session = web.Session()
+        restarted = threading.Event()
+        session.restart = lambda **said: restarted.set()
+        session.updates.can_restart = True
+
+        web.command(session, {"name": "update"})
+
+        assert restarted.wait(5)
+        assert session.updates.state == "restarting"
+
+    def test_an_update_waits_and_says_what_is_running(
+            self, fake_updater, monkeypatch):
+        monkeypatch.setattr(web, "RESTART_DELAY", 0.01)
+        monkeypatch.setattr(web, "UPDATE_WAIT_LOOK", 0.05)
+        session = web.Session()
+        restarted = threading.Event()
+        session.restart = lambda **said: restarted.set()
+        session.updates.can_restart = True
+        chat = session.new_chat()
+        chat.title = "Trip plans"
+        chat.busy = True
+
+        web.command(session, {"name": "update"})
+        wait_for(lambda: session.updates.state == "updated")
+
+        said = session.updates.snapshot()
+        assert said["running"] == ["A reply in Trip plans"]
+        assert not restarted.wait(0.3)
+        # Restart when done: once the reply is written, by itself.
+        later = web.command(session, {"name": "update-restart",
+                                      "arg": "done"})
+        assert later["when_done"] is True
+        assert not restarted.wait(0.2)
+        chat.busy = False
+        assert restarted.wait(5)
+
+    def test_restart_now_stops_what_is_running(self, monkeypatch):
+        monkeypatch.setattr(web, "RESTART_DELAY", 0.01)
+        session = web.Session()
+        restarted = threading.Event()
+        session.restart = lambda **said: restarted.set()
+        session.new_chat().busy = True
+
+        with pytest.raises(ValueError, match="Still running"):
+            web.command(session, {"name": "update-restart"})
+        web.command(session, {"name": "update-restart", "arg": "now",
+                              "force": True})
+        assert restarted.wait(2)
+
+    def test_waiting_can_be_called_off(self, monkeypatch):
+        monkeypatch.setattr(web, "UPDATE_WAIT_LOOK", 0.05)
+        session = web.Session()
+        restarted = threading.Event()
+        session.restart = lambda **said: restarted.set()
+        session.updates.state = "updated"
+        chat = session.new_chat()
+        chat.busy = True
+
+        web.command(session, {"name": "update-restart", "arg": "done"})
+        web.command(session, {"name": "update-restart", "arg": "cancel"})
+        chat.busy = False
+        assert not restarted.wait(0.4)
 
     def test_the_page_can_restart_the_server_with_a_new_link(
         self, monkeypatch
@@ -2911,8 +2977,59 @@ class TestUpdates:
         finally:
             server.server_close()
 
-        assert ran["argv"][1:] == ["-m", "flash", "--web", "--no-open"]
+        port = str(server.port)
+        assert ran["argv"][1:] == ["-m", "flash", "--web", "--port", port,
+                                   "--no-open"]
         assert os.environ.pop(web.TOKEN_ENV) == server.token
+
+    def test_a_flash_the_mac_app_started_comes_back(self, monkeypatch):
+        """The Mac app starts Flash as `flash --uri flash://open`; started
+        again with that and --no-open, Flash refused its own arguments
+        and the page waited for it forever."""
+
+        from flash import cli
+
+        ran = {}
+        monkeypatch.setattr(web.os, "execv",
+                            lambda path, argv: ran.update(argv=argv))
+        monkeypatch.setattr(web.sys, "argv",
+                            ["flash", "--uri", "flash://open"])
+        server = web.Server(0)
+        try:
+            web._restart(server)
+        finally:
+            server.server_close()
+            os.environ.pop(web.TOKEN_ENV, None)
+
+        args = ran["argv"][3:]
+        assert "--uri" not in args
+        assert args == ["--web", "--port", str(server.port), "--no-open"]
+        # Flash's own parser takes them, so the new Flash listens.
+        parsed = cli.parse_args(args)
+        assert parsed.web and parsed.no_open  # nosec B101
+        assert parsed.port == server.port  # nosec B101
+
+    def test_a_restart_that_cannot_run_the_installed_flash(
+            self, monkeypatch):
+        ran = []
+
+        def execv(path, argv):
+            ran.append(argv)
+            if len(ran) == 1:
+                raise FileNotFoundError(path)
+
+        monkeypatch.setattr(web.os, "execv", execv)
+        monkeypatch.setattr(web.updater, "restart_command",
+                            lambda: ["/gone/bin/flash"])
+        server = web.Server(0)
+        try:
+            web._restart(server, installed=True)
+        finally:
+            server.server_close()
+            os.environ.pop(web.TOKEN_ENV, None)
+
+        # This same Flash again, rather than none.
+        assert ran[1][:3] == [web.sys.executable, "-m", "flash"]
 
 
 def test_the_loader_words_are_the_terminals():
@@ -3781,7 +3898,8 @@ class TestSwitchingLan:
             server.server_close()
             os.environ.pop(web.TOKEN_ENV, None)
 
-        assert ran["argv"][3:] == ["--web", "--lan", "--no-open"]
+        assert ran["argv"][3:] == ["--web", "--port", str(server.port),
+                                   "--no-open", "--lan"]
 
 
 class TestSlowHosts:

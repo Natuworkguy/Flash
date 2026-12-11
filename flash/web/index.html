@@ -2644,6 +2644,7 @@ body.page-projects #dock, body.page-settings #dock, body.page-tool #dock { displ
 .spin { width: 18px; height: 18px; border-radius: 50%; border: 2px solid color-mix(in srgb, var(--text) 18%, transparent); border-top-color: var(--accent); animation: spin 0.8s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 .update-extra { max-width: 620px; margin-top: 14px; }
+.updates-box .setting-row .side { gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
 .setting-row .what small.update-installed { display: block; margin-top: 6px; font: 12px/1.45 var(--mono); color: var(--text-3); }
 .updates-box .setting-row + .setting-row { margin-top: 12px; }
 .update-extra .note { font: 12.5px/1.55 var(--mono); color: var(--del); white-space: pre-wrap; margin: 0 0 8px; }
@@ -18656,6 +18657,7 @@ async function waitForLan(on) {
 let updateLogOpen = false;
 let toldAboutUpdate = false;
 let waitingForRestart = false;
+let shownUpdated = false;
 
 // Developer mode, unlocked the way a phone's is: the version, in General's updates, tapped seven times in a row, with
 // the last few taps counted down. It stays on in this browser until it is turned off in its own tab.
@@ -18808,7 +18810,15 @@ function renderUpdates(box = document.querySelector(".updates-box")) {
   else if (state === "restarting") { line = "Restarting into the new version…"; busy = true; }
   else if (state === "updated") {
     line = u.message || "Updated.";
-    if (u.can_restart) action = ["Restart now", restartFlash, true];
+    const running = u.running || [];
+    // Restarts by itself when nothing is running; otherwise it says what
+    // a restart would stop, and waits for the user's word.
+    if (u.can_restart && running.length) {
+      line = u.when_done
+        ? `Updated. Flash restarts by itself once this finishes: ${running.join("; ")}.`
+        : `Updated. Restarting now would stop: ${running.join("; ")}.`;
+      action = ["Restart now", restartAnyway, false];
+    } else if (u.can_restart) action = ["Restart now", restartFlash, true];
   } else if (state === "failed") { line = "The update did not finish."; action = ["Try again", startUpdate, true]; }
   else if (u.available && u.switching) {
     line = u.dev_builds ? `Dev builds is on. ${u.label} is ready to install.` : `Dev builds is off. ${u.label} is the latest release.`;
@@ -18832,6 +18842,14 @@ function renderUpdates(box = document.querySelector(".updates-box")) {
   where.textContent = `Installed: ${built}${u.global === false ? ". This window runs another copy; restarting after an update opens the installed one." : ""}`;
   row.querySelector(".what").appendChild(where);
   const side = row.querySelector(".side");
+  // Waiting for work to finish, or not: the second button beside Restart now.
+  if (state === "updated" && u.can_restart && (u.running || []).length) {
+    const wait = el("button", "btn small" + (u.when_done ? "" : " primary"));
+    wait.type = "button";
+    wait.textContent = u.when_done ? "Don't wait" : "Restart when done";
+    wait.onclick = () => restartWhenDone(!u.when_done);
+    side.appendChild(wait);
+  }
   if (busy) side.appendChild(el("span", "spin"));
   else if (action) {
     const [label, run, primary] = action;
@@ -18884,7 +18902,13 @@ function onUpdate() {
     toldAboutUpdate = true;
     toast(`Flash ${u.label || `v${u.latest}`} is available. Update it in Settings.`);
   }
-  if (u.state === "updated" && view !== "settings") toast("Flash updated. Open Settings to restart it.");
+  if (u.state === "updated" && view !== "settings" && !shownUpdated) {
+    shownUpdated = true;
+    toast((u.running || []).length && !u.when_done
+      ? `Flash updated. ${u.running[0]} is still running, so it waits for you in Settings to restart.`
+      : "Flash updated. Open Settings to restart it.");
+  }
+  if (u.state !== "updated") shownUpdated = false;
   if (u.state === "failed" && view !== "settings") toast("The update did not finish. Open Settings for why.");
   if (u.state === "restarting") waitForRestart();
 }
@@ -18902,6 +18926,21 @@ async function startUpdate() {
 
 async function restartFlash() {
   try { info.update = await command("update-restart"); onUpdate(); }
+  catch (error) { showFailure(error); }
+}
+
+// Restart now, though something is still running: asked first, naming it.
+async function restartAnyway(e) {
+  const running = (info.update || {}).running || [];
+  const ok = await confirmPop(e.currentTarget, { title: "Restart Flash now?", text: `This stops: ${running.join("; ")}.`, yes: "Restart now" });
+  if (!ok) return;
+  try { info.update = await command("update-restart", "now", null, { force: true }); onUpdate(); }
+  catch (error) { showFailure(error); }
+}
+
+// Restart by itself once nothing is running, or not after all.
+async function restartWhenDone(on) {
+  try { info.update = await command("update-restart", on ? "done" : "cancel"); onUpdate(); }
   catch (error) { showFailure(error); }
 }
 
@@ -24604,6 +24643,9 @@ function refreshLite() {
 // every 15 seconds; a stream silent for STREAM_QUIET_MS has died without
 // saying so, and is opened again, the page catching up on what it missed.
 const STREAM_QUIET_MS = 40000;
+// Unreachable this long, Flash has stopped rather than restarted.
+const LOST_MS = 45000;
+let lostSince = 0;
 let stream = null;
 let streamHeard = Date.now();
 
@@ -24624,12 +24666,18 @@ function connect(missed = false) {
     // Refused rather than unreachable: Flash restarted with a new token,
     // or this browser was signed out.
     // Loading the page again shows why, instead of retrying forever.
-    try { await api("/api/state?lite=1"); toast("Reconnecting to Flash…"); }
+    try { await api("/api/state?lite=1"); lostSince = 0; toast("Reconnecting to Flash…"); }
     catch (error) {
-      if (error.message === "forbidden") { source.close(); location.reload(); }
-      else toast("Reconnecting to Flash…");
+      if (error.message === "forbidden") { source.close(); location.reload(); return; }
+      // Gone for good, not restarting: said plainly instead of
+      // "Reconnecting" forever. The Mac app starts it again itself.
+      if (!lostSince) lostSince = Date.now();
+      toast(Date.now() - lostSince > LOST_MS
+        ? "Flash stopped answering. Start it again with flash --web, or quit and reopen the Flash app."
+        : "Reconnecting to Flash…");
     }
   };
+  source.addEventListener("open", () => { lostSince = 0; });
 }
 
 // ---------------------------------------------------------------------------
