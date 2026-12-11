@@ -108,9 +108,95 @@ def unavailable(name: str, why: str) -> dict:
             "available": False, "why": why}
 
 
-def lines(request: dict, timeout: float = CHAT_TIMEOUT) -> Iterator[dict]:
-    """REQUEST answered by the helper: each JSON object it prints."""
+# The on-device model reads and writes 4,096 tokens in all. What Flash
+# sends it is cut to fit, leaving room for the answer: counted at three
+# characters a token, on the safe side of what its tokenizer gives.
+CONTEXT_TOKENS = 4096
+ANSWER_TOKENS = 1000
+CHARS_PER_TOKEN = 3
+# Flash's own system prompt is far longer than the whole window: in its
+# place, these words.
+SHORT_SYSTEM = (
+    "You are Flash, a helpful assistant running on the user's Mac. Answer "
+    "plainly and briefly. You can't run tools or look anything up here.")
+SYSTEM_MOST = 1200
+# A tool's result, at most, as the chat before the question.
+TOOL_MOST = 600
+_TOO_LONG = "exceeded the model's context size"
 
+
+def _said(message: dict) -> str:
+    content = message.get("content")
+    if isinstance(content, list):
+        return "\n".join(str(p.get("text") or "") for p in content
+                         if isinstance(p, dict))
+    return str(content or "")
+
+
+def _cut(text: str, most: int) -> str:
+    """TEXT in at most MOST characters: its start and its end, which
+    hold what a long message asks."""
+
+    if len(text) <= most:
+        return text
+    half = max(0, most // 2 - 10)
+    return f"{text[:half]}\n[…]\n{text[-half:]}"
+
+
+def fit(messages: list, chars: int) -> list:
+    """MESSAGES cut to CHARS characters: a short system prompt, the
+    newest message whole if it can be, and as much of the chat before
+    it as fits, newest first. Nothing in it is changed but its length."""
+
+    system = [m for m in messages if m.get("role") == "system"]
+    chat = [m for m in messages if m.get("role") != "system"
+            and _said(m).strip()]
+    words = "\n\n".join(_said(m) for m in system).strip()
+    words = words if len(words) <= SYSTEM_MOST else SHORT_SYSTEM
+    left = chars - len(words)
+    kept: list = []
+    for index, message in enumerate(reversed(chat)):
+        text = _said(message)
+        if message.get("role") == "tool":
+            text = _cut(text, TOOL_MOST)
+        if index == 0:
+            # The question itself always goes, cut if it must be.
+            text = _cut(text, max(200, left - 20))
+        elif len(text) + 20 > left:
+            break
+        left -= len(text) + 20
+        kept.append({"role": message.get("role") or "user", "content": text})
+    return ([{"role": "system", "content": words}] if words else []) \
+        + list(reversed(kept))
+
+
+def lines(request: dict, timeout: float = CHAT_TIMEOUT) -> Iterator[dict]:
+    """REQUEST answered by the helper: each JSON object it prints. A
+    chat is cut to fit the model's window first; one it still finds too
+    long is cut to half and asked once more, never sent again as it was."""
+
+    if request.get("action") != "chat":
+        yield from _ask(request, timeout)
+        return
+    budget = (CONTEXT_TOKENS - ANSWER_TOKENS) * CHARS_PER_TOKEN
+    for tries in range(2):
+        fitted = {**request,
+                  "messages": fit(list(request.get("messages") or []),
+                                  budget)}
+        said = list(_ask(fitted, timeout))
+        if tries == 0 and any(_TOO_LONG in str(a.get("error") or "")
+                              for a in said):
+            budget //= 2
+            continue
+        for answer in said:
+            if _TOO_LONG in str(answer.get("error") or ""):
+                # Not something asking again fixes.
+                answer = {**answer, "status": 413}
+            yield answer
+        return
+
+
+def _ask(request: dict, timeout: float) -> Iterator[dict]:
     try:
         helper = build()
     except AppleModelError as exc:

@@ -4853,8 +4853,8 @@ def stream_reply(
                                 "partial": chat.partial,
                                 "thinking": chat.thinking})
             session.emit(chat, {"type": "note", "text": (
-                f"The answer broke off ({providers._why(exc)}), so I'm "
-                "asking the model again.")})
+                f"The answer broke off ({providers._why(exc)}). "
+                "Trying again.")})
             if chat.stop.wait(providers.call_wait(attempt)):
                 return Streamed(stopped=True)
 

@@ -118,3 +118,51 @@ def test_every_swift_helper_goes_in_the_install():
     for source in root.glob("*.swift"):
         assert any(Path(source.name).match(pattern) for pattern in kept), \
             source.name  # nosec B101
+
+
+def test_a_long_chat_is_cut_to_fit_the_window():
+    huge = "x" * 50000
+    messages = [{"role": "system", "content": huge},
+                *[{"role": "user" if i % 2 else "assistant",
+                   "content": f"turn {i} " + "y" * 3000} for i in range(10)],
+                {"role": "tool", "content": "z" * 9000},
+                {"role": "user", "content": "Call my mom and say hi"}]
+    chars = (apple_models.CONTEXT_TOKENS
+             - apple_models.ANSWER_TOKENS) * apple_models.CHARS_PER_TOKEN
+
+    fitted = apple_models.fit(messages, chars)
+
+    assert sum(len(m["content"]) for m in fitted) <= chars  # nosec B101
+    # Flash's own long prompt gives way to a short one.
+    assert fitted[0]["content"] == apple_models.SHORT_SYSTEM  # nosec B101
+    # The question always goes, last and whole.
+    assert fitted[-1] == {"role": "user",  # nosec B101
+                          "content": "Call my mom and say hi"}
+    # The newest of the rest come first; the oldest give way.
+    assert "turn 9" in fitted[-3]["content"]  # nosec B101
+    assert not any("turn 0 " in m["content"] for m in fitted)  # nosec B101
+
+
+def test_too_long_is_cut_again_not_asked_again(monkeypatch, tmp_path):
+    monkeypatch.setattr(apple_models, "build", lambda: tmp_path / "helper")
+    sent = []
+
+    def run(argv, **kw):
+        asked = json.loads(kw["input"])
+        sent.append(sum(len(m["content"]) for m in asked["messages"]))
+        said = {"error": "The Apple model could not answer: The session's "
+                         "transcript exceeded the model's context size."}
+        return subprocess.CompletedProcess(argv, 0, json.dumps(said), "")
+
+    monkeypatch.setattr(apple_models.subprocess, "run", run)
+    messages = [{"role": "user", "content": "w " * 8000}
+                for _ in range(6)]
+
+    said = list(apple_models.lines({"action": "chat", "model": "on-device",
+                                    "messages": messages}))
+
+    # Asked twice, the second time smaller; then said, not retried.
+    assert len(sent) == 2 and sent[1] < sent[0]  # nosec B101
+    assert said[0]["status"] == 413  # nosec B101
+    assert not providers.transient(providers.ResponseError(  # nosec B101
+        said[0]["error"], said[0]["status"]))

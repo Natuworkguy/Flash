@@ -12608,6 +12608,16 @@ function drawGeneral(body) {
     tree.setAttribute("aria-checked", on);
   };
   pickerBox.appendChild(tree);
+  const bare = el("button", "setting-row", `<span class="what"><b>Shorter names in the tree</b><span>Under each extension, its models without "@extension/" in front, since the branch already says whose they are.</span></span><span class="switch" aria-hidden="true"></span>`);
+  bare.type = "button";
+  bare.setAttribute("role", "switch");
+  bare.setAttribute("aria-checked", treeBare());
+  bare.onclick = () => {
+    const on = !treeBare();
+    savePref("tree-bare", on ? "1" : "0");
+    bare.setAttribute("aria-checked", on);
+  };
+  pickerBox.appendChild(bare);
   const hideWrap = pickerBox.appendChild(el("div", "picker-hide", `<div class="picker-hide-head"><b>Hidden models</b><span class="settings-sub">Loading this host's models…</span></div><ul class="picker-hide-list"></ul>`));
   const drawHide = (list) => {
     const ul = hideWrap.querySelector(".picker-hide-list");
@@ -24917,13 +24927,15 @@ const shortModel = (name) => String(name || "").split("/").pop().split(":")[0];
 const tagged = (name) => { const n = String(name || ""); return n.split("/").pop().includes(":") ? n : n + ":latest"; };
 const sameModel = (a, b) => !!a && !!b && tagged(a) === tagged(b);
 // The whole name for the menu, its own part picked out.
-function modelParts(name) {
+// BARE: without the "@ext/" in front, for a model listed under its extension's own name.
+function modelParts(name, bare = false) {
   name = String(name || "");
   const slash = name.lastIndexOf("/") + 1;
   const colon = name.indexOf(":", slash);
   const own = colon < 0 ? name.slice(slash) : name.slice(slash, colon);
   const rest = (s) => (s ? `<span class="rest">${esc(s)}</span>` : "");
-  return `<span class="label full">${rest(name.slice(0, slash))}<span class="own">${esc(own)}</span>${rest(colon < 0 ? "" : name.slice(colon))}</span>`;
+  const front = bare && name.startsWith("@") ? name.slice(name.indexOf("/") + 1, slash) : name.slice(0, slash);
+  return `<span class="label full">${rest(front)}<span class="own">${esc(own)}</span>${rest(colon < 0 ? "" : name.slice(colon))}</span>`;
 }
 
 function renderModelButtons() {
@@ -28364,6 +28376,8 @@ async function drawPhone(box) {
 // The model picker's own settings (Settings, General, Model picker), kept for this browser: extensions' models as a
 // tree under each extension, and models hidden from the menu.
 const modelTree = () => pref("model-tree", "0") === "1";
+// In the tree, a model under its extension without "@ext/" in front again: on unless turned off.
+const treeBare = () => pref("tree-bare", "1") === "1";
 const hiddenModels = () => { try { const v = JSON.parse(pref("hidden-models", "[]")); return Array.isArray(v) ? v : []; } catch (_) { return []; } };
 const saveHiddenModels = (list) => savePref("hidden-models", JSON.stringify([...new Set(list)]));
 let showHiddenModels = false;   // the menu's "Show hidden" for now, until it closes
@@ -29063,7 +29077,8 @@ function drawModelMenu(focusHosts, keepSelection) {
         const offTag = note.available === false ? `<span class="default-tag fit-big" data-tip="${esc(note.why || "Not available on this Mac")}">Not available</span>` : "";
         const hidTag = isHidden(m) ? '<span class="default-tag" data-tip="Hidden in Settings, Model picker">Hidden</span>' : "";
         const tag = (sameModel(m, info.model) ? '<span class="default-tag">Default</span>' : "") + macTag + offTag + fitTag + hidTag;
-        return { html: modelParts(m) + tag + star, value: m, current: m === using, ...extra };
+        const { bare, ...more } = extra;
+        return { html: modelParts(m, bare) + tag + star, value: m, current: m === using, ...more };
       };
       pinned.forEach((m, i) => rows.push(modelRow(m, true)));
       if (modelTree()) {
@@ -29082,7 +29097,7 @@ function drawModelMenu(focusHosts, keepSelection) {
           rows.push({ group: p, keep: true, cls: "section tree-branch" + (shut ? "" : " open"), rule: first && pinned.length > 0,
             html: `${icon("chevRight")}<span>@${esc(p)}</span><span class="picked">${shut && holds ? esc(shortModel(using)) : `${list.length}`}</span>` });
           first = false;
-          if (!shut) for (const m of list) rows.push(modelRow(m, false, { cls: "tree-leaf" }));
+          if (!shut) for (const m of list) rows.push(modelRow(m, false, { cls: "tree-leaf", bare: treeBare() }));
         }
         rest.filter((m) => !providerOf(m)).forEach((m, i) => rows.push(modelRow(m, false, { rule: i === 0 && (groups.size > 0 || pinned.length > 0) })));
       } else {

@@ -61,3 +61,31 @@ def test_a_redrawn_menu_keeps_its_scroll():
     # selection is set (which would otherwise scroll to it).
     assert kept < removed < put_back  # nosec B101
     assert put_back > body.index("menuEl.redraw(); }\n  else")  # nosec B101
+
+
+def parts(*calls: str) -> list:
+    page = PAGE.read_text(encoding="utf-8")
+    start = page.index("function modelParts(")
+    end = page.index("\n}\n", start) + 3
+    code = "\n".join([
+        "const esc = (s) => s;",
+        page[start:end],
+        f"console.log(JSON.stringify([{', '.join(calls)}]));",
+    ])
+    done = subprocess.run(  # nosec B603
+        [node, "-"], input=code, capture_output=True, text=True,
+        encoding="utf-8", errors="replace", check=True,
+    )
+    return json.loads(done.stdout)
+
+
+def test_a_model_under_its_extension_goes_without_its_name():
+    bare, full = parts('modelParts("@chatgpt/gpt-6.1-sol", true)',
+                       'modelParts("@chatgpt/gpt-6.1-sol")')
+    assert "@chatgpt/" not in bare and "gpt-6.1-sol" in bare  # nosec B101
+    assert "@chatgpt/" in full  # nosec B101
+
+
+def test_shorter_names_in_the_tree_start_on():
+    page = PAGE.read_text(encoding="utf-8")
+    assert 'pref("tree-bare", "1") === "1"' in page  # nosec B101
