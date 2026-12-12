@@ -50,6 +50,7 @@ def main(spec_path: str) -> int:
 
     def stop(*_args) -> None:
         entry.stop_asked = True
+        entry.stop_event.set()
         flash_tools.stop_commands(f"agent:{entry.id}")
 
     signal.signal(signal.SIGTERM, stop)

@@ -107,6 +107,8 @@ class SubAgent:
     steps: list[Step] = field(default_factory=list)
     delivered: bool = False
     stop_asked: bool = False
+    stop_event: threading.Event = field(default_factory=threading.Event, repr=False)
+    read_only: bool = False
 
     @property
     def elapsed(self) -> float:
@@ -117,7 +119,7 @@ _agents: dict[str, SubAgent] = {}
 _lock = threading.Lock()
 
 
-def allowed_tool_names() -> tuple[str, ...]:
+def allowed_tool_names(read_only: bool = False) -> tuple[str, ...]:
     """The tools a sub-agent may call right now."""
 
     from . import tools as flash_tools  # deferred: avoids a module cycle
@@ -127,7 +129,12 @@ def allowed_tool_names() -> tuple[str, ...]:
 
     return tuple(
         name for name in flash_tools.SUBAGENT_TOOL_NAMES
-        if name in available and (
+        if name in available
+        and (not read_only or name in (
+            "glob", "grep", "read", "web_search", "fetch", "science", "maps",
+            "get_os", "get_date", "reason",
+        ))
+        and (
             flash_tools.auto_mode()
             or name not in flash_tools.CONFIRMED_TOOL_NAMES
         )
@@ -210,7 +217,7 @@ def _run(entry: SubAgent) -> None:
 
         host = flash_tools.OLLAMA_HOST or OLLAMA_HOST_DEFAULT
         client = providers.client(host)
-        allowed = allowed_tool_names()
+        allowed = allowed_tool_names(entry.read_only)
         schemas = [
             t for t in flash_tools.available_tools()
             if t["function"]["name"] in allowed
@@ -224,6 +231,11 @@ def _run(entry: SubAgent) -> None:
             },
             {"role": "user", "content": entry.task},
         ]
+        if entry.read_only:
+            messages[0]["content"] += (
+                "\n\nThis is a read-only task. Inspect and report your findings "
+                "without changing files, services, or external state."
+            )
         # What System One holds this sub-agent's calls up against.
         systemone.set_request(entry.task)
 
@@ -232,11 +244,18 @@ def _run(entry: SubAgent) -> None:
                 _update(entry, rounds=entry.rounds + 1, activity="Thinking")
             else:
                 _update(entry, activity="Writing its answer")
-            response = client.chat(
-                model=model, messages=convo,
-                tools=schemas if with_tools else None,
-                options=chat_options(),
-            )
+            from .web import read_until_stopped
+
+            def request():
+                return iter([client.chat(
+                    model=model, messages=convo,
+                    tools=schemas if with_tools else None,
+                    options=chat_options(),
+                )])
+
+            response = next(read_until_stopped(entry.stop_event, client, request), None)
+            if response is None or entry.stop_event.is_set():
+                return loop.Reply(stopped=True)
             message = getattr(response, "message", None)
             return loop.Reply(
                 content=getattr(message, "content", "") or "",
@@ -279,10 +298,10 @@ def _run(entry: SubAgent) -> None:
         )
 
 
-def start(task: str) -> str:
+def start(task: str, read_only: bool = False) -> str:
     """Spawn a sub-agent for TASK on a background thread; return its ID."""
 
-    entry = SubAgent(id=uuid.uuid4().hex[:6], task=task)
+    entry = SubAgent(id=uuid.uuid4().hex[:6], task=task, read_only=read_only)
     with _lock:
         _agents[entry.id] = entry
 
@@ -311,6 +330,7 @@ def stop(agent_id: str) -> bool:
         if entry is None or entry.status != RUNNING:
             return False
         entry.stop_asked = True
+        entry.stop_event.set()
     flash_tools.stop_commands(f"agent:{agent_id}")
     return True
 
@@ -600,7 +620,7 @@ def _live(
         console.keep(view())
 
 
-def follow(agent_id: str, timeout: float) -> Optional[SubAgent]:
+def follow(agent_id: str, timeout: float, stop: Optional[threading.Event] = None) -> Optional[SubAgent]:
     """Wait up to TIMEOUT seconds for a sub-agent, drawing it live."""
 
     if status(agent_id) is None:
@@ -614,6 +634,7 @@ def follow(agent_id: str, timeout: float) -> Optional[SubAgent]:
             entry is not None
             and entry.status == RUNNING
             and time.monotonic() < deadline
+            and not (stop and stop.is_set())
         )
 
     def view() -> RenderableType:

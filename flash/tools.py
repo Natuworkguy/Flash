@@ -2596,7 +2596,7 @@ def table_tool(action: str = "", path: str = "", name: str = "",
 
 
 def digest_tool(source: str = "", question: str = "",
-                fresh: Any = False) -> str:
+                fresh: Any = False, stop: Any = None) -> str:
     """Something too big to read at once, read in full part by part and mapped
     (flash/digest.py)."""
 
@@ -2609,6 +2609,7 @@ def digest_tool(source: str = "", question: str = "",
             question,
             progress=lambda said: tool_result(said, style=DIM),
             fresh=_truthy(fresh),
+            stopping=stop.is_set if stop is not None else None,
         )
     except digest.DigestError as exc:
         result = f"Error: {exc}"
@@ -3394,7 +3395,7 @@ def _connector_tool(name: str, args: dict) -> Optional[str]:
     return result
 
 
-def agent_tool(task: str) -> str:
+def agent_tool(task: str, read_only: Any = False) -> str:
     """Start an async sub-agent for TASK; return immediately with its ID."""
 
     task = str(task).strip()
@@ -3405,13 +3406,13 @@ def agent_tool(task: str) -> str:
         tool_result(result, style=ERROR)
         return result
 
-    agent_id = subagents.start(task)
+    agent_id = subagents.start(task, read_only=True) if _truthy(read_only) else subagents.start(task)
     result = f"Started sub-agent. ID: {agent_id}"
     tool_result(result)
     return result
 
 
-def agent_result(agent_id: str, wait_seconds: Any = None) -> str:
+def agent_result(agent_id: str, wait_seconds: Any = None, stop: Any = None) -> str:
     """Wait for a sub-agent to finish and return its result."""
 
     agent_id = str(agent_id).strip()
@@ -3427,12 +3428,15 @@ def agent_result(agent_id: str, wait_seconds: Any = None) -> str:
         timeout = subagents.DEFAULT_WAIT_SECONDS
     timeout = max(1.0, min(timeout, subagents.MAX_WAIT_SECONDS))
 
-    entry = subagents.follow(agent_id, timeout)
+    entry = subagents.follow(agent_id, timeout, stop=stop) if stop is not None else subagents.follow(agent_id, timeout)
 
     if entry is None:
         result = f"Error: no sub-agent with ID {agent_id!r}."
         tool_result(result, style=ERROR)
         return result
+
+    if stop is not None and stop.is_set():
+        return "Stopped by the user."
 
     if entry.status == subagents.RUNNING:
         result = (
@@ -12076,11 +12080,16 @@ tools: list[dict[str, Any]] = [
                 "without the answer. The "
                 "sub-agent cannot talk to the user or spawn further "
                 "sub-agents, so give it a self-contained task it can "
-                "finish without asking anything."
+                "finish without asking anything. Set read_only for reviews "
+                "or other inspection that must not change anything."
             ),
             "parameters": {
                 "type": "object",
                 "properties": {
+                    "read_only": {
+                        "type": "boolean",
+                        "description": "Inspect and report without changing files or external state.",
+                    },
                     "task": {
                         "type": "string",
                         "description": (
@@ -13008,7 +13017,7 @@ def _out_of_scope(name: str, args: dict) -> Optional[str]:
     return why
 
 
-def run_tool(call):
+def run_tool(call, stop: Any = None):
     """Run a tool with arguments"""
 
     name, args = call
@@ -13039,6 +13048,8 @@ def run_tool(call):
         return _from_outside(answered, source)
 
     try:
+        if name in ("digest", "agent_result") and stop is not None:
+            return _from_outside(func(**args, stop=stop), OUTSIDE.get(name, ""))
         return _from_outside(func(**args), OUTSIDE.get(name, ""))
     except Exception as e:  # noqa: BLE001
         # Hidden as a result is: an error can quote what it was given.

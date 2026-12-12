@@ -6086,6 +6086,26 @@ def _respond(
                 output = cancel_wait(session, chat, args)
             elif name == "edit_wait":
                 output = edit_wait(session, chat, args)
+            elif name == "digest":
+                # File parsing and a provider call can both take a long time.
+                # The worker checks this same event before each model call and
+                # before caching, while the turn can stop immediately.
+                digest_stop = threading.Event()
+
+                def run_digest():
+                    with capture_tool_output(_sink(session, chat)):
+                        return iter([flash_tools.run_tool((name, args), stop=digest_stop)])
+
+                try:
+                    output = next(read_until_stopped(chat.stop, client, run_digest),
+                                  "Stopped by the user.")
+                finally:
+                    if chat.stop.is_set():
+                        digest_stop.set()
+                tool_count += 1
+            elif name == "agent_result":
+                output = flash_tools.run_tool((name, args), stop=chat.stop)
+                tool_count += 1
             elif name == "computer_use":
                 # This chat's: the stop keys stop this reply.
                 with flash_tools.computer_user(chat.id, chat.stop.set):

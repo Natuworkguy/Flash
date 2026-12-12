@@ -389,16 +389,25 @@ def _merge(what: str, notes: list[str], question: str, summer: Summer,
 
 def digest(target: str, question: str = "", summer: Optional[Summer] = None,
            progress: Optional[Callable[[str], None]] = None,
-           fresh: bool = False) -> str:
+           fresh: bool = False,
+           stopping: Optional[Callable[[], bool]] = None) -> str:
     """TARGET (a file, a folder, a YouTube link, a recording) read in full,
     part by part, and mapped: an overview, where each thing is, and with
     QUESTION, what it says about that."""
 
     say = progress or (lambda _: None)
+    stopped = stopping or (lambda: False)
+
+    def check_stop() -> None:
+        if stopped():
+            raise DigestError("Stopped by the user.")
+
+    check_stop()
     cached = _cache_dir() / f"{_key(target, question)}.md"
     if cached.is_file() and not fresh:
         return cached.read_text(encoding="utf-8")
     what, parts, note = _source(target)
+    check_stop()
     sampled = ""
     if len(parts) > MOST_PARTS:
         step = len(parts) / MOST_PARTS
@@ -406,7 +415,14 @@ def digest(target: str, question: str = "", summer: Optional[Summer] = None,
         sampled = (f" It was too long to read every part: {MOST_PARTS} of "
                    f"{len(parts)} parts, evenly spread, were read.")
         parts = kept
-    summer = summer or _model_summer()
+    raw_summer = summer or _model_summer()
+
+    def summer(prompt: str) -> str:
+        check_stop()
+        answer = raw_summer(prompt)
+        check_stop()
+        return answer
+
     ask = ASK_PART.format(q=question) if question else ""
     notes: list[str] = [""] * len(parts)
 
@@ -417,10 +433,21 @@ def digest(target: str, question: str = "", summer: Optional[Summer] = None,
         notes[i] = f"### {where}\n{said.strip()}"
 
     say(f"reading {len(parts)} parts of {what}")
-    with concurrent.futures.ThreadPoolExecutor(WORKERS) as pool:
-        for n, _ in enumerate(pool.map(one, range(len(parts))), 1):
+    pool = concurrent.futures.ThreadPoolExecutor(WORKERS)
+    futures = [pool.submit(one, i) for i in range(len(parts))]
+    try:
+        for n, future in enumerate(futures, 1):
+            while True:
+                check_stop()
+                try:
+                    future.result(timeout=0.1)
+                    break
+                except concurrent.futures.TimeoutError:
+                    continue
             if n % 5 == 0 or n == len(parts):
                 say(f"read {n} of {len(parts)} parts")
+    finally:
+        pool.shutdown(wait=not stopped(), cancel_futures=True)
     whole = _merge(what, notes, question, summer,
                    say) if len(parts) > 1 else notes[0]
     out = (f"Digest of {what} ({note.splitlines()[0] if note else ''}; read "
@@ -433,5 +460,6 @@ def digest(target: str, question: str = "", summer: Optional[Summer] = None,
              "marks each page), or the times for a video.")
     if note.startswith("Files:"):
         out += "\n\n" + note[:6000]
+    check_stop()
     cached.write_text(out, encoding="utf-8")
     return out
