@@ -14,3 +14,5 @@ winotify; platform_system == "Windows"
 segno
 cryptography
 python-dateutil
+
+pyobjc-framework-IOBluetooth; platform_system == "Darwin"

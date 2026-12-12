@@ -20035,10 +20035,11 @@ async function drawConnectors(body, given = null) {
     try { c = await command("connectors"); } catch (error) { showFailure(error); return; }
   }
   if (!body.isConnected) return;
-  body.innerHTML = `<h2 class="settings-section">Connectors</h2><p class="settings-sub">Other programs' tools, through the Model Context Protocol: GitHub, Notion, a database, your files, anything with an MCP server. Each one's tools join Flash's own. A tool its server marks read-only runs straight away; any other asks you first, unless autonomous mode is on. The usual <code>mcpServers</code> config works pasted into <code></code> as it is.</p><div class="email-list conn-list"></div><div class="buttons email-buttons"></div><div class="conn-form-host"></div><div class="cal-box"></div><div class="home-box"></div>`;
+  body.innerHTML = `<h2 class="settings-section">Connectors</h2><p class="settings-sub">Other programs' tools, through the Model Context Protocol: GitHub, Notion, a database, your files, anything with an MCP server. Each one's tools join Flash's own. A tool its server marks read-only runs straight away; any other asks you first, unless autonomous mode is on. The usual <code>mcpServers</code> config works pasted into <code></code> as it is.</p><div class="email-list conn-list"></div><div class="buttons email-buttons"></div><div class="conn-form-host"></div><div class="cal-box"></div><div class="home-box"></div><div class="headphone-box"></div>`;
   body.querySelectorAll(".settings-sub code")[1].textContent = shortPath(c.path);
   drawCalendarSettings(body.querySelector(".cal-box"));
   drawSmartHome(body.querySelector(".home-box"));
+  drawHeadphones(body.querySelector(".headphone-box"));
   const list = body.querySelector(".conn-list");
   for (const server of c.connectors) list.appendChild(connectorCard(body, server));
   const add = el("button", "btn with-icon", `${icon("plus")}<span>Add a connector</span>`);
@@ -20057,6 +20058,40 @@ async function drawConnectors(body, given = null) {
   if (c.connectors.some((s) => s.state === "starting")) {
     setTimeout(() => { if (body.isConnected && settingsTab === "connectors") drawConnectors(body); }, 1000);
   }
+}
+
+// Supported Bluetooth headphones are discovered on the computer running Flash.
+async function drawHeadphones(box) {
+  let found;
+  try { found = await command("headphones"); } catch (_) { return; }
+  if (!box.isConnected || !found.connected) return;
+  box.innerHTML = `<h2 class="settings-section settings-gap">Headphones</h2>
+    <div class="email-card"><span class="what"><span class="name-row"><b>Bose QC Ultra 2</b></span><span class="said">Listening mode</span></span><span class="email-actions"></span></div>`;
+  const select = document.createElement("select");
+  select.setAttribute("aria-label", "Headphone listening mode");
+  for (const mode of found.modes) {
+    const option = document.createElement("option");
+    option.value = mode.id;
+    option.textContent = mode.name;
+    select.append(option);
+  }
+  select.value = String(found.current);
+  select.onchange = async () => {
+    select.disabled = true;
+    try {
+      const result = await command("headphones-mode", "", null, { mode: Number(select.value) });
+      const requested = Number(select.value);
+      select.value = String(result.current);
+      found = result;
+      if (result.current !== requested) toast("The headphones haven't switched modes yet.");
+    } catch (error) {
+      select.value = String(found.current);
+      showFailure(error);
+    } finally {
+      select.disabled = false;
+    }
+  };
+  box.querySelector(".email-actions").append(select);
 }
 
 // Smart home: Home Assistant's address and a token, and then Flash reads

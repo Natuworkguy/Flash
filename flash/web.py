@@ -7542,6 +7542,19 @@ def command(session: Session, body: dict, browser: str = "") -> dict:
         session.review_chat(session.chat(chat_id), arg)
         return {}
 
+    if name in ("headphones", "headphones-mode"):
+        from . import headphones
+
+        try:
+            if name == "headphones-mode":
+                value = body.get("mode")
+                if not isinstance(value, int) or isinstance(value, bool):
+                    raise ValueError("Choose a headphone mode.")
+                return headphones.status(value)
+            return headphones.status()
+        except headphones.HeadphoneError as exc:
+            raise ValueError(str(exc)) from exc
+
     if name == "smarthome":
         from . import smarthome
 

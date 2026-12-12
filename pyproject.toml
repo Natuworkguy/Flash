@@ -39,6 +39,7 @@ include = ["flash*"]
 
 [tool.setuptools.package-data]
 flash = [
+    "BOSECTL-LICENSE.txt",
     "system_prompt.txt",
     "visuals_prompt.txt",
     "design_prompt.txt",
