@@ -20062,11 +20062,44 @@ async function drawConnectors(body, given = null) {
 
 // Supported Bluetooth headphones are discovered on the computer running Flash.
 async function drawHeadphones(box) {
-  let found;
-  try { found = await command("headphones"); } catch (_) { return; }
-  if (!box.isConnected || !found.connected) return;
+  if (!box.isConnected) return;
   box.innerHTML = `<h2 class="settings-section settings-gap">Headphones</h2>
-    <div class="email-card"><span class="what"><span class="name-row"><b>Bose QC Ultra 2</b></span><span class="said">Listening mode</span></span><span class="email-actions"></span></div>`;
+    <div class="email-card"><span class="what"><span class="name-row"><b>Headphones</b><span class="state"></span></span><span class="said">Checking…</span></span><span class="email-actions"></span></div>
+    <p class="settings-sub" style="margin-top:8px">Flash can control <button type="button" class="headphone-supported" style="border:0;padding:0;background:none;color:inherit;font:inherit;cursor:pointer;text-decoration:underline dotted;text-underline-offset:3px">supported headphones</button> connected to the computer running Flash.</p>`;
+  box.querySelector(".headphone-supported").onclick = () => openForm(
+    `<h2>Supported headphones</h2><p>Flash can change listening modes on these Bose models when connected to a Mac running Flash.</p>
+    <ul><li>QuietComfort Ultra Headphones</li><li>QuietComfort Ultra Headphones (2nd Gen)</li><li>QuietComfort Headphones</li><li>QuietComfort 45</li><li>QuietComfort Earbuds</li><li>QuietComfort Ultra Earbuds (2nd Gen)</li></ul>
+    <div class="buttons"><button type="submit" class="btn primary">Done</button></div>`, () => {});
+  const card = box.querySelector(".email-card");
+  const state = card.querySelector(".state"), message = card.querySelector(".said");
+  const actions = card.querySelector(".email-actions");
+  const refresh = el("button", "btn small", "Check again");
+  refresh.type = "button";
+  refresh.onclick = () => drawHeadphones(box);
+  let found;
+  try {
+    found = await command("headphones");
+  } catch (error) {
+    if (!box.isConnected) return;
+    message.textContent = error.message || "Couldn't check the headphones.";
+    actions.append(refresh);
+    return;
+  }
+  if (!box.isConnected) return;
+  if (found.available === false) {
+    state.textContent = "Unavailable";
+    message.textContent = "Headphone controls are currently available on macOS.";
+    return;
+  }
+  if (!found.connected) {
+    state.textContent = "Not connected";
+    message.textContent = "Connect supported headphones to the Mac running Flash, then check again.";
+    actions.append(refresh);
+    return;
+  }
+  state.textContent = "Connected";
+  card.querySelector("b").textContent = found.name;
+  message.textContent = "Listening mode";
   const select = document.createElement("select");
   select.setAttribute("aria-label", "Headphone listening mode");
   for (const mode of found.modes) {
@@ -20079,8 +20112,8 @@ async function drawHeadphones(box) {
   select.onchange = async () => {
     select.disabled = true;
     try {
-      const result = await command("headphones-mode", "", null, { mode: Number(select.value) });
       const requested = Number(select.value);
+      const result = await command("headphones-mode", "", null, { mode: requested });
       select.value = String(result.current);
       found = result;
       if (result.current !== requested) toast("The headphones haven't switched modes yet.");
@@ -20091,7 +20124,7 @@ async function drawHeadphones(box) {
       select.disabled = false;
     }
   };
-  box.querySelector(".email-actions").append(select);
+  actions.append(select, refresh);
 }
 
 // Smart home: Home Assistant's address and a token, and then Flash reads

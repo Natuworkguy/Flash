@@ -4509,12 +4509,12 @@ def list_printers() -> str:
     try:
         names, default = _printers()
     except (OSError, subprocess.SubprocessError) as exc:
-        result = f"Error: could not ask macOS for its printers: {exc}"
+        result = f"Error: could not list the computer’s printers: {exc}"
         tool_result(result, style=ERROR)
         return result
     if not names:
-        result = ("No printer is set up on this Mac. The user can add one "
-                  "in System Settings > Printers & Scanners.")
+        result = ("No printer is set up on this computer. Add one in the "
+                  "operating system's printer settings.")
         tool_result(result, style=WARN)
         return result
     lines = [n + (" (default)" if n == default else "") for n in names]
@@ -4577,10 +4577,10 @@ def print_tool(path: str = "", document: str = "", printer: str = "",
     try:
         names, default = _printers()
     except (OSError, subprocess.SubprocessError) as exc:
-        return fail(f"could not ask macOS for its printers: {exc}")
+        return fail(f"could not list the computer’s printers: {exc}")
     if not names:
-        return fail("no printer is set up on this Mac. The user can add "
-                    "one in System Settings > Printers & Scanners.")
+        return fail("no printer is set up on this computer. Add one in the "
+                    "operating system's printer settings.")
     if printer and printer not in names:
         return fail(f"there is no printer called {printer!r}. Set up: "
                     + ", ".join(names) + ".")
