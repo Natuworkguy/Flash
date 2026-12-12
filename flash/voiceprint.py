@@ -34,13 +34,15 @@ from typing import Any, Optional
 
 import numpy as np
 
+from . import voicelines
+
 RATE = 16000
 FRAME, HOP = 400, 160            # 25 ms windows, 10 ms apart
 MELS, CEPS = 40, 20
 MIXES = 8                        # Gaussians in each person's model
 LINES_WANTED = 6
 MOST_PEOPLE = 8
-MOST_CLIPS = 24
+MOST_CLIPS = 80
 # Seconds of speech: a line read for training, and a turn worth judging.
 CLIP_SECONDS, TURN_SECONDS = 1.2, 0.8
 CLIP_LONGEST = 15.0
@@ -48,20 +50,9 @@ CLIP_LONGEST = 15.0
 VERDICT_SECONDS = 120.0
 SETTING = "VOICE_PRINT"
 
-# Lines to read while training: everyday things said to Flash, with plenty
-# of different sounds between them.
-LINES = (
-    "Hey Flash, turn on the kitchen lights and set them to warm white.",
-    "What's on my calendar tomorrow morning, and do I need an umbrella?",
-    "Remind me to call the dentist on Thursday at half past four.",
-    "Play something quiet in the living room while I cook dinner.",
-    "Lock the front door, close the garage, and turn the heat down.",
-    "Read me my new messages, then tell me how long the drive will take.",
-    "Set a timer for twelve minutes and let me know when the pizza's ready.",
-    "Good morning. What's the weather like, and is anything due today?",
-    "Dim the bedroom lamp to twenty percent and start the fan.",
-    "Who sent me an email about the project this afternoon?",
-)
+# Lines to read while training: a big pool (voicelines), read until the
+# person says they're done.
+LINES = voicelines.LINES
 
 _lock = threading.Lock()
 _cache: dict = {"at": None, "people": None}
@@ -305,9 +296,15 @@ def _train(clips: list[bytes]) -> dict:
         return model
 
     whole = build(got)
-    # How far they are from themselves: each line against the others.
-    own = [_score(build(got[:i] + got[i + 1:]), g[0], g[1])
-           for i, g in enumerate(got)]
+    # How far they are from themselves: each line against the others (in
+    # five groups once there are many, so a long session stays quick).
+    folds = len(got) if len(got) <= 10 else 5
+    own = []
+    for k in range(folds):
+        held = [g for i, g in enumerate(got) if i % folds == k]
+        rest = [g for i, g in enumerate(got) if i % folds != k]
+        model = build(rest)
+        own += [_score(model, g[0], g[1]) for g in held]
     # How near another voice could come: their lines, slower and quicker.
     near = []
     for clip in clips[:8]:
@@ -413,7 +410,8 @@ def teach(name: str, clips: list[bytes], trusted: bool = False,
     name = " ".join(str(name or "").split())[:40]
     clips = [c for c in clips if c][:MOST_CLIPS]
     good = [c for c in clips if quality(c)["ok"]]
-    if len(good) < 3:
+    # Adding to a voice already known: a line or two more is fine.
+    if len(good) < (1 if add and person else 3):
         raise VoiceError("Flash needs at least three clear lines to learn a "
                          "voice. Try again somewhere quieter.")
     everyone = _read_index()

@@ -263,3 +263,28 @@ class TestHomeEvents:
     def test_offered_to_a_spark_once_the_home_is_connected(
             self, home):  # noqa: F811
         assert any(k["event"] == "home:" for k in triggers.kinds())
+
+
+class TestAddingLines:
+    def test_adding_lines_raises_the_count_past_the_old_limit(self, owner):
+        count = owner["lines"]
+        for k in range(5):
+            got = voiceprint.teach("", [voice(120, 1.0, 100 + k * 6 + i)
+                                        for i in range(6)],
+                                   person=owner["id"], add=True)
+            assert got["lines"] == count + 6 * (k + 1)
+
+    def test_one_more_line_is_enough_for_a_known_voice(self, owner):
+        got = voiceprint.teach("", [voice(120, 1.0, 140)],
+                               person=owner["id"], add=True)
+        assert got["lines"] == owner["lines"] + 1
+
+    def test_teaching_says_who_was_taught(self, owner):
+        clip = base64.b64encode(voice(120, 1.0, 141)).decode()
+        out = web._voice_print({"action": "teach", "clips": [clip],
+                                "person": owner["id"], "add": True})
+        assert out["person"]["id"] == owner["id"]
+        assert out["people"][0]["lines"] == owner["lines"] + 1
+
+    def test_there_are_plenty_of_lines_to_keep_reading(self):
+        assert len(set(voiceprint.LINES)) >= 100

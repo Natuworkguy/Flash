@@ -250,7 +250,7 @@ def _voice_print(body: dict) -> dict:
     if action == "check":
         return voiceprint.quality(clip(body.get("data")))
     if action == "teach":
-        voiceprint.teach(
+        taught = voiceprint.teach(
             str(body.get("name") or ""),
             [clip(c) for c in
              (body.get("clips") or [])[:voiceprint.MOST_CLIPS]],
@@ -258,6 +258,7 @@ def _voice_print(body: dict) -> dict:
             person=str(body.get("person") or ""),
             add=bool(body.get("add")),
         )
+        return {"person": taught, **_voice_print_info()}
     elif action == "test":
         verdict = voiceprint.identify(clip(body.get("data")))
         if verdict is None:

@@ -21027,7 +21027,12 @@ async function voiceTrainer({ ask = false, person = "", name = "", add = false, 
   const vp = info.voice_print || {};
   const all = (vp.lines && vp.lines.length ? vp.lines : ["Hey Flash, what's the weather like today?"]).slice();
   const WANT = test ? 1 : Math.min(vp.wanted || 6, all.length);
-  let lines = all.slice(0, WANT), spare = all.slice(WANT);
+  // Lines dealt at random, dealt again once they run out.
+  const shuffled = () => { const d = all.slice(); for (let i = d.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [d[i], d[j]] = [d[j], d[i]]; } return d; };
+  let spare = shuffled(), lines = spare.splice(0, WANT);
+  const deal = () => { if (spare.length < WANT) spare.push(...shuffled().filter((l) => !spare.includes(l))); lines = spare.splice(0, WANT); };
+  // Lines Flash has learned from so far this time; after the first set it keeps going until Done.
+  let learned = 0, lastResult = null;
   const BARS = 28;
   const form = openForm(`<div class="vp-train">
       <h2>${test ? "Who am I?" : add ? (name === "You" ? "More of your voice" : `More of ${esc(name)}'s voice`) : ask ? "Teach Flash someone's voice" : "Teach Flash your voice"}</h2>
@@ -21053,8 +21058,17 @@ async function voiceTrainer({ ask = false, person = "", name = "", add = false, 
   trust.onclick = () => trust.setAttribute("aria-checked", trust.getAttribute("aria-checked") !== "true");
   const clips = [];
   let stopMic = null, at = 0, finished = false, trying = test, stopListening = null, reading = false;
-  const quit = () => { finished = true; if (stopMic) { stopMic(); stopMic = null; } };
-  $f("[data-cancel]").onclick = () => { quit(); closeForm(); };
+  let round = 0;
+  const quit = () => {
+    finished = true; round += 1;
+    if (stopListening) { const stop = stopListening; stopListening = null; stop(); }
+    if (stopMic) { stopMic(); stopMic = null; }
+  };
+  $f("[data-cancel]").onclick = () => {
+    // After the first set this is Done: lines read since the last set are learned too.
+    if (learned && !trying && !finished && $f(".vp-result").hidden) { quit(); learn(); return; }
+    quit(); closeForm();
+  };
   // The window closed any other way: the microphone goes with it.
   const watch = setInterval(() => { if (!form.isConnected || $("#form").hidden) { quit(); clearInterval(watch); } }, 500);
   const setTip = (text, tone = "") => { tip.textContent = text; tip.className = `vp-tip${tone ? ` ${tone}` : ""}`; };
@@ -21065,7 +21079,7 @@ async function voiceTrainer({ ask = false, person = "", name = "", add = false, 
   const quietMeter = () => bars.forEach((b) => { b.style.transform = "scaleY(0.08)"; });
   quietMeter();
   const showLine = () => {
-    $f(".vp-count").textContent = trying ? "Say anything, or read this:" : `Line ${at + 1} of ${WANT}`;
+    $f(".vp-count").textContent = trying ? "Say anything, or read this:" : learned ? `${learned} more lines learned · line ${at + 1} of ${WANT} in this set` : `Line ${at + 1} of ${WANT}`;
     $f(".vp-line").textContent = lines[at];
     pills.forEach((p, i) => { p.className = i < clips.length ? "done" : i === at ? "now" : ""; });
     skip.hidden = trying || !spare.length;
@@ -21116,13 +21130,15 @@ async function voiceTrainer({ ask = false, person = "", name = "", add = false, 
   };
   const readEach = async () => {
     go.disabled = true;
-    while (!finished && clips.length < WANT) {
+    const mine = round;
+    while (!finished && mine === round) {
+      if (clips.length >= WANT) { if (!(await learnSet())) return; continue; }
       showLine();
       setTip("Listening. Read the line at your normal pace.", "live");
       go.textContent = "Listening…";
       const pcm = await listen();
       stopListening = null;
-      if (finished) return;
+      if (finished || mine !== round) return;
       if (pcm === "redo") continue;
       if (pcm === undefined) { go.disabled = false; go.textContent = "Try again"; return; }
       if (pcm === null) { setTip("Didn't hear anything. Tap Start when you're ready.", "warn"); go.disabled = false; go.textContent = "Start"; return; }
@@ -21131,14 +21147,14 @@ async function voiceTrainer({ ask = false, person = "", name = "", add = false, 
       let q;
       try { q = await api("/api/voice/print", { action: "check", data: b64(pcm) }); }
       catch (error) { setTip(error.message || String(error), "warn"); go.disabled = false; go.textContent = "Try again"; return; }
-      if (finished) return;
+      if (finished || mine !== round) return;
       if (!q.ok) { setTip(q.problem, "warn"); go.disabled = false; go.textContent = "Read it again"; return; }
       clips.push(b64(pcm));
       pills[at].className = "done";
       setTip(`Got it. ${clips.length < WANT ? "Next line…" : ""}`, "good");
       at += 1;
       if (clips.length < WANT) await new Promise((r) => setTimeout(r, 650));
-      else {
+      else if (!finished) {
         // A moment to redo the last line before Flash learns.
         back.hidden = false;
         setTip("Got it. Learning in a moment, or redo the last line.", "good");
@@ -21147,7 +21163,33 @@ async function voiceTrainer({ ask = false, person = "", name = "", add = false, 
         if (redone) continue;
       }
     }
-    if (!finished) learn();
+  };
+  const teachNow = () => api("/api/voice/print", { action: "teach", clips, person, add, name: ask ? $f(".vp-name").value.trim() : name, trusted: trust.getAttribute("aria-checked") === "true" });
+  // A set read: Flash learns from it, then deals the next set, until Done.
+  const learnSet = async () => {
+    back.hidden = true;
+    setTip("Learning from these lines…");
+    go.textContent = "Learning…";
+    let r;
+    try { r = await teachNow(); }
+    catch (error) {
+      if (!learned) { learn(error); return false; }
+      setTip(error.message || String(error), "warn"); go.disabled = false; go.textContent = "Keep going"; go.onclick = () => readLines(); return false;
+    }
+    if (finished) return false;
+    lastResult = r;
+    const p = r.person || {};
+    if (p.id) { person = p.id; name = name || p.name || ""; }
+    add = true;
+    learned += clips.length;
+    clips.length = 0;
+    at = 0;
+    deal();
+    if (done) done(r);
+    $f("[data-cancel]").textContent = "Done";
+    setTip(`Learned. ${p.lines ? `Flash has ${p.lines} lines of this voice. ` : ""}Keep reading, or press Done.`, "good");
+    await new Promise((res) => setTimeout(res, 1400));
+    return true;
   };
   // Fumbled a line and it went on: take that take back and read it again.
   back.onclick = () => {
@@ -21158,7 +21200,7 @@ async function voiceTrainer({ ask = false, person = "", name = "", add = false, 
     if (stopListening) { const stop = stopListening; stopListening = null; stop(); }
     else { showLine(); readLines(); }
   };
-  const learn = async () => {
+  const learn = async (failed = null) => {
     $f(".vp-read").hidden = true;
     skip.hidden = true;
     back.hidden = true;
@@ -21169,7 +21211,9 @@ async function voiceTrainer({ ask = false, person = "", name = "", add = false, 
     result.innerHTML = `<div class="vp-spin"></div><p class="settings-sub">Learning how ${person ? esc(name) + " sounds" : "this voice sounds"}…</p>`;
     let r;
     try {
-      r = await api("/api/voice/print", { action: "teach", clips, person, add, name: ask ? $f(".vp-name").value.trim() : name, trusted: trust.getAttribute("aria-checked") === "true" });
+      if (failed) throw failed;
+      r = clips.length ? await teachNow() : lastResult;
+      if (!r) throw new Error("Read a few lines first.");
     } catch (error) {
       result.innerHTML = `<p class="vp-tip warn">${esc(error.message || String(error))}</p>`;
       go.disabled = false; go.textContent = "Start over";
@@ -21185,7 +21229,7 @@ async function voiceTrainer({ ask = false, person = "", name = "", add = false, 
     $f("[data-cancel]").textContent = "Done";
     go.disabled = false;
     go.textContent = "Try it";
-    go.onclick = () => { trying = true; result.hidden = true; lines = [all[Math.floor(Math.random() * all.length)]]; at = 0; $f(".vp-read").hidden = false; $f(".vp-pills").hidden = true; tryOnce(); };
+    go.onclick = () => { trying = true; finished = false; result.hidden = true; lines = [all[Math.floor(Math.random() * all.length)]]; at = 0; $f(".vp-read").hidden = false; $f(".vp-pills").hidden = true; tryOnce(); };
   };
   const tryIt = async (pcm) => {
     setTip("Thinking…");
@@ -21224,7 +21268,7 @@ async function voiceTrainer({ ask = false, person = "", name = "", add = false, 
   } else {
     showLine();
     if (test) { go.textContent = "Start"; setTip("Tap Start, then speak a sentence or two."); go.onclick = () => tryOnce(); }
-    else { go.textContent = "Start"; setTip(`Find a quiet spot. Tap Start and read each line out loud, the way you talk to Flash. ${WANT} lines, about a minute.`); go.onclick = () => readLines(); }
+    else { go.textContent = "Start"; setTip(`Find a quiet spot. Tap Start and read each line out loud, the way you talk to Flash. Flash learns after every ${WANT} lines and keeps going until you press Done.`); go.onclick = () => readLines(); }
   }
 }
 
