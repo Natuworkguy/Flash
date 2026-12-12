@@ -1368,7 +1368,8 @@ def load(root: Path) -> Extension:
     if manifest.get("ui") is not None:
         from . import ext_ui  # deferred: it reads this module's helpers
 
-        ui = ext_ui.parse(manifest["ui"], root, {c.name for c in commands})
+        ui = ext_ui.parse(manifest["ui"], root, {c.name for c in commands},
+                          settings)
 
     services = (_services(manifest["services"], root)
                 if manifest.get("services") is not None else [])

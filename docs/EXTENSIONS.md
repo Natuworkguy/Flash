@@ -1006,6 +1006,9 @@ script with an API.
   "blocks": [
     {"lang": "forecast", "file": "forecast.html", "height": 200,
      "about": "a forecast card: JSON {\"city\": ..., \"days\": [{\"day\", \"high\", \"low\"}]}"}
+  ],
+  "dropdowns": [
+    {"setting": "units", "label": "Units", "icon": "sun"}
   ]
 }
 ```
@@ -1023,7 +1026,48 @@ script with an API.
 | `banner` | A text file (up to 20 lines) shown under Flash's welcome box in the terminal. |
 | `widgets` | Up to 4 cards on a new chat's empty page, each a page (`.html` in `web`) `height` pixels tall (60 to 480, 160 by default). |
 | `docks` | Up to 3 pages that sit beside the chat, `width` pixels wide (260 to 720, 360 by default), each opened from the + menu by the message box and shut from its own close button. The one open stays open from chat to chat, and through a reload. |
+| `dropdowns` | Up to 4 dropdowns in the message box, beside the model: each one of the extension's own `select` settings, picked from a list or along a slider. See below. |
 | `blocks` | Up to 8 kinds of block a reply can hold: a ```` ```lang ```` fence whose text the extension's page draws, `height` pixels tall to start (60 to 900). `about` (up to 200 characters) tells the model what the block is for and what to put in it; it goes in the system prompt. A language the page draws itself (`ui`, `mermaid`, `serif`), one people write code in, or one another extension draws is refused. |
+
+**Dropdowns.** A dropdown in the message box is one of the extension's
+own settings, of type `select`, so whatever is picked there is that
+setting: kept, shown on the Extensions page and in `/settings`, and
+handed to every program the extension runs as `FLASH_SETTING_<ID>`. A
+provider reads it on its next answer, so a change counts from the next
+message.
+
+```json
+"settings": [
+  {"id": "effort", "label": "Effort", "type": "select",
+   "options": ["model default", "low", "medium", "high", "max"],
+   "default": "model default", "help": "How hard the model thinks."}
+],
+"ui": {
+  "dropdowns": [
+    {"setting": "effort", "icon": "gauge", "style": "slider",
+     "apart": ["model default"], "when_model": "@example/",
+     "labels": {"model default": "Default", "max": "Max"},
+     "about": {"low": "Quick answers, little thinking.",
+               "max": "As hard as it goes. Slowest."}}
+  ]
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `setting` | Required: the id of one of its `select` settings. |
+| `label` | Its name in the panel; the setting's label if left out. |
+| `icon` | One of the page's icon names, shown on a list's button. |
+| `style` | `list` (the default) opens a list of the choices; `slider` lays them out as stops along a slider, dragged, clicked or moved with the arrow keys, and its button shows a small meter of how far along it is. |
+| `apart` | A slider's choices that are not stops along it but chips above it, such as a model's own default. A slider has 2 to 8 stops. |
+| `when_model` | The start of a model name, like `"@claude/"`: shown only while a chat uses such a model. Left out, always. |
+| `labels` | A shorter name for some choices, up to 24 characters each, by the choice. |
+| `about` | A line on what a choice does, up to 90 characters, shown under the slider or the choice. |
+
+The panel also shows the setting's `help`. In the terminal, the status
+line says what each dropdown for the chat's model is set to ("Effort:
+High"), and `/settings` or `/extension set <name> <setting> <value>`
+changes it.
 
 **Blocks.** The page gets the block as its window's name, JSON
 `{"lang", "text"}`, and again in a message once it loads, with the

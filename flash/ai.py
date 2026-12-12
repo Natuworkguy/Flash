@@ -1891,6 +1891,9 @@ def _status_text(messages: list[dict]) -> str:
 
     parts += [line for _name, line in
               ext_ui.status_lines(model=str(Config.model or ""))]
+    # What extensions' dropdowns in the message box are set to, for this
+    # model: "Effort: High".
+    parts += ext_ui.dropdown_words(str(Config.model or ""))
 
     return "   ".join(parts)
 

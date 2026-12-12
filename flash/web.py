@@ -6478,7 +6478,8 @@ def status(ai) -> dict:
         # Colour themes from extensions, beside the page's own.
         "themes": [t.summary() for t in themes.extension_themes()],
         # What extensions change of the page, and their status lines.
-        "extension_ui": [e.ui.summary(e.name) for e in ext_ui.with_ui()],
+        "extension_ui": [e.ui.summary(e.name, extensions.settings_values(e))
+                         for e in ext_ui.with_ui()],
         "extension_status": [
             {"name": name, "text": text,
              "when_model": ext_ui.status_model(name)}

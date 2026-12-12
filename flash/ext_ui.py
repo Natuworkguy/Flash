@@ -20,13 +20,19 @@ manifest's "ui".
       "docks": [{"id": "notes", "label": "Notes", "icon": "book",
                  "file": "notes.html", "width": 360}],
       "blocks": [{"lang": "weather", "file": "weather-card.html",
-                  "about": "a forecast card: JSON {city, days: [...]}"}]
+                  "about": "a forecast card: JSON {city, days: [...]}"}],
+      "dropdowns": [{"setting": "effort", "label": "Effort",
+                     "icon": "gauge", "style": "slider",
+                     "when_model": "@weather/"}]
     }
 
 Widgets are cards on a new chat's empty page; docks are pages that sit
 beside the chat, opened from a button by its title; blocks draw a
 ```lang fence in a reply with the extension's own page, and are offered
-to the model in the system prompt by what "about" says.
+to the model in the system prompt by what "about" says. Dropdowns sit in
+the message box, each one of the extension's own select settings, picked
+from a list or along a slider, and shown only while a chat uses the
+models named by "when_model".
 
 "web" is the folder the page is served from (/ext/<name>/...): the
 stylesheet, the script and the panels are files in it. Everything is
@@ -84,6 +90,12 @@ MOST_WIDGETS = 4
 MOST_DOCKS = 3
 MOST_BLOCKS = 8
 ABOUT_CHARS = 200
+MOST_DROPDOWNS = 4
+# How a dropdown shows its choices: a list, or stops along a slider.
+DROPDOWN_STYLES = ("list", "slider")
+SLIDER_STOPS = (2, 8)
+CHOICE_CHARS = 24
+CHOICE_ABOUT_CHARS = 90
 # Keys a button may take in the terminal: Ctrl or Alt with a letter.
 KEY_RE = re.compile(r"^(c|m|escape)-[a-z]$")
 TAKEN_KEYS = {"c-c", "c-d", "c-z", "c-j", "c-m", "c-i", "c-h", "c-o",
@@ -177,6 +189,40 @@ class Block:
 
 
 @dataclass
+class Dropdown:
+    """A dropdown in the message box: one of the extension's own select
+    settings, so whatever is picked is kept as that setting and handed
+    to its programs as FLASH_SETTING_<ID>."""
+
+    setting: str
+    label: str
+    options: list[str]
+    icon: str = ""
+    style: str = "list"
+    # Shown only while a chat uses a model whose name starts with this
+    # ("@claude/"): empty, always.
+    when_model: str = ""
+    # A shorter name for a choice, and a line on what it does.
+    labels: dict[str, str] = field(default_factory=dict)
+    about: dict[str, str] = field(default_factory=dict)
+    # On a slider, choices that are not a stop along it but a chip above
+    # it: a model's own default, say.
+    apart: list[str] = field(default_factory=list)
+    help: str = ""
+
+    def summary(self, value: Any = None) -> dict:
+        return {"id": self.setting, "label": self.label, "icon": self.icon,
+                "style": self.style, "when_model": self.when_model,
+                "help": self.help,
+                "options": [{"value": o, "label": self.labels.get(o, o),
+                             "about": self.about.get(o, ""),
+                             **({"apart": True} if o in self.apart else {})}
+                            for o in self.options],
+                "value": value if value in self.options else
+                (self.options[0] if self.options else "")}
+
+
+@dataclass
 class Status:
     run: list[str]
     every: int = STATUS_EVERY
@@ -201,6 +247,7 @@ class UI:
     widgets: list[Widget] = field(default_factory=list)
     docks: list[Dock] = field(default_factory=list)
     blocks: list[Block] = field(default_factory=list)
+    dropdowns: list[Dropdown] = field(default_factory=list)
 
     def contents(self) -> list[str]:
         """What it changes, for the install preview."""
@@ -221,6 +268,9 @@ class UI:
         if self.blocks:
             lines.append("blocks it draws in replies: "
                          + ", ".join(f"```{b.lang}" for b in self.blocks))
+        if self.dropdowns:
+            lines.append("dropdowns in the message box: "
+                         + ", ".join(d.label for d in self.dropdowns))
         if self.buttons:
             lines.append("buttons: " + ", ".join(
                 f"{b.label} ({', '.join(b.where)})" for b in self.buttons))
@@ -233,8 +283,10 @@ class UI:
             lines.append("the terminal's banner and box text")
         return lines
 
-    def summary(self, name: str) -> dict:
-        """What the page draws."""
+    def summary(self, name: str,
+                values: Optional[dict[str, Any]] = None) -> dict:
+        """What the page draws. VALUES: the extension's settings as they
+        are, for what its dropdowns show picked."""
 
         base = f"/ext/{name}/"
         return {
@@ -256,6 +308,8 @@ class UI:
                       for d in self.docks],
             "blocks": [{"lang": b.lang, "height": b.height,
                         "url": base + b.file} for b in self.blocks],
+            "dropdowns": [d.summary((values or {}).get(d.setting))
+                          for d in self.dropdowns],
             "greeting": self.greeting,
             "suggestions": list(self.suggestions),
             "placeholder": self.placeholder,
@@ -428,8 +482,89 @@ def _blocks(entry: Any, web: Optional[Path]) -> list[Block]:
     return found
 
 
-def parse(entry: Any, root: Path, commands: set[str]) -> UI:
-    """The "ui" of the extension at ROOT, whose commands are COMMANDS."""
+def _choices(value: Any, options: list[str], where: str,
+             most: int) -> dict[str, str]:
+    """A dropdown's "labels" or "about": a few words for some of its
+    choices, by the choice."""
+
+    if value is None:
+        return {}
+    if not isinstance(value, dict):
+        raise ExtensionError(f"{where} has to be an object, by choice")
+    found = {}
+    for key, text in value.items():
+        if key not in options:
+            raise ExtensionError(
+                f"{where}: {key!r} is not one of the setting's options")
+        found[key] = _label(text, f"{where}[{key!r}]", most)
+    return found
+
+
+def _dropdowns(entry: Any, settings: list) -> list[Dropdown]:
+    if not isinstance(entry, list) or len(entry) > MOST_DROPDOWNS:
+        raise ExtensionError(
+            f'"ui" dropdowns has to be a list of up to {MOST_DROPDOWNS}')
+    found = []
+    for index, item in enumerate(entry):
+        where = f'"ui" dropdowns[{index}]'
+        if not isinstance(item, dict):
+            raise ExtensionError(f"{where} has to be an object")
+        key = _text(item.get("setting"), f"{where} setting", required=True)
+        setting = next((s for s in settings if s.id == key), None)
+        if setting is None or setting.type != "select":
+            raise ExtensionError(
+                f'{where}: "setting" has to be one of the extension\'s own '
+                f'"select" settings, and {key!r} is not')
+        options = list(setting.options)
+        style = _text(item.get("style"), f"{where} style") or "list"
+        if style not in DROPDOWN_STYLES:
+            raise ExtensionError(
+                f'{where}: "style" is {" or ".join(DROPDOWN_STYLES)}')
+        apart = item.get("apart", [])
+        if isinstance(apart, str):
+            apart = [apart]
+        if not isinstance(apart, list) or any(a not in options
+                                               for a in apart):
+            raise ExtensionError(
+                f'{where}: "apart" has to list some of the setting\'s '
+                "options")
+        if apart and style != "slider":
+            raise ExtensionError(f'{where}: only a slider keeps choices '
+                                 '"apart"')
+        apart = list(dict.fromkeys(apart))
+        low, high = SLIDER_STOPS
+        stops = len(options) - len(apart)
+        if style == "slider" and not low <= stops <= high:
+            raise ExtensionError(
+                f"{where}: a slider has {low} to {high} stops, and "
+                f"{key!r} leaves {stops}")
+        when_model = item.get("when_model", "")
+        if not isinstance(when_model, str) or len(when_model) > 80:
+            raise ExtensionError(
+                f'{where}: "when_model" has to be the start of a model '
+                'name, like "@claude/"')
+        found.append(Dropdown(
+            setting=key,
+            label=_label(item.get("label") or setting.label,
+                         f"{where} label"),
+            options=options,
+            icon=_text(item.get("icon"), f"{where} icon")[:24],
+            style=style,
+            when_model=when_model.strip(),
+            labels=_choices(item.get("labels"), options, f"{where} labels",
+                            CHOICE_CHARS),
+            about=_choices(item.get("about"), options, f"{where} about",
+                           CHOICE_ABOUT_CHARS),
+            apart=apart,
+            help=setting.help,
+        ))
+    return found
+
+
+def parse(entry: Any, root: Path, commands: set[str],
+          settings: Optional[list] = None) -> UI:
+    """The "ui" of the extension at ROOT, whose commands are COMMANDS and
+    settings SETTINGS."""
 
     if not isinstance(entry, dict):
         raise ExtensionError('"ui" has to be an object')
@@ -470,6 +605,7 @@ def parse(entry: Any, root: Path, commands: set[str]) -> UI:
     ui.widgets = _widgets(entry.get("widgets", []), ui.web)
     ui.docks = _docks(entry.get("docks", []), ui.web)
     ui.blocks = _blocks(entry.get("blocks", []), ui.web)
+    ui.dropdowns = _dropdowns(entry.get("dropdowns", []), settings or [])
     for what, names in (("panel", [p.id for p in ui.panels]),
                         ("button", [b.id for b in ui.buttons]),
                         ("key", [b.key for b in ui.buttons if b.key]),
@@ -477,7 +613,8 @@ def parse(entry: Any, root: Path, commands: set[str]) -> UI:
                                       if b.shortcut]),
                         ("widget", [w.id for w in ui.widgets]),
                         ("dock", [d.id for d in ui.docks]),
-                        ("block", [b.lang for b in ui.blocks])):
+                        ("block", [b.lang for b in ui.blocks]),
+                        ("dropdown", [d.setting for d in ui.dropdowns])):
         if len(names) != len(set(names)):
             raise ExtensionError(f'"ui": a {what} is declared twice')
     if entry.get("status") is not None:
@@ -527,7 +664,8 @@ def parse(entry: Any, root: Path, commands: set[str]) -> UI:
         ui.banner = banner
     if not (ui.css or ui.script or ui.panels or ui.buttons or ui.status
             or ui.greeting or ui.suggestions or ui.placeholder
-            or ui.banner or ui.widgets or ui.docks or ui.blocks):
+            or ui.banner or ui.widgets or ui.docks or ui.blocks
+            or ui.dropdowns):
         raise ExtensionError('"ui" changes nothing')
     return ui
 
@@ -605,6 +743,28 @@ def block_prompt() -> str:
             "In a reply, a fenced block in one of these languages shows as "
             "that extension's card instead of code. Use one when it shows "
             "the answer better than words:\n" + "\n".join(lines))
+
+
+def dropdowns(model: Optional[str] = None) -> list[tuple[Any, Dropdown]]:
+    """Every extension's dropdowns, with the extension; given MODEL, only
+    those meant for it."""
+
+    return [(e, d) for e in with_ui() for d in e.ui.dropdowns
+            if model is None or model_matches(d.when_model, model)]
+
+
+def dropdown_words(model: str) -> list[str]:
+    """The dropdowns meant for MODEL as the terminal's status line says
+    them: "Effort: High"."""
+
+    from . import extensions
+
+    words = []
+    for ext, drop in dropdowns(model):
+        value = extensions.settings_values(ext).get(drop.setting)
+        if value in drop.options:
+            words.append(f"{drop.label}: {drop.labels.get(value, value)}")
+    return words
 
 
 def blocks_taken() -> dict[str, str]:

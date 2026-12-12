@@ -5005,6 +5005,54 @@ select:not([multiple]) { -webkit-appearance: none; appearance: none; background-
 .ext-pill.on { background: var(--hover); color: var(--text); }
 #ext-input { display: contents; }
 #ext-input .icon-btn svg { width: 17px; height: 17px; }
+/* Extensions' dropdowns, by the model: what is picked, and a small meter
+   of how far along a slider it is. */
+#ext-drops { display: contents; }
+.pill.ext-drop { flex: none; gap: 7px; max-width: 160px; color: var(--text-2); }
+.pill.ext-drop.open { color: var(--text); background: var(--hover); border-color: var(--border-strong); }
+.pill.ext-drop .drop-now { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pill.ext-drop > svg:last-child { width: 13px; height: 13px; margin-left: -2px; opacity: 0.7; transition: transform 0.24s var(--ease); }
+.pill.ext-drop.open > svg:last-child { transform: rotate(180deg); }
+.drop-meter { display: inline-flex; align-items: flex-end; gap: 2px; height: 13px; flex: none; }
+.drop-meter i { width: 3px; border-radius: 2px; background: var(--border-strong); transition: background 0.3s var(--ease), height 0.3s var(--spring); }
+.drop-meter i.on { background: var(--accent); }
+.drop-meter.apart i { background: var(--border-strong); }
+@container (max-width: 390px) { .pill.ext-drop .drop-now { display: none; } }
+/* Its panel: the choices as stops along a slider, or a list. */
+.menu.drop-pop { width: 340px; max-width: calc(100vw - 16px); max-height: none; padding: 16px 18px 18px; display: flex; flex-direction: column; gap: 14px; overflow: visible; }
+.drop-pop .drop-head { display: flex; align-items: baseline; gap: 10px; }
+.drop-pop .drop-head b { font-size: 14px; font-weight: 600; color: var(--text); }
+.drop-pop .drop-head .drop-pick { margin-left: auto; font-size: 13px; color: var(--accent); font-weight: 500; transition: opacity 0.2s var(--ease); }
+.drop-pop .drop-apart { display: flex; flex-wrap: wrap; gap: 8px; }
+.drop-pop .drop-chip { padding: 5px 12px; border-radius: 999px; font-size: 12.5px; color: var(--text-2); border: 1px solid var(--border); transition: background 0.2s var(--ease), color 0.2s var(--ease), border-color 0.2s var(--ease); }
+.drop-pop .drop-chip:hover { color: var(--text); background: var(--hover); }
+.drop-pop .drop-chip.on { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 50%, transparent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.drop-slider { --n: 5; --at: 0; --glow: 0; position: relative; display: flex; flex-direction: column; gap: 12px; outline: none; touch-action: none; cursor: pointer; padding-top: 4px; }
+.drop-slider .drop-rail { position: relative; height: 22px; margin: 0 calc(50% / var(--n)); }
+.drop-slider .drop-track { position: absolute; left: 0; right: 0; top: 8px; height: 6px; border-radius: 99px; background: var(--border); }
+.drop-slider .drop-fill { position: absolute; left: 0; top: 0; bottom: 0; width: calc(var(--at) * 100%); border-radius: inherit; background: linear-gradient(90deg, color-mix(in srgb, var(--accent) 35%, transparent), var(--accent)); transition: width 0.38s var(--spring); }
+.drop-slider .drop-stop { position: absolute; top: 50%; width: 8px; height: 8px; margin: -4px 0 0 -4px; border-radius: 50%; background: var(--surface); border: 1.5px solid var(--border-strong); transition: border-color 0.3s var(--ease), background 0.3s var(--ease), transform 0.3s var(--spring); }
+.drop-slider .drop-stop.passed { border-color: var(--accent); background: var(--accent); }
+.drop-slider .drop-thumb { position: absolute; top: 2px; left: calc(var(--at) * 100%); width: 18px; height: 18px; margin-left: -9px; border-radius: 50%; background: var(--surface); border: 2px solid var(--accent); box-shadow: 0 1px 4px rgba(0, 0, 0, 0.2), 0 0 calc(4px + var(--glow) * 14px) calc(var(--glow) * 3px) color-mix(in srgb, var(--accent) calc(20% + var(--glow) * 45%), transparent); transition: left 0.38s var(--spring), box-shadow 0.38s var(--ease), transform 0.2s var(--spring); }
+.drop-slider:hover .drop-thumb, .drop-slider:focus-visible .drop-thumb { transform: scale(1.12); }
+.drop-slider:focus-visible .drop-thumb { outline: 2px solid color-mix(in srgb, var(--accent) 55%, transparent); outline-offset: 3px; }
+.drop-slider.dragging .drop-thumb { transform: scale(1.2); transition: box-shadow 0.38s var(--ease), transform 0.2s var(--spring); }
+.drop-slider.dragging .drop-fill { transition: none; }
+.drop-slider.off .drop-thumb { opacity: 0; transform: scale(0.4); }
+.drop-slider.off .drop-fill { width: 0; }
+.drop-slider.off .drop-stop { border-color: var(--border-strong); background: var(--surface); }
+.drop-slider .drop-names { display: grid; grid-template-columns: repeat(var(--n), minmax(0, 1fr)); gap: 4px; }
+.drop-slider .drop-names button { padding: 2px 0; font-size: 12px; line-height: 1.3; color: var(--text-3); text-align: center; border-radius: 6px; transition: color 0.2s var(--ease); }
+.drop-slider .drop-names button:hover { color: var(--text); }
+.drop-slider .drop-names button.on { color: var(--text); font-weight: 600; }
+.drop-pop .drop-about { margin: 0; min-height: 18px; font-size: 13px; line-height: 1.45; color: var(--text-2); }
+.drop-pop .drop-about.fresh { animation: fade 0.24s var(--ease); }
+.drop-pop .drop-help { margin: 0; font-size: 12px; line-height: 1.45; color: var(--text-3); }
+.drop-pop .drop-list { display: flex; flex-direction: column; gap: 4px; }
+.drop-pop .drop-list .item { flex-direction: column; align-items: flex-start; gap: 2px; }
+.drop-pop .drop-list .item small { color: var(--text-3); font-size: 12px; }
+.drop-pop .drop-list .item.on { background: var(--hover); color: var(--text); }
+@media (prefers-reduced-motion: reduce) { .drop-slider .drop-fill, .drop-slider .drop-thumb, .drop-slider .drop-stop, .drop-meter i { transition: none; } }
 #ext-widgets { display: none; }
 body.empty #ext-widgets:not(:empty) { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 10px; margin-top: 16px; }
 body.on-page #ext-widgets, body.voice-on #ext-widgets { display: none !important; }
@@ -5308,6 +5356,7 @@ html.mac-app:not(.mac-full) :is(#call-elsewhere, #public-banner, .sc-wrap.mini .
             <button type="button" class="pill" id="agents-btn" hidden data-tip="Sub-agents"><span class="pulse-dot"></span><span id="agents-count"></span></button>
             <span id="context" role="meter" aria-label="Context used" aria-valuemin="0" aria-valuemax="100" hidden><span class="ctx-track"><span class="ctx-fill"></span></span><span class="ctx-pct"></span></span>
             <button type="button" class="pill model-pick" id="model-btn" data-tip="Switch model" data-keys="Alt M"></button>
+            <span id="ext-drops"></span>
             <span id="ext-input"></span>
             <span id="busy-send" hidden><button type="button" class="pill" id="queue-btn" data-tip="Run it after this turn" data-keys="Ctrl Enter">Queue</button><button type="button" class="pill" id="now-btn" data-tip="Stop this turn and send it now" data-keys="Alt Enter">Send now</button><button type="button" class="pill" id="stop-btn" data-tip="Stop" data-keys="Esc" aria-label="Stop"></button></span>
             <button type="submit" id="send" data-tip="Send" data-keys="Enter" aria-label="Send" disabled></button>
@@ -5450,6 +5499,7 @@ const ICON = {
   calendar: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>',
   pointer: '<path d="M5 3l14 7-6 2-2 6z"/>',
   bolt: '<path d="M13 2 4 14h7l-1 8 9-12h-7Z"/>',
+  gauge: '<path d="m12 14 4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/>',
   flame: '<path d="M12 3c.5 3.5 5 5.5 5 10a5 5 0 0 1-10 0c0-2 1-3.5 2-4.5.3 1.5 1 2.5 2 3 0-3 .5-6 1-8.5Z"/>',
   feed: '<rect x="5" y="2" width="14" height="20" rx="3"/><path d="M10.5 9.2v5.6l4.4-2.8Z"/>',
   think: '<path d="M9.5 18h5M10.5 21h3"/><path d="M12 3a6 6 0 0 0-3.7 10.7c.7.6 1.2 1.4 1.2 2.3h5c0-.9.5-1.7 1.2-2.3A6 6 0 0 0 12 3Z"/>',
@@ -24462,6 +24512,7 @@ function apply(event) {
   if (event.type === "install") { installHeard(event); return; }
   if (event.type === "voice-end") { if (voice.on && event.chat === current) voice.endAfter = true; return; }
   if (event.type === "extension-signal" && event.signal === "said") { remoteSaid(event.data && event.data.id); }
+  if (event.type === "extension-setting") extDropHeard(event);
   if (event.type === "update") { info.update = event.update; onUpdate(); return; }
   if (event.type === "voice-setup") { voiceSetupEvent(event); return; }
   if (event.type === "voice-model") { voiceModelEvent(event); return; }
@@ -25089,7 +25140,7 @@ function modelParts(name, bare = false) {
 
 function renderModelButtons() {
   // Status lines meant for some models follow the chat's model.
-  try { renderExtStatus(); } catch (_) { /* not loaded yet */ }
+  try { renderExtStatus(); renderExtDrops(); } catch (_) { /* not loaded yet */ }
   const local = !info.host_name || info.host_name === "This computer";
   const full = chatModel();
   const html = `<span class="name">${local ? "" : `<span class="host">${esc(info.host_name)} · </span>`}${esc(full === "auto" ? "Auto" : shortModel(full) || "No model")}</span>` +
@@ -29021,6 +29072,7 @@ function closeMenu() {
   emojiField = null;
   $("#side-more")?.setAttribute("aria-expanded", "false");
   $("#plus-btn").classList.remove("open");
+  for (const pill of document.querySelectorAll(".ext-drop.open")) pill.classList.remove("open");
   if (!menuEl) return;
   const leaving = menuEl;
   menuEl = null;
@@ -29391,7 +29443,7 @@ async function removeHost(url) {
   drawModelMenu(true, true);
 }
 
-document.addEventListener("mousedown", (e) => { if (menuEl && !menuEl.contains(e.target) && !e.target.closest(".model-pick, #agents-btn, #project-btn, #plus-btn")) { closeMenu(); slashOpen = false; } });
+document.addEventListener("mousedown", (e) => { if (menuEl && !menuEl.contains(e.target) && !e.target.closest(".model-pick, #agents-btn, #project-btn, #plus-btn, .ext-drop")) { closeMenu(); slashOpen = false; } });
 
 // Briefing ------------------------------------------------------------------
 // What came in while you were away, as a list of cards on a sheet over the
@@ -29846,6 +29898,7 @@ function renderExtUI() {
   for (const b of extButtonsAt("header")) head.appendChild(extButton(b, "pill ext-pill"));
   renderExtExtras();
   renderExtStatus();
+  renderExtDrops();
 }
 
 function renderExtStatus() {
@@ -29856,6 +29909,249 @@ function renderExtStatus() {
   line.hidden = !shown.length;
   line.textContent = shown.map((s) => s.text).join(" · ");
   line.title = shown.map((s) => `${s.name}: ${s.text}`).join("\n");
+}
+
+// Dropdowns extensions put in the message box ("ui" "dropdowns"): each is
+// one of the extension's own select settings, shown beside the model
+// while a chat uses the models it is for ("when_model"). "slider" lays
+// the choices out as stops along a slider; an option it keeps "apart"
+// (a model's own default) is a chip above it instead. What is picked is
+// kept as the setting, so the Extensions page, /settings and the
+// extension's programs all see the same.
+const extDropKey = (d) => `${d.ext}/${d.id}`;
+
+function extDropsShown() {
+  const model = String(chatModel() || "").toLowerCase();
+  return extUI().flatMap((e) => (e.dropdowns || []).map((d) => ({ ...d, ext: e.name })))
+    .filter((d) => (d.options || []).length && (!d.when_model || model.startsWith(String(d.when_model).toLowerCase())));
+}
+
+// The stops along its slider, and the choices kept apart from them.
+function extDropStops(d) {
+  const apart = d.style === "slider" ? d.options.filter((o) => o.apart) : [];
+  return { stops: d.options.filter((o) => !apart.includes(o)), apart };
+}
+
+function extDropChoice(d) {
+  return d.options.find((o) => o.value === d.value) || d.options[0];
+}
+
+function extDropMeter(d) {
+  const { stops } = extDropStops(d);
+  const at = stops.findIndex((o) => o.value === d.value);
+  const bars = stops.map((_, i) => `<i class="${i <= at ? "on" : ""}" style="height:${Math.round(4 + (9 * (i + 1)) / stops.length)}px"></i>`).join("");
+  return `<span class="drop-meter${at < 0 ? " apart" : ""}" aria-hidden="true">${bars}</span>`;
+}
+
+function renderExtDrops() {
+  const box = $("#ext-drops");
+  if (!box) return;
+  const open = menuEl && menuEl.dataset.kind?.startsWith("drop:") ? menuEl.dataset.kind.slice(5) : "";
+  box.textContent = "";
+  const shown = extDropsShown();
+  for (const d of shown) {
+    const pick = extDropChoice(d);
+    const lead = d.style === "slider" ? extDropMeter(d) : (ICON[d.icon] ? icon(d.icon) : "");
+    const node = el("button", "pill ext-drop" + (open === extDropKey(d) ? " open" : ""), `${lead}<span class="drop-now">${esc(pick.label)}</span>${icon("chevDown")}`);
+    node.type = "button";
+    node.dataset.drop = extDropKey(d);
+    node.dataset.tip = `${d.label}: ${pick.label}`;
+    node.setAttribute("aria-label", `${d.label}: ${pick.label}`);
+    node.setAttribute("aria-haspopup", "dialog");
+    node.onclick = () => toggleExtDrop(d, node);
+    box.appendChild(node);
+  }
+  // A panel whose dropdown went (the chat moved to another model) goes too.
+  if (open && !shown.some((d) => extDropKey(d) === open)) closeMenu();
+}
+
+// The dropdown as the page knows it now, by its key.
+function extDropNow(key) {
+  return extUI().flatMap((e) => (e.dropdowns || []).map((d) => ({ ...d, ext: e.name }))).find((d) => extDropKey(d) === key);
+}
+
+// Kept on the page's copy too, so every pill and panel shows it at once.
+function extDropKeep(ext, id, value) {
+  for (const e of extUI()) if (e.name === ext) for (const d of e.dropdowns || []) if (d.id === id) d.value = value;
+}
+
+// Changed somewhere else: the Extensions page, another tab, a device.
+function extDropHeard(event) {
+  const d = extDropNow(`${event.name}/${event.id}`);
+  if (!d || d.value === event.value || !d.options.some((o) => o.value === event.value)) return;
+  extDropKeep(event.name, event.id, event.value);
+  renderExtDrops();
+  if (menuEl?.dataset.kind === `drop:${extDropKey(d)}`) menuEl.redrawDrop?.();
+}
+
+async function setExtDrop(d, value) {
+  const was = (extDropNow(extDropKey(d)) || d).value;
+  if (value === was) return;
+  extDropKeep(d.ext, d.id, value);
+  renderExtDrops();
+  try {
+    const r = await command("extension-setting", d.ext, null, { id: d.id, value });
+    const kept = r && r.values ? r.values[d.id] : value;
+    if (kept !== value) { extDropKeep(d.ext, d.id, kept); renderExtDrops(); menuEl?.redrawDrop?.(); }
+  } catch (error) {
+    extDropKeep(d.ext, d.id, was);
+    renderExtDrops();
+    menuEl?.redrawDrop?.();
+    showFailure(error);
+  }
+}
+
+function toggleExtDrop(d, anchor) {
+  if (menuEl && menuEl.dataset.kind === `drop:${extDropKey(d)}`) { closeMenu(); renderExtDrops(); return; }
+  openExtDrop(d, anchor);
+}
+
+function openExtDrop(d, anchor) {
+  closeMenu();
+  const key = extDropKey(d);
+  menuRows = [];
+  menuPick = () => {};
+  menuSel = -1;
+  const pop = el("div", "menu drop-pop");
+  pop.dataset.kind = `drop:${key}`;
+  pop.setAttribute("role", "dialog");
+  pop.setAttribute("aria-label", d.label);
+  pop.redraw = () => {};
+  menuEl = pop;
+
+  const draw = (fresh) => {
+    const now = extDropNow(key) || d;
+    const pick = extDropChoice(now);
+    const { stops, apart } = extDropStops(now);
+    pop.textContent = "";
+    const head = pop.appendChild(el("div", "drop-head", `<b>${esc(now.label)}</b><span class="drop-pick">${esc(pick.label)}</span>`));
+    if (now.style === "slider") {
+      if (apart.length) {
+        const chips = pop.appendChild(el("div", "drop-apart"));
+        for (const o of apart) {
+          const chip = chips.appendChild(el("button", "drop-chip" + (o.value === now.value ? " on" : "")));
+          chip.type = "button";
+          chip.textContent = o.label;
+          chip.setAttribute("aria-pressed", String(o.value === now.value));
+          chip.onclick = () => { setExtDrop(now, o.value); draw(true); };
+        }
+      }
+      pop.appendChild(extDropSlider(now, stops, (value, done) => {
+        // While dragging only the words follow; letting go keeps it.
+        const o = now.options.find((x) => x.value === value);
+        head.querySelector(".drop-pick").textContent = o ? o.label : "";
+        about.textContent = (o && o.about) || "";
+        if (done) { setExtDrop(now, value); draw(true); }
+      }));
+    } else {
+      const list = pop.appendChild(el("div", "drop-list"));
+      for (const o of now.options) {
+        const item = list.appendChild(el("button", "item" + (o.value === now.value ? " on" : ""), `<span>${esc(o.label)}</span>${o.about ? `<small>${esc(o.about)}</small>` : ""}`));
+        item.type = "button";
+        item.onclick = () => { setExtDrop(now, o.value); closeMenu(); renderExtDrops(); };
+      }
+    }
+    const about = pop.appendChild(el("p", "drop-about" + (fresh ? " fresh" : "")));
+    about.textContent = now.style === "slider" ? (pick.about || "") : "";
+    if (now.style !== "slider") about.hidden = true;
+    if (now.help) pop.appendChild(el("p", "drop-help")).textContent = now.help;
+    if (fresh) pop.querySelector(".drop-slider")?.focus();
+  };
+  pop.redrawDrop = () => draw(false);
+  draw(false);
+  document.body.appendChild(pop);
+  // Above the box, lined up with the pill's right edge, kept in the window.
+  const r = anchor.getBoundingClientRect();
+  const w = pop.offsetWidth, h = pop.offsetHeight;
+  pop.style.left = Math.max(8, Math.min(innerWidth - w - 8, r.right - w)) + "px";
+  pop.style.top = Math.max(8, r.top - h - 8 >= 8 ? r.top - h - 8 : r.bottom + 8) + "px";
+  anchor.classList.add("open");
+  pop.querySelector(".drop-slider, .drop-chip.on, .drop-list .item.on")?.focus();
+}
+
+// A slider of STOPS: a click or a drag moves the thumb to the nearest
+// stop, and so do the arrow keys, Home and End. SAY(value, done) is told
+// as it moves, and done once it is let go.
+function extDropSlider(d, stops, say) {
+  const n = stops.length;
+  const box = el("div", "drop-slider");
+  box.tabIndex = 0;
+  box.setAttribute("role", "slider");
+  box.setAttribute("aria-label", d.label);
+  box.setAttribute("aria-valuemin", "0");
+  box.setAttribute("aria-valuemax", String(n - 1));
+  box.style.setProperty("--n", String(n));
+  const rail = box.appendChild(el("div", "drop-rail"));
+  const track = rail.appendChild(el("div", "drop-track"));
+  track.appendChild(el("div", "drop-fill"));
+  const dots = stops.map((_, i) => {
+    const dot = track.appendChild(el("span", "drop-stop"));
+    dot.style.left = n > 1 ? `${(i / (n - 1)) * 100}%` : "50%";
+    return dot;
+  });
+  rail.appendChild(el("div", "drop-thumb"));
+  const names = box.appendChild(el("div", "drop-names"));
+  const words = stops.map((o, i) => {
+    const b = names.appendChild(el("button"));
+    b.type = "button";
+    b.tabIndex = -1;
+    b.textContent = o.label;
+    b.onclick = (e) => { e.stopPropagation(); show(i); say(stops[i].value, true); };
+    return b;
+  });
+  let at = stops.findIndex((o) => o.value === d.value);
+  // AT, a stop or a place between two while dragging.
+  function show(where, place = where) {
+    const off = where < 0;
+    box.classList.toggle("off", off);
+    const frac = off || n < 2 ? 0 : place / (n - 1);
+    box.style.setProperty("--at", String(frac));
+    box.style.setProperty("--glow", String(frac));
+    dots.forEach((dot, i) => dot.classList.toggle("passed", !off && i <= where));
+    words.forEach((w, i) => w.classList.toggle("on", i === where));
+    box.setAttribute("aria-valuenow", String(Math.max(0, where)));
+    box.setAttribute("aria-valuetext", off ? extDropChoice(d).label : stops[where].label);
+  }
+  show(at);
+  const stopAt = (x) => {
+    const r = rail.getBoundingClientRect();
+    const place = Math.min(1, Math.max(0, (x - r.left) / (r.width || 1))) * (n - 1);
+    return { place, stop: Math.round(place) };
+  };
+  box.onpointerdown = (e) => {
+    if (e.target.closest(".drop-names") || e.button) return;
+    e.preventDefault();
+    box.focus();
+    box.setPointerCapture?.(e.pointerId);
+    box.classList.add("dragging");
+    const move = (ev) => { const { place, stop } = stopAt(ev.clientX); show(stop, place); say(stops[stop].value, false); };
+    move(e);
+    box.onpointermove = move;
+    box.onpointerup = box.onpointercancel = (ev) => {
+      box.onpointermove = box.onpointerup = box.onpointercancel = null;
+      box.classList.remove("dragging");
+      if (ev.type !== "pointerup") {
+        // Cut short (the system took the pointer): back to what it was.
+        at = stops.findIndex((o) => o.value === d.value);
+        show(at);
+        say(d.value, false);
+        return;
+      }
+      at = stopAt(ev.clientX).stop;
+      show(at);
+      say(stops[at].value, true);
+    };
+  };
+  box.onkeydown = (e) => {
+    const to = { ArrowLeft: at - 1, ArrowDown: at - 1, ArrowRight: at + 1, ArrowUp: at + 1, Home: 0, End: n - 1 }[e.key];
+    if (to === undefined) return;
+    e.preventDefault();
+    e.stopPropagation();
+    at = Math.min(n - 1, Math.max(0, at < 0 && e.key.startsWith("Arrow") ? 0 : to));
+    show(at);
+    say(stops[at].value, true);
+  };
+  return box;
 }
 
 // Status lines change on their own clocks: asked for while any is shown.
