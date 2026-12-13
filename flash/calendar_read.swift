@@ -21,7 +21,9 @@ func access(_ store: EKEventStore) async -> Bool {
     let status = EKEventStore.authorizationStatus(for: .event)
     if #available(macOS 14.0, *) {
         if status == .fullAccess { return true }
-        if status != .notDetermined { return false }
+        // A prior write-only grant is not enough to list events. Ask to
+        // upgrade it instead of treating the existing grant as final.
+        if status != .notDetermined && status != .writeOnly { return false }
         return (try? await store.requestFullAccessToEvents()) ?? false
     }
     if status == .authorized { return true }
