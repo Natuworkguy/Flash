@@ -857,15 +857,23 @@ class Hub:
         # a spark's mention, a reply finished, a question waiting.
         self.notes: deque = deque(maxlen=NOTES_KEPT)
         self.note_seq = 0
+        # Told of each note as it is made, a phone's pushes say.
+        self.listeners: list[Callable[[dict], None]] = []
 
     def note(self, kind: str, title: str, text: str, chat: str = "") -> None:
         with self._lock:
             self.note_seq += 1
-            self.notes.append({
+            made = {
                 "id": self.note_seq, "at": time.time(), "kind": kind,
                 "title": " ".join(str(title).split())[:120],
                 "text": str(text).strip()[:NOTE_CHARS], "chat": chat,
-            })
+            }
+            self.notes.append(made)
+        for listener in list(self.listeners):
+            try:
+                listener(dict(made))
+            except Exception:  # noqa: BLE001, S110 -- a listener's own fault
+                pass
 
     def notes_after(self, since: int) -> dict:
         with self._lock:
@@ -7734,6 +7742,14 @@ def command(session: Session, body: dict, browser: str = "") -> dict:
     if name.startswith("worktree"):
         return _worktree_command(session, name, arg, chat_id, body)
 
+    from . import workbench
+
+    if name.startswith(workbench.PREFIXES):
+        return workbench.command(
+            session, name, arg, chat_id, body,
+            lambda: session._device_id(browser) if browser else "",
+            session.person_of(browser or None) or "")
+
     if name == "compare-keep":
         # Carry on the chat from one side: its answer kept as the reply, and
         # its model the chat's from now on.
@@ -9918,6 +9934,7 @@ MEMBER_COMMANDS = {
     "profile-save", "memory-preview", "memory-import", "memory-add",
     "memory-edit", "memory-forget", "context", "chat-json", "project-new",
     "project-update", "project-delete", "project-share", "dirs",
+    "push-register", "push-unregister",
 }
 MEMBER_PREFIXES = ("course",)
 # Asked with nothing more than their name, these only read, for the page
@@ -12426,6 +12443,10 @@ def _attach(server: "Server", standalone: bool) -> None:
     # to the page as soon as it is written.
     teamchat.watch()
     sparks.start()
+    # Scheduled tasks run, and notes reach phones that asked for pushes.
+    from . import workbench
+
+    workbench.start(session)
 
     # Another Flash running them, and this one set to take over: done in
     # the background, as it waits for that keeper to go.
