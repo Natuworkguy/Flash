@@ -495,13 +495,17 @@ HINT_LONGEST = 30.0
 _hint: dict = {"names": set(), "until": 0.0}
 
 
-def hint(names: Any, seconds: float = 10.0) -> list[str]:
+def hint(names: Any, seconds: float = 10.0, owner: bool = False) -> list[str]:
     """Who is in view, for the next SECONDS (30 at most): NAMES of people
-    Flash knows the voice of. Returns the names it knows of them."""
+    Flash knows the voice of, and with OWNER the owner (whatever name a
+    camera knows them by). Returns the names it knows of them."""
 
     wanted = {" ".join(str(n).split()).lower() for n in (names or [])
               if str(n).strip()} if isinstance(names, (list, tuple)) else set()
-    known = {p["name"].lower(): p["name"] for p in _read_index()}
+    everyone = _read_index()
+    known = {p["name"].lower(): p["name"] for p in everyone}
+    if owner:
+        wanted |= {p["name"].lower() for p in everyone if p.get("owner")}
     kept = {n for n in wanted if n in known}
     with _lock:
         _hint["names"] = kept

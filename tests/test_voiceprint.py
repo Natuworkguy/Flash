@@ -336,6 +336,8 @@ class TestVoiceApi:
         assert seen["who"] == "Mia" and seen["seen"]
         voiceprint.hint([], 0)
         assert voiceprint.identify(clip)["who"] == "unsure"
+        assert voiceprint.hint([], 5, owner=True) == [owner["name"]]
+        voiceprint.hint([], 0)
 
     def test_a_guest_is_never_taken_as_someone_in_view(self, owner,
                                                        monkeypatch):

@@ -337,7 +337,8 @@ def _voice_api(path: str, body: dict) -> dict:
         return {"person": shown(taught)}
     if what == "hint":
         names = voiceprint.hint(body.get("names") or [],
-                                float(body.get("seconds") or 10))
+                                float(body.get("seconds") or 10),
+                                owner=bool(body.get("owner")))
         return {"in_view": names}
     raise ValueError(f"no voice step {what!r}")
 
