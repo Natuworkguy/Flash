@@ -30,7 +30,21 @@ from typing import Any, Optional
 
 import httpx
 
-SERVICES = ("youtube", "spotify", "apple_music")
+SERVICES = ("youtube", "spotify", "apple_music", "youtube_music",
+            "amazon_music", "pandora", "tidal", "deezer", "soundcloud")
+# Services played in your own signed-in web player (or its app), opened at
+# the song: none of them has a public way to start a song from outside, so
+# it opens on the song where it can, else on its search.
+WEB = {
+    "youtube_music": ("YouTube Music", "https://music.youtube.com/search?q="),
+    "amazon_music": ("Amazon Music", "https://music.amazon.com/search/"),
+    "pandora": ("Pandora", "https://www.pandora.com/search/"),
+    "tidal": ("Tidal", "https://listen.tidal.com/search?q="),
+    "deezer": ("Deezer", "https://www.deezer.com/search/"),
+    "soundcloud": ("SoundCloud", "https://soundcloud.com/search?q="),
+}
+NAMES = {"youtube": "YouTube", "spotify": "Spotify",
+         "apple_music": "Apple Music", **{k: v[0] for k, v in WEB.items()}}
 ACTIONS = ("play", "pause", "resume", "stop", "next", "volume")
 SPOTIFY_ID = "SPOTIFY_CLIENT_ID"
 SPOTIFY_SECRET = "SPOTIFY_CLIENT_SECRET"  # nosec B105
@@ -203,6 +217,39 @@ def play_apple_music(query: str) -> str:
         return (f"{query!r} is not in your Music library: opened Apple "
                 "Music's search for it.")
     return f"Playing {said} in Music."
+
+
+def default_service() -> str:
+    """The service a song plays on when none is named: Music in Settings,
+    else Apple Music on a Mac and YouTube Music elsewhere."""
+
+    from . import page_prefs
+
+    picked = page_prefs.read().get("music-service", "")
+    if picked in SERVICES:
+        return picked
+    return "apple_music" if sys.platform == "darwin" else "youtube_music"
+
+
+def play_web(service: str, query: str) -> str:
+    """SERVICE's own web player, signed in as you, at QUERY: YouTube Music
+    plays the song itself; the others open on their search for it."""
+
+    name, search = WEB[service]
+    words = str(query or "").strip()
+    if service == "youtube_music":
+        found = find_youtube(words)
+        _open(f"https://music.youtube.com/watch?v={found['id']}")
+        return f"Playing {found['title']} in YouTube Music."
+    from urllib.parse import quote
+
+    tail = quote(words, safe="")
+    if service == "pandora":
+        tail += "/all"
+    _open(search + tail)
+    return (f"Opened {name} at {words!r}, signed in as you: press play on "
+            "the one you want. Pause, skip and the volume then work from "
+            "here.")
 
 
 # The terminal's player --------------------------------------------------

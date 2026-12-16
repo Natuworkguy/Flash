@@ -54,7 +54,7 @@ def test_it_plays_in_the_page_and_is_paused(monkeypatch):
     monkeypatch.setattr(theme, "_sink", lambda: web._sink(session, chat))
     monkeypatch.setattr(music, "find_youtube", lambda q: {
         "id": "abcdefghijk", "title": "Song", "url": "u"})
-    said = tools.play_music("song")
+    said = tools.play_music("song", "youtube")
     assert said == "Playing Song in Flash's own player."
     assert session.music == {"id": "abcdefghijk", "title": "Song",
                              "playing": True}
@@ -74,7 +74,7 @@ def test_in_the_terminal_without_mpv_it_says_how(monkeypatch):
     monkeypatch.setattr(music, "find_youtube", lambda q: {
         "id": "abcdefghijk", "title": "Song", "url": "u"})
     monkeypatch.setattr(music, "terminal_can_play", lambda: False)
-    assert "mpv" in tools.play_music("song")
+    assert "mpv" in tools.play_music("song", "youtube")
 
 
 def test_an_app_s_music_is_paused_by_the_computer(monkeypatch):

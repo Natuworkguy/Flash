@@ -238,6 +238,18 @@ python run.py
   it takes to hear the rest, then comes back, so listening is untouched
   until you call. "Resume the music", "next song", "turn it up" and
   "turn it down" work too, on Flash's player or any app's.
+- **Where music plays**: with no service named, songs come from Apple
+  Music on a Mac and YouTube Music elsewhere (Settings > General > Music
+  changes it). YouTube Music, Amazon Music, Pandora, Tidal, Deezer and
+  SoundCloud open in your own signed-in player: YouTube Music on the
+  song, the others on their search for it. "Play it on Flash Bot", "on
+  the computer" or "on the kitchen AirPlay" sends it through Flash's own
+  player: your own music (the Music app's songs that are files on your
+  Mac, or `FLASH_MUSIC_FOLDER`, else `~/Music`), radio, a file or link,
+  or YouTube with yt-dlp installed, read with ffmpeg. "Move it to the
+  computer" carries on from the same place. Anything said to Flash Bot
+  plays on Flash Bot; Play music on, in Settings, sets where it goes
+  otherwise.
 - `/calendar`: What is on for the next week (`/calendar 30` for a
   month), from every calendar Flash reads: its own, iCal feeds
   (`/calendar feed add Work <address>`: Google Calendar gives each

@@ -1,0 +1,560 @@
+"""Flash's own player: music Flash plays itself, sent where you want it.
+
+What it plays: your own music (a song in the Music app's library that is a
+file on this Mac, or one in your music folder), a radio station, a file or
+a link, or a song on YouTube when yt-dlp is installed. Flash reads it with
+ffmpeg and sends it to one place at a time:
+
+- Flash Bot: its own speaker, over your network (a stream it fetches from
+  Flash, with a key made for this song alone);
+- this computer: through mpv, else on a Mac the Music app, else ffplay;
+- AirPlay speakers, on a Mac, through the Music app.
+
+"Move it to Flash Bot" carries on from where it was. A robot can't hear
+while it plays (its microphone and speaker share one chip), so when it is
+spoken to it holds the music, and lets it go when the talk is over; a pause
+you asked for stays paused.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import os
+import re
+import secrets
+import shutil
+import subprocess  # nosec B404
+import sys
+import tempfile
+import threading
+import time
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any, Optional
+
+RATE = 24000  # what Flash Bot plays: 16-bit mono at this rate
+OUTPUTS = ("bot", "computer", "airplay")
+FOLDER = "FLASH_MUSIC_FOLDER"  # where your own music is, else ~/Music
+SOUNDS = (".mp3", ".m4a", ".aac", ".flac", ".wav", ".ogg", ".opus", ".aiff")
+MOST_FILES = 20000
+TIMEOUT = 20
+
+# Set by the web server as it starts: how to signal a device, and the
+# paired robots ({id, name, desk, seen, ext}).
+publish: Optional[Callable[[dict], None]] = None
+robots: Optional[Callable[[], list[dict]]] = None
+
+_lock = threading.RLock()
+_now: dict[str, Any] = {}
+
+
+class PlayerError(Exception):
+    """Music Flash couldn't find or play itself, in words."""
+
+
+def ready() -> str:
+    """"" when Flash can play music itself, else why not."""
+
+    if shutil.which("ffmpeg"):
+        return ""
+    return ("Flash plays music itself with ffmpeg: install it (brew install "
+            "ffmpeg, winget install ffmpeg, or apt install ffmpeg).")
+
+
+# Finding it ---------------------------------------------------------------
+
+
+def _words(text: str) -> list[str]:
+    return re.findall(r"[a-z0-9]+", str(text or "").lower())
+
+
+def _osa(script: str) -> str:
+    from .music import _osascript
+
+    return _osascript(script)
+
+
+def _mac_library(query: str) -> Optional[dict]:
+    """A song in the Music app's library that is a file on this Mac (one
+    bought or added there; songs streamed from Apple Music can't be)."""
+
+    if sys.platform != "darwin":
+        return None
+    q = '"' + query.replace("\\", "\\\\").replace('"', '\\"') + '"'
+    try:
+        said = _osa(
+            'tell application "Music"\n'
+            f'set found to (search playlist "Library" for {q})\n'
+            "repeat with t in found\n"
+            "try\n"
+            "if class of t is file track then\n"
+            "set loc to location of t\n"
+            "if loc is not missing value then return (POSIX path of loc) "
+            '& tab & (name of t) & " by " & (artist of t)\n'
+            "end if\nend try\nend repeat\n"
+            'return ""\nend tell')
+    except Exception:  # noqa: BLE001 -- no library, no answer
+        return None
+    path, _, title = said.partition("\t")
+    if not path or not Path(path).is_file():
+        return None
+    return {"title": title or Path(path).stem, "src": path, "live": False}
+
+
+def music_folder() -> Path:
+    given = os.environ.get(FOLDER, "").strip()
+    return Path(given).expanduser() if given else Path.home() / "Music"
+
+
+def _folder(query: str) -> Optional[dict]:
+    """The file in your music folder whose name and folders hold every word
+    of QUERY, the shortest such name first."""
+
+    want = _words(query)
+    root = music_folder()
+    if not want or not root.is_dir():
+        return None
+    best: Optional[Path] = None
+    seen = 0
+    for folder, _, files in os.walk(root):
+        for name in files:
+            seen += 1
+            if seen > MOST_FILES:
+                break
+            if not name.lower().endswith(SOUNDS):
+                continue
+            path = Path(folder) / name
+            have = set(_words(str(path.relative_to(root))))
+            if all(w in have for w in want) and (
+                    best is None or len(path.name) < len(best.name)):
+                best = path
+    if best is None:
+        return None
+    return {"title": best.stem, "src": str(best), "live": False}
+
+
+def _youtube(query: str) -> Optional[dict]:
+    """A song on YouTube, its sound's own address through yt-dlp, when
+    yt-dlp is installed (as for Flash's terminal player)."""
+
+    tool = shutil.which("yt-dlp")
+    if not tool:
+        return None
+    from . import music
+
+    found = music.find_youtube(query)
+    done = subprocess.run(  # nosec B603 -- yt-dlp, with a link it was given
+        [tool, "-f", "bestaudio", "-g", "--no-playlist", found["url"]],
+        capture_output=True, text=True, encoding="utf-8", errors="replace",
+        timeout=TIMEOUT * 2, check=False)
+    link = (done.stdout or "").strip().splitlines()
+    if done.returncode or not link:
+        raise PlayerError(f"YouTube's sound for {found['title']} could not "
+                          "be read.")
+    return {"title": found["title"], "src": link[0], "live": False}
+
+
+def find(query: str, service: str = "") -> dict:
+    """What QUERY names, for Flash to play itself: {title, src, live}."""
+
+    query = str(query or "").strip()
+    if not query:
+        raise PlayerError("Name the song or station.")
+    if service == "radio":
+        from . import media
+
+        station = media.find_station(query)
+        return {"title": station["name"], "src": station["url"], "live": True}
+    path = Path(query).expanduser()
+    if path.is_file():
+        return {"title": path.stem, "src": str(path), "live": False}
+    from . import music
+
+    if re.match(r"https?://", query) and not music.youtube_id(query):
+        return {"title": query, "src": query, "live": True}
+    if not music.youtube_id(query):
+        for look in (_mac_library, _folder):
+            hit = look(query)
+            if hit:
+                return hit
+    hit = _youtube(query)
+    if hit:
+        return hit
+    raise PlayerError(
+        f"Flash found {query!r} in none of your own music ({music_folder()}"
+        + (" or the Music app's library" if sys.platform == "darwin" else "")
+        + "). Songs from YouTube need yt-dlp installed; or ask for a radio "
+        "station.")
+
+
+# Where it goes -------------------------------------------------------------
+
+
+def robot_list() -> list[dict]:
+    if robots is None:
+        return []
+    try:
+        return list(robots() or [])
+    except Exception:  # noqa: BLE001 -- no robots is not a failure
+        return []
+
+
+def find_robot(name: str = "", device: str = "") -> dict:
+    """The robot NAMEd, or with id DEVICE, else the one on the desk, else
+    the one seen most lately."""
+
+    found = robot_list()
+    if not found:
+        raise PlayerError("No Flash Bot is paired with Flash.")
+    words = _words(name)
+    generic = not words or words in (["flash", "bot"], ["robot"], ["bot"],
+                                     ["the", "robot"], ["flashbot"])
+    for r in found:
+        if device and r.get("id") == device:
+            return r
+    if not generic:
+        for r in found:
+            if all(w in _words(r.get("name", "")) for w in words):
+                return r
+        raise PlayerError(f"No robot called {name!r}: "
+                          + ", ".join(r.get("name", "?") for r in found)
+                          + ".")
+    return next((r for r in found if r.get("desk")), None) or max(
+        found, key=lambda r: r.get("seen", 0))
+
+
+def outputs() -> list[dict]:
+    """Every place music can be sent: {id, label}."""
+
+    out = [{"id": "", "label": "Where I ask"},
+           {"id": "computer", "label": "This computer"}]
+    for r in robot_list():
+        out.append({"id": f"bot:{r.get('id', '')}",
+                    "label": r.get("name") or "Flash Bot"})
+    if sys.platform == "darwin":
+        from . import media
+
+        with contextlib.suppress(Exception):
+            for name in media.airplay_devices():
+                if name.lower() != "computer":
+                    out.append({"id": f"airplay:{name}",
+                                "label": f"{name} (AirPlay)"})
+    return out
+
+
+def _signal(which: str, **data: Any) -> None:
+    if publish is None:
+        raise PlayerError("Flash Bot is reached through Flash's web page, "
+                          "which isn't running.")
+    with _lock:
+        to = _now.get("device", "")
+        ext = _now.get("ext", "bot")
+    publish({"type": "extension-signal", "name": ext, "signal": which,
+             "data": data, **({"to": to} if to else {})})
+
+
+def _base() -> str:
+    return os.environ.get("FLASH_WEB_URL", "http://127.0.0.1:7433").rstrip(
+        "/")
+
+
+def stream_path(form: str = "pcm") -> str:
+    with _lock:
+        return f"/api/music/stream?k={_now.get('key', '')}&as={form}"
+
+
+# Playing --------------------------------------------------------------------
+
+
+def _elapsed() -> float:
+    with _lock:
+        if not _now or _now.get("live"):
+            return 0.0
+        if _now.get("paused"):
+            return _now.get("offset", 0.0)
+        return _now.get("offset", 0.0) + time.monotonic() - _now.get(
+            "started", time.monotonic())
+
+
+def stream(key: str, form: str) -> Optional[subprocess.Popen]:
+    """ffmpeg reading what plays now as FORM ("pcm" for Flash Bot, "mp3"
+    for the Music app), for the one who holds its KEY; None otherwise."""
+
+    with _lock:
+        if not _now or not key or _now.get("paused") or not secrets.\
+                compare_digest(key, _now.get("key", "")):
+            return None
+        # The robot starts from where it was told to: time runs from now.
+        src, offset = _now["src"], _now.get("offset", 0.0)
+        _now["started"] = time.monotonic()
+        live = _now.get("live")
+    tool = shutil.which("ffmpeg")
+    if not tool:
+        return None
+    argv = [tool, "-nostdin", "-loglevel", "error"]
+    if re.match(r"https?://", src):
+        argv += ["-reconnect", "1", "-reconnect_streamed", "1"]
+    if offset > 1 and not live:
+        argv += ["-ss", f"{offset:.1f}"]
+    argv += ["-i", src, "-vn"]
+    if form == "mp3":
+        argv += ["-ac", "2", "-ar", "44100", "-b:a", "192k", "-f", "mp3", "-"]
+    else:
+        argv += ["-ac", "1", "-ar", str(RATE), "-f", "s16le", "-"]
+    process = subprocess.Popen(  # nosec B603 -- ffmpeg, with a source found
+        argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL)
+    with _lock:
+        _now.setdefault("procs", []).append(process)
+    return process
+
+
+def finished(key: str, ran_out: bool) -> None:
+    """A stream to Flash Bot ended: RAN_OUT (the song is over), it is done."""
+
+    with _lock:
+        if ran_out and _now and _now.get("key") == key and \
+                not _now.get("paused") and _now.get("out") == "bot":
+            _now.clear()
+
+
+def _app_start() -> None:
+    """On this computer: mpv, else the Music app on a Mac, else ffplay."""
+
+    src, offset, volume = _now["src"], _elapsed(), _now.get("volume")
+    if shutil.which("mpv"):
+        folder = Path(tempfile.mkdtemp(prefix="flash-player-"))
+        sock = str(folder / "mpv.sock")
+        argv = ["mpv", "--no-video", "--really-quiet",
+                f"--input-ipc-server={sock}"]
+        if offset > 1:
+            argv.append(f"--start={offset:.1f}")
+        if volume is not None:
+            argv.append(f"--volume={volume}")
+        _now["app"] = subprocess.Popen(  # nosec B603 B607
+            [*argv, src], stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            start_new_session=True)
+        _now["sock"] = sock
+        return
+    if sys.platform == "darwin":
+        from . import media
+
+        media.set_airplay(["Computer"])
+        _music_app()
+        return
+    if shutil.which("ffplay"):
+        argv = ["ffplay", "-nodisp", "-autoexit", "-loglevel", "quiet"]
+        if offset > 1:
+            argv += ["-ss", f"{offset:.1f}"]
+        if volume is not None:
+            argv += ["-volume", str(volume)]
+        _now["app"] = subprocess.Popen(  # nosec B603 B607
+            [*argv, src], stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            start_new_session=True)
+        return
+    raise PlayerError("This computer plays it through mpv or ffplay: "
+                      "install mpv (brew install mpv, winget install mpv, "
+                      "or apt install mpv).")
+
+
+def _music_app() -> None:
+    from . import media
+
+    _now["music_app"] = True
+    media.mac_play_stream(_base() + stream_path("mp3"), _now["title"])
+    if _now.get("volume") is not None:
+        with contextlib.suppress(Exception):
+            _osa(f'tell application "Music" to set sound volume to '
+                 f'{int(_now["volume"])}')
+
+
+def _start() -> None:
+    """Send what plays now to where it goes, from where it was."""
+
+    _now["key"] = secrets.token_urlsafe(24)
+    _now["started"] = time.monotonic()
+    _now["paused"] = False
+    _now["held"] = False
+    out = _now["out"]
+    if out == "bot":
+        data: dict[str, Any] = {"path": stream_path("pcm"), "rate": RATE,
+                                "title": _now["title"]}
+        if _now.get("volume") is not None:
+            data["volume"] = _now["volume"]
+        _signal("music", **data)
+    elif out == "airplay":
+        from . import media
+
+        media.set_airplay(_now.get("speakers") or ["Computer"])
+        _music_app()
+    else:
+        _app_start()
+
+
+def _halt() -> None:
+    """Stop the sound wherever it is, keeping what plays."""
+
+    for process in _now.pop("procs", []):
+        with contextlib.suppress(Exception):
+            process.kill()
+    app = _now.pop("app", None)
+    if app is not None and app.poll() is None:
+        with contextlib.suppress(Exception):
+            app.terminate()
+    _now.pop("sock", None)
+    if _now.pop("music_app", False):
+        with contextlib.suppress(Exception):
+            _osa('tell application "Music" to stop')
+    if _now.get("out") == "bot":
+        with contextlib.suppress(PlayerError):
+            _signal("music-stop")
+
+
+def _where() -> str:
+    out = _now.get("out")
+    if out == "bot":
+        return _now.get("robot_name") or "Flash Bot"
+    if out == "airplay":
+        return ", ".join(_now.get("speakers") or ["AirPlay"])
+    return "this computer"
+
+
+def _aim(out: str, device: str = "", speakers: Optional[list] = None) -> None:
+    if out not in OUTPUTS:
+        raise PlayerError("It plays on Flash Bot, this computer, or AirPlay "
+                          "speakers.")
+    _now["out"] = out
+    if out == "bot":
+        robot = (find_robot(device=device[3:]) if device.startswith("id:")
+                 else find_robot(name=device))
+        _now["device"] = robot.get("id", "")
+        _now["ext"] = robot.get("ext") or "bot"
+        _now["robot_name"] = robot.get("name") or "Flash Bot"
+    elif out == "airplay":
+        if sys.platform != "darwin":
+            raise PlayerError("AirPlay speakers are played to from a Mac.")
+        _now["speakers"] = list(speakers or [])
+
+
+def play(found: dict, out: str, device: str = "",
+         speakers: Optional[list] = None) -> str:
+    """Play FOUND (find()) on OUT: "bot" (DEVICE names the robot, or
+    "id:..."), "computer", or "airplay" (to SPEAKERS)."""
+
+    why = ready()
+    if why and out != "computer":
+        raise PlayerError(why)
+    with _lock:
+        if _now:
+            _halt()
+        volume = _now.get("volume")
+        _now.clear()
+        _now.update(title=found["title"], src=found["src"],
+                    live=bool(found.get("live")), offset=0.0)
+        if volume is not None:
+            _now["volume"] = volume
+        try:
+            _aim(out, device, speakers)
+            _start()
+        except Exception:
+            _now.clear()
+            raise
+        return f"Playing {found['title']} on {_where()}."
+
+
+def playing() -> bool:
+    with _lock:
+        if not _now:
+            return False
+        app = _now.get("app")
+        if app is not None and not _now.get("paused") and \
+                app.poll() is not None:
+            _now.clear()  # it played to its end
+            return False
+        return True
+
+
+def now() -> dict:
+    """What Flash plays itself now: {title, where, paused}, or {}."""
+
+    if not playing():
+        return {}
+    with _lock:
+        return {"title": _now.get("title", ""), "where": _where(),
+                "out": _now.get("out", ""), "paused": bool(
+                    _now.get("paused")), "held": bool(_now.get("held"))}
+
+
+def volume() -> int:
+    """The volume Flash plays at itself, 0-100 (70 until one is set)."""
+
+    with _lock:
+        return int(_now.get("volume", 70))
+
+
+def move(out: str, device: str = "", speakers: Optional[list] = None) -> str:
+    """Carry on with what plays, on OUT, from where it was."""
+
+    with _lock:
+        if not playing():
+            raise PlayerError("Flash isn't playing anything itself.")
+        offset = _elapsed()
+        _halt()
+        _now["offset"] = offset
+        _aim(out, device, speakers)
+        if not _now.get("paused"):
+            _start()
+        return f"{_now['title']} is playing on {_where()} now."
+
+
+def control(action: str, value: Any = 0) -> str:
+    """pause, resume, stop or volume (VALUE, 0-100) for what Flash plays
+    itself; "hold" and "release" for a robot that was spoken to."""
+
+    with _lock:
+        if not playing():
+            raise PlayerError("Flash isn't playing anything itself.")
+        if action in ("pause", "hold"):
+            if _now.get("paused"):
+                if action == "pause":
+                    _now["held"] = False  # yours now: it stays paused
+                return "Paused."
+            _now["offset"] = _elapsed()
+            _halt()
+            _now["paused"] = True
+            _now["held"] = action == "hold"
+            return "Paused."
+        if action in ("resume", "release"):
+            if not _now.get("paused"):
+                return "Playing."
+            if action == "release" and not _now.get("held"):
+                return "Paused, as you asked."
+            _start()
+            return f"Playing {_now['title']} on {_where()} again."
+        if action == "stop":
+            _halt()
+            _now.clear()
+            return "Stopped."
+        if action == "volume":
+            level = max(0, min(100, int(value or 0)))
+            _now["volume"] = level
+            if _now.get("paused"):
+                return f"Volume {level}."
+            if _now.get("out") == "bot":
+                _signal("music-volume", volume=level)
+            elif _now.get("music_app"):
+                _osa(f'tell application "Music" to set sound volume to '
+                     f"{level}")
+            elif _now.get("sock"):
+                from . import music
+
+                saved = dict(music._mpv)
+                music._mpv.update(process=_now["app"], socket=_now["sock"])
+                try:
+                    music._mpv_say(["set_property", "volume", level])
+                finally:
+                    music._mpv.update(saved)
+            return f"Volume {level}."
+        raise PlayerError("One song plays at a time: play another.")

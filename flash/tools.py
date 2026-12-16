@@ -8349,62 +8349,98 @@ def notify_user(message: str, title: str = "") -> str:
     return "Sent. The user has been notified."
 
 
-def play_music(query: str = "", service: str = "youtube",
-               action: str = "play", value: Any = 0, device: str = "") -> str:
-    """Play a song by name without a browser tab, a radio station on a
-    speaker, or pause, resume, stop, move or turn down what plays."""
+_HERE_WORDS = ({"computer"}, {"this", "computer"}, {"this", "mac"}, {"mac"},
+               {"here"}, {"laptop"}, {"pc"}, {"desktop"})
 
-    from . import computer, media, music
+
+def _asked_robot() -> str:
+    """The robot this turn was said to, by its device id, or ""."""
+
+    from . import extensions
+
+    chat = getattr(_owner, "name", "") or ""
+    asked = extensions.turn_from.get(chat, {}) if chat else {}
+    return str(asked.get("device") or "") if asked.get("from") == "robot" \
+        else ""
+
+
+def _music_target(text: str) -> Optional[tuple]:
+    """Where TEXT says music goes, for Flash's own player: (out, device,
+    speakers), or None for a speaker Home Assistant knows (or nothing)."""
+
+    from . import media, player
+
+    text = " ".join(str(text or "").split())
+    if not text:
+        return None
+    kind, _, rest = text.partition(":")
+    if kind in ("computer", "bot", "airplay") and (rest or kind != "airplay"):
+        if kind == "bot":
+            return ("bot", f"id:{rest}" if rest else "", None)
+        return (kind, "", [rest] if rest else None)
+    words = set(re.findall(r"[a-z0-9]+", text.lower()))
+    if words in _HERE_WORDS:
+        return ("computer", "", None)
+    robots = player.robot_list()
+    if words in ({"flash", "bot"}, {"robot"}, {"bot"}, {"flashbot"}) or any(
+            words and words <= set(re.findall(r"[a-z0-9]+", str(
+                r.get("name", "")).lower())) for r in robots):
+        return ("bot", text, None)
+    if media.on_mac():
+        names = [n for n in re.split(r"\s*(?:,| and )\s*", text) if n]
+        with contextlib.suppress(Exception):
+            have = media.airplay_devices()
+            if all(media._match(n, have) for n in names):
+                return ("airplay", "", names)
+    return None
+
+
+def play_music(query: str = "", service: str = "",
+               action: str = "play", value: Any = 0, device: str = "") -> str:
+    """Play a song by name, a radio station on a speaker, or music on
+    Flash Bot, this computer or AirPlay; or pause, resume, stop, move or
+    turn down what plays."""
+
+    from . import computer, media, music, page_prefs, player
 
     action = str(action or "play").strip().lower()
-    service = str(service or "youtube").strip().lower().replace(" ", "_")
+    service = str(service or "").strip().lower().replace(" ", "_")
     device = str(device or "").strip()
     where = f" on {device}" if device else ""
     tool_line(f"Music({action} {query or ''}{where})".replace(" )", ")"))
     try:
         if action == "speakers":
-            names = media.speaker_names()
-            result = ("Speakers: " + ", ".join(names)) if names else (
-                "No speakers found: connect Home Assistant, or on a Mac "
-                "turn on AirPlay speakers.")
+            names = [o["label"] for o in player.outputs() if o["id"]]
+            names += [n for n in media.speaker_names()
+                      if not n.endswith("(AirPlay)")]
+            result = "Speakers: " + ", ".join(names)
         elif action == "move":
-            result = media.move(device or str(query or ""))
-        elif action == "play" and (
-                service in ("radio", "apple_music_radio")
-                or (service in ("apple_music", "apple", "music")
-                    and (device or sys.platform == "darwin"))):
-            if not str(query or "").strip():
-                raise music.MusicError("Name the station or song.")
-            kind = ("apple_music" if service in ("apple", "music")
-                    else service)
-            result = media.play(query, device, kind)
-        elif action == "play" and device and media.ha_ready():
-            raise music.MusicError(
-                "Songs on Home Assistant speakers come from radio "
-                "stations here: say which station, or use Apple Music on "
-                "the Mac with AirPlay.")
+            target = _music_target(device or str(query or ""))
+            if target is not None and player.playing():
+                result = player.move(*target)
+            elif target is not None and target[0] == "bot":
+                raise music.MusicError(
+                    "Flash Bot plays what Flash plays itself: play the song "
+                    "again with device Flash Bot.")
+            else:
+                result = media.move(device or str(query or ""))
         elif action == "play":
             if not str(query or "").strip():
-                raise music.MusicError("Name the song, or give its link.")
-            if service == "spotify":
-                result = music.play_spotify(query)
-            elif service in ("apple_music", "apple", "music"):
-                result = music.play_apple_music(query)
-            else:
-                found = music.find_youtube(query)
-                said = tool_music({"action": "play", **found})
-                if said is not None:
-                    result = said
-                elif music.terminal_can_play():
-                    result = music.terminal_play(found)
-                    if not music.wait_until_started():
-                        raise music.MusicError(
-                            f"mpv could not play {found['url']}.")
-                else:
-                    raise music.MusicError(
-                        "Here in the terminal it plays through mpv and "
-                        "yt-dlp, which are not installed; or ask in the web "
-                        "UI, which plays it itself.")
+                raise music.MusicError("Name the song, station or link.")
+            target = _music_target(device)
+            if target is None and not device:
+                robot = _asked_robot()
+                target = (("bot", f"id:{robot}", None) if robot else
+                          _music_target(page_prefs.read().get("music-out",
+                                                              "")))
+            if service in ("apple", "music"):
+                service = "apple_music"
+            service = service or music.default_service()
+            result = _play_on(target, query, service, device)
+        elif action in ("pause", "resume", "stop", "next", "volume") and \
+                player.playing() and not (device and media.ha_ready() and
+                                          _music_target(device) is None):
+            result = player.control(action, int(_clamp(value, 0, 100, 50)))
         elif (action in ("pause", "resume", "stop", "next", "volume")
               and device and media.ha_ready()):
             level = int(_clamp(value, 0, 100, 50))
@@ -8442,6 +8478,63 @@ def play_music(query: str = "", service: str = "youtube",
         return result
     tool_result(result)
     return result
+
+
+def _play_on(target: Optional[tuple], query: str, service: str,
+             device: str) -> str:
+    """Play QUERY from SERVICE: on TARGET (Flash Bot, this computer or
+    AirPlay) when one is named or set, else where the service plays."""
+
+    from . import media, music, player
+
+    app = service in ("spotify", "apple_music") or service in music.WEB
+    if target is not None:
+        out, dev, speakers = target
+        if out == "airplay" and service in ("apple_music",
+                                            "apple_music_radio", "radio"):
+            return media.play(query, ", ".join(speakers or []), service)
+        if out == "computer" and app:
+            target = None  # its own app is on this computer
+        else:
+            if player.playing():
+                player.control("stop")
+            music.terminal_stop()
+            said = player.play(player.find(
+                query, "radio" if service in ("radio",) else ""),
+                out, dev, speakers)
+            if app:
+                said += (f" (from your own music or YouTube: "
+                         f"{music.NAMES.get(service, service)} plays only "
+                         "in its own app.)")
+            return said
+    if player.playing():
+        player.control("stop")
+    if service in ("radio", "apple_music_radio") or (
+            service == "apple_music" and (device or sys.platform == "darwin")):
+        return media.play(query, device, service)
+    if device and media.ha_ready():
+        raise music.MusicError(
+            "Songs on Home Assistant speakers come from radio stations "
+            "here: say which station, or use Apple Music on the Mac with "
+            "AirPlay.")
+    if service == "spotify":
+        return music.play_spotify(query)
+    if service == "apple_music":
+        return music.play_apple_music(query)
+    if service in music.WEB:
+        return music.play_web(service, query)
+    found = music.find_youtube(query)
+    said = tool_music({"action": "play", **found})
+    if said is not None:
+        return said
+    if music.terminal_can_play():
+        said = music.terminal_play(found)
+        if not music.wait_until_started():
+            raise music.MusicError(f"mpv could not play {found['url']}.")
+        return said
+    raise music.MusicError(
+        "Here in the terminal it plays through mpv and yt-dlp, which are "
+        "not installed; or ask in the web UI, which plays it itself.")
 
 
 CALENDAR_ACTIONS = ("list", "add", "update", "delete", "calendars",
@@ -10827,41 +10920,41 @@ tools: list[dict[str, Any]] = [
         "function": {
             "name": "play_music",
             "description": (
-                "Play a song, an album or a video's sound by name, with no "
-                "browser tab: on YouTube (the default) it plays in Flash's "
-                "own small player, or in the terminal through mpv; on "
-                "Spotify or Apple Music, in that app on a Mac. Then pause, "
-                "resume, stop or set the volume (0-100) of whatever plays, "
-                "Flash's player or an app's. The user can also say \"Hey "
-                "Flash, pause the music\" without you. "
-                "Radio: service 'radio' plays a station by name or call "
-                "sign (\"WBUR\", \"KEXP\", \"BBC Radio 6 Music\"); with "
-                "device it plays on that speaker (a Home Assistant media "
-                "player, e.g. \"kitchen\", or an AirPlay speaker on a Mac). "
-                "'apple_music_radio' plays Apple Music 1, Hits or Country "
-                "on a Mac; 'apple_music' plays any song from the Apple Music "
-                "catalogue on a Mac. action 'move' with device moves what is "
-                "playing to that speaker (\"switch the media to the "
-                "bedroom\"); 'speakers' lists them. pause/resume/stop/"
-                "volume with device control that speaker."
+                "Play a song, an album or a video's sound by name, a radio "
+                "station, or a file or link; then pause, resume, stop, "
+                "volume (0-100), move or list speakers. With no service, the "
+                "user's own (Settings, Music: Apple Music on a Mac, YouTube "
+                "Music elsewhere). Web services (youtube_music, amazon_music, "
+                "pandora, tidal, deezer, soundcloud) open in the user's "
+                "signed-in player; 'youtube' plays in Flash's own small "
+                "player. device: 'Flash Bot' (or a robot's name), 'computer' "
+                "or an AirPlay speaker plays it there through Flash's own "
+                "player (their music files, radio, or YouTube); a Home "
+                "Assistant speaker plays radio. Said to a Flash Bot with no "
+                "device, it plays on that robot. 'move' with device carries "
+                "on what plays there. The user can say \"Hey Flash, pause "
+                "the music\" without you."
             ),
             "parameters": {
                 "type": "object",
                 "properties": {
                     "query": {"type": "string", "description": (
-                        "What to play: a song and artist, or a link.")},
+                        "What to play: a song and artist, a station, a "
+                        "file or a link.")},
                     "service": {"type": "string",
-                                "enum": ["youtube", "spotify",
+                                "enum": ["youtube", "youtube_music",
                                          "apple_music", "apple_music_radio",
-                                         "radio"]},
+                                         "spotify", "amazon_music",
+                                         "pandora", "tidal", "deezer",
+                                         "soundcloud", "radio"]},
                     "action": {"type": "string",
                                "enum": ["play", "pause", "resume", "stop",
                                         "next", "volume", "move",
                                         "speakers"]},
                     "device": {"type": "string", "description": (
-                        "The speaker: a Home Assistant media player's name, "
-                        "or an AirPlay speaker on a Mac. Empty: the default "
-                        "speaker, else here.")},
+                        "Where: Flash Bot, computer, an AirPlay speaker or "
+                        "a Home Assistant speaker. Empty: the user's default"
+                        ", else where it was asked.")},
                     "value": {"type": "integer",
                               "description": "The volume, 0-100."},
                 },

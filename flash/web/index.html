@@ -4831,7 +4831,7 @@ body.resizing-viewer iframe { pointer-events: none; }
 #tunnel-pill.settled:not([hidden]) + #wake-pill.settled { padding-left: 0; }
 @keyframes tunnel-drop { from { opacity: 0; transform: translateY(-160%); } 60% { opacity: 1; } }
 .wake-sense-row .side, .call-silence-row .side { gap: 10px; }
-.voice-look-row select, .chess-style-row select, .call-monitor-device-row select, .call-user-mic-row select, .call-greeting-row select { font: 13.5px var(--sans); color: var(--text); background: var(--bg); border: 1px solid var(--border-strong); border-radius: 9px; padding: 7px 10px; outline: 0; }
+.voice-look-row select, .chess-style-row select, .music-row select, .call-monitor-device-row select, .call-user-mic-row select, .call-greeting-row select { font: 13.5px var(--sans); color: var(--text); background: var(--bg); border: 1px solid var(--border-strong); border-radius: 9px; padding: 7px 10px; outline: 0; }
 .call-monitor-device-row select:disabled { opacity: .5; cursor: default; }
 .wake-sense-row input[type=range], .call-silence-row input[type=range] { width: 160px; accent-color: var(--accent); }
 .wake-sense-row output, .call-silence-row output { width: 26px; text-align: right; font-size: 13px; color: var(--text-3); font-variant-numeric: tabular-nums; }
@@ -5803,7 +5803,7 @@ function pref(key, fallback) { try { return localStorage.getItem("flash-" + key)
 // Settings the page once kept in each browser. Flash keeps them now, so
 // every page and /settings in the terminal share them; this browser keeps
 // a copy, for the moment before Flash answers.
-const SHARED_PREFS = ["theme", "look", "voice-look", "chess-style", "model-tree", "tree-bare", "hidden-models", "wake", "developer"];
+const SHARED_PREFS = ["theme", "look", "voice-look", "chess-style", "model-tree", "tree-bare", "hidden-models", "wake", "developer", "music-service", "music-out"];
 function savePref(key, value) {
   try { localStorage.setItem("flash-" + key, value); } catch (_) { /* per viewer only */ }
   const kept = info.page_prefs;
@@ -12629,6 +12629,28 @@ function drawGeneral(body) {
   };
   body.insertAdjacentHTML("beforeend", `<h2 class="settings-section settings-gap">Who's talking</h2><p class="settings-sub">Flash learns your voice, and anyone else's you add, so it knows who it is talking to. A voice it doesn't know is a guest: they can ask for lights, music, timers, the weather and searches, but can't hear your mail, messages, calendar or files, and can't unlock, disarm or open anything. Doors and locks still ask before they open, whoever is talking.</p><div class="vp-box"></div>`);
   drawVoicePrint(body.querySelector(".vp-box:last-of-type"), info.voice_print || {});
+  // Music: where songs come from, and where they play, when you don't say.
+  body.insertAdjacentHTML("beforeend", `<h2 class="settings-section settings-gap">Music</h2>`);
+  const musicServiceRow = el("div", "setting-row static music-row", `<span class="what"><b>Music service</b><span>Where songs come from when you don't say. Automatic is Apple Music on a Mac and YouTube Music elsewhere. Web services open in your own signed-in player.</span></span><span class="side"><select aria-label="Music service"><option value="">Automatic</option><option value="apple_music">Apple Music</option><option value="youtube_music">YouTube Music</option><option value="youtube">YouTube</option><option value="spotify">Spotify</option><option value="amazon_music">Amazon Music</option><option value="pandora">Pandora</option><option value="tidal">Tidal</option><option value="deezer">Deezer</option><option value="soundcloud">SoundCloud</option></select></span>`);
+  const musicServicePick = musicServiceRow.querySelector("select");
+  musicServicePick.value = (info.page_prefs || {})["music-service"] ?? pref("music-service", "");
+  musicServicePick.onchange = () => {
+    savePref("music-service", musicServicePick.value);
+    toast(`Songs come from ${musicServicePick.selectedOptions[0].textContent} now`);
+  };
+  const musicOutRow = el("div", "setting-row static music-row", `<span class="what"><b>Play music on</b><span>Where music plays when you don't say. Flash Bot and AirPlay speakers play your own music, radio and YouTube. Said to Flash Bot, it plays on Flash Bot.</span></span><span class="side"><select aria-label="Play music on"><option value="">Where I ask</option></select></span>`);
+  const musicOutPick = musicOutRow.querySelector("select");
+  musicOutPick.value = pref("music-out", "");
+  command("music-outputs").then(found => {
+    musicOutPick.replaceChildren(...(found.outputs || []).map(o => { const option = document.createElement("option"); option.value = o.id; option.textContent = o.label; return option; }));
+    musicOutPick.value = found.out || "";
+  }).catch(() => { /* only "Where I ask" until Flash answers */ });
+  musicOutPick.onchange = () => {
+    savePref("music-out", musicOutPick.value);
+    toast(`Music plays on ${musicOutPick.selectedOptions[0].textContent} now`);
+  };
+  body.appendChild(musicServiceRow);
+  body.appendChild(musicOutRow);
   body.insertAdjacentHTML("beforeend", `<h2 class="settings-section settings-gap">Calls</h2>`);
   body.appendChild(monitorRow);
   body.appendChild(monitorDeviceRow);

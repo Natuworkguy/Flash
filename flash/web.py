@@ -7787,7 +7787,30 @@ def command(session: Session, body: dict, browser: str = "") -> dict:
         session.hub.publish({"type": "chats", "chat": chat.id})
         return {"model": model}
 
+    if name == "music" and arg in ("hold", "release"):
+        # A robot spoken to while it plays music holds it, and lets it go
+        # when the talk is over (a pause asked for meanwhile stays).
+        from . import player as own_player
+
+        if not own_player.playing():
+            return {"said": ""}
+        return {"said": own_player.control(arg)}
+
+    if name == "music-outputs":
+        from . import player as own_player
+        from .page_prefs import read as read_prefs
+
+        return {"outputs": own_player.outputs(),
+                "out": read_prefs().get("music-out", "")}
+
     if name == "music":
+        from . import player as own_player
+
+        if own_player.playing() and arg in ("pause", "resume", "stop"):
+            return {"said": own_player.control(arg)}
+        if own_player.playing() and arg in ("louder", "quieter"):
+            level = own_player.volume() + (15 if arg == "louder" else -15)
+            return {"said": own_player.control("volume", level)}
         # Said by voice with no player on the page that heard it: the
         # music another page plays, else an app's on this computer.
         if arg == "stop":
@@ -11039,6 +11062,37 @@ class Handler(BaseHTTPRequestHandler):
     def _json(self, value: Any, status: int = HTTPStatus.OK) -> None:
         self._send(status, json.dumps(value).encode(), "application/json")
 
+    def _music_stream(self, query: dict) -> None:
+        from . import player
+
+        key = (query.get("k") or [""])[0]
+        form = "mp3" if (query.get("as") or [""])[0] == "mp3" else "pcm"
+        process = player.stream(key, form)
+        if process is None or process.stdout is None:
+            self._json({"error": "not playing"}, HTTPStatus.NOT_FOUND)
+            return
+        self.send_response(HTTPStatus.OK)
+        self.send_header("Content-Type", "audio/mpeg" if form == "mp3" else
+                         f"audio/L16;rate={player.RATE};channels=1")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Connection", "close")
+        self.end_headers()
+        self.close_connection = True
+        ran_out = False
+        try:
+            while True:
+                piece = process.stdout.read(8192)
+                if not piece:
+                    ran_out = process.wait(timeout=5) == 0
+                    break
+                self.wfile.write(piece)
+        except (OSError, subprocess.SubprocessError):
+            pass
+        finally:
+            if process.poll() is None:
+                process.kill()
+            player.finished(key, ran_out)
+
     def _refuse(self) -> None:
         host = self._unknown_host()
         if host:
@@ -11117,6 +11171,12 @@ class Handler(BaseHTTPRequestHandler):
             self._send(HTTPStatus.OK, OAUTH_PAGE.format(
                 said=html.escape(said)).encode(),
                 "text/html; charset=utf-8")
+            return
+
+        if url.path == "/api/music/stream":
+            # What Flash's own player plays, to Flash Bot or the Music app:
+            # only with the key made for this song, as neither signs in.
+            self._music_stream(query)
             return
 
         name = url.path.removeprefix("/static/")
@@ -12252,6 +12312,7 @@ def _listen(
         serving = getattr(server, "session", None) or session
         if serving is not None:
             installed.web_token = serving.access.token
+            _player_hooks(serving)
             installed.web_token_source = lambda: serving.access.token
         # Extensions' services (programs that run while Flash is open), now
         # that they can reach Flash's API.
@@ -12352,6 +12413,24 @@ def _switch_lan(server: "Server", lan: bool) -> None:
     server.swapped.set()
     if server.replacement is not None:
         announce(server.replacement)
+
+
+def _player_hooks(session: "Session") -> None:
+    """Flash's own player signals robots through this session's stream,
+    and finds the paired robots in its signed-in devices."""
+
+    from . import player
+
+    player.publish = session.hub.publish
+
+    def robots() -> list[dict]:
+        found = session.access.listing("", set(), only=lambda b: (
+            DEVICE_AGENT in b.get("agent", "")))
+        return [{"id": b["id"], "name": b["device"], "desk": b["desk"],
+                 "seen": b["seen"], "ext": b.get("extension") or "bot"}
+                for b in found if b.get("product") == "robot"]
+
+    player.robots = robots
 
 
 _home_speaking = threading.Lock()

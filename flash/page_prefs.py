@@ -10,6 +10,7 @@ keeps for it; the page still caches them in its browser.
 from __future__ import annotations
 
 import json
+import re
 import threading
 from collections.abc import Callable
 from typing import Any
@@ -102,6 +103,23 @@ def _models(value: str) -> str:
                       separators=(",", ":"))
 
 
+def _music_service(value: str) -> str:
+    from .music import SERVICES
+
+    if value and value not in SERVICES:
+        raise PrefError(f"A music service is one of {', '.join(SERVICES)}.")
+    return value
+
+
+def _music_out(value: str) -> str:
+    value = " ".join(value.split())
+    if re.fullmatch(r"|computer|bot(:[\w.-]{1,40})?|airplay:[^\n]{1,80}",
+                    value):
+        return value
+    raise PrefError("Music plays on computer, bot, bot:<id> or "
+                    "airplay:<speaker>.")
+
+
 # Each key the page keeps, by its own name, and how a value is checked.
 KEYS: dict[str, Callable[[str], str]] = {
     "theme": _one_of(*THEMES),
@@ -113,6 +131,8 @@ KEYS: dict[str, Callable[[str], str]] = {
     "hidden-models": _models,
     "wake": _one_of("on", ""),
     "developer": _one_of("1", ""),
+    "music-service": _music_service,
+    "music-out": _music_out,
 }
 
 
