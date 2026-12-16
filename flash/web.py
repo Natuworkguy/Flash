@@ -278,6 +278,70 @@ def _voice_print(body: dict) -> dict:
     return _voice_print_info()
 
 
+def _voice_api(path: str, body: dict) -> dict:
+    """Flash's voice API, for extensions (docs/EXTENSIONS.md, Voice):
+    who said a recording, the voices Flash knows, a new voice learned (one
+    with a guest's answers, never trusted or the owner's), and who is in
+    view right now."""
+
+    try:
+        from . import voiceprint
+    except ImportError:
+        raise ValueError("Knowing voices needs Flash's voice extras "
+                         "installed.") from None
+
+    def clip(value: Any) -> bytes:
+        try:
+            return base64.b64decode(str(value or ""), validate=True)
+        except (ValueError, TypeError):
+            raise ValueError("that recording did not arrive whole") from None
+
+    def shown(p: dict) -> dict:
+        return {k: p.get(k) for k in ("id", "name", "owner", "trusted",
+                                      "lines")}
+
+    what = path.rsplit("/", 1)[-1]
+    if what == "people":
+        return {"on": voiceprint.enabled(),
+                "people": [shown(p) for p in voiceprint.people()]}
+    if what == "identify":
+        verdict = voiceprint.identify(clip(body.get("data")))
+        if verdict is None:
+            return {"verdict": None, "speaker": ""}
+        return {"verdict": {k: verdict[k] for k in
+                            ("who", "id", "owner", "trusted", "sure", "why",
+                             "seen") if k in verdict},
+                # Sent back with a turn (/api/send, voice_note.speaker), it
+                # gets that voice's answers.
+                "speaker": voiceprint.keep(verdict)}
+    if what == "enroll":
+        person = str(body.get("person") or "")
+        if person:
+            found = next((p for p in voiceprint.people()
+                          if p["id"] == person), None)
+            if found is None:
+                raise ValueError("Flash knows no voice by that id.")
+            if found.get("owner") or found.get("trusted"):
+                raise ValueError("Only the owner can add lines to their own "
+                                 "or a trusted voice, in Settings.")
+        elif not any(p.get("owner") for p in voiceprint.people()):
+            raise ValueError("Teach Flash the owner's voice first, in "
+                             "Settings, Voice.")
+        name = str(body.get("name") or "")
+        if not person and not name.strip():
+            raise ValueError("whose voice is it? Send a name.")
+        clips = [clip(c) for c in
+                 (body.get("clips") or [])[:voiceprint.MOST_CLIPS]]
+        taught = voiceprint.teach(name, clips, trusted=False, person=person,
+                                  add=bool(person))
+        return {"person": shown(taught)}
+    if what == "hint":
+        names = voiceprint.hint(body.get("names") or [],
+                                float(body.get("seconds") or 10))
+        return {"in_view": names}
+    raise ValueError(f"no voice step {what!r}")
+
+
 def _wake_voice_taught() -> bool:
     try:
         from . import wake_voice
@@ -10586,6 +10650,8 @@ class Handler(BaseHTTPRequestHandler):
             "/api/voice/wake": MAX_VOICE_BODY,
             # The lines read to learn a voice, all at once.
             "/api/voice/print": MAX_VOICE_BODY * 2,
+            "/api/voice/identify": MAX_VOICE_BODY,
+            "/api/voice/enroll": MAX_VOICE_BODY * 2,
         }.get(url.path, MAX_BODY_BYTES)
         if length > limit:
             self._json(
@@ -10861,6 +10927,10 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/voice/print":
             return _voice_print(body)
 
+        if path in ("/api/voice/identify", "/api/voice/people",
+                    "/api/voice/enroll", "/api/voice/hint"):
+            return _voice_api(path, body)
+
         if path == "/api/voice/wake-teach":
             # The owner saying the wake word a few times, kept so it knows
             # their voice (wake_voice). "forget" drops what it kept.
@@ -10886,7 +10956,7 @@ class Handler(BaseHTTPRequestHandler):
             # for the ones they are only told.
             event = str(body.get("event") or "")
             talk = str(body.get("conversation") or "")
-            data = {k: body[k] for k in ("text", "state", "how")
+            data = {k: body[k] for k in ("text", "state", "how", "speaker")
                     if k in body}
             if event in voicehooks.ASKED:
                 return voicehooks.ask(event, talk, **data)

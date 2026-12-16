@@ -459,8 +459,11 @@ class Listener:
                     return
                 # Heard, words and all: a ping says so, before the wait.
                 self._ping()
+                said_by = {} if speaker is None else {
+                    "speaker": "owner" if speaker.get("owner")
+                    else speaker.get("who") or "unsure"}
                 middle = voicehooks.ask("heard", talk, text=text,
-                                        source=SOURCE)
+                                        source=SOURCE, **said_by)
                 if middle["end"]:
                     return
                 tell("state", state="thinking")

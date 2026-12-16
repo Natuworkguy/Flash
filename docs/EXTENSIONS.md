@@ -492,6 +492,41 @@ are not asked. A program that fails, or takes longer than its timeout,
 changes nothing. Only conversations with Flash itself go through: voice
 mode in a team's chat does not.
 
+When Flash knows voices (Settings, Voice, Who's talking), `heard` also
+carries `speaker`: `owner`, the name of someone Flash knows, `guest` for
+a voice it doesn't know, or `unsure`.
+
+### Who's talking
+
+Flash's voice recognition is open to extensions, so a robot, a doorbell
+or a room microphone can tell who is speaking. Recordings are 16 kHz mono
+16-bit PCM, sent as base64. Calls go to `FLASH_WEB_URL` with
+`FLASH_WEB_TOKEN` in the `X-Flash-Token` header, all `POST` with JSON:
+
+| Path | Send | Get back |
+| --- | --- | --- |
+| `/api/voice/identify` | `data`: a recording | `verdict` (`who`, `id`, `owner`, `trusted`, `sure`), and `speaker` |
+| `/api/voice/people` | nothing | `people`: `id`, `name`, `owner`, `trusted`, `lines` |
+| `/api/voice/enroll` | `name` and `clips` (three or more recordings), or `person` and `clips` to add lines | `person` |
+| `/api/voice/hint` | `names` in view, `seconds` (30 at most) | `in_view`: the names Flash knows |
+
+`who` is a name, `guest` or `unsure` (`why: "short"` when too little was
+said); `verdict` is `null` until the owner has taught Flash their voice.
+`speaker` is a token: send it with the turn, as `voice_note:
+{"speaker": ...}` with `voice: true` on `/api/send`, and Flash answers
+as it would that person, a guest's answers for a guest.
+
+An extension can only teach Flash a voice that gets a guest's answers
+(greeted by name), and can't add lines to the owner's or a trusted
+voice: trusting someone is the owner's to do, in Settings. A hint, such
+as the names a camera sees, only helps with a voice that came close to
+someone without reaching them: if that person is in view, it's taken as
+them. A voice Flash doesn't know is never taken as anyone.
+
+In the page, an extension's script has the same as `Flash.voice`:
+`people()`, `identify(pcm)` (base64 or an `Int16Array`) and
+`train(name)`, which opens the trainer for someone new.
+
 ### Speech
 
 An extension can add voices to speak with and models to listen with.

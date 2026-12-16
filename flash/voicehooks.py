@@ -120,6 +120,10 @@ def _payload(event: str, conversation: str, data: dict) -> dict:
     if event == "start":
         how = str(data.get("how") or "")
         payload["how"] = how if how in HOWS else "button"
+    # Who said it, when Flash knows voices: "owner", a name, "guest" or
+    # "unsure".
+    if event == "heard" and data.get("speaker"):
+        payload["speaker"] = str(data["speaker"])[:40]
     return payload
 
 

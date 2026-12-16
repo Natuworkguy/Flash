@@ -288,3 +288,69 @@ class TestAddingLines:
 
     def test_there_are_plenty_of_lines_to_keep_reading(self):
         assert len(set(voiceprint.LINES)) >= 100
+
+
+class TestVoiceApi:
+    def test_identify_gives_a_verdict_and_a_token(self, owner):
+        clip = base64.b64encode(voice(120, 1.0, 150, seconds=3)).decode()
+        out = web._voice_api("/api/voice/identify", {"data": clip})
+        assert out["verdict"]["owner"] and out["speaker"]
+        assert voiceprint.take(out["speaker"])["owner"]
+
+    def test_nobody_taught_means_no_verdict(self):
+        clip = base64.b64encode(voice(120, 1.0, 151)).decode()
+        out = web._voice_api("/api/voice/identify", {"data": clip})
+        assert out == {"verdict": None, "speaker": ""}
+
+    def test_extensions_teach_household_voices_only(self, owner):
+        clips = [base64.b64encode(voice(220, 1.2, 160 + i)).decode()
+                 for i in range(4)]
+        mia = web._voice_api("/api/voice/enroll",
+                             {"name": "Mia", "clips": clips,
+                              "trusted": True})["person"]
+        assert mia["name"] == "Mia" and not mia["trusted"]
+        more = web._voice_api("/api/voice/enroll",
+                              {"person": mia["id"], "clips": clips[:1]})
+        assert more["person"]["lines"] == 5
+        with pytest.raises(ValueError, match="owner"):
+            web._voice_api("/api/voice/enroll",
+                           {"person": owner["id"], "clips": clips})
+        people = web._voice_api("/api/voice/people", {})["people"]
+        assert [p["name"] for p in people] == [owner["name"], "Mia"]
+
+    def test_a_name_in_view_settles_an_unsure_voice(self, owner,
+                                                    monkeypatch):
+        clips = [voice(220, 1.2, 170 + i) for i in range(4)]
+        voiceprint.teach("Mia", clips)
+        models = voiceprint._models()
+        mia = next(m for p, m in models if p["name"] == "Mia")
+        # Just short of Mia, and nowhere near the owner.
+        monkeypatch.setattr(voiceprint, "_score", lambda model, f, p: (
+            model["threshold"] - model["band"] * .5 if model is mia
+            else -1e9))
+        clip = voice(220, 1.2, 180, seconds=3)
+        assert voiceprint.identify(clip)["who"] == "unsure"
+        assert web._voice_api("/api/voice/hint", {
+            "names": ["mia", "Nobody"], "seconds": 5})["in_view"] == ["Mia"]
+        seen = voiceprint.identify(clip)
+        assert seen["who"] == "Mia" and seen["seen"]
+        voiceprint.hint([], 0)
+        assert voiceprint.identify(clip)["who"] == "unsure"
+
+    def test_a_guest_is_never_taken_as_someone_in_view(self, owner,
+                                                       monkeypatch):
+        voiceprint._models()  # learned before the scores are faked
+        monkeypatch.setattr(voiceprint, "_score", lambda *a: -1e9)
+        voiceprint.hint([owner["name"]], 10)
+        try:
+            assert voiceprint.identify(voice(300, .8, 181))["who"] == "guest"
+        finally:
+            voiceprint.hint([], 0)
+
+    def test_extensions_hear_who_spoke(self):
+        from flash import voicehooks
+        payload = voicehooks._payload("heard", "t", {"text": "hi",
+                                                     "speaker": "Mia"})
+        assert payload["speaker"] == "Mia"
+        assert "speaker" not in voicehooks._payload("heard", "t",
+                                                    {"text": "hi"})

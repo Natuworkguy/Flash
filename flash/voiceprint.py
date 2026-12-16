@@ -489,6 +489,32 @@ def forget(person: str) -> bool:
 # ---------------------------------------------------------------- hearing
 
 
+# Names an extension sees right now (a camera's faces): an "unsure" voice
+# that comes closest to one of them is taken as them. Never a guest's.
+HINT_LONGEST = 30.0
+_hint: dict = {"names": set(), "until": 0.0}
+
+
+def hint(names: Any, seconds: float = 10.0) -> list[str]:
+    """Who is in view, for the next SECONDS (30 at most): NAMES of people
+    Flash knows the voice of. Returns the names it knows of them."""
+
+    wanted = {" ".join(str(n).split()).lower() for n in (names or [])
+              if str(n).strip()} if isinstance(names, (list, tuple)) else set()
+    known = {p["name"].lower(): p["name"] for p in _read_index()}
+    kept = {n for n in wanted if n in known}
+    with _lock:
+        _hint["names"] = kept
+        longest = min(float(seconds or 0), HINT_LONGEST)
+        _hint["until"] = time.time() + max(0.0, longest)
+    return sorted(known[n] for n in kept)
+
+
+def _in_view() -> set:
+    with _lock:
+        return set(_hint["names"]) if time.time() < _hint["until"] else set()
+
+
 def identify(pcm: bytes) -> Optional[dict]:
     """Who said PCM. None when no owner's voice is taught or this is off.
     Otherwise {"who": a name, "guest" or "unsure", "id", "owner",
@@ -517,6 +543,13 @@ def identify(pcm: bytes) -> Optional[dict]:
                 "owner": bool(best.get("owner")),
                 "trusted": bool(best.get("trusted") or best.get("owner")),
                 "sure": round(float(best_margin), 2)}
+    # Close to someone without reaching them, and they are in view: them.
+    if near and best is not None and best_margin >= -1 and \
+            str(best.get("name", "")).lower() in _in_view():
+        return {"who": best["name"], "id": best["id"],
+                "owner": bool(best.get("owner")),
+                "trusted": bool(best.get("trusted") or best.get("owner")),
+                "sure": round(float(best_margin), 2), "seen": True}
     return {"who": "unsure" if near else "guest", "id": "", "owner": False,
             "trusted": False, "sure": round(float(best_margin), 2)}
 

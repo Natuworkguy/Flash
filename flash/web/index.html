@@ -21324,6 +21324,7 @@ async function voiceTrainer({ ask = false, person = "", name = "", add = false, 
   if (ask) {
     go.textContent = "Next";
     const nameBox = $f(".vp-name");
+    if (name) nameBox.value = name;
     go.onclick = () => {
       if (!nameBox.value.trim()) { nameBox.focus(); return; }
       $f(".vp-who").hidden = true; $f(".vp-read").hidden = false;
@@ -22718,7 +22719,7 @@ async function voiceLoop() {
     }
     // An extension in the middle may change what Flash is asked, answer
     // it itself, or end the conversation.
-    const middle = await voiceAsk("heard", { text: heard.text });
+    const middle = await voiceAsk("heard", { text: heard.text, ...(heard.speaker ? { speaker: heard.heard_as || "owner" } : {}) });
     if (!voice.on) return;
     if (middle && middle.end) { endVoice(); toast("Voice mode off"); return; }
     let reply;
@@ -30618,6 +30619,13 @@ window.Flash = Object.freeze({
     renderExtUI();
     return () => { extButtons.splice(extButtons.indexOf(made), 1); renderExtUI(); };
   },
+  // Who's talking (docs/EXTENSIONS.md, Voice): the voices Flash knows, who said a recording
+  // (16 kHz mono 16-bit, as base64 or an Int16Array), and the trainer opened for someone new.
+  voice: Object.freeze({
+    people: async () => (await api("/api/voice/people", {})).people,
+    identify: (pcm) => api("/api/voice/identify", { data: typeof pcm === "string" ? pcm : base64Of(new Uint8Array(pcm.buffer || pcm)) }),
+    train: (name = "") => voiceTrainer({ ask: true, name: String(name || "") }),
+  }),
 });
 $("#ext-panel .ext-panel-close").innerHTML = icon("x");
 $("#ext-panel .ext-panel-close").onclick = shutExtPanel;
