@@ -6547,6 +6547,15 @@ def _recall_command(arg: str) -> None:
         except ValueError:
             console.print(Text("Use /recall years 2 (up to 10).", style=WARN))
             return
+    elif low[:1] == ["context"] and low[1:] in (["on"], ["off"]):
+        set_config_var(lookback.CONTEXT_SETTING,
+                       "1" if low[1] == "on" else "0")
+        console.print(Text(
+            "Flash brings in past iMessages when a message needs them."
+            if low[1] == "on" else
+            "Flash reads past iMessages only when asked to look back.",
+            style=DIM))
+        return
     elif low == ["update"]:
         with console.status("Reading what came since..."):
             said = lookback.refresh(lookback.sources_on(), force=True)
@@ -6584,8 +6593,13 @@ def _recall_command(arg: str) -> None:
             said = (f"{source['count']:,}, read "
                     f"{lookback.ago(source['updated'])}")
         lines.append(f"  {source['name']:<11} {said}")
+    context = "on" if state["context"] else "off"
+    if state["context"] and not state["context_ready"]:
+        context += f", but {state['context_why'][:1].lower()}" \
+            f"{state['context_why'][1:]}"
+    lines.append(f"Past iMessages as context: {context}")
     lines.append("/recall <words> looks back now; on|off, update, clear, "
-                 "<source> on|off, years N.")
+                 "<source> on|off, context on|off, years N.")
     console.print(Text("\n".join(lines), style=DIM))
 
 
@@ -8723,8 +8737,17 @@ def _main() -> None:
             agent_news = "\n\n".join(p for p in (agent_news, task_news) if p)
             looked_at = time.time()
             ran = "" if woken else terminal.since(terminal_seen)
+            # Past iMessages that bear on what was asked.
+            recalled = ""
+            if not woken and isinstance(uin, str):
+                from . import lookback
+
+                recalled, read = lookback.context_for(uin, "terminal")
+                if read:
+                    console.print(Text(read, style=DIM))
             content = "\n\n".join(
-                part for part in (user_runs(), ran, agent_news, uin) if part
+                part for part in (user_runs(), ran, agent_news, recalled,
+                                  uin) if part
             )
 
             messages.append(_message("user", content, pending_images))

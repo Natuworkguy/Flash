@@ -1213,6 +1213,18 @@ def turn_person(chat: Chat) -> Optional[str]:
         or chat.owner or people.OWNER
 
 
+def _owner_asks(chat: Chat) -> bool:
+    """Whether CHAT's turn running now is the owner's own: not a team
+    member's, and not said by a voice Flash knows is someone else's."""
+
+    person = turn_person(chat)
+    if person is not None and person != people.OWNER:
+        return False
+    speaker = (extensions.turn_from.get(chat.id) or {}).get("speaker")
+    return not isinstance(speaker, dict) or bool(
+        speaker.get("owner") or speaker.get("trusted"))
+
+
 def turn_mode(chat: Chat, person: Optional[str]) -> str:
     """The mode CHAT's turn goes by for PERSON: its own, held to what the
     owner lets members use."""
@@ -6178,8 +6190,17 @@ def run_turn(
     # Sent by someone on the team other than the owner: who.
     sender = people.turn_note(turn_person(chat))
     spoken = "\n\n".join(p for p in (sender, who, spoken) if p)
+    # Past iMessages that bear on it, for the owner alone.
+    recalled = ""
+    if _owner_asks(chat):
+        from . import lookback
+
+        recalled, read = lookback.context_for(text, chat.id)
+        if read:
+            session.emit(chat, {"type": "note", "text": read})
     content = "\n\n".join(
-        part for part in (happening, news, where, said, spoken) if part
+        part for part in (happening, news, where, recalled, said, spoken)
+        if part
     )
     asked = ai._message("user", content, images or None)
     if screen_picture:
@@ -10102,6 +10123,9 @@ def _recall_command(name: str, body: dict) -> dict:
             ai.set_config_var(lookback.SETTING, "1" if on else "0")
             if on:
                 lookback.warm()
+    elif name == "recall-context":
+        ai.set_config_var(lookback.CONTEXT_SETTING,
+                          "1" if body.get("on") else "0")
     elif name == "recall-update":
         lookback.refresh_soon(lookback.sources_on(), force=True)
     elif name == "recall-clear":

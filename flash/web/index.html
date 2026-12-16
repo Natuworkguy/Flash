@@ -20643,6 +20643,17 @@ async function drawRecall(body) {
     rows[src.id] = row;
     body.appendChild(row);
   }
+  // Past iMessages brought in by Flash itself, when a message needs them.
+  const context = el("button", "setting-row recall-source recall-context", `<span class="what"><b>Past iMessages as context</b><span></span></span><span class="switch" aria-hidden="true"></span>`);
+  context.type = "button";
+  context.setAttribute("role", "switch");
+  context.onclick = async () => {
+    const on = context.getAttribute("aria-checked") !== "true";
+    context.setAttribute("aria-checked", on);
+    try { show(await command("recall-context", null, null, { on })); }
+    catch (error) { context.setAttribute("aria-checked", !on); showFailure(error); }
+  };
+  body.appendChild(context);
   const foot = el("div", "recall-foot");
   const update = el("button", "btn small with-icon", `${icon("search")}<span>Update now</span>`);
   const clear = el("button", "btn small danger", "Clear the index");
@@ -20672,6 +20683,13 @@ async function drawRecall(body) {
       if (!src.available) row.setAttribute("disabled", "");
       else row.removeAttribute("disabled");
     }
+    context.setAttribute("aria-checked", !!st.context);
+    context.classList.toggle("dim", !st.on);
+    if (st.context_ready) context.removeAttribute("disabled");
+    else context.setAttribute("disabled", "");
+    context.querySelector(".what span").textContent = st.context_ready || !st.on
+      ? "When you mention someone you text, or ask what was said, Flash reads a few of your past iMessages with them and sends them with your message. It only reads, never sends."
+      : (st.context_why || "Not on this computer.");
     update.disabled = !st.on;
     path.textContent = `Kept in ${shortPath(st.path)}, covering the last ${st.years === 1 ? "year" : `${st.years} years`}. /recall years in the terminal changes it.`;
     clearTimeout(timer);

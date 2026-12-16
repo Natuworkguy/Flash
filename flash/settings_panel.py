@@ -1327,6 +1327,14 @@ MEMORY = Page("memory", "Memory", [
                 "Flash can look back through your messages, mail and more.",
                 read=lambda p: bool(p.read("recall-status").get("on")),
                 write=lambda p, on: p.run("recall-setting", on=bool(on))),
+        Setting("memory.recall-context", "Past iMessages as context",
+                "When you mention someone you text, or ask what was said, "
+                "Flash reads a few past iMessages with your message.",
+                read=lambda p: bool(p.read("recall-status").get("context")),
+                write=lambda p, on: p.run("recall-context", on=bool(on)),
+                locked=lambda p: "" if p.read("recall-status").get(
+                    "context_ready") else str(p.read("recall-status").get(
+                        "context_why") or "Not on this computer.")),
         Setting("memory.recall-update", "Read what's new", kind="action",
                 write=lambda p, _v: p.run("recall-update")),
         Setting("memory.recall-clear", "Clear recall", kind="action",
