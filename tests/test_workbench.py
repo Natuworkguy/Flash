@@ -292,3 +292,46 @@ def test_mermaid_is_handed_to_a_phone():
 def test_members_of_a_team_cant_use_them():
     with pytest.raises(ValueError):
         web._member_may("git-commit", "", {})
+
+
+def test_a_relay_takes_notes_without_an_apple_key(monkeypatch):
+    session = FakeSession()
+    with pytest.raises(workbench.WorkbenchError):
+        run(session, "push-relay", relay="https://relay.example")
+    status = run(session, "push-relay", relay="https://relay.example/mine")
+    assert status["relay"] == "https://relay.example/mine"  # nosec B101
+    assert not status["ready"]  # nosec B101  (no Apple key needed)
+    note = {"kind": "reply", "title": "Fix login", "text": "Done, it works",
+            "chat": "c4"}
+    made = workbench.relay_message(note, workbench.push_settings())
+    assert made["url"] == "https://relay.example"  # nosec B101
+    assert made["json"]["topic"] == "mine"  # nosec B101
+    assert made["json"]["click"] == "flash://chat/c4"  # nosec B101
+    # What Flash wrote stays off the relay unless asked for.
+    assert made["json"]["message"] == "Flash replied."  # nosec B101
+    run(session, "push-relay", relay_text=True, relay_token="tk")
+    kept = workbench.push_settings()
+    assert workbench.relay_message(note, kept)["json"]["message"] == \
+        "Done, it works"  # nosec B101
+    posted = []
+
+    class Answer:
+        status = 200
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+    def urlopen(request, timeout):
+        posted.append((request.full_url, request.get_header("Authorization"),
+                       json.loads(request.data)))
+        return Answer()
+
+    monkeypatch.setattr(workbench.urllib.request, "urlopen", urlopen)
+    assert workbench.push(note) == 1  # nosec B101
+    assert posted[0][:2] == ("https://relay.example", "Bearer tk")  # nosec
+    assert run(session, "push-status")["relay_token"] is True  # nosec
+    run(session, "push-relay", relay="")
+    assert workbench.push(note) == 0  # nosec B101

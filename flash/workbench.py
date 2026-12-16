@@ -10,7 +10,9 @@ The board and the tasks are kept in ~/.flash/board.json and
 ~/.flash/tasks.json. A task is a message sent at the times its schedule
 names ("every weekday at 9", or a cron line), in a new chat each time or
 in the same one. Pushes go through Apple's push service with the user's
-own key (~/.flash/apns-key.p8), set up from the phone.
+own key (~/.flash/apns-key.p8), set up from the phone, which needs a paid
+developer account; or, without one, through a relay: a topic on a relay
+server that a relay app on the phone subscribes to.
 """
 
 from __future__ import annotations
@@ -22,6 +24,8 @@ import shutil
 import subprocess  # nosec B404
 import threading
 import time
+import urllib.parse
+import urllib.request
 import uuid
 from collections.abc import Callable
 from pathlib import Path
@@ -468,7 +472,10 @@ def push_settings() -> dict:
             "team_id": str(kept.get("team_id") or ""),
             "topic": str(kept.get("topic") or ""),
             "devices": [d for d in kept.get("devices") or []
-                        if isinstance(d, dict) and d.get("token")]}
+                        if isinstance(d, dict) and d.get("token")],
+            "relay": str(kept.get("relay") or ""),
+            "relay_token": str(kept.get("relay_token") or ""),
+            "relay_text": bool(kept.get("relay_text"))}
 
 
 def _key_path() -> Path:
@@ -483,7 +490,9 @@ def push_status() -> dict:
             "topic": kept["topic"],
             "devices": [{"name": d.get("name", ""), "env": d.get("env", ""),
                          "device": d.get("device", "")}
-                        for d in kept["devices"]]}
+                        for d in kept["devices"]],
+            "relay": kept["relay"], "relay_text": kept["relay_text"],
+            "relay_token": bool(kept["relay_token"])}
 
 
 def push_setup(body: dict) -> dict:
@@ -611,15 +620,17 @@ def _send_one(kept: dict, device: dict, body: dict, now: float) -> int:
 
 def push(note: dict, now: Optional[float] = None,
          may: Optional[Callable[[dict, dict], bool]] = None) -> int:
-    """NOTE pushed to every phone that asked for them and MAY see it; how
-    many took it. A phone Apple says is gone is forgotten."""
+    """NOTE pushed to every phone that asked for them and MAY see it, and
+    to the relay when one is set; how many took it. A phone Apple says is
+    gone is forgotten."""
 
-    status = push_status()
-    if not status["ready"]:
-        return 0
     kept = push_settings()
-    now = time.time() if now is None else now
     sent = 0
+    if kept["relay"] and (may is None or may({}, note)):
+        sent += relay(note, kept)
+    if not push_status()["ready"]:
+        return sent
+    now = time.time() if now is None else now
     gone = []
     for device in kept["devices"]:
         if may is not None and not may(device, note):
@@ -637,6 +648,80 @@ def push(note: dict, now: Optional[float] = None,
     for token in gone:
         push_unregister("", token)
     return sent
+
+
+# A relay ---------------------------------------------------------------------
+# Without an Apple developer account an app can't be pushed to. A relay can:
+# Flash sends each note to a topic on a relay server, and a relay app on the
+# phone that subscribes to that topic shows it; tapping it opens Flash.
+
+RELAY_SECONDS = 15
+TAGS = {"ask": ["question"], "reply": ["speech_balloon"], "call": ["phone"]}
+
+
+def relay_setup(body: dict) -> dict:
+    """The relay's address (https://server/topic), whether notes carry
+    what Flash wrote or only what happened, and its access token if the
+    topic is protected. An empty address turns it off."""
+
+    with _lock:
+        kept = push_settings()
+        if "relay" in body:
+            address = str(body.get("relay") or "").strip()
+            if address:
+                parsed = urllib.parse.urlsplit(address)
+                if parsed.scheme not in ("https", "http") or not \
+                        parsed.netloc or parsed.path.strip("/") == "":
+                    raise WorkbenchError(
+                        "A relay address looks like https://server/topic.")
+            kept["relay"] = address
+        if "relay_text" in body:
+            kept["relay_text"] = bool(body["relay_text"])
+        if "relay_token" in body:
+            kept["relay_token"] = str(body["relay_token"] or "").strip()
+        _write("push.json", kept)
+    return push_status()
+
+
+def relay_message(note: dict, kept: dict) -> dict:
+    """What goes to the relay for NOTE: a server, a topic and the JSON."""
+
+    parsed = urllib.parse.urlsplit(kept["relay"])
+    topic = parsed.path.strip("/").split("/")[-1]
+    title = note.get("title") or "Flash"
+    text = note.get("text") or ""
+    if not kept["relay_text"] or not text:
+        text = {"ask": "Flash is asking you something.",
+                "reply": "Flash replied."}.get(note.get("kind", ""),
+                                               "Flash has something for you.")
+    body = {"topic": topic, "title": title, "message": text,
+            "tags": TAGS.get(note.get("kind", ""), [])}
+    if note.get("chat"):
+        body["click"] = f"flash://chat/{note['chat']}"
+    root = urllib.parse.urlunsplit((parsed.scheme, parsed.netloc, "", "",
+                                    ""))
+    return {"url": root, "json": body}
+
+
+def relay(note: dict, kept: Optional[dict] = None) -> int:
+    """NOTE sent to the relay: 1 if it took it."""
+
+    kept = push_settings() if kept is None else kept
+    if not kept["relay"]:
+        return 0
+    made = relay_message(note, kept)
+    request = urllib.request.Request(  # nosec B310: an address he set
+        made["url"], data=json.dumps(made["json"]).encode(),
+        headers={"Content-Type": "application/json",
+                 **({"Authorization": f"Bearer {kept['relay_token']}"}
+                    if kept["relay_token"] else {})},
+        method="POST")
+    try:
+        with urllib.request.urlopen(  # nosec B310
+                request, timeout=RELAY_SECONDS) as answer:
+            return 1 if 200 <= answer.status < 300 else 0
+    except (OSError, ValueError):
+        return 0
 
 
 def _may_see(session: Any) -> Callable[[dict, dict], bool]:
@@ -690,6 +775,8 @@ def command(session: Any, name: str, arg: str, chat_id: str, body: dict,
             return push_status()
         if name == "push-setup":
             return push_setup(body)
+        if name == "push-relay":
+            return relay_setup(body)
         if name == "push-register":
             return push_register(body, device(), person)
         if name == "push-unregister":
