@@ -239,7 +239,7 @@ python run.py
   until you call. "Resume the music", "next song", "turn it up" and
   "turn it down" work too, on Flash's player or any app's.
 - **Where music plays**: with no service named, songs come from Apple
-  Music on a Mac and YouTube Music elsewhere (Settings > General > Music
+  Music on a Mac and YouTube Music elsewhere (Settings > Connectors > Music
   changes it). YouTube Music, Amazon Music, Pandora, Tidal, Deezer and
   SoundCloud open in your own signed-in player: YouTube Music on the
   song, the others on their search for it. "Play it on Flash Bot", "on

@@ -2425,6 +2425,7 @@ body.page-projects #dock, body.page-settings #dock, body.page-tool #dock { displ
 @keyframes grow { from { transform: scaleX(0); } }
 .settings-section { font-size: 15px; font-weight: 600; margin: 0 0 4px; }
 .settings-sub { color: var(--text-3); font-size: 14px; margin: 0 0 16px; }
+.music-box .music-card { margin-bottom: 10px; }
 .email-card { display: flex; gap: 14px; align-items: flex-start; padding: 16px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
 .email-icon { width: 36px; height: 36px; border-radius: 10px; flex: none; display: grid; place-items: center; background: var(--hover); color: var(--text-2); }
 .email-icon svg { width: 18px; height: 18px; }
@@ -12629,28 +12630,6 @@ function drawGeneral(body) {
   };
   body.insertAdjacentHTML("beforeend", `<h2 class="settings-section settings-gap">Who's talking</h2><p class="settings-sub">Flash learns your voice, and anyone else's you add, so it knows who it is talking to. A voice it doesn't know is a guest: they can ask for lights, music, timers, the weather and searches, but can't hear your mail, messages, calendar or files, and can't unlock, disarm or open anything. Doors and locks still ask before they open, whoever is talking.</p><div class="vp-box"></div>`);
   drawVoicePrint(body.querySelector(".vp-box:last-of-type"), info.voice_print || {});
-  // Music: where songs come from, and where they play, when you don't say.
-  body.insertAdjacentHTML("beforeend", `<h2 class="settings-section settings-gap">Music</h2>`);
-  const musicServiceRow = el("div", "setting-row static music-row", `<span class="what"><b>Music service</b><span>Where songs come from when you don't say. Automatic is Apple Music on a Mac and YouTube Music elsewhere. Web services open in your own signed-in player.</span></span><span class="side"><select aria-label="Music service"><option value="">Automatic</option><option value="apple_music">Apple Music</option><option value="youtube_music">YouTube Music</option><option value="youtube">YouTube</option><option value="spotify">Spotify</option><option value="amazon_music">Amazon Music</option><option value="pandora">Pandora</option><option value="tidal">Tidal</option><option value="deezer">Deezer</option><option value="soundcloud">SoundCloud</option></select></span>`);
-  const musicServicePick = musicServiceRow.querySelector("select");
-  musicServicePick.value = (info.page_prefs || {})["music-service"] ?? pref("music-service", "");
-  musicServicePick.onchange = () => {
-    savePref("music-service", musicServicePick.value);
-    toast(`Songs come from ${musicServicePick.selectedOptions[0].textContent} now`);
-  };
-  const musicOutRow = el("div", "setting-row static music-row", `<span class="what"><b>Play music on</b><span>Where music plays when you don't say. Flash Bot and AirPlay speakers play your own music, radio and YouTube. Said to Flash Bot, it plays on Flash Bot.</span></span><span class="side"><select aria-label="Play music on"><option value="">Where I ask</option></select></span>`);
-  const musicOutPick = musicOutRow.querySelector("select");
-  musicOutPick.value = pref("music-out", "");
-  command("music-outputs").then(found => {
-    musicOutPick.replaceChildren(...(found.outputs || []).map(o => { const option = document.createElement("option"); option.value = o.id; option.textContent = o.label; return option; }));
-    musicOutPick.value = found.out || "";
-  }).catch(() => { /* only "Where I ask" until Flash answers */ });
-  musicOutPick.onchange = () => {
-    savePref("music-out", musicOutPick.value);
-    toast(`Music plays on ${musicOutPick.selectedOptions[0].textContent} now`);
-  };
-  body.appendChild(musicServiceRow);
-  body.appendChild(musicOutRow);
   body.insertAdjacentHTML("beforeend", `<h2 class="settings-section settings-gap">Calls</h2>`);
   body.appendChild(monitorRow);
   body.appendChild(monitorDeviceRow);
@@ -20220,10 +20199,11 @@ async function drawConnectors(body, given = null) {
     try { c = await command("connectors"); } catch (error) { showFailure(error); return; }
   }
   if (!body.isConnected) return;
-  body.innerHTML = `<h2 class="settings-section">Connectors</h2><p class="settings-sub">Other programs' tools, through the Model Context Protocol: GitHub, Notion, a database, your files, anything with an MCP server. Each one's tools join Flash's own. A tool its server marks read-only runs straight away; any other asks you first, unless autonomous mode is on. The usual <code>mcpServers</code> config works pasted into <code></code> as it is.</p><div class="email-list conn-list"></div><div class="buttons email-buttons"></div><div class="conn-form-host"></div><div class="cal-box"></div><div class="home-box"></div><div class="headphone-box"></div>`;
+  body.innerHTML = `<h2 class="settings-section">Connectors</h2><p class="settings-sub">Other programs' tools, through the Model Context Protocol: GitHub, Notion, a database, your files, anything with an MCP server. Each one's tools join Flash's own. A tool its server marks read-only runs straight away; any other asks you first, unless autonomous mode is on. The usual <code>mcpServers</code> config works pasted into <code></code> as it is.</p><div class="email-list conn-list"></div><div class="buttons email-buttons"></div><div class="conn-form-host"></div><div class="cal-box"></div><div class="home-box"></div><div class="music-box"></div><div class="headphone-box"></div>`;
   body.querySelectorAll(".settings-sub code")[1].textContent = shortPath(c.path);
   drawCalendarSettings(body.querySelector(".cal-box"));
   drawSmartHome(body.querySelector(".home-box"));
+  drawMusic(body.querySelector(".music-box"));
   drawHeadphones(body.querySelector(".headphone-box"));
   const list = body.querySelector(".conn-list");
   for (const server of c.connectors) list.appendChild(connectorCard(body, server));
@@ -20243,6 +20223,39 @@ async function drawConnectors(body, given = null) {
   if (c.connectors.some((s) => s.state === "starting")) {
     setTimeout(() => { if (body.isConnected && settingsTab === "connectors") drawConnectors(body); }, 1000);
   }
+}
+
+// Music: Flash's own player, where songs come from and where they play
+// when you don't say.
+function drawMusic(box) {
+  if (!box.isConnected) return;
+  box.innerHTML = `<h2 class="settings-section settings-gap">Music</h2><p class="settings-sub">Apple Music on a Mac, and YouTube Music, Amazon Music, Pandora, Tidal, Deezer or SoundCloud in your own signed-in player. Flash's own player sends your music, radio and YouTube to Flash Bot, this computer or AirPlay. Say “play it on Flash Bot” or “move it to the kitchen”.</p>
+    <div class="email-card music-card"><span class="email-icon">${icon("music")}</span><span class="what"><span class="name-row"><b>Flash's player</b><span class="state">Checking…</span></span><span class="said"></span></span><span class="email-actions"></span></div>`;
+  const card = box.querySelector(".music-card");
+  const serviceRow = el("div", "setting-row static music-row", `<span class="what"><b>Music service</b><span>Where songs come from when you don't say. Automatic is Apple Music on a Mac and YouTube Music elsewhere. Web services open in your own signed-in player.</span></span><span class="side"><select aria-label="Music service"><option value="">Automatic</option><option value="apple_music">Apple Music</option><option value="youtube_music">YouTube Music</option><option value="youtube">YouTube</option><option value="spotify">Spotify</option><option value="amazon_music">Amazon Music</option><option value="pandora">Pandora</option><option value="tidal">Tidal</option><option value="deezer">Deezer</option><option value="soundcloud">SoundCloud</option></select></span>`);
+  const servicePick = serviceRow.querySelector("select");
+  servicePick.value = pref("music-service", "");
+  servicePick.onchange = () => {
+    savePref("music-service", servicePick.value);
+    toast(`Songs come from ${servicePick.selectedOptions[0].textContent} now`);
+  };
+  const outRow = el("div", "setting-row static music-row", `<span class="what"><b>Play music on</b><span>Where music plays when you don't say. Flash Bot and AirPlay speakers play your own music, radio and YouTube. Said to Flash Bot, it plays on Flash Bot.</span></span><span class="side"><select aria-label="Play music on"><option value="">Where I ask</option></select></span>`);
+  const outPick = outRow.querySelector("select");
+  outPick.value = pref("music-out", "");
+  outPick.onchange = () => {
+    savePref("music-out", outPick.value);
+    toast(`Music plays on ${outPick.selectedOptions[0].textContent} now`);
+  };
+  box.append(serviceRow, outRow);
+  command("music-outputs").then(found => {
+    if (!box.isConnected) return;
+    outPick.replaceChildren(...(found.outputs || []).map(o => new Option(o.label, o.id)));
+    outPick.value = found.out || "";
+    card.querySelector(".state").textContent = found.ready ? "Needs ffmpeg" : "Ready";
+    const robots = (found.outputs || []).filter(o => o.id.startsWith("bot:")).length;
+    const airplay = (found.outputs || []).filter(o => o.id.startsWith("airplay:")).length;
+    card.querySelector(".said").textContent = found.ready || `Plays on this computer${robots ? `, ${robots} Flash Bot${robots === 1 ? "" : "s"}` : ""}${airplay ? ` and ${airplay} AirPlay speaker${airplay === 1 ? "" : "s"}` : ""}.`;
+  }).catch(() => { card.querySelector(".state").textContent = ""; });
 }
 
 // Supported Bluetooth headphones are discovered on the computer running Flash.

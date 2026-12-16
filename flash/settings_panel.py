@@ -1036,15 +1036,6 @@ GENERAL = Page("general", "General", [
                  "Recording your voice print uses the page's microphone, "
                  "so it's done in the page."),
     ]),
-    Section("Music", [
-        _pref("general.music-service", "Music service",
-              "Where songs come from when you don't say: Automatic is "
-              "Apple Music on a Mac and YouTube Music elsewhere.",
-              "music-service", "", _music_services),
-        _pref("general.music-out", "Play music on",
-              "Where music plays when you don't say. Said to Flash Bot, it "
-              "plays on Flash Bot.", "music-out", "", _music_outs),
-    ]),
     Section("Calls", [
         _read_switch("general.call-monitor", "Hear calls on this computer",
                      "Flash listens in on calls to take notes.",
@@ -1601,6 +1592,18 @@ CONNECTORS = Page("connectors", "Connectors", [
                 "Two hours, like 22-7.", kind="text",
                 read=lambda p: p.read("home-alerts").get("quiet") or "",
                 write=lambda p, v: p.run("home-alerts", quiet=v)),
+    ]),
+    Section("Music", [
+        Setting("connectors.music", "Flash's player", kind="info",
+                read=lambda p: p.read("music-outputs").get("ready") or
+                "Ready. Plays on Flash Bot, this computer and AirPlay."),
+        _pref("connectors.music-service", "Music service",
+              "Where songs come from when you don't say: Automatic is "
+              "Apple Music on a Mac and YouTube Music elsewhere.",
+              "music-service", "", _music_services),
+        _pref("connectors.music-out", "Play music on",
+              "Where music plays when you don't say. Said to Flash Bot, it "
+              "plays on Flash Bot.", "music-out", "", _music_outs),
     ]),
 ])
 

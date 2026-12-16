@@ -7801,7 +7801,8 @@ def command(session: Session, body: dict, browser: str = "") -> dict:
         from .page_prefs import read as read_prefs
 
         return {"outputs": own_player.outputs(),
-                "out": read_prefs().get("music-out", "")}
+                "out": read_prefs().get("music-out", ""),
+                "ready": own_player.ready()}
 
     if name == "music":
         from . import player as own_player
