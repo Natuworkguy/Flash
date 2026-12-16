@@ -1958,6 +1958,14 @@ body.empty:not(.on-page) #project-btn { display: inline-flex; }
 #incognito-note svg { width: 16px; height: 16px; flex: none; }
 .chat .open .incog { display: inline-flex; flex: none; margin-right: 6px; color: var(--text-3); }
 .chat .open .incog svg { width: 13px; height: 13px; }
+/* A Flash shared by a team: a chat the team sees, and the Team page. */
+.team-list { display: flex; flex-direction: column; gap: 10px; margin-top: 12px; }
+.team-list .setting-row .side { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.team-form { display: flex; flex-direction: column; gap: 12px; margin-top: 12px; max-width: 420px; }
+.team-form .field { margin: 0; }
+.team-form .row { display: flex; gap: 8px; justify-content: flex-start; flex-wrap: wrap; }
+.team-link { display: flex; gap: 8px; align-items: center; margin-top: 12px; flex-wrap: wrap; }
+.team-link code { padding: 8px 10px; border-radius: 8px; background: var(--bg-2, rgba(128,128,128,.12)); word-break: break-all; }
 @keyframes think-glow { 50% { filter: drop-shadow(0 0 4px color-mix(in srgb, var(--accent) 70%, transparent)); } }
 #auto-btn.on { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 45%, transparent); background: color-mix(in srgb, var(--accent) 10%, transparent); }
 #auto-btn.ultra { color: var(--del); border-color: color-mix(in srgb, var(--del) 55%, transparent); background: color-mix(in srgb, var(--del) 12%, transparent); }
@@ -5672,6 +5680,8 @@ let focusedIndex = -1;
 let models = [];
 let favorites = [];        // the models pinned to the top on this host
 let projects = [];         // { id, name, path, instructions, created }
+let me = { team: false, id: "owner", role: "owner", name: "" }; // who this page is, on a team
+let team = [];             // everyone on a team: { id, name, role }
 let hosts = [];            // { name, url, up }
 let attached = [];         // what goes with the next message: { name, size, image, url, id, uploading, node }
 // Recording needs a secure page: this computer, or HTTPS.
@@ -11413,10 +11423,13 @@ function showSettings(tab) {
 
 function drawSettings() {
   if (settingsTab === "developer" && !devOn()) settingsTab = "general";
+  // A member of a team keeps their own memory, and sees the team; the rest is for those who run Flash.
+  if (isMember() && !["memory", "people"].includes(settingsTab)) settingsTab = "memory";
   $("#title").textContent = "Settings";
   document.title = "Settings · Flash";
   const page = el("div", "page settings");
-  page.innerHTML = `<div class="page-head"><h1>Settings</h1><label class="settings-search">${icon("search")}<input type="search" placeholder="Search settings" aria-label="Search settings" autocomplete="off" spellcheck="false"></label></div><div class="tabs" role="tablist"><span class="thumb"></span><button type="button" role="tab" data-tab="general">General</button><button type="button" role="tab" data-tab="usage">Usage</button><button type="button" role="tab" data-tab="memory">Memory</button><button type="button" role="tab" data-tab="email">Email</button><button type="button" role="tab" data-tab="connectors">Connectors</button><button type="button" role="tab" data-tab="security">Security</button>${devOn() ? '<button type="button" role="tab" data-tab="developer">Developer</button>' : ""}</div><div class="tab-body"></div>`;
+  page.innerHTML = `<div class="page-head"><h1>Settings</h1><label class="settings-search">${icon("search")}<input type="search" placeholder="Search settings" aria-label="Search settings" autocomplete="off" spellcheck="false"></label></div><div class="tabs" role="tablist"><span class="thumb"></span><button type="button" role="tab" data-tab="general">General</button><button type="button" role="tab" data-tab="usage">Usage</button><button type="button" role="tab" data-tab="memory">Memory</button><button type="button" role="tab" data-tab="email">Email</button><button type="button" role="tab" data-tab="connectors">Connectors</button><button type="button" role="tab" data-tab="security">Security</button><button type="button" role="tab" data-tab="people">People</button>${devOn() ? '<button type="button" role="tab" data-tab="developer">Developer</button>' : ""}</div><div class="tab-body"></div>`;
+  if (isMember()) for (const b of page.querySelectorAll(".tabs button[data-tab]")) if (!["memory", "people"].includes(b.dataset.tab)) b.remove();
   messagesEl.appendChild(page);
   const tabs = page.querySelector(".tabs");
   const thumb = tabs.querySelector(".thumb");
@@ -11446,7 +11459,7 @@ function drawSettings() {
     const old = page.querySelector(".tab-body");
     const body = el("div", "tab-body");
     old.replaceWith(body);
-    ({ general: drawGeneral, usage: drawUsage, memory: drawMemory, email: drawEmail, connectors: drawConnectors, security: drawSecurity, developer: drawDeveloper })[tab](body);
+    ({ general: drawGeneral, usage: drawUsage, memory: drawMemory, email: drawEmail, connectors: drawConnectors, security: drawSecurity, people: drawPeople, developer: drawDeveloper })[tab](body);
   };
   tabs.onclick = (e) => {
     const b = e.target.closest("button");
@@ -11457,7 +11470,7 @@ function drawSettings() {
 
   // Search: every tab drawn once, live (each control still works), with only what matches shown.
   const search = page.querySelector(".settings-search input");
-  const DRAW = { general: drawGeneral, usage: drawUsage, memory: drawMemory, email: drawEmail, connectors: drawConnectors, security: drawSecurity, developer: drawDeveloper };
+  const DRAW = { general: drawGeneral, usage: drawUsage, memory: drawMemory, email: drawEmail, connectors: drawConnectors, security: drawSecurity, people: drawPeople, developer: drawDeveloper };
   let found = null, timer = 0;
   const run = () => {
     const q = search.value.trim().toLowerCase();
@@ -19361,6 +19374,122 @@ async function drawRouting(body, given) {
   box.appendChild(list);
 }
 
+// People: this Flash shared by a team of people, each with an account of their own.
+const TEAM_MODES = [["ask", "Ask before every command"], ["careful", "Careful: ask before risky ones"], ["auto", "Auto: run without asking"], ["ultra", "UltraAuto"]];
+const ROLE_NAMES = { owner: "Owner", admin: "Admin", member: "Member" };
+
+async function drawPeople(body) {
+  let r;
+  try { r = await command("people"); } catch (error) { showFailure(error); return; }
+  if (!body.isConnected && !body.closest(".search-body")) return;
+  body.innerHTML = "";
+  const you = r.me || me;
+  if (!you.team) {
+    body.innerHTML = `<h2 class="settings-section">Share Flash with a team</h2><p class="settings-sub">Invite people to use this Flash, each with a name and password of their own. Their chats, projects, memory and look are private to them until they share a chat or project. Everything you have now stays yours. Anyone you invite can have Flash run commands on this computer, within the mode you allow members.</p>`;
+    const form = body.appendChild(el("form", "team-form", `<label class="field"><span>What should the team call you?</span><input maxlength="40" required></label><div class="row"><button class="btn primary">Turn on</button></div>`));
+    form.onsubmit = async (e) => {
+      e.preventDefault();
+      try { await command("people-on", form.querySelector("input").value); toast("This Flash is shared with a team now"); drawPeople(body); }
+      catch (error) { showFailure(error); }
+    };
+    return;
+  }
+  const admin = you.role !== "member";
+  body.innerHTML = `<h2 class="settings-section">You</h2><p class="settings-sub">Signed in as <b></b>, ${ROLE_NAMES[you.role].toLowerCase()} of this Flash's team.</p>`;
+  body.querySelector(".settings-sub b").textContent = you.name;
+  const mine = body.appendChild(el("form", "team-form", `<label class="field"><span>Your name</span><input maxlength="40" required></label><div class="row"><button class="btn">Save name</button></div>`));
+  mine.querySelector("input").value = you.name;
+  mine.onsubmit = async (e) => {
+    e.preventDefault();
+    try { await command("people-rename", mine.querySelector("input").value); toast("Name saved"); }
+    catch (error) { showFailure(error); }
+  };
+  if (you.role !== "owner") {
+    const pw = body.appendChild(el("form", "team-form", `<label class="field"><span>Current password</span><input type="password" autocomplete="current-password" required></label><label class="field"><span>New password</span><input type="password" autocomplete="new-password" minlength="8" required></label><div class="row"><button class="btn">Change password</button><button class="btn" type="button">Sign out here</button></div>`));
+    const [old, next] = pw.querySelectorAll("input");
+    pw.onsubmit = async (e) => {
+      e.preventDefault();
+      try { await command("people-password", "", null, { old: old.value, password: next.value }); old.value = next.value = ""; toast("Password changed"); }
+      catch (error) { showFailure(error); }
+    };
+    pw.querySelector("button[type=button]").onclick = async () => {
+      try { await command("people-sign-out"); } catch (_) { /* signed out either way */ }
+      location.reload();
+    };
+  }
+
+  body.appendChild(el("h2", "settings-section settings-gap", "People"));
+  body.appendChild(el("p", "settings-sub", admin ? "Each person signs in at this Flash's address with their own name and password. Taking someone off the team signs them out at once." : "Everyone who shares this Flash."));
+  const list = body.appendChild(el("div", "team-list"));
+  for (const p of r.people || []) {
+    const row = list.appendChild(el("div", "setting-row static", `<span class="what"><b></b><span></span></span><span class="side"></span>`));
+    row.querySelector("b").textContent = p.id === you.id ? `${p.name} (you)` : p.name;
+    row.querySelector(".what span").textContent = ROLE_NAMES[p.role] || p.role;
+    const side = row.querySelector(".side");
+    const manage = p.role !== "owner" && p.id !== you.id && (you.role === "owner" || p.role === "member");
+    if (!manage || !admin) continue;
+    if (you.role === "owner") {
+      const role = side.appendChild(el("button", "btn", p.role === "admin" ? "Make member" : "Make admin"));
+      role.type = "button";
+      role.onclick = async () => {
+        try { await command("people-role", p.id, null, { role: p.role === "admin" ? "member" : "admin" }); drawPeople(body); }
+        catch (error) { showFailure(error); }
+      };
+    }
+    const off = side.appendChild(el("button", "btn danger", "Remove"));
+    off.type = "button";
+    off.onclick = async () => {
+      if (!(await confirmPop(off, { title: `Take ${p.name} off the team?`, text: "They are signed out at once and can't sign in again. Their chats stay on this computer.", yes: "Remove" }))) return;
+      try { await command("people-remove", p.id); drawPeople(body); }
+      catch (error) { showFailure(error); }
+    };
+  }
+  if (!admin) return;
+
+  body.appendChild(el("h2", "settings-section settings-gap", "Invite someone"));
+  body.appendChild(el("p", "settings-sub", `Send them the link. It works once, for ${7} days, and they pick their own name and password. They need to reach this Flash: on your network, or through a tunnel from Settings, Security.`));
+  const invite = body.appendChild(el("div", "team-form", `<div class="row"><button class="btn primary" type="button" data-role="member">Invite a member</button>${you.role === "owner" ? '<button class="btn" type="button" data-role="admin">Invite an admin</button>' : ""}${r.invites ? `<button class="btn" type="button" data-cancel>Cancel ${r.invites} open invite${r.invites === 1 ? "" : "s"}</button>` : ""}</div>`));
+  const shown = invite.appendChild(el("div", "team-link"));
+  for (const b of invite.querySelectorAll("button[data-role]")) b.onclick = async () => {
+    try {
+      const got = await command("people-invite", b.dataset.role);
+      const base = (got.addresses || [])[0] || location.origin;
+      const link = `${base.replace(/\/$/, "")}${got.path}`;
+      shown.innerHTML = "<code></code>";
+      shown.querySelector("code").textContent = link;
+      const copy = shown.appendChild(el("button", "btn", "Copy link"));
+      copy.type = "button";
+      copy.onclick = () => navigator.clipboard.writeText(link).then(() => toast("Invite link copied"), showFailure);
+    } catch (error) { showFailure(error); }
+  };
+  const cancel = invite.querySelector("button[data-cancel]");
+  if (cancel) cancel.onclick = async () => { try { await command("people-invites-cancel"); drawPeople(body); } catch (error) { showFailure(error); } };
+
+  if (you.role !== "owner") return;
+  body.appendChild(el("h2", "settings-section settings-gap", "What members may run"));
+  body.appendChild(el("p", "settings-sub", "A member's chats never ask less than this before Flash runs commands or edits files, whatever mode they pick. Admins and you go by your own settings."));
+  const modes = body.appendChild(el("div", "team-list"));
+  for (const [mode, label] of TEAM_MODES) {
+    const row = modes.appendChild(el("button", "setting-row", `<span class="what"><b></b></span><span class="switch" aria-hidden="true"></span>`));
+    row.type = "button";
+    row.setAttribute("role", "radio");
+    row.setAttribute("aria-checked", you.member_mode === mode);
+    row.querySelector("b").textContent = label;
+    row.onclick = async () => {
+      try { await command("people-member-mode", mode); drawPeople(body); }
+      catch (error) { showFailure(error); }
+    };
+  }
+  body.appendChild(el("h2", "settings-section settings-gap", "Stop sharing"));
+  const stop = body.appendChild(el("div", "setting-row static", `<span class="what"><b>Back to Flash for one</b><span>Everyone else is signed out at once. Their accounts and chats are kept, for turning sharing on again.</span></span><span class="side"></span>`));
+  const off = stop.querySelector(".side").appendChild(el("button", "btn danger", "Stop sharing"));
+  off.type = "button";
+  off.onclick = async () => {
+    if (!(await confirmPop(off, { title: "Stop sharing this Flash?", text: "Everyone else is signed out at once.", yes: "Stop sharing" }))) return;
+    try { await command("people-off"); drawPeople(body); } catch (error) { showFailure(error); }
+  };
+}
+
 // Security: every browser signed in with the link, each one signed out
 // on its own, or all but this one at once with a new link.
 async function drawSecurity(body) {
@@ -24614,6 +24743,7 @@ function apply(event) {
   extEmit(event);
   // A reply finished while you were away.
   if (event.type === "stats") tabMark.missed();
+  if (event.type === "people") { refreshLite(); if (view === "settings" && settingsTab === "people") { const b = document.querySelector(".settings .tab-body"); if (b && !b.contains(document.activeElement)) drawPeople(b); } return; }
   if (event.type === "chats" || event.type === "status" || event.type === "projects") { if (event.type === "status") refreshSetup(true); refreshLite(); return; }
   if (event.type === "music") { onMusic(event); return; }
   if (event.type === "clock") { clockRefresh(); return; }
@@ -24847,6 +24977,7 @@ async function loadState() {
   // A palette an extension brings is only known once the server says.
   if (!PALETTES.some((p) => p.id === look.palette)) applyLook();
   projects = state.projects || [];
+  takeTeam(state);
   if (state.words && state.words.length) words = state.words;
   if (state.emojis) emojis = state.emojis;
   sparkList = state.sparks || [];
@@ -24913,6 +25044,17 @@ function showSharedPref(key, value) {
 }
 
 let liteTimer = null;
+// Who this page is, and everyone on the team, on a Flash shared by one.
+function takeTeam(state) {
+  if (state.me) me = state.me;
+  team = state.team || [];
+  document.body.classList.toggle("team-member", me.team && me.role === "member");
+}
+
+const isMember = () => me.team && me.role === "member";
+const personName = (id) => (team.find((p) => p.id === id) || {}).name || "";
+const chatIsMine = (chat) => !me.team || (chat.owner || "owner") === me.id;
+
 function refreshLite() {
   clearTimeout(liteTimer);
   liteTimer = setTimeout(async () => {
@@ -24922,11 +25064,12 @@ function refreshLite() {
     takeSharedPrefs();
     if (!PALETTES.some((p) => p.id === look.palette)) applyLook();
     projects = state.projects || [];
+    takeTeam(state);
     sparkList = state.sparks || [];
     const ids = state.chats.map((c) => c.id);
     for (const c of state.chats) {
       const known = chats.get(c.id);
-      if (known) Object.assign(known, { title: c.title, busy: c.busy && !known.stopping, queued: c.queued && !known.stopping, pending: c.pending || [], project: c.project, projects: c.projects || [], spark: c.spark, model: c.model || "", updated: c.updated, waiting: c.waiting || [], pinned: c.pinned, archived: !!c.archived });
+      if (known) Object.assign(known, { title: c.title, busy: c.busy && !known.stopping, queued: c.queued && !known.stopping, pending: c.pending || [], project: c.project, projects: c.projects || [], spark: c.spark, model: c.model || "", updated: c.updated, waiting: c.waiting || [], pinned: c.pinned, archived: !!c.archived, owner: c.owner, shared: !!c.shared });
       else chats.set(c.id, { ...c, log: [], partial: "", thinking: "" });
     }
     for (const id of [...chats.keys()]) if (!ids.includes(id)) chats.delete(id);
@@ -25160,6 +25303,11 @@ function renderChats() {
     if (chat.incognito) {
       const mark = el("span", "incog", icon("eyeOff"));
       mark.title = "Incognito: not saved";
+      open.prepend(mark);
+    }
+    if (me.team && chat.shared) {
+      const mark = el("span", "incog", icon("users"));
+      mark.title = chatIsMine(chat) ? "Shared with the team" : `Shared by ${personName(chat.owner) || "someone on the team"}`;
       open.prepend(mark);
     }
     const withSpark = sparkOf(chat.spark);
@@ -28889,17 +29037,30 @@ function chatRowMenu(id, anchor) {
   openMenu(anchor, [
     { act: "pin", html: icon(chat.pinned ? "unpin" : "pin") + `<span>${chat.pinned ? "Unpin" : "Pin"}</span>` },
     { act: "rename", html: icon("edit") + "<span>Rename</span>" },
+    ...(me.team && chatIsMine(chat) && !chat.incognito ? [{ act: "share", rule: true, html: icon("users") + `<span>${chat.shared ? "Make private" : "Share with the team"}</span>` }] : []),
     { act: "md", rule: true, html: icon("download") + "<span>Download as Markdown</span>" },
     { act: "json", html: icon("download") + "<span>Download as JSON</span>" },
     { act: "archive", rule: true, html: icon("archive") + `<span>${chat.archived ? "Unarchive" : "Archive"}</span>` },
-    { act: "delete", cls: "danger", html: icon("x") + "<span>Delete</span>" },
+    ...(chatIsMine(chat) ? [{ act: "delete", cls: "danger", html: icon("x") + "<span>Delete</span>" }] : []),
   ].filter((r) => !(r.act === "pin" && chat.archived)), (row) => {
     if (row.act === "pin") pinChat(id);
     else if (row.act === "rename") { const r = document.querySelector(`#chats .chat[data-chat="${id}"]`); if (r) renameInSide(id, r); }
     else if (row.act === "md" || row.act === "json") downloadChat(id, row.act);
+    else if (row.act === "share") shareChat(id);
     else if (row.act === "archive") archiveChat(id);
     else if (row.act === "delete") deleteChat(id, anchor);
   }, "", true);
+}
+
+// On a team: the chat for everyone on it to see and write in, or for its
+// own person again.
+async function shareChat(id = current) {
+  const chat = chats.get(id);
+  if (!chat) return;
+  try { chat.shared = (await command("chat-share", chat.shared ? "off" : "on", id)).shared; }
+  catch (error) { showFailure(error); return; }
+  renderChats();
+  toast(chat.shared ? "Shared with the team" : "Only you can see it now");
 }
 
 async function pinChat(id = current) {

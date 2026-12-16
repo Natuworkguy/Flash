@@ -381,6 +381,10 @@ class Project:
     # More folders it takes in, besides PATH: a backend beside its
     # frontend, a docs repo. Worked on by their full paths.
     folders: list[str] = field(default_factory=list)
+    # On a Flash shared by a team (people.py): whose it is, "" for the
+    # owner of Flash, and whether the whole team sees it and its chats.
+    owner: str = ""
+    shared: bool = False
 
 
 # How many folders a project can take in besides its main one.
@@ -451,6 +455,7 @@ def _save_projects(listed: list[Project]) -> None:
 
 def create_project(
     name: str, path: str, instructions: str = "", folders: Any = (),
+    owner: str = "",
 ) -> Project:
     folder = _folder(path)
     made = Project(
@@ -459,6 +464,7 @@ def create_project(
         path=folder,
         instructions=_instructions(instructions),
         folders=_folders(folders, folder),
+        owner=owner,
     )
     with _lock:
         _save_projects([*projects(), made])
@@ -483,6 +489,8 @@ def update_project(project_id: str, **changes: Any) -> Project:
             found.name = _name(changes["name"], found.path)
         if "instructions" in changes:
             found.instructions = _instructions(changes["instructions"])
+        if "shared" in changes:
+            found.shared = bool(changes["shared"])
 
         _save_projects(listed)
     return found

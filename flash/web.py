@@ -93,6 +93,7 @@ from . import (
     modelchain,
     page_prefs,
     paths,
+    people,
     pings,
     progress,
     providers,
@@ -751,6 +752,67 @@ SIGNED_OUT_PAGE = EXPIRED_PAGE.replace(
 )
 
 
+# On a Flash shared by a team: signing in with a name and password, and
+# joining with an invite (people.py). JOIN is set for an invite's link.
+TEAM_PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Flash</title><style>
+body{margin:0;min-height:100vh;display:grid;place-items:center;
+background:#262624;color:#f5f4ef;font:15px/1.6 -apple-system,system-ui,
+sans-serif;padding:24px;box-sizing:border-box}
+@media (prefers-color-scheme:light){body{background:#faf9f5;color:#1f1e1d}
+input{background:#fff!important;color:#1f1e1d!important}}
+form{width:min(100%,360px);display:flex;flex-direction:column;gap:16px}
+h1{font-size:22px;margin:0}p{margin:0;opacity:.7}
+label{display:flex;flex-direction:column;gap:6px;font-size:13px;
+font-weight:600}
+input{font:inherit;font-weight:400;padding:10px 12px;border-radius:10px;
+border:1px solid rgba(128,128,128,.4);background:#1f1e1d;color:#f5f4ef}
+.row{display:flex;gap:12px;justify-content:flex-start;margin-top:4px}
+button{font:inherit;font-weight:600;border:0;border-radius:12px;
+padding:10px 18px;background:#d97757;color:#fff;cursor:pointer}
+button:disabled{opacity:.6;cursor:default}
+#said{min-height:1.6em;font-size:13px;opacity:1;color:#e5534b}
+</style></head><body><form id="f" autocomplete="on">
+<h1 id="head">Sign in to Flash</h1>
+<p id="sub">This Flash is shared by a team. Sign in with your name and
+password.</p>
+<label>Your name<input id="name" name="username" autocomplete="username"
+required maxlength="40"></label>
+<label>Password<input id="password" name="password" type="password"
+autocomplete="current-password" required minlength="8"></label>
+<div class="row"><button id="go">Sign in</button></div>
+<p id="said" role="status"></p>
+</form><script>
+(() => {
+  const code = new URLSearchParams(location.search).get("code") || "";
+  const join = location.pathname === "/join" && code;
+  if (join) {
+    document.getElementById("head").textContent = "Join Flash";
+    document.getElementById("sub").textContent = "You were invited to share this Flash with a team. Pick the name they will know you by, and a password of at least 8 characters.";
+    document.getElementById("password").autocomplete = "new-password";
+    document.getElementById("go").textContent = "Join";
+  }
+  const form = document.getElementById("f");
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    const go = document.getElementById("go"), said = document.getElementById("said");
+    go.disabled = true; said.textContent = "";
+    try {
+      const r = await fetch(join ? "/api/join" : "/api/signin", {
+        method: "POST", credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ code, name: document.getElementById("name").value, password: document.getElementById("password").value }),
+      });
+      const out = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(out.error || "That didn't work.");
+      location.replace("/");
+    } catch (error) { said.textContent = error.message; go.disabled = false; }
+  };
+})();
+</script></body></html>"""
+
+
 # --- Events --------------------------------------------------------------
 
 
@@ -790,8 +852,13 @@ class Hub:
 
     def notes_after(self, since: int) -> dict:
         with self._lock:
-            return {"notes": [n for n in self.notes if n["id"] > since],
-                    "last": self.note_seq}
+            notes = [n for n in self.notes if n["id"] > since]
+            last = self.note_seq
+        if self.allows is not None:
+            # Only those about chats the one asking may see.
+            notes = [n for n in notes if not n.get("chat")
+                     or self.allows(None, {"chat": n["chat"]})]
+        return {"notes": notes, "last": last}
 
     def watched(self) -> bool:
         """Whether any page is open on this server to see an event."""
@@ -803,6 +870,10 @@ class Hub:
     # device): set by the session, so an event "to" one device reaches only
     # it (and the pages, which show everything).
     device_of: Optional[Callable[[str], str]] = None
+    # Whether the browser holding a key (None: whoever this thread works
+    # for) may see an event: on a server shared by a team, one about a
+    # chat goes only to the people who can see that chat (people.py).
+    allows: Optional[Callable[[Optional[str], dict], bool]] = None
 
     def subscribe(self, owner: str = "") -> Queue:
         queue: Queue = Queue()
@@ -854,6 +925,9 @@ class Hub:
                     device = self.device_of(owner)
                     if device and device != to:
                         continue  # meant for another device
+                if event.get("chat") and self.allows is not None \
+                        and not self.allows(owner, event):
+                    continue  # someone else's private chat
                 queue.put(event)
         return event
 
@@ -940,6 +1014,11 @@ class Chat:
     # Never written to disk, and nothing in it is learned from: gone when
     # deleted, when Flash stops, or after a quiet day (incognito.py).
     incognito: bool = False
+    # On a Flash shared by a team (people.py): whose it is, "" for the
+    # owner of Flash, and whether everyone on the team may see it and
+    # write in it, or only that person.
+    owner: str = ""
+    shared: bool = False
 
     def projects(self) -> list[str]:
         """Every project it is in, the one it works in first."""
@@ -969,6 +1048,8 @@ class Chat:
             "worktree": self.worktree,
             "incognito": self.incognito,
             "forks": len(self.forks),
+            "owner": self.owner or people.OWNER,
+            "shared": self.shared,
             # What it is waiting for, while it is: a clock in the list.
             "waiting": [w.what for w in waits.for_chat(self.id)
                         if w.status == waits.WAITING],
@@ -997,6 +1078,8 @@ class Chat:
             "model": self.model,
             "mode": self.mode,
             "worktree": self.worktree,
+            **({"owner": self.owner} if self.owner else {}),
+            **({"shared": True} if self.shared else {}),
         }
 
     @classmethod
@@ -1021,7 +1104,36 @@ class Chat:
             model=str(data.get("model") or ""),
             mode=_chat_mode(data.get("mode")),
             worktree=str(data.get("worktree") or ""),
+            owner=str(data.get("owner") or ""),
+            shared=bool(data.get("shared")),
         )
+
+
+def _maker() -> str:
+    """Who what is made now belongs to: the person this thread works
+    for on a Flash shared by a team, "" for the owner of Flash."""
+
+    person = people.current()
+    return "" if person in (None, people.OWNER) else person
+
+
+def _project(project_id: str) -> Optional["workspace.Project"]:
+    """The project PROJECT_ID, if whoever this thread works for may see
+    it."""
+
+    found = workspace.project(project_id)
+    if found is None or not people.can_see(found.owner, found.shared):
+        return None
+    return found
+
+
+def arg_on(value: Any) -> bool:
+    return str(value).strip().lower() in ("1", "true", "on", "yes")
+
+
+def visible_projects() -> list["workspace.Project"]:
+    return [p for p in workspace.projects()
+            if people.can_see(p.owner, p.shared)]
 
 
 def set_chat_projects(session: "Session", chat: Chat, ids: Any) -> dict:
@@ -1037,7 +1149,7 @@ def set_chat_projects(session: "Session", chat: Chat, ids: Any) -> dict:
         key = str(key or "").strip()
         if not key or key in wanted:
             continue
-        if workspace.project(key) is None:
+        if _project(key) is None:
             raise ValueError(f"There is no project {key!r}.")
         wanted.append(key)
     home = wanted[0] if wanted else ""
@@ -1063,6 +1175,28 @@ def _chat_mode(said: Any) -> str:
 
     said = str(said or "").strip().lower()
     return said if said in _tools().TURN_MODES else ""
+
+
+def turn_person(chat: Chat) -> Optional[str]:
+    """Who CHAT's turn running now is for, on a Flash shared by a team:
+    whoever sent its message, or the chat's own person for a turn nobody
+    sent. None (Flash itself) with no team."""
+
+    if not people.enabled():
+        return None
+    return (extensions.turn_from.get(chat.id) or {}).get("person") \
+        or chat.owner or people.OWNER
+
+
+def turn_mode(chat: Chat, person: Optional[str]) -> str:
+    """The mode CHAT's turn goes by for PERSON: its own, held to what the
+    owner lets members use."""
+
+    if person is None:
+        return chat.mode
+    from . import ai  # deferred: ai imports half of Flash
+
+    return people.mode_for(person, chat.mode, ai.mode())
 
 
 def chat_model(chat: Optional[Chat]) -> str:
@@ -1278,10 +1412,11 @@ class Access:
             return bool(key) and _hashed(key) in self._gone
 
     def sign_in(self, address: str, agent: str, product: str = "",
-                extension: str = "") -> str:
+                extension: str = "", person: str = "") -> str:
         """Sign a browser in, and give back the key for its cookie.
         PRODUCT: what a paired device says it is ("watchOS", "FlashBot/0.1");
-        EXTENSION: the one whose code it paired with, whose device it is."""
+        EXTENSION: the one whose code it paired with, whose device it is;
+        PERSON: who on a team signed in with it ("" for the owner)."""
 
         key = secrets.token_urlsafe(24)
         now = time.time()
@@ -1294,6 +1429,8 @@ class Access:
                 "seen": now,
                 **({"product": product[:AGENT_CHARS]} if product else {}),
                 **({"ext": extension[:64]} if extension else {}),
+                **({"person": person}
+                   if person and person != people.OWNER else {}),
             }
             while len(self._browsers) > MAX_BROWSERS:
                 stalest = min(
@@ -1367,6 +1504,17 @@ class Access:
         self.remember()
         return keys
 
+    def sign_out_person(self, person: str) -> list[str]:
+        """Sign out every browser PERSON signed in with."""
+
+        with self._lock:
+            keys = [k for k, b in self._browsers.items()
+                    if b.get("person") == person]
+            for key in keys:
+                self._drop(key)
+        self.remember()
+        return keys
+
     def sign_out_others(self, keep: str) -> list[str]:
         """Sign out every browser but KEEP's, and end the link.
 
@@ -1390,11 +1538,14 @@ class Access:
             self.token = secrets.token_urlsafe(24)
             return self.token
 
-    def listing(self, current: str, watching: set) -> list[dict]:
-        """The signed-in browsers, as the page shows them, newest first."""
+    def listing(self, current: str, watching: set,
+                only: Optional[Callable[[dict], bool]] = None) -> list[dict]:
+        """The signed-in browsers, as the page shows them, newest first;
+        those ONLY says yes to, when it is given."""
 
         with self._lock:
-            items = list(self._browsers.items())
+            items = [(k, b) for k, b in self._browsers.items()
+                     if only is None or only(b)]
         mine = _hashed(current) if current else ""
         live = {_hashed(w) for w in watching if w}
         shown = [
@@ -1420,6 +1571,9 @@ class Access:
                 "extension": b.get("ext", ""),
                 "said": b.get("product", "")
                 if DEVICE_AGENT in b.get("agent", "") else "",
+                # Who on a team it is, "" for the owner's own.
+                "person": people.name_of(b["person"])
+                if b.get("person") else "",
             }
             for key, b in items
         ]
@@ -1944,6 +2098,7 @@ class Session:
         # restarted after an update takes over the old one's (Server).
         self.access = Access()
         self.hub.device_of = self._device_id
+        self.hub.allows = self._allows
         # The code a device types in to sign in (see Pairing).
         self.pairing = Pairing()
         # Tells whoever started Flash its new link, once the old one is
@@ -2025,9 +2180,31 @@ class Session:
             else ""
         )
 
+    def person_of(self, key: Optional[str]) -> Optional[str]:
+        """Who the browser holding KEY is, on a Flash shared by a team:
+        a person's id, or people.OWNER for one signed in with Flash's own
+        link. None (no key): whoever this thread works for."""
+
+        if key is None:
+            return people.current()
+        return self.access.about(key).get("person") or people.OWNER
+
+    def _allows(self, key: Optional[str], event: dict) -> bool:
+        """Whether the browser holding KEY may see EVENT (Hub.allows)."""
+
+        chat = self.chats.get(str(event.get("chat") or ""))
+        if chat is None or not people.enabled():
+            return True
+        return people.can_see(chat.owner, chat.shared, self.person_of(key))
+
+    def visible(self, chat: Chat) -> bool:
+        """Whether whoever this thread works for may see CHAT."""
+
+        return people.can_see(chat.owner, chat.shared)
+
     def new_chat(self, project: str = "", spark: str = "",
                  incognito_chat: bool = False) -> Chat:
-        if project and workspace.project(project) is None:
+        if project and _project(project) is None:
             raise KeyError(project)
         if spark and incognito_chat:
             raise ValueError("A chat with a spark can't be incognito.")
@@ -2042,7 +2219,7 @@ class Session:
             if not project and sparks.project_of(found) is not None:
                 project = found.project
         chat = Chat(id=uuid.uuid4().hex[:8], project=project, spark=spark,
-                    incognito=bool(incognito_chat))
+                    incognito=bool(incognito_chat), owner=_maker())
         incognito.mark(chat.id, chat.incognito)
         with self._lock:
             self.chats[chat.id] = chat
@@ -2064,7 +2241,9 @@ class Session:
 
     def chat(self, chat_id: str) -> Chat:
         chat = self.chats.get(chat_id)
-        if chat is None:
+        # Someone else's private chat, on a Flash shared by a team, is
+        # not there for this person at all.
+        if chat is None or not self.visible(chat):
             raise KeyError(chat_id)
         return chat
 
@@ -2245,7 +2424,8 @@ class Session:
         from . import ai  # deferred: ai imports half of Flash
 
         self.drop_expired()
-        chats = sorted(self.chats.values(), key=lambda c: c.created)
+        chats = sorted((c for c in self.chats.values() if self.visible(c)),
+                       key=lambda c: c.created)
         summaries = [c.summary() for c in chats]
 
         if lite:
@@ -2257,7 +2437,10 @@ class Session:
             "seq": self.hub.seq,
             "boot": BOOT,
             "chats": summaries,
-            "projects": [asdict(p) for p in workspace.projects()],
+            "projects": [asdict(p) for p in visible_projects()],
+            # Who this page is, and the team, on a Flash shared by one.
+            "me": people.me(),
+            "team": people.listing() if people.enabled() else [],
             # The picture behind a new chat, drawn by the page: sent
             # with the whole state only, not with every quick refresh.
             "scene": None if lite else scene_data(ai.Config.background or ""),
@@ -2844,7 +3027,7 @@ class Session:
 
         for chat in list(self.chats.values()):
             log = list(chat.log)
-            if not log:
+            if not log or not self.visible(chat):
                 continue
 
             messages = [
@@ -2930,6 +3113,35 @@ class Session:
             return f"{answer}\n{entry.why}" if entry.why else answer
 
         return ask
+
+    def browser_is_mine(self) -> bool:
+        """Whether whoever this thread works for may watch or drive the
+        agent's one browser: on a team, the owner, an admin, or someone
+        whose own turn is running now."""
+
+        if not people.enabled() or people.is_admin():
+            return True
+        me = people.current()
+        return any(chat.busy and turn_person(chat) == me
+                   for chat in list(self.chats.values()))
+
+    def may_answer(self, ask_id: str) -> bool:
+        """Whether whoever this thread works for may answer question
+        ASK_ID: on a team, the one whose turn asked it, or the owner or an
+        admin, if they can see its chat."""
+
+        entry = self.asks.get(ask_id)
+        if entry is None or not people.enabled():
+            return True
+        chat = self.chats.get(entry.chat)
+        if chat is None:
+            return True
+        if not self.visible(chat):
+            return False
+        asker = (extensions.turn_from.get(chat.id) or {}).get("person") \
+            or chat.owner or people.OWNER
+        return people.is_admin() or asker == (
+            people.current() or people.OWNER)
 
     def answer(
         self, ask_id: str, answer: str, why: str = "", draft: Any = None,
@@ -3914,9 +4126,14 @@ class Session:
                     if chat.stop.is_set() or not held:
                         self.emit(chat, {"type": "note", "text": "Stopped."})
                     else:
-                        # Its commands are this chat's, for Stop to end.
+                        # Its commands are this chat's, for Stop to end. On
+                        # a team, the turn is for whoever sent it, in the
+                        # mode they are allowed.
+                        person = turn_person(chat)
                         with _tools().running_as(chat.id), \
-                                _tools().mode_for_turn(chat.mode):
+                                people.acting(person), \
+                                _tools().mode_for_turn(turn_mode(
+                                    chat, person)):
                             run_turn(self, chat, text, found, files,
                                      resume=bool(following.get("resume")))
                     progress.end(*_outcome(chat, begun))
@@ -5565,6 +5782,8 @@ def chat_files(session: "Session") -> list[dict]:
     found: dict[str, dict] = {}
     for chat in sorted(session.chats.values(), key=lambda c: c.updated,
                        reverse=True):
+        if not session.visible(chat):
+            continue
         for entry in reversed(chat.log):
             kind = entry.get("type")
             given = [entry] if kind == "file" else (
@@ -5611,6 +5830,8 @@ def made_files(session: "Session") -> list[dict]:
 
     found: dict[str, dict] = {}
     for chat in list(session.chats.values()):
+        if not session.visible(chat):
+            continue
         for index, entry in enumerate(chat.log):
             if entry.get("type") != "file":
                 continue
@@ -5872,7 +6093,9 @@ def run_turn(
     # Said by someone other than the owner: who, and what not to share.
     who = _speaker_note(
         (extensions.turn_from.get(chat.id) or {}).get("speaker"))
-    spoken = "\n\n".join(p for p in (who, spoken) if p)
+    # Sent by someone on the team other than the owner: who.
+    sender = people.turn_note(turn_person(chat))
+    spoken = "\n\n".join(p for p in (sender, who, spoken) if p)
     content = "\n\n".join(
         part for part in (happening, news, where, said, spoken) if part
     )
@@ -7147,6 +7370,13 @@ def command(session: Session, body: dict, browser: str = "") -> dict:
     arg = str(body.get("arg", "") or "").strip()
     chat_id = str(body.get("chat", "") or "")
 
+    if name == "people" or name.startswith("people-") or \
+            name == "chat-share":
+        return _people_command(session, name, arg, body, chat_id, browser)
+    if people.enabled() and not people.is_admin():
+        # A member of a team uses Flash; the owner and admins run it.
+        _member_may(name, arg, body)
+
     if name == "new":
         chat = session.new_chat(
             str(body.get("project") or ""), str(body.get("spark") or ""),
@@ -7159,6 +7389,12 @@ def command(session: Session, body: dict, browser: str = "") -> dict:
                 "incognito": chat.incognito}
 
     if name == "delete":
+        if people.enabled() and chat_id in session.chats:
+            chat = session.chat(chat_id)
+            if (chat.owner or people.OWNER) != (
+                    people.current() or people.OWNER):
+                raise ValueError("Only the person who started a shared "
+                                 "chat can delete it.")
         session.delete_chat(chat_id)
         return {}
 
@@ -7578,6 +7814,11 @@ def command(session: Session, body: dict, browser: str = "") -> dict:
         if mode == "ultra" and not ai.Config.ultra_allowed:
             raise ValueError(
                 "UltraAuto is not allowed yet: turn it on in Settings first.")
+        if mode and people.mode_for(people.current(), mode, ai.mode()) \
+                != mode:
+            raise ValueError(
+                "Members of this team go by "
+                f"{people.member_mode()} at most. Ask the owner for more.")
         chat.mode = mode
         session.save(chat)
         session.hub.publish({"type": "chats", "chat": chat.id})
@@ -8544,7 +8785,7 @@ def command(session: Session, body: dict, browser: str = "") -> dict:
 
     if name == "browsers":
         return {"browsers": session.access.listing(
-            browser, session.hub.owners()
+            browser, session.hub.owners(), only=_browsers_mine()
         ), "remember": remembering()}
 
     if name == "shortcut-window":
@@ -8621,6 +8862,16 @@ def command(session: Session, body: dict, browser: str = "") -> dict:
         return {"remember": remembering()}
 
     if name in ("sign-out", "sign-out-others"):
+        mine = _browsers_mine()
+        if mine is not None:
+            # On a team: the owner's own browsers, and the link, are the
+            # owner's to sign out; an admin's, theirs and members'.
+            if name == "sign-out-others":
+                raise ValueError("Only the owner can sign out every "
+                                 "browser.")
+            if not session.access.listing(
+                    "", set(), only=lambda b: b["id"] == arg and mine(b)):
+                raise ValueError("That browser isn't one you can sign out.")
         gone = (
             session.access.sign_out(arg) if name == "sign-out"
             else session.access.sign_out_others(browser)
@@ -9125,9 +9376,30 @@ def command(session: Session, body: dict, browser: str = "") -> dict:
             str(body.get("label") or ""), arg,
             str(body.get("instructions") or ""),
             body.get("folders") or [],
+            owner=_maker(),
         )
         session.hub.publish({"type": "projects"})
         return asdict(made)
+
+    if name in ("project-update", "project-delete", "project-share"):
+        # On a Flash shared by a team: a project there is for this person,
+        # theirs to change, or a shared one an admin may change.
+        found = _project(arg)
+        if found is None:
+            raise ValueError(f"There is no project {arg!r}.")
+        mine = (found.owner or people.OWNER) == (
+            people.current() or people.OWNER)
+        if not mine and not (found.shared and people.is_admin()):
+            raise ValueError("Only the person who made that project can "
+                             "change it.")
+        if name == "project-share":
+            if not mine:
+                raise ValueError("Only the person who made that project "
+                                 "can share it.")
+            shared = arg_on(body.get("shared"))
+            updated = workspace.update_project(arg, shared=shared)
+            session.hub.publish({"type": "projects"})
+            return asdict(updated)
 
     if name == "project-update":
         changes: dict = {
@@ -9146,12 +9418,14 @@ def command(session: Session, body: dict, browser: str = "") -> dict:
 
     if name == "project-delete":
         workspace.delete_project(arg)
-        # Its chats stay, out of it, and in any other project they are in.
-        for chat in list(session.chats.values()):
-            if arg in chat.projects():
-                set_chat_projects(session, chat, [
-                    p for p in chat.projects()
-                    if p != arg and workspace.project(p) is not None])
+        # Its chats stay, out of it, and in any other project they are in,
+        # whoever's they are.
+        with people.acting(None):
+            for chat in list(session.chats.values()):
+                if arg in chat.projects():
+                    set_chat_projects(session, chat, [
+                        p for p in chat.projects()
+                        if p != arg and workspace.project(p) is not None])
         # What it remembered goes with it.
         with contextlib.suppress(ValueError):
             memory.project_path(arg).unlink(missing_ok=True)
@@ -9415,10 +9689,14 @@ def command(session: Session, body: dict, browser: str = "") -> dict:
         return showcase.totals()
 
     if name == "usage":
-        return usage(session.chats.values())
+        return usage([c for c in session.chats.values()
+                      if session.visible(c)])
 
     # Memory commands with "project" in the body work on that project's
     # memory instead of the user's.
+    if name.startswith("memory") and body.get("project") and \
+            _project(str(body["project"])) is None:
+        raise ValueError("There is no such project.")
     kept_in = memory.project_path(str(body["project"])) \
         if name.startswith("memory") and body.get("project") else None
 
@@ -9426,7 +9704,7 @@ def command(session: Session, body: dict, browser: str = "") -> dict:
         return {
             "entries": memory.list_memory(kept_in),
             "prompt": memory.IMPORT_PROMPT,
-            "path": str(kept_in or memory.MEMORY_PATH),
+            "path": str(kept_in or memory._file(None)),
         }
 
     if name == "profile":
@@ -9534,6 +9812,169 @@ def command(session: Session, body: dict, browser: str = "") -> dict:
         return context_use(ai, session.chat(chat_id))
 
     raise ValueError(f"unknown command {name!r}")
+
+
+# --- People sharing one Flash (people.py) -----------------------------------
+
+
+# What a member of a team may do: use Flash, not run it. Each is about
+# their own chats, projects, memory or look, or only reads what the page
+# needs to draw.
+MEMBER_COMMANDS = {
+    "new", "delete", "rename", "chess-step", "chess-play", "canvas-result",
+    "chat-files", "made", "pasted-text", "reuse-file", "fork",
+    "fork-switch", "fork-delete", "forks", "rate", "chat-seen", "compare",
+    "compare-pick", "compare-keep", "chat-model", "chat-mode",
+    "chat-projects", "pin", "archive", "chat-export", "clear", "compact",
+    "review", "retry", "edit", "version", "stop", "pending-mode",
+    "pending-remove", "voice-status", "notifications", "chat-view",
+    "browsers", "sign-out", "page-prefs", "usage", "memory", "profile",
+    "profile-save", "memory-preview", "memory-import", "memory-add",
+    "memory-edit", "memory-forget", "context", "chat-json", "project-new",
+    "project-update", "project-delete", "project-share", "dirs",
+}
+MEMBER_PREFIXES = ("course",)
+# Asked with nothing more than their name, these only read, for the page
+# to draw: a member may ask.
+MEMBER_READS = {
+    "model", "hosts", "sparks", "skills", "backgrounds",
+    "background-scene", "voice-models", "extensions", "flows", "tools",
+    "install-status", "setup-status", "loader-tasks", "ext-status",
+}
+
+
+def _member_may(name: str, arg: str, body: dict) -> None:
+    """Raises ValueError unless a member of a team may run command NAME."""
+
+    if name in MEMBER_COMMANDS or name.startswith(MEMBER_PREFIXES):
+        return
+    if name in MEMBER_READS and not arg and set(body) <= {
+            "name", "arg", "chat", "source"}:
+        return
+    raise ValueError("Only the owner of this Flash or an admin can do that.")
+
+
+def _browsers_mine() -> Optional[Callable[[dict], bool]]:
+    """On a team, which signed-in browsers whoever this thread works for
+    may see and sign out: their own, and for an admin members' too. None
+    with no team, or for the owner: every one."""
+
+    if not people.enabled():
+        return None
+    person = people.current() or people.OWNER
+    if person == people.OWNER:
+        return None
+    admin = people.is_admin(person)
+
+    def mine(b: dict) -> bool:
+        whose = b.get("person") or people.OWNER
+        return whose == person or (
+            admin and people.role_of(whose) == people.MEMBER)
+
+    return mine
+
+
+def _people_command(session: "Session", name: str, arg: str, body: dict,
+                  chat_id: str, browser: str) -> dict:
+    """Settings, Team: sharing this Flash with people, and a chat with
+    them."""
+
+    me = people.current() or people.OWNER
+
+    def told() -> dict:
+        session.hub.publish({"type": "people"})
+        return people_info_for(session)
+
+    try:
+        if name == "chat-share":
+            chat = session.chat(chat_id)
+            if (chat.owner or people.OWNER) != me:
+                raise people.TeamError(
+                    "Only the person who started a chat can share it.")
+            if chat.incognito:
+                raise people.TeamError("An incognito chat can't be shared.")
+            chat.shared = arg_on(arg)
+            session.save(chat)
+            # Everyone's page: it comes or goes from their list.
+            session.hub.publish({"type": "chats"})
+            return {"shared": chat.shared}
+        if name == "people":
+            return people_info_for(session)
+        if name == "people-on":
+            if me != people.OWNER:
+                raise people.TeamError("Only the owner turns this on.")
+            people.turn_on(arg or str(body.get("label") or ""))
+            return told()
+        if name == "people-off":
+            if me != people.OWNER:
+                raise people.TeamError("Only the owner turns this off.")
+            people.turn_off()
+            # Everyone else's browsers are signed out at once.
+            gone = [k for p in people.listing() if p["id"] != people.OWNER
+                    for k in session.access.sign_out_person(p["id"])]
+            session.hub.end(set(gone))
+            session.hub.publish({"type": "browsers"})
+            return told()
+        if name == "people-invite":
+            code = people.invite(me, arg or people.MEMBER)
+            return {**told(), "code": code, "path": f"/join?code={code}",
+                    "addresses": session.addresses()}
+        if name == "people-invites-cancel":
+            if not people.is_admin(me):
+                raise people.TeamError("Only the owner or an admin can.")
+            people.cancel_invites()
+            return told()
+        if name == "people-role":
+            people.set_role(me, arg, str(body.get("role") or ""))
+            return told()
+        if name == "people-remove":
+            people.remove(me, arg)
+            gone = session.access.sign_out_person(arg)
+            session.hub.end(set(gone))
+            session.hub.publish({"type": "browsers"})
+            return told()
+        if name == "people-rename":
+            # Your own name; the owner may rename anyone on the team.
+            who = str(body.get("person") or me)
+            if who != me and not (me == people.OWNER
+                                  and people.known(who)):
+                raise people.TeamError("You can change your own name.")
+            people.rename(who, arg)
+            return told()
+        if name == "people-password":
+            if me == people.OWNER:
+                raise people.TeamError(
+                    "The owner signs in with Flash's own link.")
+            people.set_password(me, str(body.get("password") or ""),
+                                str(body.get("old") or ""))
+            return {"ok": True}
+        if name == "people-member-mode":
+            if me != people.OWNER:
+                raise people.TeamError("Only the owner sets this.")
+            people.set_member_mode(arg)
+            return told()
+        if name == "people-sign-out":
+            # This browser, for a person leaving it.
+            gone = []
+            if browser:
+                found = session.access.about(browser)
+                gone = session.access.sign_out(found.get("id", ""))
+            session.hub.end(set(gone))
+            session.hub.publish({"type": "browsers"})
+            return {"signed_out": len(gone)}
+    except people.TeamError as exc:
+        raise ValueError(str(exc)) from None
+    raise ValueError(f"unknown command {name}")
+
+
+def people_info_for(session: "Session") -> dict:
+    """What Settings, Team shows whoever this thread works for."""
+
+    me = people.me()
+    info: dict = {"me": me, "people": people.listing() if me["team"] else []}
+    if me["team"] and people.is_admin():
+        info["invites"] = people.invites()
+    return info
 
 
 def _recall_command(name: str, body: dict) -> dict:
@@ -10364,18 +10805,32 @@ class Handler(BaseHTTPRequestHandler):
         # browsers were signed in one by one.
         access = self.server.session.access
         cookie = self._cookie()
+        people.set_acting(None)
         # A paired device sends its key in a header: it keeps no cookies.
         for key in (cookie, self.headers.get("X-Flash-Device", "")):
-            if access.browser(key, self._address(),
-                              self.headers.get("User-Agent", "")) is not None:
-                self.browser = key
-                return True
+            found = access.browser(key, self._address(),
+                                   self.headers.get("User-Agent", ""))
+            if found is None:
+                continue
+            person = found.get("person") or people.OWNER
+            if person != people.OWNER and not (
+                    people.enabled() and people.known(person)):
+                # Someone taken off the team, or a team turned off.
+                continue
+            self.browser = key
+            # What this request does, it does for that person.
+            people.set_acting(person)
+            return True
         self.browser = ""
-        return any(access.token_matches(given) for given in (
+        if any(access.token_matches(given) for given in (
             self.headers.get("X-Flash-Token"),
             query.get("token", [""])[0],
             cookie,
-        ))
+        )):
+            # Flash's own link is the owner's.
+            people.set_acting(people.OWNER)
+            return True
+        return False
 
     # Responses ------------------------------------------------------
 
@@ -10421,6 +10876,11 @@ class Handler(BaseHTTPRequestHandler):
     def _refuse_page(self) -> None:
         """A page, not JSON, for a person who opened a stale link."""
 
+        if people.enabled():
+            # Shared by a team: a way in with a name and a password.
+            self._send(HTTPStatus.FORBIDDEN, TEAM_PAGE.encode(),
+                       "text/html; charset=utf-8")
+            return
         gone = self.server.session.access.signed_out(self._cookie())
         page = SIGNED_OUT_PAGE if gone else EXPIRED_PAGE
         self._send(HTTPStatus.FORBIDDEN, page.encode(),
@@ -10431,6 +10891,19 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:
         url = urlparse(self.path)
         query = parse_qs(url.query)
+        people.set_acting(None)
+
+        if url.path in ("/signin", "/join"):
+            # A team's way in: no key yet, so nothing else is shown.
+            if not self._same_site():
+                self._refuse()
+                return
+            if not people.enabled():
+                self._refuse_page()
+                return
+            self._send(HTTPStatus.OK, TEAM_PAGE.encode(),
+                       "text/html; charset=utf-8")
+            return
 
         if url.path.startswith("/tunnel-check/"):
             # Flash asking itself through a new tunnel: the code it gave
@@ -10605,6 +11078,9 @@ class Handler(BaseHTTPRequestHandler):
             )})
         elif url.path == "/api/qr":
             self._json(phone_link(self.server))
+        elif url.path == "/api/browser/frame" and \
+                not self.server.session.browser_is_mine():
+            self._refuse()
         elif url.path == "/api/browser/frame":
             # The agent's browser as it is now, for the user watching or
             # driving it.
@@ -10626,9 +11102,14 @@ class Handler(BaseHTTPRequestHandler):
         url = urlparse(self.path)
         self._body_read = False
 
+        people.set_acting(None)
         # Pairing is how a device gets its key, so it cannot have one
-        # yet: the code it sends is what lets it in.
+        # yet: the code it sends is what lets it in. Nor can a person on
+        # a team signing in or joining.
         pairing = url.path == "/api/pair" and self._same_site()
+        if url.path in ("/api/signin", "/api/join") and self._same_site():
+            self._team_sign_in(url.path)
+            return
         if not pairing and not self._authorized({}):
             self._refuse()
             return
@@ -10675,8 +11156,59 @@ class Handler(BaseHTTPRequestHandler):
         except (ValueError, calls.CallError) as exc:
             self._json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
 
+    def _team_sign_in(self, path: str) -> None:
+        """Sign a person on a team in, by name and password or with an
+        invite: the same cookie a browser gets from Flash's link, kept
+        for that person."""
+
+        self._body_read = False
+        kind = self.headers.get("Content-Type", "").split(";")[0].strip()
+        length = int(self.headers.get("Content-Length") or 0)
+        if kind != "application/json" or length > 4096:
+            self._json({"error": "expected a little JSON"},
+                       HTTPStatus.BAD_REQUEST)
+            return
+        try:
+            body = json.loads(self.rfile.read(length) or b"{}")
+            self._body_read = True
+            if not isinstance(body, dict):
+                raise ValueError
+        except ValueError:
+            self._json({"error": "expected JSON"}, HTTPStatus.BAD_REQUEST)
+            return
+        address = self._address()
+        try:
+            if path == "/api/join":
+                person = people.join(body.get("code"), body.get("name"),
+                                     body.get("password"), address)
+            else:
+                person = people.sign_in(body.get("name"),
+                                        body.get("password"), address)
+        except people.TeamError as exc:
+            self._json({"error": str(exc)}, HTTPStatus.FORBIDDEN)
+            return
+        session = self.server.session
+        key = session.access.sign_in(
+            address, self.headers.get("User-Agent", ""), person=person)
+        session.hub.publish({"type": "browsers"})
+        if path == "/api/join":
+            session.hub.publish({"type": "people"})
+        lasts = f"; Max-Age={REMEMBER_DAYS * 86400}" if remembering() else ""
+        self._send(HTTPStatus.OK, json.dumps({"ok": True}).encode(),
+                   "application/json", {
+                       "Set-Cookie": f"{self.server.cookie_name}={key}; "
+                       f"Path=/; HttpOnly; SameSite=Strict{lasts}"})
+
     def _post(self, path: str, body: dict) -> dict:
         session = self.server.session
+
+        if path in ("/api/voice/print", "/api/voice/wake-teach",
+                    "/api/voice/hook", "/api/voice/identify",
+                    "/api/voice/people", "/api/voice/enroll",
+                    "/api/voice/hint") and not people.is_admin():
+            # Voices Flash knows, and the wake word, are this computer's.
+            raise ValueError("Only the owner of this Flash or an admin can "
+                             "do that.")
 
         if path == "/api/pair":
             extension = session.pairing.take(str(body.get("code", "")))
@@ -10739,6 +11271,9 @@ class Handler(BaseHTTPRequestHandler):
                     "name": device.get("name", "") or kind,
                     **mine,
                     **({"speaker": speaker} if speaker else {}),
+                    # Who on a team sent it: the turn is theirs.
+                    **({"person": people.current()}
+                       if people.enabled() and people.current() else {}),
                 },
             )
             return {"chat": chat.id, **sent}
@@ -10795,6 +11330,11 @@ class Handler(BaseHTTPRequestHandler):
                     rounds=_int(body.get("rounds")),
                     until=body.get("until") or ""),
             }
+
+        if path in ("/api/browser/control", "/api/browser/act") and \
+                not session.browser_is_mine():
+            raise ValueError("The agent's browser is at work for someone "
+                             "else.")
 
         if path == "/api/browser/control":
             # The user takes the agent's browser, or hands it back: the
@@ -10988,11 +11528,14 @@ class Handler(BaseHTTPRequestHandler):
                     "detune": own.get("detune", 0) + voice.pitch_of(said)}
 
         if path == "/api/answer":
+            if not session.may_answer(str(body.get("id", ""))):
+                raise ValueError("That question is for someone else.")
             return {
                 "ok": session.answer(
                     str(body.get("id", "")), str(body.get("answer", "")),
                     str(body.get("why") or ""), body.get("draft"),
-                    body.get("always") is True,
+                    # A rule kept for good is for those who run Flash.
+                    body.get("always") is True and people.is_admin(),
                 )
             }
 

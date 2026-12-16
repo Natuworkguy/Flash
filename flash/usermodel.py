@@ -47,7 +47,12 @@ TITLE = "# About you"
 
 
 def path() -> Path:
-    return FLASH_DIR / "user-profile.md"
+    # On a Flash shared by a team, each person's profile is their own.
+    from . import people
+
+    own = people.home()
+    return own / "user-profile.md" if own is not None \
+        else FLASH_DIR / "user-profile.md"
 
 
 def enabled() -> bool:

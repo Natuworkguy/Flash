@@ -55,7 +55,13 @@ _DATE_RE = re.compile(r"^\[[^\]]{1,40}\]\s*[-:–]?\s*")
 
 def _file(path: Optional[Path]) -> Path:
     # Looked up each time, so a test that moves MEMORY_PATH moves it.
-    return MEMORY_PATH if path is None else path
+    if path is None:
+        # On a Flash shared by a team, each person's memory is their own.
+        from . import people
+
+        own = people.home()
+        return own / "memory.md" if own is not None else MEMORY_PATH
+    return path
 
 
 def _write(path: Optional[Path], entries: list[str]) -> None:

@@ -117,7 +117,11 @@ KEYS: dict[str, Callable[[str], str]] = {
 
 
 def _path():
-    return workspace.store() / FILE
+    # On a Flash shared by a team, each person's look is their own.
+    from . import people
+
+    own = people.home()
+    return (own if own is not None else workspace.store()) / FILE
 
 
 def read() -> dict[str, str]:
