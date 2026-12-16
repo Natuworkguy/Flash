@@ -1105,6 +1105,14 @@ GENERAL = Page("general", "General", [
                 write=lambda p, v: p.run("tunnel", v),
                 locked=_server_only,
                 confirm="Anyone with the link can reach this Flash. Go on?"),
+        Setting("general.public-address", "Your own public address",
+                "A tunnel or forwarded port you run yourself. Flash "
+                "answers to it, and a paired watch learns it.",
+                kind="text",
+                read=lambda p: ", ".join(p.read("tunnel").get("own") or []),
+                write=lambda p, v: p.run("public-address",
+                                         str(v).strip() or "off"),
+                locked=_server_only),
     ]),
     Section("Model picker", [
         _pref_switch("general.model-tree", "Extensions' models as a tree",

@@ -813,6 +813,23 @@ autocomplete="current-password" required minlength="8"></label>
 </script></body></html>"""
 
 
+# For a browser that reached Flash under a name Flash doesn't answer to:
+# the owner's own tunnel, before Flash is told its address.
+MISDIRECTED_PAGE = """<!doctype html><html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Flash</title><style>
+body{{margin:0;min-height:100vh;display:grid;place-items:center;
+background:#262624;color:#f5f4ef;font:15px/1.6 -apple-system,system-ui,
+sans-serif;text-align:center;padding:24px;box-sizing:border-box}}
+@media (prefers-color-scheme:light){{body{{background:#faf9f5;color:#1f1e1d}}}}
+h1{{font-size:22px;margin:0 0 8px}}p{{margin:0;opacity:.7;max-width:420px}}
+</style></head><body><div>
+<h1>Flash doesn't know this address</h1>
+<p>{said}</p>
+</div></body></html>"""
+
+
 # --- Events --------------------------------------------------------------
 
 
@@ -1592,6 +1609,62 @@ PAIR_BEACON_PORT = 7435
 # What a paired device's requests say they are, so the list of
 # signed-in devices can name it.
 DEVICE_AGENT = "FlashDevice/"
+
+# Public addresses of the owner's own: a tunnel or a forwarded port they
+# run outside Flash, comma separated. A request that comes in under one
+# is let in like one to this machine, and devices are told it as one
+# more way to reach Flash.
+OWN_ADDRESS_SETTING = "FLASH_PUBLIC_ADDRESS"
+
+
+def own_address(typed: str) -> str:
+    """TYPED as a public address, "https://name" or "http://name:port",
+    or "" for nothing typed. Raises ValueError for what is not one."""
+
+    text = typed.strip()
+    if not text:
+        return ""
+    if "://" not in text:
+        text = "https://" + text
+    parts = urlparse(text)
+    host = (parts.hostname or "").lower()
+    if parts.scheme.lower() not in ("http", "https") or not host:
+        raise ValueError(f"{typed.strip()!r} isn't an address, like "
+                         "https://flash.example.com.")
+    port = parts.port
+    scheme = parts.scheme.lower()
+    if port in (None, 443 if scheme == "https" else 80):
+        return f"{scheme}://{host}"
+    return f"{scheme}://{host}:{port}"
+
+
+def own_addresses() -> list[str]:
+    """The owner's own public addresses, as kept; a broken one skipped."""
+
+    found: list[str] = []
+    for part in os.environ.get(OWN_ADDRESS_SETTING, "").split(","):
+        try:
+            url = own_address(part)
+        except ValueError:
+            continue
+        if url and url not in found:
+            found.append(url)
+    return found
+
+
+def own_hosts() -> set[str]:
+    """What the Host header says for a request through one of them."""
+
+    hosts: set[str] = set()
+    for url in own_addresses():
+        parts = urlparse(url)
+        name = parts.hostname or ""
+        default = 443 if parts.scheme == "https" else 80
+        port = parts.port or default
+        hosts.add(f"{name}:{port}")
+        if port == default:
+            hosts.add(name)
+    return hosts
 
 
 class Pairing:
@@ -2406,6 +2479,7 @@ class Session:
         found = []
         if self.tunnel.host:
             found.append(f"https://{self.tunnel.host}")
+        found += [url for url in own_addresses() if url not in found]
         if self.lan and self.port:
             found += [f"http://{ip}:{self.port}"
                       for ip in lan_addresses(every=True)]
@@ -8965,6 +9039,18 @@ def command(session: Session, body: dict, browser: str = "") -> dict:
         session.hub.publish({"type": "status"})
         return tunnel_info(session)
 
+    if name == "public-address":
+        # The owner's own tunnel or forwarded port: Flash answers to it,
+        # and devices learn it as a way to reach this computer.
+        if arg.strip().lower() in ("off", "none"):
+            ai.unset_config_var(OWN_ADDRESS_SETTING)
+        elif arg.strip():
+            kept = [own_address(part) for part in arg.split(",")]
+            kept = list(dict.fromkeys(url for url in kept if url))
+            ai.set_config_var(OWN_ADDRESS_SETTING, ",".join(kept))
+        session.hub.publish({"type": "status"})
+        return {"own": own_addresses(), "addresses": session.addresses()}
+
     if name == "lan":
         if session.switch_lan is None:
             raise ValueError("This Flash cannot reopen its server.")
@@ -10733,6 +10819,10 @@ class Handler(BaseHTTPRequestHandler):
         public = self.server.session.tunnel.host
         if public and host.lower() in (public, public + ":443"):
             return True
+        # The owner's own tunnel, or a port they forward, once Flash is
+        # told its address.
+        if host.lower() in own_hosts():
+            return True
 
         name, _, port = host.rpartition(":")
         if port != str(self.server.server_address[1]):
@@ -10760,7 +10850,10 @@ class Handler(BaseHTTPRequestHandler):
 
         public = self.server.session.tunnel.host
         host = self.headers.get("Host", "").lower()
-        if public and host in (public, public + ":443"):
+        through = ((public and host in (public, public + ":443"))
+                   or host in own_hosts()
+                   or not self._host_allowed(host))
+        if through:
             given = (self.headers.get("CF-Connecting-IP")
                      or self.headers.get("X-Forwarded-For", "")
                      .split(",")[0]).strip()
@@ -10798,7 +10891,7 @@ class Handler(BaseHTTPRequestHandler):
         """
 
         if not self._same_site():
-            return False
+            return self._device_elsewhere()
 
         # A signed-in browser, by its cookie. Anything else has to show
         # the token: in the link, a header, or a cookie from before
@@ -10831,6 +10924,41 @@ class Handler(BaseHTTPRequestHandler):
             people.set_acting(people.OWNER)
             return True
         return False
+
+    def _device_elsewhere(self) -> bool:
+        """A paired device (a watch, a robot) through an address Flash
+        was not told of: a tunnel its owner runs, say.
+
+        Its key is what lets it in, as anywhere. The check on the name
+        stops a page on another site from reaching Flash, and such a
+        page never has a device's key; a browser also says where a
+        request comes from, which a device does not. So only a device's
+        key, with no Origin, is let in under a name Flash doesn't know.
+        """
+
+        people.set_acting(None)
+        key = self.headers.get("X-Flash-Device", "")
+        if not key or self.headers.get("Origin") is not None:
+            return False
+        about = self.server.session.access.about(key)
+        if DEVICE_AGENT not in about.get("agent", ""):
+            return False
+        person = about.get("person") or people.OWNER
+        if person != people.OWNER and not (
+                people.enabled() and people.known(person)):
+            # Someone taken off the team, or a team turned off.
+            return False
+        self.server.session.access.browser(
+            key, self._address(), self.headers.get("User-Agent", ""))
+        self.browser = key
+        people.set_acting(person)
+        return True
+
+    def _unknown_host(self) -> str:
+        """The name asked for, when it isn't one Flash answers to."""
+
+        host = self.headers.get("Host", "")
+        return "" if self._host_allowed(host) else host
 
     # Responses ------------------------------------------------------
 
@@ -10871,11 +10999,24 @@ class Handler(BaseHTTPRequestHandler):
         self._send(status, json.dumps(value).encode(), "application/json")
 
     def _refuse(self) -> None:
+        host = self._unknown_host()
+        if host:
+            # Said, not just refused, and not as a sign-out: a device
+            # told "forbidden" forgets its key.
+            self._json({"error": misdirected(host, self.server.lan)},
+                       HTTPStatus.MISDIRECTED_REQUEST)
+            return
         self._json({"error": "forbidden"}, HTTPStatus.FORBIDDEN)
 
     def _refuse_page(self) -> None:
         """A page, not JSON, for a person who opened a stale link."""
 
+        host = self._unknown_host()
+        if host:
+            self._send(HTTPStatus.MISDIRECTED_REQUEST, MISDIRECTED_PAGE.format(
+                said=html.escape(misdirected(host, self.server.lan))).encode(),
+                "text/html; charset=utf-8")
+            return
         if people.enabled():
             # Shared by a team: a way in with a name and a password.
             self._send(HTTPStatus.FORBIDDEN, TEAM_PAGE.encode(),
@@ -11935,7 +12076,32 @@ def tunnel_info(session: "Session") -> dict:
         "tunnel": {**found.status(), "link": link,
                    "svg": qr_svg(link) if link else ""},
         "services": tunnel.services(),
+        "own": own_addresses(),
     }
+
+
+def misdirected(host: str, lan: bool = False) -> str:
+    """Why a request under HOST was turned away, and what to do. LAN:
+    whether Flash is open to the network here."""
+
+    name = host.strip().lower()
+    if name.startswith("["):
+        name = name[1:name.find("]")] if "]" in name else name[1:]
+    elif name.count(":") == 1:
+        name = name.split(":")[0]
+    if name in ("127.0.0.1", "localhost", "::1", ""):
+        return f"Flash doesn't answer to {host}. Check the port."
+    try:
+        ipaddress.ip_address(name)
+        on_network = True
+    except ValueError:
+        on_network = "." not in name or name.endswith(".local")
+    if on_network and not lan:
+        return ("Flash isn't open to your network. Turn on Settings, "
+                "General, Network, Reach Flash from your network.")
+    return (f"Flash doesn't answer to {host} yet. If it's a tunnel of "
+            "your own, add it in Flash under Settings, General, Network, "
+            "Your own public address.")
 
 
 def _service_title(name: str) -> str:

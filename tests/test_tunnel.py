@@ -136,7 +136,7 @@ def ask(srv, host):
 def test_requests_through_the_tunnel_are_let_in_only_while_it_is_on(
         server, program, monkeypatch):
     public = "quiet-river-1234.trycloudflare.com"
-    assert ask(server, public) == 403  # nosec B101
+    assert ask(server, public) == 421  # nosec B101
 
     monkeypatch.setattr(web, "reaches", lambda session: lambda url: "")
     said = web.command(server.session, {"name": "tunnel",
@@ -147,10 +147,10 @@ def test_requests_through_the_tunnel_are_let_in_only_while_it_is_on(
     assert said["tunnel"]["svg"].startswith("<svg")  # nosec B101
     assert ask(server, public) == 200  # nosec B101
     # Only its own name: not another under the same service.
-    assert ask(server, "other-name.trycloudflare.com") == 403  # nosec
+    assert ask(server, "other-name.trycloudflare.com") == 421  # nosec
 
     web.command(server.session, {"name": "tunnel", "arg": "off"})
-    assert ask(server, public) == 403  # nosec B101
+    assert ask(server, public) == 421  # nosec B101
 
 
 def test_flash_knows_its_own_answer_through_a_tunnel(server):
@@ -193,7 +193,9 @@ def test_a_refused_post_does_not_spill_into_the_next_request(server):
         said += chunk
     sock.close()
 
-    assert said.startswith(b"HTTP/1.1 403")  # nosec B101
+    # Refused (a name with no port is not this server's), and nothing of
+    # the body read as a request of its own.
+    assert said.startswith(b"HTTP/1.1 421")  # nosec B101
     assert b"501" not in said and b"Unsupported method" not in said
 
 

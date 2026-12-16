@@ -631,7 +631,7 @@ class TestLocks:
         # What a DNS rebinding attack looks like from here.
         status, _ = request(server, "GET", "/api/state",
                             headers={"Host": "evil.example:7433"})
-        assert status == 403
+        assert status == 421
 
     def test_another_site_cannot_post(self, server):
         status, _ = request(
@@ -997,7 +997,7 @@ class TestPairing:
             server, "POST", "/api/pair", {"code": code}, token=False,
             headers={"Host": "evil.example:7433"},
         )
-        assert status == 403
+        assert status == 421
 
     def test_a_device_can_be_renamed(self, server):
         access = server.session.access
@@ -1116,9 +1116,11 @@ class TestLan:
         assert server.server_address[0] == "127.0.0.1"
         assert server.network_url is None
         # A phone asking by address is turned away.
-        status, _ = request(server, "GET", "/api/state",
-                            headers={"Host": f"192.168.1.20:{server.port}"})
-        assert status == 403
+        status, data = request(server, "GET", "/api/state",
+                               headers={"Host": f"192.168.1.20:{server.port}"})
+        assert status == 421
+        # Said, with what to turn on.
+        assert "Reach Flash from your network" in json.loads(data)["error"]
 
     def test_lan_listens_everywhere(self, lan_server):
         assert lan_server.server_address[0] == "0.0.0.0"  # nosec B104
@@ -1144,7 +1146,7 @@ class TestLan:
             lan_server, "GET", "/api/state",
             headers={"Host": f"attacker.example:{lan_server.port}"},
         )
-        assert status == 403
+        assert status == 421
 
     def test_its_own_page_on_the_network_can_post(self, lan_server):
         host = f"192.168.1.20:{lan_server.port}"
