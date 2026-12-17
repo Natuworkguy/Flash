@@ -59,7 +59,8 @@ def test_a_lookup_that_fails_gives_no_name(monkeypatch):
 def test_devices_are_told_the_tailnet_first(monkeypatch):
     monkeypatch.setattr(web, "lan_addresses",
                         lambda every=False: ["192.168.1.5", "100.101.2.3"])
-    monkeypatch.setattr(web, "tailnet_names", lambda: ["studio.example.ts.net"])
+    monkeypatch.setattr(web, "tailnet_names",
+                        lambda: ["studio.example.ts.net"])
     monkeypatch.setattr(web.socket, "gethostname", lambda: "studio")
     session = web.Session()
     session.lan, session.port = True, 7433
@@ -73,14 +74,16 @@ def test_devices_are_told_the_tailnet_first(monkeypatch):
 
 
 def test_the_tailnet_name_is_a_name_flash_answers_to(monkeypatch):
-    monkeypatch.setattr(web, "tailnet_names", lambda: ["studio.example.ts.net"])
+    monkeypatch.setattr(web, "tailnet_names",
+                        lambda: ["studio.example.ts.net"])
     monkeypatch.setattr(web, "own_hosts", lambda: set())
     monkeypatch.setattr(web.socket, "gethostname", lambda: "studio")
     handler = web.Handler.__new__(web.Handler)
     handler.server = SimpleNamespace(
         session=SimpleNamespace(tunnel=SimpleNamespace(host="")),
-        server_address=("0.0.0.0", 7433), lan=True)
-    assert handler._host_allowed("studio.example.ts.net:7433")  # nosec B101
+        server_address=("192.0.2.2", 7433), lan=True)
+    named = "studio.example.ts.net:7433"
+    assert handler._host_allowed(named)  # nosec B101
     assert not handler._host_allowed("elsewhere.example:7433")  # nosec B101
     handler.server.lan = False
-    assert not handler._host_allowed("studio.example.ts.net:7433")  # nosec B101
+    assert not handler._host_allowed(named)  # nosec B101
