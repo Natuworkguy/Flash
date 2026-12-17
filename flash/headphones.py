@@ -4,10 +4,13 @@ BMAP framing and mode identifiers informed by bosectl, MIT licensed,
 Copyright (c) 2026 Aaron Bockelie, https://github.com/aaronsb/bosectl.
 """
 
+import json
+import os
+import subprocess  # nosec B404 -- this module, run again on its own
 import sys
-from functools import lru_cache
 import threading
 import time
+from functools import lru_cache
 
 _lock = threading.Lock()
 # Model ID: display name, RFCOMM channel, preset modes, custom-mode layout.
@@ -162,17 +165,75 @@ def _exchange(device, selected=None):
         channel.closeChannel()
 
 
+# Bluetooth is asked in a process of its own: Apple's Bluetooth framework,
+# loaded into Flash and called from a request's thread while other requests
+# run (the Settings search draws every tab at once), could take the whole of
+# Flash down with it. A helper that crashes only fails this one answer.
+HELPER_ENV = "FLASH_HEADPHONES_HERE"
+HELPER_TIMEOUT = 30
+
+
 def status(mode=None):
+    if sys.platform != "darwin":
+        if mode is not None:
+            raise HeadphoneError("Headphone controls are currently available on macOS.")
+        return {"connected": False, "available": False}
+    if mode is not None and (not isinstance(mode, int) or isinstance(mode, bool) or not 0 <= mode <= 10):
+        raise HeadphoneError("That headphone mode isn't available.")
+    if os.environ.get(HELPER_ENV) == "1":
+        return _status_here(mode)
     with _lock:
-        if sys.platform != "darwin":
-            if mode is not None:
-                raise HeadphoneError("Headphone controls are currently available on macOS.")
-            return {"connected": False, "available": False}
+        return _ask_helper(mode)
+
+
+def _helper_command(mode):
+    return [sys.executable, "-m", "flash.headphones", json.dumps(mode)]
+
+
+def _ask_helper(mode):
+    package_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    env = {**os.environ, HELPER_ENV: "1",
+           "PYTHONPATH": os.pathsep.join(p for p in (package_root, os.environ.get("PYTHONPATH", "")) if p)}
+    try:
+        done = subprocess.run(  # nosec B603 -- this module, with a mode number
+            _helper_command(mode), capture_output=True, text=True, env=env,
+            timeout=HELPER_TIMEOUT, stdin=subprocess.DEVNULL, check=False)
+    except subprocess.TimeoutExpired as exc:
+        raise HeadphoneError("The headphones didn't answer in time. Try again.") from exc
+    except OSError as exc:
+        raise HeadphoneError(f"Couldn't check for headphones ({exc}).") from exc
+    if done.returncode < 0 or not done.stdout.strip():
+        raise HeadphoneError("Checking for headphones failed on this Mac. Flash kept running; "
+                             "try again, or restart the headphones' Bluetooth.")
+    try:
+        said = json.loads(done.stdout.strip().splitlines()[-1])
+    except ValueError as exc:
+        raise HeadphoneError("The headphone check gave an answer Flash couldn't read.") from exc
+    if isinstance(said, dict) and said.get("error"):
+        raise HeadphoneError(str(said["error"]))
+    return said
+
+
+def _status_here(mode=None):
+    with _lock:
         device = _device()
         if not device:
             if mode is not None:
                 raise HeadphoneError("Connect supported headphones and try again.")
             return {"connected": False, "available": True}
-        if mode is not None and (not isinstance(mode, int) or isinstance(mode, bool) or not 0 <= mode <= 10):
-            raise HeadphoneError("That headphone mode isn't available.")
         return _exchange(device, mode)
+
+
+def main(argv=None):
+    args = sys.argv[1:] if argv is None else argv
+    try:
+        mode = json.loads(args[0]) if args else None
+        print(json.dumps(_status_here(mode)))
+    except HeadphoneError as exc:
+        print(json.dumps({"error": str(exc)}))
+    except Exception as exc:  # noqa: BLE001 -- said back to Flash, never raised there
+        print(json.dumps({"error": f"Checking for headphones failed ({exc})."}))
+
+
+if __name__ == "__main__":
+    main()
