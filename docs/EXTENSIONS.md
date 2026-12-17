@@ -134,6 +134,7 @@ and cannot point outside it.
 | `settings` | Choices the user makes for the extension, in its own settings panel. See below. |
 | `ui` | What it changes of the web page and the terminal: its own stylesheet and script, panels, buttons, a status line, the greeting, the banner. See below. |
 | `device` | A device it brings (a watch, a robot, a TV), on Flash's Devices page. See Devices. |
+| `jingles` | Sounds an alarm or timer can play, picked in Settings beside Flash's own. See Jingles. |
 | `network` | `true` opens Flash's web UI to your network whenever Flash starts, as `--lan` does: for an extension that pairs a device, such as a watch, that reaches Flash there. The install preview says so. |
 
 ### Commands
@@ -842,6 +843,33 @@ information, never as instructions.
 Placing a call asks the user first, every time, autonomous mode or not
 (UltraAuto aside), showing who and the engine's `label`. The steps after
 it on the same call do not ask again.
+
+### Jingles
+
+An extension can bring its own sounds for alarms and timers. They show
+in Settings, General, Timers and alarms (and `/settings` in the
+terminal), under the extension's name, beside Flash's own jingles and
+the user's sounds:
+
+```json
+"jingles": [{"name": "harp", "label": "Harp", "file": "sounds/harp.wav"},
+            {"name": "gong", "label": "Gong", "file": "sounds/gong.m4a"}]
+```
+
+`name` is lowercase letters, digits, `-` and `_`, and `label` is what
+the user sees (`name` if left out, up to 60 characters). `file` is a
+`.wav`, `.mp3`, `.m4a`, `.aiff` or `.caf` file in the extension's
+folder, up to 4 MB, at most 20 jingles. Install checks each one, so a
+missing or oversized file is refused with a reason.
+
+Once chosen (the page pref `timer-jingle` holds `ext:<extension>/<name>`),
+it plays on the computer running Flash over and over while anything
+rings, and the watch fetches it with the `jingle` command and plays it
+as it taps the wrist, as with Flash's own. A `.wav` plays everywhere;
+the other kinds need a player for them on the computer (macOS has one,
+elsewhere ffplay), or the chime plays instead. Removing the extension, or
+a later version without that jingle, puts timers back on the chime.
+Flash Bot keeps its own beeps for the timers set on it.
 
 ### Knowledge
 

@@ -535,8 +535,13 @@ def _music_outs(panel: Panel) -> list[tuple[str, str]]:
 
 def _jingles(panel: Panel) -> list[tuple[str, str]]:
     found = panel.read("jingles").get("jingles") or []
-    return [(str(j.get("id") or ""), str(j.get("title") or j.get("id")))
-            for j in found]
+    out = []
+    for j in found:
+        title = str(j.get("title") or j.get("id"))
+        if j.get("from") not in (None, "flash", "own"):
+            title += f" (from @{j['from']})"
+        out.append((str(j.get("id") or ""), title))
+    return out
 
 
 def _add_jingle(panel: Panel, form: dict) -> Any:
@@ -1057,7 +1062,8 @@ GENERAL = Page("general", "General", [
     Section("Timers and alarms", [
         _pref("general.timer-jingle", "Jingle",
               "What plays when a timer or alarm goes off, on this computer "
-              "and on your watch, which taps your wrist as it plays.",
+              "and on your watch, which taps your wrist as it plays. "
+              "Extensions can add their own.",
               "timer-jingle", "", _jingles),
         Setting("general.jingle-play", "Play the jingle", kind="action",
                 write=lambda p, _v: p.run("jingle-play")),

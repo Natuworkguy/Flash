@@ -1,10 +1,11 @@
 """The jingle a timer or alarm plays when it goes off.
 
 A few of Flash's own, made here as notes, or a sound of your own added in
-Settings (kept in Flash's folder, jingles/). The page pref "timer-jingle"
-picks one: a built-in name, or "own:<file>". The computer plays it over and
-over while anything rings; the watch fetches it (the "jingle" command) and
-plays it too.
+Settings (kept in Flash's folder, jingles/), or one an extension brings
+("jingles" in its manifest). The page pref "timer-jingle" picks one:
+a built-in name, "own:<file>" or "ext:<extension>/<name>". The
+computer plays it over and over while anything rings; the watch fetches
+it (the "jingle" command) and plays it too.
 """
 
 from __future__ import annotations
@@ -34,6 +35,8 @@ GAP = 1.4                # quiet between plays, in seconds
 MOST_BYTES = 4 * 1024 * 1024
 MOST_SECONDS = 15
 SOUND_KINDS = (".wav", ".mp3", ".m4a", ".aiff", ".aif", ".caf")
+_NAME = r"[a-z0-9][a-z0-9_-]{0,63}"
+EXT_RE = re.compile(rf"^ext:({_NAME})/({_NAME})$")
 
 # name: (title, voice, notes as (Hz, seconds), 0 Hz a rest). All its own.
 BUILT_IN: dict[str, tuple[str, str, list[tuple[float, float]]]] = {
@@ -199,23 +202,49 @@ def check(value: str) -> str:
         return value
     if value.startswith("own:"):
         return "own:" + _own_name(value[4:])
+    if EXT_RE.match(value):
+        return value
     raise ValueError("A jingle is one of " + ", ".join(BUILT_IN)
-                     + ", or own:<file>.")
+                     + ", own:<file> or ext:<extension>/<name>.")
+
+
+def _from_extension(value: str) -> Optional[Path]:
+    """The file an extension's jingle VALUE plays, if it is still there."""
+
+    found = EXT_RE.match(value)
+    if not found:
+        return None
+    with contextlib.suppress(Exception):
+        from .extensions import find_jingle
+
+        jingle = find_jingle(found.group(1), found.group(2))
+        if jingle is not None and jingle.file.is_file():
+            return jingle.file
+    return None
 
 
 def chosen() -> str:
     with contextlib.suppress(Exception):
         from .page_prefs import read
 
-        return check(read().get(PREF, "")) or DEFAULT
+        value = check(read().get(PREF, "")) or DEFAULT
+        # An extension's that has since gone: the chime, as path() plays.
+        if value.startswith("ext:") and _from_extension(value) is None:
+            return DEFAULT
+        return value
     return DEFAULT
 
 
 def path(value: str = "") -> Path:
     """The file to play for VALUE (default: the chosen one). A sound of
-    your own that's gone plays the chime."""
+    your own, or an extension's, that's gone plays the chime."""
 
     value = value or chosen()
+    if value.startswith("ext:"):
+        found = _from_extension(value)
+        if found is not None:
+            return found
+        value = DEFAULT
     if value.startswith("own:"):
         with contextlib.suppress(ValueError):
             found = _folder() / _own_name(value[4:])
@@ -226,11 +255,18 @@ def path(value: str = "") -> Path:
 
 
 def choices() -> list[dict]:
-    """Every jingle there is: {id, title}."""
+    """Every jingle there is: {id, title, from}, from being "flash",
+    "own" or the extension that brings it."""
 
-    out = [{"id": k, "title": t} for k, (t, _v, _n) in BUILT_IN.items()]
-    out += [{"id": "own:" + f, "title": os.path.splitext(f)[0]}
-            for f in own_sounds()]
+    out = [{"id": k, "title": t, "from": "flash"}
+           for k, (t, _v, _n) in BUILT_IN.items()]
+    out += [{"id": "own:" + f, "title": os.path.splitext(f)[0],
+             "from": "own"} for f in own_sounds()]
+    with contextlib.suppress(Exception):
+        from .extensions import jingles as brought
+
+        out += [{"id": f"ext:{e.name}/{j.name}", "title": j.label,
+                 "from": e.name} for e, j in brought()]
     return out
 
 

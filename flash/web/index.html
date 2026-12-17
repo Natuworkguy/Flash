@@ -20500,11 +20500,23 @@ async function drawJingles(box) {
   let j;
   try { j = await command("jingles"); } catch (error) { box.textContent = error.message || "Couldn't read the jingles."; return; }
   if (!box.isConnected) return;
-  box.innerHTML = `<div class="setting-row static jingle-row"><span class="what"><b>Jingle</b><span>What plays when a timer or alarm goes off, on this computer and on your watch, which taps your wrist as it plays.</span></span><span class="side"><select aria-label="Jingle"></select><button type="button" class="btn small jingle-hear">Play</button></span></div>
+  box.innerHTML = `<div class="setting-row static jingle-row"><span class="what"><b>Jingle</b><span>What plays when a timer or alarm goes off, on this computer and on your watch, which taps your wrist as it plays. Extensions can add their own.</span></span><span class="side"><select aria-label="Jingle"></select><button type="button" class="btn small jingle-hear">Play</button></span></div>
     <div class="buttons email-buttons jingle-buttons"><button type="button" class="btn with-icon jingle-add">${icon("plus")}<span>Add a sound of your own</span></button><button type="button" class="btn danger jingle-remove" hidden>Remove this sound</button><input type="file" accept=".wav,.mp3,.m4a,.aiff,.aif,.caf,audio/*" hidden></div>`;
   const pick = box.querySelector("select"), remove = box.querySelector(".jingle-remove"), file = box.querySelector("input[type=file]");
-  pick.replaceChildren(...j.jingles.map((x) => new Option(x.title, x.id)));
+  // Flash's own, then yours, then each extension's, under its name.
+  const groups = new Map();
+  for (const x of j.jingles) {
+    const from = x.from || "flash";
+    if (!groups.has(from)) {
+      const group = document.createElement("optgroup");
+      group.label = from === "flash" ? "Flash's own" : from === "own" ? "Your sounds" : `From @${from}`;
+      groups.set(from, group);
+    }
+    groups.get(from).append(new Option(x.title, x.id));
+  }
+  pick.replaceChildren(...groups.values());
   pick.value = j.chosen || pref("timer-jingle", "chime");
+  if (!pick.value) pick.value = "chime";
   const showRemove = () => { remove.hidden = !pick.value.startsWith("own:"); };
   showRemove();
   pick.onchange = async () => {

@@ -429,6 +429,23 @@ class VideoCallEngine:
     timeout: int = 60
 
 
+@dataclass
+class Jingle:
+    """A sound an alarm or timer can play, chosen in Settings beside
+    Flash's own: a .wav, .mp3, .m4a, .aiff or .caf file in the
+    extension's folder, up to 4 MB."""
+
+    name: str
+    label: str
+    file: Path
+
+
+# The sounds a jingle can be, and how big. jingles.py keeps the same.
+JINGLE_KINDS = (".wav", ".mp3", ".m4a", ".aiff", ".aif", ".caf")
+JINGLE_MOST_BYTES = 4 * 1024 * 1024
+MOST_JINGLES = 20
+
+
 # What a video call engine is asked to do, and the statuses a call has.
 VIDEO_CALL_ACTIONS = ("call", "say", "listen", "status", "hang_up")
 VIDEO_CALL_STATUSES = ("ringing", "connected", "ended")
@@ -547,6 +564,7 @@ class Extension:
     inbox: Optional[Inbox] = None
     mail: list[MailProvider] = field(default_factory=list)
     video_calls: list[VideoCallEngine] = field(default_factory=list)
+    jingles: list[Jingle] = field(default_factory=list)
     services: list[Service] = field(default_factory=list)
     # A folder of guides for the knowledge base (skills.knowledge).
     knowledge: Optional[Path] = None
@@ -645,6 +663,10 @@ class Extension:
                 + " addresses (Settings > Email, or /email connect)")
         for engine in self.video_calls:
             lines.append(f"video calls: {engine.label}")
+        if self.jingles:
+            lines.append("alarm and timer jingles: "
+                         + ", ".join(j.label for j in self.jingles)
+                         + " (Settings > General, Timers and alarms)")
         if self.ui is not None:
             lines += self.ui.contents()
 
@@ -1076,6 +1098,35 @@ def _video_call(entry: Any, root: Path, index: int) -> VideoCallEngine:
     )
 
 
+def _jingle(entry: Any, root: Path, index: int) -> Jingle:
+    where = f"jingles[{index}]"
+    if not isinstance(entry, dict):
+        raise ExtensionError(f"{where} has to be an object")
+    name = _text(entry.get("name"), f"{where}.name", required=True).lower()
+    if not NAME_RE.match(name):
+        raise ExtensionError(
+            f"{where}: {name!r} is not a jingle name (lowercase letters, "
+            "digits, - and _)")
+    where = f"jingle {name}"
+    relative = _text(entry.get("file"), f"{where}.file", required=True)
+    file = _inside(root, relative, f"{where}.file")
+    if file.suffix.lower() not in JINGLE_KINDS:
+        raise ExtensionError(
+            f"{where}: a jingle is a .wav, .mp3, .m4a, .aiff or .caf file")
+    try:
+        size = file.stat().st_size if file.is_file() else -1
+    except OSError:
+        size = -1
+    if size < 0:
+        raise ExtensionError(f"{where}: there's no file at {relative}")
+    if not size or size > JINGLE_MOST_BYTES:
+        raise ExtensionError(f"{where}: {relative} has to be 1 byte to 4 MB")
+    return Jingle(name=name,
+                  label=_text(entry.get("label"), f"{where}.label")[:60]
+                  or name,
+                  file=file)
+
+
 def _setting(entry: Any, index: int, root: Path) -> Setting:
     where = f"setting {index + 1}"
     if not isinstance(entry, dict):
@@ -1365,6 +1416,14 @@ def load(root: Path) -> Extension:
         for index, entry in enumerate(_entries(manifest, "video_calls"))
     ]
     _unique([v.name for v in video_calls], "video call engine")
+    jingles = [
+        _jingle(entry, root, index)
+        for index, entry in enumerate(_entries(manifest, "jingles"))
+    ]
+    if len(jingles) > MOST_JINGLES:
+        raise ExtensionError(
+            f'"jingles": {len(jingles)} jingles; the most is {MOST_JINGLES}')
+    _unique([j.name for j in jingles], "jingle")
 
     ui = None
     if manifest.get("ui") is not None:
@@ -1380,12 +1439,12 @@ def load(root: Path) -> Extension:
     if not (commands or tools or prompt or backgrounds or providers
             or themes or loaders or events or voice or ui or speech
             or system_one or tunnels or briefing or inbox or knowledge
-            or services or device or mail or video_calls):
+            or services or device or mail or video_calls or jingles):
         raise ExtensionError(
             f"{MANIFEST} declares nothing: no commands, tools, prompt, "
             "backgrounds, providers, themes, loaders, events, voice, "
             "speech, system_one, tunnels, briefing, inbox, mail, "
-            "video_calls, ui, knowledge, services or device"
+            "video_calls, jingles, ui, knowledge, services or device"
         )
 
     try:
@@ -1418,6 +1477,7 @@ def load(root: Path) -> Extension:
         inbox=inbox,
         mail=mail,
         video_calls=video_calls,
+        jingles=jingles,
         services=services,
         network=_network(manifest.get("network", False)),
         device=device,
@@ -2351,6 +2411,19 @@ def video_call_engines() -> list[tuple[Extension, VideoCallEngine]]:
                 taken.add(engine.name)
                 found.append((extension, engine))
     return found
+
+
+def jingles() -> list[tuple[Extension, Jingle]]:
+    """Every installed extension's alarm and timer jingles."""
+
+    return [(e, j) for e in installed() for j in e.jingles]
+
+
+def find_jingle(extension: str, name: str) -> Optional[Jingle]:
+    found = find(extension)
+    if found is None:
+        return None
+    return next((j for j in found.jingles if j.name == name), None)
 
 
 def find_video_call_engine(name: str = ""
