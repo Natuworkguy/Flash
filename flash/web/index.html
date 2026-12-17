@@ -3886,7 +3886,7 @@ button.flow-node:hover { border-color: color-mix(in srgb, var(--c, var(--accent)
 .tc-wrap.full .tc-log > *, .tc-wrap.full .tc-typing, .tc-wrap.full .tc-compose > * { width: 100%; max-width: 820px; margin-left: auto; margin-right: auto; }
 .tc-wrap.full .tc-log > .tc-day, .tc-wrap.full .tc-log > .tc-event { width: auto; }
 .tc-log > *, .tc-typing, .tc-compose > * { transition: max-width 0.5s var(--apple); }
-.tc-full svg, .tc-call svg { width: 17px; height: 17px; }
+.tc-full svg, .tc-call svg, .tc-board svg { width: 17px; height: 17px; }
 /* A voice call: in a spark's DM only; a team's chat starts voice from Send. */
 .tc-call-row-btns { display: flex; gap: 6px; flex: none; }
 .tc-call-row-btns .btn { white-space: nowrap; }
@@ -5612,7 +5612,7 @@ html.mac-app:not(.mac-full) #board .board-top { min-height: calc(var(--title-bar
 <div id="clock-ring" role="alertdialog" aria-label="Ringing" hidden></div>
 <div id="briefing" role="dialog" aria-modal="true" aria-label="Briefing" hidden><div class="bf-sheet"><div class="bf-top"><span class="bf-name">Briefing</span><span class="bf-count" aria-live="polite"></span><span class="grow"></span><button type="button" class="pill bf-brief" data-tip="Flash reads it to you in a chat, and marks it read">Brief me</button><button type="button" class="icon-btn bf-refresh" aria-label="Refresh" data-tip="Refresh"></button><button type="button" class="icon-btn bf-close" aria-label="Close" data-tip="Close" data-keys="Esc"></button></div><div class="bf-feed" tabindex="-1"></div></div></div>
 <div id="spark-call" class="sc-wrap" hidden><div class="tc-scrim"></div><section class="sc" role="dialog" aria-modal="true" aria-labelledby="sc-name"><button type="button" class="icon-btn sc-mini" aria-label="Minimise" data-tip="Keep the call going in a small bar"></button><span class="sc-face"></span><b id="sc-name" class="sc-name"></b><span class="sc-status" aria-live="polite"></span><p class="sc-caption" aria-live="polite"></p><div class="sc-btns"><button type="button" class="icon-btn sc-mute" aria-pressed="false" aria-label="Mute" data-tip="Mute"></button><button type="button" class="icon-btn sc-hang" aria-label="Hang up" data-tip="Hang up"></button><button type="button" class="icon-btn sc-screen" aria-pressed="false" aria-label="Share your screen" data-tip="Share your screen"></button></div><div class="sc-answer" hidden><button type="button" class="icon-btn sc-decline" aria-label="Decline" data-tip="Decline"></button><button type="button" class="icon-btn sc-pick" aria-label="Answer" data-tip="Answer"></button></div><video class="sc-screen-view" muted playsinline hidden></video></section></div>
-<div id="team-chat" class="tc-wrap" hidden><div class="tc-scrim" data-close></div><section class="tc" role="dialog" aria-modal="true" aria-labelledby="tc-name"><header class="tc-head"><span class="tc-badge"><span class="letter"></span></span><span class="tc-who"><b id="tc-name"></b><span class="tc-sub"></span></span><span class="tc-faces"></span><button type="button" class="icon-btn tc-call" aria-label="Voice call" data-tip="Voice call"></button><button type="button" class="icon-btn tc-full" aria-label="Full screen" data-tip="Full screen"></button><button type="button" class="icon-btn tc-close" data-close aria-label="Close"></button></header><div class="tc-log" aria-live="polite"></div><div class="tc-thread" hidden><div class="tc-thread-head"><button type="button" class="icon-btn tc-thread-back" aria-label="Back to the chat" data-tip="Back to the chat"></button><span class="tc-thread-title"><b>Thread</b><span class="sub"></span></span></div><div class="tc-thread-log" aria-live="polite"></div></div><div class="tc-typing" hidden></div><form class="tc-compose"><div class="tc-chips"></div><div class="tc-replying" hidden><span class="words"><b></b><span></span></span><button type="button" class="icon-btn tc-unreply" aria-label="Cancel the reply" data-tip="Cancel the reply"></button></div><div class="tc-tray" hidden></div><div class="tc-box"><button type="button" class="icon-btn tc-attach" aria-label="Attach files" data-tip="Attach files"></button><textarea rows="1" placeholder="Message the team" aria-label="Message the team"></textarea><button type="submit" class="tc-send" aria-label="Send"></button></div><div class="setup-note" hidden><button type="button" data-setup-open data-tip="Finish setting up Flash"><span class="dot"></span>Onboarding isn't finished</button></div><div class="tc-mention" role="listbox" hidden></div></form></section></div>
+<div id="team-chat" class="tc-wrap" hidden><div class="tc-scrim" data-close></div><section class="tc" role="dialog" aria-modal="true" aria-labelledby="tc-name"><header class="tc-head"><span class="tc-badge"><span class="letter"></span></span><span class="tc-who"><b id="tc-name"></b><span class="tc-sub"></span></span><span class="tc-faces"></span><button type="button" class="icon-btn tc-board" aria-label="Team whiteboard" data-tip="Team whiteboard"></button><button type="button" class="icon-btn tc-call" aria-label="Voice call" data-tip="Voice call"></button><button type="button" class="icon-btn tc-full" aria-label="Full screen" data-tip="Full screen"></button><button type="button" class="icon-btn tc-close" data-close aria-label="Close"></button></header><div class="tc-log" aria-live="polite"></div><div class="tc-thread" hidden><div class="tc-thread-head"><button type="button" class="icon-btn tc-thread-back" aria-label="Back to the chat" data-tip="Back to the chat"></button><span class="tc-thread-title"><b>Thread</b><span class="sub"></span></span></div><div class="tc-thread-log" aria-live="polite"></div></div><div class="tc-typing" hidden></div><form class="tc-compose"><div class="tc-chips"></div><div class="tc-replying" hidden><span class="words"><b></b><span></span></span><button type="button" class="icon-btn tc-unreply" aria-label="Cancel the reply" data-tip="Cancel the reply"></button></div><div class="tc-tray" hidden></div><div class="tc-box"><button type="button" class="icon-btn tc-attach" aria-label="Attach files" data-tip="Attach files"></button><textarea rows="1" placeholder="Message the team" aria-label="Message the team"></textarea><button type="submit" class="tc-send" aria-label="Send"></button></div><div class="setup-note" hidden><button type="button" data-setup-open data-tip="Finish setting up Flash"><span class="dot"></span>Onboarding isn't finished</button></div><div class="tc-mention" role="listbox" hidden></div></form></section></div>
 
 <script src="/static/katex/katex.min.js" id="katex" async></script>
 <script src="/static/colour.js" defer></script>
@@ -5761,7 +5761,11 @@ const calm = matchMedia("(prefers-reduced-motion: reduce)");
 // the old and new views cross-fade, and the composer glides between the
 // middle of an empty chat and the foot of a full one.
 function morph(change, nav) {
-  if (!document.startViewTransition || calm.matches || document.hidden) { change(); return; }
+  // The board covers the page: a page change under it happens at once,
+  // or the transition's picture of the page would play over the board.
+  const boardBox = document.getElementById("board");
+  const covered = !!boardBox && !boardBox.hidden;
+  if (!document.startViewTransition || calm.matches || document.hidden || covered) { change(); return; }
   // Which way it moves: "forward" into something, "back" out of it, or
   // unset for a cross-fade between things side by side.
   const root = document.documentElement;
@@ -14580,6 +14584,10 @@ async function openTeamChat(teamId) {
   wrap.querySelector(".tc-close").innerHTML = icon("x");
   // A voice call with the spark: voice mode, its words sent to this DM
   // and the spark's answers read out.
+  // The team's board: every spark on it writes there in its own hand.
+  const pad = wrap.querySelector(".tc-board");
+  pad.innerHTML = icon("edit");
+  pad.onclick = () => boardOpen("team-" + teamId);
   const call = wrap.querySelector(".tc-call");
   call.innerHTML = icon("handset");
   const group = !teamId.startsWith("dm-");
@@ -25376,7 +25384,9 @@ $("#voice .voice-orb").onclick = () => {
 };
 $("#voice .voice-end").innerHTML = icon("x");
 $("#voice .voice-board").innerHTML = icon("edit");
-$("#voice .voice-board").onclick = () => boardOpen(current || "");
+// This chat's board; on the new chat page, a chat is made for it first,
+// so the conversation and its board go together.
+$("#voice .voice-board").onclick = () => boardOpen();
 $("#voice .voice-end").onclick = endVoice;
 
 // ---------------------------------------------------------------------------
@@ -33460,7 +33470,7 @@ function boardBuild() {
   board.canvas = box.querySelector("canvas");
   const pen = box.querySelector("[data-b-pen]");
   pen.onclick = () => { board.pen = !board.pen; pen.setAttribute("aria-pressed", String(board.pen)); box.classList.toggle("drawing", board.pen); };
-  box.querySelector("[data-b-undo]").onclick = () => boardAct("erase").catch(() => {});
+  box.querySelector("[data-b-undo]").onclick = () => boardAct("undo").catch(() => {});
   box.querySelector("[data-b-paper]").onclick = () => boardAct("paper", { on: !board.paper }).catch(() => {});
   box.querySelector("[data-b-fit]").onclick = () => boardAct("camera", { to: "fit" }).catch(() => {});
   const clear = box.querySelector("[data-b-clear]");
@@ -33538,14 +33548,19 @@ async function boardPdf() {
 function boardTake(r, fresh = false) {
   if (!r || r.rev === undefined) return;
   const keep = new Set(r.ids || []);
+  // What went is rubbed out with an eraser rather than vanishing.
+  const gone = fresh ? [] : board.items.filter((i) => !keep.has(i.id) && i.strokes && i.strokes.length);
   board.items = board.items.filter((i) => keep.has(i.id));
-  const have = new Set(board.items.map((i) => i.id));
+  board.gone = fresh ? [] : (board.gone || []).concat(gone.map((i) => ({ ...i, rub: 0, box: boardBounds(i) })));
+  const have = new Map(board.items.map((i) => [i.id, i]));
   const old = Date.now() / 1000 - 8;
   for (const item of r.items || []) {
-    if (have.has(item.id)) continue;
+    const was = have.get(item.id);
+    if (was && was.rev === item.rev) continue;
     item.total = boardLength(item);
-    item.shown = fresh || item.by === "you" || (item.at || 0) < old ? Infinity : 0;
-    board.items.push(item);
+    item.shown = fresh || was || item.by === "you" || (item.at || 0) < old ? Infinity : 0;
+    if (was) board.items[board.items.indexOf(was)] = item;
+    else board.items.push(item);
   }
   // In the server's order: a highlight sits under the writing it marks.
   const at = new Map((r.ids || []).map((id, n) => [id, n]));
@@ -33571,6 +33586,11 @@ function boardRun() {
     const dt = Math.min(0.05, (now - board.last) / 1000);
     board.last = now;
     let busy = false;
+    if (board.gone && board.gone.length) {
+      for (const g of board.gone) g.rub += dt / 0.55;
+      board.gone = board.gone.filter((g) => g.rub < 1);
+      busy = true;
+    }
     const writing = board.items.find((i) => i.shown < i.total);
     if (writing) { writing.shown += dt * BOARD_SPEED * (matchMedia("(prefers-reduced-motion: reduce)").matches ? 50 : 1); busy = true; }
     if (board.goal) {
@@ -33584,6 +33604,14 @@ function boardRun() {
     board.raf = busy && !board.el.hidden ? requestAnimationFrame(step) : 0;
   };
   board.raf = requestAnimationFrame(step);
+}
+
+function boardBounds(item) {
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const st of item.strokes || []) for (const [x, y] of st) {
+    if (x < x0) x0 = x; if (y < y0) y0 = y; if (x > x1) x1 = x; if (y > y1) y1 = y;
+  }
+  return [x0, y0, x1, y1];
 }
 
 function boardDraw() {
@@ -33648,6 +33676,27 @@ function boardDraw() {
     }
   };
   for (const item of board.items) each(item, item.shown);
+  for (const gone of board.gone || []) {
+    // The eraser sweeps left to right; what it has passed is gone.
+    const [x0, y0, x1, y1] = gone.box;
+    const at = x0 + (x1 - x0 + 16) * gone.rub - 8;
+    g.save();
+    g.beginPath();
+    g.rect(at, y0 - 6, x1 - at + 8, y1 - y0 + 12);
+    g.clip();
+    each(gone, Infinity);
+    g.restore();
+    const ew = 16, eh = Math.min(40, y1 - y0 + 14);
+    g.globalAlpha = 0.9;
+    g.fillStyle = getComputedStyle(document.documentElement).getPropertyValue("--surface").trim() || "#fff";
+    g.strokeStyle = boardColor("ink");
+    g.lineWidth = 1.4;
+    const ey = (y0 + y1) / 2 - eh / 2 + Math.sin(gone.rub * 18) * Math.max(0, (y1 - y0 - eh) / 2);
+    g.beginPath();
+    g.roundRect ? g.roundRect(at - ew / 2, ey, ew, eh, 4) : g.rect(at - ew / 2, ey, ew, eh);
+    g.fill();
+    g.stroke();
+  }
   g.globalAlpha = 1;
   if (board.stroke) each({ color: board.color, w: 2, strokes: [board.stroke] }, Infinity);
 }
@@ -33658,15 +33707,16 @@ function boardReset(chat) {
   if (board.chat === chat) return;
   board.chat = chat;
   board.items = [];
+  board.gone = [];
   board.rev = 0;
   board.open = false;
   board.title = "";
 }
 
-async function boardShow(chat) {
+async function boardShow(chat, raised = false) {
   if (chat !== undefined) boardReset(chat);
   const box = boardBuild();
-  if (!box.hidden) return;
+  if (!box.hidden && !raised) return;
   box.hidden = false;
   boardBar();
   try { boardTake(await command("whiteboard", "", board.chat, { since: 0 }), true); } catch (error) { showFailure(error); }
@@ -33687,11 +33737,17 @@ async function boardChat() {
 }
 
 async function boardOpen(chat) {
-  if (typeof chat !== "string") chat = await boardChat();
-  if (chat === null) return;
-  if (board.el && !board.el.hidden && board.chat !== chat) boardClose(false);
+  let raised = false;
+  if (typeof chat !== "string") {
+    // Up first, so the new chat's page change happens under it.
+    raised = boardBuild().hidden;
+    board.el.hidden = false;
+    chat = await boardChat();
+  }
+  if (chat === null) { board.el.hidden = true; return; }
+  if (!raised && board.el && !board.el.hidden && board.chat !== chat) boardClose(false);
   boardReset(chat);
-  await boardShow();
+  await boardShow(undefined, raised);
   try { if (!board.open) boardTake(await command("whiteboard", "open", board.chat, { since: board.rev })); } catch (_) { /* the board shows anyway */ }
   board.open = true;
   if (chat) board.chats.add(chat);

@@ -1038,6 +1038,15 @@ CONTEXT_LINE_CHARS = 240
 CONTEXT_CHARS = 1800         # in all, so a message costs little
 NAMES_FRESH = 300            # seconds the list of people is kept
 GIVEN_CHATS = 200            # chats whose given passages are remembered
+# Words that name Messages itself: what was said about something, by
+# whoever said it, is looked for only when one of these is there ("said"
+# and "told" alone come up in nearly every spoken turn).
+_MESSAGING = re.compile(
+    r"\b(?:texts?|texted|texting|i?messages?|i?messaged|messaging|chatted|"
+    r"dms?|dm'?d)\b", re.I)
+# A message this long that only names someone is about something else:
+# how things stand with them is left out unless it asks about Messages.
+SHORT_WORDS = 14
 # Words that ask about what was said in Messages.
 _TEXTING = re.compile(
     r"\b(?:texts?|texted|texting|i?messages?|i?messaged|messaging|said|"
@@ -1165,8 +1174,9 @@ def _context_for(text: str, chat: str) -> tuple[str, str]:
         if not updated:
             return "", ""       # the first read is under way
         people = mentioned(text, _contacts(db))
-        if not people and not _TEXTING.search(text):
+        if not people and not _MESSAGING.search(text):
             return "", ""
+        asks = bool(_TEXTING.search(text)) or len(text.split()) <= SHORT_WORDS
         window, rest = pastchats.timeframe(text)
         named = {w for p in people for w in terms(p)}
         words = [w for w in terms(rest) if w not in named]
@@ -1175,10 +1185,11 @@ def _context_for(text: str, chat: str) -> tuple[str, str]:
         for person in people[:CONTEXT_WINDOWS]:
             found = _rows(db, words, person, window, ["messages"], "") \
                 if words else []
-            if found and not _words_on():
+            if found:
+                # Only stretches that hold what was asked about.
                 found = sorted((r for r in found if _hits(r[5], words)),
                                key=lambda r: -_hits(r[5], words))
-            if not found:
+            if not found and asks:
                 # Nothing on what was asked: how things stand with them.
                 found = _rows(db, [], person, window, ["messages"], "")
             rows += [r for r in found if r[0] not in given][
@@ -1188,7 +1199,10 @@ def _context_for(text: str, chat: str) -> tuple[str, str]:
             # stretches that share most of what was asked.
             plain = [w for w in terms(rest) if w in rest.lower()
                      and not _TEXTING.fullmatch(w) and w not in _VAGUE]
-            need = min(2, len(plain))
+            # Most of what was asked, so a long spoken turn that happens to
+            # share two everyday words with a conversation brings in nothing.
+            need = len(plain) if len(plain) <= 2 else max(
+                2, -(-len(plain) * 3 // 5))
             if need:
                 rows = [r for r in _rows(db, words, "", window, ["messages"],
                                          "")

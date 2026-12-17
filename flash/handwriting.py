@@ -13,8 +13,11 @@ the baseline at y 0. Clients only draw them, in order, at pen speed.
 
 from __future__ import annotations
 
+import contextvars
 import math
 import random
+import unicodedata
+import zlib
 from typing import Iterable
 
 # One line per character from " " (32) to "~" and DEL (127): 5 characters
@@ -149,6 +152,43 @@ def _parse() -> dict[str, tuple[int, int, list[list[tuple[int, int]]]]]:
 
 _GLYPHS = _parse()
 
+
+def _dot(cx: float, cy: float, r: float) -> list[tuple[float, float]]:
+    return [(round(cx + r * math.cos(k * math.pi / 4), 1),
+             round(cy + r * math.sin(k * math.pi / 4), 1)) for k in range(9)]
+
+
+# Symbols the font lacks, drawn in its own units (baseline at 0, capitals
+# 21 tall, y up negative), so "Flash -> brain" and "Flash \u00b7 brain" are
+# written, never a "?".
+_GLYPHS.update({
+    "\u2192": (-13, 13, [[(-9, -9), (9, -9)], [(4, -13), (9, -9), (4, -5)]]),
+    "\u2190": (-13, 13, [[(9, -9), (-9, -9)], [(-4, -13), (-9, -9), (-4, -5)]]),
+    "\u2194": (-14, 14, [[(-10, -9), (10, -9)], [(5, -13), (10, -9), (5, -5)],
+                         [(-5, -13), (-10, -9), (-5, -5)]]),
+    "\u2191": (-8, 8, [[(0, 0), (0, -19)], [(-4, -14), (0, -19), (4, -14)]]),
+    "\u2193": (-8, 8, [[(0, -19), (0, 0)], [(-4, -5), (0, 0), (4, -5)]]),
+    "\u21d2": (-13, 13, [[(-9, -11), (6, -11)], [(-9, -7), (6, -7)],
+                         [(3, -14), (9, -9), (3, -4)]]),
+    "\u00b7": (-4, 4, [_dot(0, -9, 1.2)]),
+    "\u2022": (-6, 6, [_dot(0, -9, 2.4), _dot(0, -9, 1.2)]),
+    "\u00d7": (-8, 8, [[(-5, -14), (5, -4)], [(5, -14), (-5, -4)]]),
+    "\u00f7": (-10, 10, [[(-7, -9), (7, -9)], _dot(0, -14, 1), _dot(0, -4, 1)]),
+    "\u00b0": (-5, 5, [_dot(0, -18, 2.6)]),
+    "\u2713": (-9, 9, [[(-6, -9), (-2, -4), (7, -17)]]),
+    "\u2717": (-8, 8, [[(-5, -15), (5, -3)], [(5, -15), (-5, -3)]]),
+    "\u2248": (-11, 11, [[(-7, -11), (-4, -13), (0, -11), (4, -9), (7, -11)],
+                         [(-7, -6), (-4, -8), (0, -6), (4, -4), (7, -6)]]),
+    "\u2264": (-12, 12, [[(8, -18), (-8, -11), (8, -4)], [(-8, 0), (8, 0)]]),
+    "\u2265": (-12, 12, [[(-8, -18), (8, -11), (-8, -4)], [(-8, 0), (8, 0)]]),
+    "\u2260": (-12, 12, [[(-8, -11), (8, -11)], [(-8, -6), (8, -6)],
+                         [(4, -16), (-4, -1)]]),
+    "\u00b1": (-12, 12, [[(0, -18), (0, -6)], [(-8, -12), (8, -12)],
+                         [(-8, -1), (8, -1)]]),
+    "\u2014": (-16, 16, [[(-13, -9), (13, -9)]]),
+    "\u2013": (-11, 11, [[(-8, -9), (8, -9)]]),
+})
+
 # Letters a hand writes closer than the font sets them, and a narrower
 # space between words.
 _TRACK = 0.8
@@ -157,16 +197,29 @@ _SPACE = 0.85
 # Characters the font has no letter for, written as the nearest it has.
 _PLAIN = {
     "\u2018": "'", "\u2019": "'", "\u201c": '"', "\u201d": '"',
-    "\u2013": "-", "\u2014": "-", "\u2026": "...", "\u2022": "-",
-    "\u00a0": " ", "\t": " ",
+    "\u2026": "...", "\u00a0": " ", "\t": " ", "\u2032": "'",
+    "\u2033": '"', "\u2212": "-", "\u2010": "-", "\u2011": "-",
+    "\u27f6": "\u2192", "\u279c": "\u2192", "\u27a1": "\u2192", "\u21e8": "\u2192",
+    "\u2794": "\u2192", "\u27f5": "\u2190", "\u2b05": "\u2190", "\u21d4": "\u2194",
+    "\u2714": "\u2713", "\u2705": "\u2713", "\u2718": "\u2717", "\u274c": "\u2717",
+    "\u25cf": "\u2022", "\u25aa": "\u2022", "\u2023": "\u2022", "\u2219": "\u00b7",
+    "\u22c5": "\u00b7", "\u2715": "\u00d7", "\u2716": "\u00d7",
 }
 
 
 def plain(text: str) -> str:
-    """TEXT with only what the font can write."""
+    """TEXT with only what the font can write: a known look-alike for a
+    symbol, accents taken off a letter, and anything else (an emoji) left
+    out, never written as a "?"."""
 
-    text = "".join(_PLAIN.get(ch, ch) for ch in str(text))
-    return "".join(ch if 32 <= ord(ch) < 127 else "?" for ch in text)
+    out = []
+    for ch in str(text):
+        ch = _PLAIN.get(ch, ch)
+        if len(ch) == 1 and ch not in _GLYPHS:
+            ch = "".join(c for c in unicodedata.normalize("NFKD", ch)
+                         if c in _GLYPHS and (32 <= ord(c) < 127))
+        out.append(ch)
+    return "".join(out)
 
 
 def _smooth(points: list[tuple[float, float]], rounds: int = 2
@@ -185,16 +238,43 @@ def _smooth(points: list[tuple[float, float]], rounds: int = 2
     return points
 
 
+# Whose hand writes: "" is Flash's own. On a team's board each spark has
+# its own, so who wrote what shows in the writing itself.
+_hand: contextvars.ContextVar[str] = contextvars.ContextVar("hand", default="")
+
+
+def hand(name: str = "") -> contextvars.Token:
+    """Write in NAME's hand on this thread until reset."""
+
+    return _hand.set(str(name or ""))
+
+
+def style(name: str = "") -> dict:
+    """The look of NAME's writing: its slant, how wide and close its
+    letters are, how much they wobble and wander, how round its joins.
+    The same name always writes the same way; "" is Flash's."""
+
+    if not name:
+        return {"slant": 0.13, "track": _TRACK, "stretch": 1.0, "wobble": 1.0,
+                "drift": 0.04, "jitter": 0.04, "round": 2, "tall": 1.0}
+    rnd = random.Random(zlib.crc32(name.lower().encode("utf-8")))
+    return {"slant": rnd.uniform(-0.06, 0.32), "track": rnd.uniform(0.72, 0.98),
+            "stretch": rnd.uniform(0.84, 1.18), "wobble": rnd.uniform(0.5, 1.9),
+            "drift": rnd.uniform(0.015, 0.08), "jitter": rnd.uniform(0.02, 0.08),
+            "round": rnd.choice((1, 2, 3)), "tall": rnd.uniform(0.9, 1.12)}
+
+
 def width(text: str, size: float) -> float:
     """How wide TEXT writes at SIZE (cap height in points), roughly: the
     hand's own variation is left out."""
 
     s = size / _CAP
+    look = style(_hand.get())
     total = 0.0
     for ch in plain(text):
         left, right, _ = _GLYPHS.get(ch, _GLYPHS["?"])
-        total += (right - left) * (_SPACE if ch == " " else _TRACK) * s
-    return total
+        total += (right - left) * (_SPACE if ch == " " else look["track"]) * s
+    return total * look["stretch"]
 
 
 def wrap(text: str, size: float, room: float) -> list[str]:
@@ -224,22 +304,24 @@ def write(text: str, x: float = 0.0, y: float = 0.0, size: float = 20.0,
     height in points: the strokes, and where the pen ends up (x)."""
 
     rnd = random.Random(seed)
+    look = style(_hand.get())
     s = size / _CAP
-    slant = 0.13 + rnd.uniform(-0.03, 0.03)
+    slant = look["slant"] + rnd.uniform(-0.03, 0.03)
     phase = rnd.uniform(0, 2 * math.pi)
     pen = 0.0
     strokes: list[list[list[float]]] = []
     for ch in plain(text):
         left, right, glyph = _GLYPHS.get(ch, _GLYPHS["?"])
-        grow = 1 + rnd.gauss(0, 0.04)
+        grow = 1 + rnd.gauss(0, look["jitter"])
         turn = rnd.gauss(0, 0.035)
-        drift = (math.sin(phase + pen / (size * 3.1)) * size * 0.04
+        drift = (math.sin(phase + pen / (size * 3.1)) * size * look["drift"]
                  + rnd.gauss(0, size * 0.012))
         middle = (right - left) / 2
         for stroke in glyph:
             off = (rnd.gauss(0, 0.45), rnd.gauss(0, 0.45))
             f1, f2 = rnd.uniform(0, 6.3), rnd.uniform(0, 6.3)
-            a1, a2 = rnd.uniform(0.2, 0.45), rnd.uniform(0.2, 0.45)
+            a1 = rnd.uniform(0.2, 0.45) * look["wobble"]
+            a2 = rnd.uniform(0.2, 0.45) * look["wobble"]
             lean = rnd.gauss(0, 0.06)
             points = []
             for k, (px, py) in enumerate(stroke):
@@ -248,16 +330,16 @@ def write(text: str, x: float = 0.0, y: float = 0.0, size: float = 20.0,
                 px -= left + middle
                 px, py = (px * math.cos(turn) - py * math.sin(turn),
                           px * math.sin(turn) + py * math.cos(turn))
-                gx = (px + middle + off[0] + rnd.gauss(0, 0.12)) * s * grow
-                gy = (py + off[1] + rnd.gauss(0, 0.12)) * s * grow + drift
+                gx = (px + middle + off[0] + rnd.gauss(0, 0.12)) * s * grow * look["stretch"]
+                gy = (py + off[1] + rnd.gauss(0, 0.12)) * s * grow * look["tall"] + drift
                 points.append((x + pen + gx - gy * slant, y + gy))
             if len(points) == 1:
                 px0, py0 = points[0]
                 points.append((px0 + 0.4, py0 + 0.4))
             strokes.append([[round(a, 1), round(b, 1)]
-                            for a, b in _smooth(points)])
-        pen += ((right - left) * (_SPACE if ch == " " else _TRACK)
-                + rnd.gauss(0, 0.3)) * s * grow
+                            for a, b in _smooth(points, look["round"])])
+        pen += ((right - left) * (_SPACE if ch == " " else look["track"])
+                + rnd.gauss(0, 0.3)) * s * grow * look["stretch"]
     return strokes, x + pen
 
 

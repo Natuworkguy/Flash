@@ -4795,10 +4795,13 @@ def whiteboard_tool(**args: Any) -> str:
     # The board of the chat this turn runs in; a spark's or none, the
     # shared one.
     owner = current_owner()
-    chat = "" if owner.startswith("spark:") else owner
+    chat, hand = owner, ""
+    if owner.startswith("spark:"):
+        # A spark writes on its team's board, in its own hand.
+        chat, hand = _spark_board(owner.split(":", 1)[1])
     if action == "print":
         try:
-            with whiteboard.using(chat):
+            with whiteboard.using(chat, hand):
                 saved = whiteboard.save_pdf()
         except OSError as exc:
             result = f"Error: could not save the board to print: {exc}"
@@ -4808,10 +4811,24 @@ def whiteboard_tool(**args: Any) -> str:
     if action in ("find", "bring"):
         result = _whiteboard_elsewhere(whiteboard, action, chat, args)
     else:
-        with whiteboard.using(chat):
-            result = whiteboard.tool(**args)
+        with whiteboard.using(chat, hand):
+            result = whiteboard.tool(**{**args, "by": hand or "flash"})
     tool_result(result, style=ERROR if result.startswith("Error") else DIM)
     return result
+
+
+def _spark_board(spark_id: str) -> tuple[str, str]:
+    """A spark's board and hand: its team's board ("team-<team>"), or the
+    one in its chat with you ("team-dm-<spark>"), in its name's hand."""
+
+    from . import sparks, whiteboard
+
+    spark = sparks.find(spark_id)
+    if spark is None:
+        return whiteboard.team_board(f"dm-{spark_id}"), spark_id
+    team = getattr(spark, "team", "") or ""
+    board = whiteboard.team_board(team if team else f"dm-{spark.id}")
+    return board, getattr(spark, "name", "") or spark.id
 
 
 def _whiteboard_elsewhere(whiteboard, action: str, chat: str, args: dict) -> str:

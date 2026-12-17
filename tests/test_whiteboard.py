@@ -177,3 +177,173 @@ def test_a_board_from_another_chat_is_found_and_copied(tmp_path, monkeypatch):
         whiteboard.erase("g2")
     with whiteboard.using("trip"):
         assert "Adapter" in whiteboard.read()  # nosec B101
+
+
+# Layout: what Flash draws must not land on what is already there, words
+# stay inside their boxes, and a sheet's margins hold.
+
+from flash import boardart  # noqa: E402
+
+_ECOSYSTEM = [
+    {"heading": "Flash · AI brain", "points": [
+        "Intelligent core of the ecosystem", "Connects to Isola and Riptide"]},
+    {"heading": "Interfaces", "points": [
+        "Flash Bot: physical, voice-first replacement",
+        "Isola: live transcription of both sides of the conversation, "
+        "appearing from the top of the screen"]},
+    {"heading": "Capture", "points": ["Ember: watch-based ideas app"]}]
+_MIND = (["Flash · AI brain", "Flash Bot → voice", "Isola: live view",
+          "Ember: watch ideas", "Riptide: creative studio"],
+         [["Flash · AI brain", "Flash Bot → voice"],
+          ["Flash · AI brain", "Isola: live view"],
+          ["Flash · AI brain", "Ember: watch ideas"],
+          ["Flash · AI brain", "Riptide: creative studio", "MCP"]])
+
+
+def _busy_board():
+    whiteboard.notes("My AI Ecosystem", _ECOSYSTEM)
+    whiteboard.tool(action="diagram", kind="mind", near="g1",
+                    nodes=_MIND[0], edges=_MIND[1])
+    whiteboard.tool(action="diagram", kind="flowchart", nodes=[
+        "Idea on watch", {"id": "home", "text": "At home?", "shape": "diamond"},
+        "Sync to Flash", "Wait"], edges=[["Idea on watch", "home"],
+                                         ["home", "Sync to Flash", "yes"],
+                                         ["home", "Wait", "no"]])
+    whiteboard.tool(action="graph", kind="bar", title="Hours a week",
+                    labels=["Flash", "Isola", "Riptide"],
+                    series=[{"name": "Dec", "values": [20, 6, 9]},
+                            {"name": "Nov", "values": [15, 8, 4]}])
+    whiteboard.tool(action="graph", kind="pie", labels=["A", "B", "C"],
+                    values=[5, 3, 2])
+    whiteboard.tool(action="graph", kind="function", fn="x^2 - 3*sin(x)",
+                    x_min=-4, x_max=4)
+    whiteboard.tool(action="graph", kind="line", labels=["Mon", "Tue", "Wed"],
+                    values=[3, 5, 2])
+    whiteboard.tool(action="diagram", kind="timeline", nodes=[
+        {"text": "Flash started", "when": "2024"}, {"text": "Isola", "when": "2025"}])
+    whiteboard.tool(action="sketch", figure="house", label="Home")
+
+
+def test_diagrams_graphs_and_sketches_never_land_on_each_other(tmp_path, monkeypatch):
+    _fresh(tmp_path, monkeypatch)
+    _busy_board()
+    assert boardart.overlaps() == []  # nosec B101
+    groups = {}
+    for item in whiteboard.state()["items"]:
+        groups.setdefault(item.get("group"), []).append(item)
+    boxes = [whiteboard.bounds(v) for k, v in groups.items() if k]
+    for n, a in enumerate(boxes):
+        for b in boxes[n + 1:]:
+            apart = a[2] <= b[0] or b[2] <= a[0] or a[3] <= b[1] or b[3] <= a[1]
+            assert apart, (a, b)  # nosec B101
+
+
+def test_node_words_stay_inside_their_box(tmp_path, monkeypatch):
+    _fresh(tmp_path, monkeypatch)
+    _busy_board()
+    items = {i["id"]: i for i in whiteboard.state()["items"]}
+    inside = [i for i in items.values() if i.get("in")]
+    assert inside  # nosec B101
+    for words in inside:
+        box = items[words["in"]]
+        assert _inside(whiteboard.bounds([words]), whiteboard.bounds([box]), 1)  # nosec B101
+
+
+def test_on_paper_everything_stays_on_the_sheet(tmp_path, monkeypatch):
+    _fresh(tmp_path, monkeypatch)
+    whiteboard.paper(True)
+    _busy_board()
+    step = whiteboard.PAGE_H + whiteboard.PAGE_GAP
+    for item in whiteboard.state()["items"]:
+        x0, y0, x1, y1 = whiteboard.bounds([item])
+        assert x0 >= -2 and x1 <= whiteboard.PAGE_W + 2, item["id"]  # nosec B101
+        assert int(y0 // step) == int(y1 // step), item["id"]  # nosec B101
+    assert boardart.overlaps() == []  # nosec B101
+
+
+def test_marks_and_emoji_never_come_out_as_question_marks():
+    for text in ("Flash · AI → brain", "✅ café 😀 – — ≤ ±", "x² ≈ 4"):
+        assert "?" not in handwriting.plain(text)  # nosec B101
+        strokes, _ = handwriting.write(text, 0, 0, 20, seed=1)
+        assert strokes  # nosec B101
+    assert handwriting.plain("Flash · AI → brain") == "Flash · AI → brain"  # nosec B101
+
+
+def test_changing_the_title_rewrites_it_in_place(tmp_path, monkeypatch):
+    _fresh(tmp_path, monkeypatch)
+    whiteboard.notes("My AI Ecosystem", _ECOSYSTEM)
+    whiteboard.tool(action="notes", title="XN Ecosystem")
+    whiteboard.tool(action="change", id="title", text="XN Ecosystem 2")
+    titles = [i for i in whiteboard.state()["items"] if i.get("kind") == "title"]
+    assert [t["text"] for t in titles] == ["XN Ecosystem 2"]  # nosec B101
+
+
+def test_notes_can_replace_a_group_in_place(tmp_path, monkeypatch):
+    _fresh(tmp_path, monkeypatch)
+    whiteboard.notes("Plan", [{"heading": "Now", "points": ["one"]}])
+    whiteboard.write("Below it")
+    top = whiteboard.bounds([i for i in whiteboard.state()["items"]
+                             if i.get("group") == "g1"])[1]
+    said = whiteboard.tool(action="notes", title="Plan", replace=["g1"],
+                           sections=[{"heading": "Now", "points": [
+                               "one", "two", "three", "four"]}])
+    assert said.startswith("Rewrote")  # nosec B101
+    texts = [i.get("text") for i in whiteboard.state()["items"]]
+    assert texts.count("Plan") == 1 and "four" in texts  # nosec B101
+    new = [i for i in whiteboard.state()["items"] if i.get("text") == "Plan"]
+    assert abs(whiteboard.bounds(new)[1] - top) < 2  # nosec B101
+    assert boardart.overlaps() == []  # nosec B101
+
+
+def test_undo_takes_back_flashes_change(tmp_path, monkeypatch):
+    _fresh(tmp_path, monkeypatch)
+    whiteboard.notes("Plan", [{"heading": "Now", "points": ["one"]}])
+    before = [(i["id"], i.get("text")) for i in whiteboard.state()["items"]]
+    whiteboard.tool(action="change", id="title", text="Other")
+    whiteboard.tool(action="erase", id="g1")
+    whiteboard.tool(action="undo")
+    whiteboard.tool(action="undo")
+    after = [(i["id"], i.get("text")) for i in whiteboard.state()["items"]]
+    assert after == before  # nosec B101
+    whiteboard.tool(action="undo")
+    assert whiteboard.state()["items"] == []  # nosec B101
+    assert whiteboard.tool(action="undo").startswith("Error")  # nosec B101
+
+
+def test_new_words_grow_the_box_and_move_its_arrows(tmp_path, monkeypatch):
+    _fresh(tmp_path, monkeypatch)
+    whiteboard.tool(action="diagram", kind="flowchart", nodes=["Start", "End"],
+                    edges=[["Start", "End"]])
+    items = whiteboard.state()["items"]
+    box = next(i for i in items if i.get("words") == "Start")
+    arrow = next(i for i in items if i.get("link"))
+    wide, ends = whiteboard.bounds([box]), arrow["strokes"][0][:1]
+    whiteboard.tool(action="change", id="Start",
+                    text="Start with a much longer name than before")
+    items = {i["id"]: i for i in whiteboard.state()["items"]}
+    grown = whiteboard.bounds([items[box["id"]]])
+    assert grown[2] - grown[0] > wide[2] - wide[0]  # nosec B101
+    words = [i for i in items.values() if i.get("in") == box["id"]]
+    assert _inside(whiteboard.bounds(words), grown, 1)  # nosec B101
+    assert items[arrow["id"]]["strokes"][0][:1] != ends or boardart.overlaps() == []  # nosec B101
+
+
+def test_an_arrow_can_be_given_as_a_box(tmp_path, monkeypatch):
+    _fresh(tmp_path, monkeypatch)
+    said = whiteboard.tool(action="draw", shape="arrow", x=10, y=400, w=80, h=0)
+    assert not said.startswith("Error"), said  # nosec B101
+    assert whiteboard.tool(action="draw", shape="arrow").startswith(
+        "Error: An arrow")  # nosec B101
+
+
+def test_each_spark_writes_in_its_own_hand(tmp_path, monkeypatch):
+    _fresh(tmp_path, monkeypatch)
+    assert handwriting.style("Nova") != handwriting.style("Orbit")  # nosec B101
+    assert handwriting.style("Nova") == handwriting.style("Nova")  # nosec B101
+    with whiteboard.using(whiteboard.team_board("t1"), hand="Nova"):
+        whiteboard.write("Hello team")
+    with whiteboard.using(whiteboard.team_board("t1"), hand="Orbit"):
+        whiteboard.write("Hello team")
+        a, b = [i["strokes"] for i in whiteboard.state()["items"]]
+    assert a != b  # nosec B101
+    assert whiteboard.team_board("t1") == "team-t1"  # nosec B101

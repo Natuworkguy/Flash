@@ -7768,6 +7768,8 @@ def _whiteboard_act(whiteboard, printers, base64, arg: str, body: dict,
     elif arg == "erase":
         whiteboard.erase(str(body.get("id") or ""),
                          last=not body.get("id"))
+    elif arg == "undo":
+        whiteboard.undo(by="you")
     elif arg == "camera":
         whiteboard.camera(body.get("x"), body.get("y"),
                           body.get("zoom"), str(body.get("to") or ""))
