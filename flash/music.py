@@ -177,7 +177,21 @@ def play_spotify(query: str) -> str:
     """QUERY in the Spotify app: the song itself when a search finds it,
     else Spotify's own search for it."""
 
+    from urllib.parse import quote
+
+    from . import player
+
     track = find_spotify(query)
+    if player.app_installed("spotify") is False:
+        # No app here: Spotify's web player, signed in as you.
+        if track is None:
+            _open("https://open.spotify.com/search/" + quote(query, safe=""))
+            return (f"Opened Spotify's web player on its search for "
+                    f"{query!r}: pick it there.")
+        _open("https://open.spotify.com/track/"
+              + track["uri"].rsplit(":", 1)[-1])
+        return (f"Opened {track['title']} in Spotify's web player: press "
+                "play there. The Spotify app isn't on this computer.")
     if track is None:
         _open("spotify:search:" + query.replace(" ", "%20"))
         return f"Opened Spotify's search for {query!r}: pick it there."
@@ -269,30 +283,46 @@ _CAN = {
 
 
 def services() -> list[dict]:
-    """Each music service: {id, name, state, said}."""
+    """Each music service: {id, name, state, said}. A service whose app
+    isn't on this computer says so, and where it plays instead."""
 
     from . import player
 
     mac = sys.platform == "darwin"
-    to_bot = "" if not player.apps_ready() else None
+    to_bot = player.apps_ready() if mac else "needs a Mac"
     out = []
     for service in SERVICES:
         row = {"id": service, "name": NAMES[service], "state": "Ready",
                "said": ""}
+        has_app = player.app_installed(service) \
+            if service in player.APPS else None
         if service == "apple_music":
             row["said"] = ("Plays in the Music app on this Mac."
                            if mac else "Plays only on a Mac.")
             row["state"] = "Ready" if mac else "Mac only"
         elif service == "spotify":
-            row["said"] = ("Plays the song in the Spotify app, with nothing "
-                           "to sign in to or set up.")
+            if has_app is False:
+                row["state"] = "No app"
+                row["said"] = ("The Spotify app isn't on this computer, so "
+                               "a song opens in Spotify's web player in "
+                               "your browser, where you press play.")
+            else:
+                row["said"] = ("Plays the song in the Spotify app, with "
+                               "nothing to sign in to or set up.")
         else:
             row["said"] = _CAN[service]
         if service in player.APPS and mac:
-            row["said"] += (" Flash Bot plays what its Mac app plays."
-                            if to_bot == "" else
-                            " Its Mac app can't reach Flash Bot here: "
-                            + player.apps_ready())
+            if has_app is False:
+                if service != "spotify":
+                    row["said"] += (f" Its Mac app isn't here, so Flash Bot "
+                                    f"can't play {NAMES[service]}.")
+                else:
+                    row["said"] += " Flash Bot needs the app."
+            elif not to_bot:
+                row["said"] += " Flash Bot plays what its Mac app plays."
+            else:
+                row["said"] += (" Its Mac app can't reach Flash Bot here: "
+                                + to_bot)
         out.append(row)
     return out
 

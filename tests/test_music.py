@@ -2,7 +2,7 @@
 
 import pytest
 
-from flash import music, theme, tools, voice, web
+from flash import music, player, theme, tools, voice, web
 
 
 @pytest.mark.parametrize("said, wanted", [
@@ -94,6 +94,7 @@ def test_spotify_plays_the_song_a_search_finds(monkeypatch):
     monkeypatch.setattr(music, "_open", opened.append)
     monkeypatch.setattr(music, "_osascript", scripts.append)
     monkeypatch.setattr(music.sys, "platform", "darwin")
+    monkeypatch.setattr(player, "app_installed", lambda s: True)
     monkeypatch.setattr(music, "find_spotify", lambda q: {
         "uri": "spotify:track:0123456789abcdefghijkl",
         "title": "Scenes from a Midnight Movie by Blood Cultures"})
@@ -152,3 +153,21 @@ def test_a_service_the_person_didnt_name_is_their_own(monkeypatch):
         extensions.turn_from["c1"]["said"] = "play it on spotify"
         tools.play_music("Scenes from a Midnight Movie", "spotify")
     assert played == ["youtube_music", "spotify"]
+
+
+def test_without_the_spotify_app_it_says_so_and_uses_the_web_player(
+        monkeypatch):
+    opened = []
+    monkeypatch.setattr(music, "_open", opened.append)
+    monkeypatch.setattr(player, "app_installed",
+                        lambda s: s == "apple_music")
+    monkeypatch.setattr(music, "find_spotify", lambda q: {
+        "uri": "spotify:track:0123456789abcdefghijkl", "title": "Lights"})
+    said = music.play_spotify("lights")
+    assert opened == ["https://open.spotify.com/track/0123456789abcdefghijkl"]
+    assert "web player" in said
+    monkeypatch.setattr(music.sys, "platform", "darwin")
+    monkeypatch.setattr(player, "apps_ready", lambda: "")
+    found = {s["id"]: s for s in music.services()}
+    assert found["spotify"]["state"] == "No app"
+    assert "Flash Bot can't play Tidal" in found["tidal"]["said"]

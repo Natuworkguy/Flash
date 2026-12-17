@@ -172,6 +172,7 @@ def test_web_services_open_in_your_own_player(monkeypatch):
 def test_a_mac_apps_sound_plays_on_the_robot_muted_on_the_mac(
         bot, monkeypatch, tmp_path):
     monkeypatch.setattr(player, "apps_ready", lambda: "")
+    monkeypatch.setattr(player, "app_installed", lambda s: True)
     monkeypatch.setattr(player, "app_pids", lambda s: [41, 42])
     helper = tmp_path / "tap"
     from flash import calltap
@@ -201,6 +202,9 @@ def test_a_mac_apps_sound_plays_on_the_robot_muted_on_the_mac(
 
 def test_an_app_that_isnt_open_says_so(monkeypatch):
     monkeypatch.setattr(player, "apps_ready", lambda: "")
+    monkeypatch.setattr(player, "app_installed", lambda s: s != "tidal")
+    with pytest.raises(player.PlayerError, match="app isn't on this Mac"):
+        player.from_app("tidal")
     monkeypatch.setattr(player, "app_pids", lambda s: [])
     with pytest.raises(player.PlayerError, match="Deezer isn't open"):
         player.from_app("deezer")

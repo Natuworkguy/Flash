@@ -203,6 +203,22 @@ def find(query: str, service: str = "") -> dict:
 # A music app's sound ------------------------------------------------------
 
 
+def app_installed(service: str) -> Optional[bool]:
+    """Whether SERVICE's own app is on this computer: True, False, or None
+    when Flash can't tell (Windows)."""
+
+    app = APPS.get(service)
+    if not app:
+        return False
+    if sys.platform == "darwin":
+        places = [Path("/Applications"), Path("/System/Applications"),
+                  Path.home() / "Applications"]
+        return any((place / f"{app}.app").exists() for place in places)
+    if os.name == "nt":
+        return None
+    return bool(shutil.which(app.lower().replace(" ", "-")))
+
+
 def apps_ready() -> str:
     """"" when this Mac can send a music app's sound to Flash Bot, else
     why not."""
@@ -248,6 +264,9 @@ def from_app(service: str) -> dict:
     why = apps_ready()
     if why:
         raise PlayerError(why)
+    if app_installed(service) is False:
+        raise PlayerError(f"{NAMES.get(service, service)}'s app isn't on "
+                          "this Mac, so Flash Bot can't play it.")
     if not app_pids(service):
         raise PlayerError(f"{NAMES.get(service, service)} isn't open on "
                           "this Mac.")
