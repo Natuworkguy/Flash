@@ -401,6 +401,32 @@ def test_asked_on_a_phone_it_plays_on_the_computer_and_says_where_else(
     assert played == ["device"]
 
 
+
+def test_airplay_speakers_are_places_too(bot, monkeypatch, tmp_path):
+    from flash import media
+
+    monkeypatch.setattr(page_prefs, "_path", lambda: tmp_path / "p.json")
+    monkeypatch.setattr(tools._owner, "name", "abcd1234", raising=False)
+    monkeypatch.setitem(extensions.turn_from, "abcd1234", {
+        "from": "typed", "device": "p1", "paired": True,
+        "called": "Nathan's iPhone"})
+    monkeypatch.setattr(player.sys, "platform", "darwin")
+    monkeypatch.setattr(media, "on_mac", lambda: True)
+    monkeypatch.setattr(media, "airplay_devices",
+                        lambda: ["Computer", "Kitchen HomePod"])
+    assert {"id": "airplay:Kitchen HomePod",
+            "label": "Kitchen HomePod (AirPlay)"} in player.outputs()
+    monkeypatch.setattr(player, "find", lambda q, s="": {
+        "title": q, "src": "/m/a.mp3"})
+    played = []
+    monkeypatch.setattr(player, "play", lambda found, out, *a: played.append(
+        (out, *a)) or f"Playing {found['title']}.")
+    said = tools.play_music("a song", "youtube")
+    assert "Kitchen HomePod (AirPlay)" in said
+    played.clear()
+    tools.play_music("a song", "youtube", device="kitchen homepod")
+    assert played[0][0] == "airplay"
+
 def test_only_devices_whose_extension_plays_music_are_places(tmp_path):
     from flash import extensions as ext
 
