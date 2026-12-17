@@ -248,3 +248,42 @@ def test_any_casing_finds_the_same_song(monkeypatch):
                  "movie", "SCENES FROM A MIDNIGHT MOVIE"):
         assert music.find_youtube(said)["id"] == "dQw4w9WgXcQ"
     assert len(set(seen)) == 1
+
+
+def test_youtube_musics_own_song_search_comes_before_every_video(
+        monkeypatch):
+    class Fake:
+        def videos(self, query, max_results=10):
+            raise Exception("No results found.")
+
+    import ddgs
+
+    asked = []
+
+    def ran(cmd, **kw):
+        asked.append(cmd[-1])
+        return subprocess.CompletedProcess(
+            cmd, 0, "dQw4w9WgXcQ\nScenes from a Midnight Movie\n", "")
+
+    monkeypatch.setattr(ddgs, "DDGS", Fake)
+    monkeypatch.setattr(music.time, "sleep", lambda s: None)
+    monkeypatch.setattr(player, "ytdlp", lambda: ["yt-dlp"])
+    monkeypatch.setattr(music.subprocess, "run", ran)
+    found = music.find_youtube("Scenes from a Midnight Movie")
+    assert found["title"] == "Scenes from a Midnight Movie"
+    assert asked == ["https://music.youtube.com/search?q=scenes%20from%20a"
+                     "%20midnight%20movie#songs"]
+
+
+def test_youtube_music_opens_its_own_search_when_nothing_is_picked(
+        monkeypatch):
+    def nothing(q):
+        raise music.MusicError("YouTube search found nothing")
+
+    opened = []
+    monkeypatch.setattr(music, "find_youtube", nothing)
+    monkeypatch.setattr(music, "_open", opened.append)
+    said = music.play_web("youtube_music", "Scenes from a Midnight Movie")
+    assert opened == ["https://music.youtube.com/search?q=Scenes%20from%20a"
+                      "%20Midnight%20Movie"]
+    assert "press play on it there" in said

@@ -97,17 +97,23 @@ def _search_once(query: str) -> Optional[dict]:
     return None
 
 
-def _search_ytdlp(query: str) -> Optional[dict]:
-    """YouTube's own search, through yt-dlp, when it is there."""
+def _search_ytdlp(query: str, songs: bool = False) -> Optional[dict]:
+    """YouTube's own search, through yt-dlp, when it is there; with SONGS,
+    YouTube Music's search for songs, which finds a song by its title
+    better than a search of every video."""
+
+    from urllib.parse import quote
 
     from . import player
 
     tool = player.ytdlp()
     if not tool:
         return None
+    where = (f"https://music.youtube.com/search?q={quote(query)}#songs"
+             if songs else f"ytsearch1:{query}")
     done = subprocess.run(  # nosec B603 -- yt-dlp, searching for words
-        [*tool, "--flat-playlist", "--print", "id", "--print", "title",
-         f"ytsearch1:{query}"], capture_output=True, text=True,
+        [*tool, "--flat-playlist", "--playlist-items", "1", "--print", "id",
+         "--print", "title", where], capture_output=True, text=True,
         encoding="utf-8", errors="replace", timeout=TIMEOUT * 2, check=False)
     lines = (done.stdout or "").strip().splitlines()
     if done.returncode or len(lines) < 2 or not youtube_id(
@@ -146,13 +152,14 @@ def find_youtube(query: str) -> dict:
                 return found
             if attempt + 1 < TRIES:
                 time.sleep(0.8)
-        try:
-            found = _search_ytdlp(words)
-        except (MusicError, OSError, subprocess.SubprocessError) as exc:
-            found = None
-            said.append(str(exc))
-        if found:
-            return found
+        for songs in (True, False):
+            try:
+                found = _search_ytdlp(words, songs)
+            except (MusicError, OSError, subprocess.SubprocessError) as exc:
+                found = None
+                said.append(str(exc))
+            if found:
+                return found
     why = f" ({said[-1]})" if said else ""
     raise MusicError(f"YouTube search found nothing for {query!r}{why}.")
 
@@ -317,7 +324,17 @@ def play_web(service: str, query: str) -> str:
     name, search = WEB[service]
     words = str(query or "").strip()
     if service == "youtube_music":
-        found = find_youtube(words)
+        try:
+            found = find_youtube(words)
+        except MusicError as exc:
+            # Its own search, signed in, rather than nothing: the song is
+            # one press away there.
+            from urllib.parse import quote
+
+            _open(search + quote(words, safe=""))
+            return (f"Couldn't pick the song by itself ({exc}), so YouTube "
+                    f"Music is open at its own search for {words!r}: press "
+                    "play on it there.")
         _open(f"https://music.youtube.com/watch?v={found['id']}")
         return f"Playing {found['title']} in YouTube Music."
     from urllib.parse import quote
