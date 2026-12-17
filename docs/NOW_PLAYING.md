@@ -1,7 +1,7 @@
 # Now playing
 
-What Flash plays itself (on this computer with no window, on Flash Bot, or
-on AirPlay speakers) can be shown and driven by any paired app, the same way
+What Flash plays itself (on this computer with no window, on a paired device
+that plays music, or on AirPlay speakers) can be shown and driven by any paired app, the same way
 Flash's own page does. Every request carries the paired device's key in the
 `X-Flash-Device` header.
 
@@ -28,8 +28,8 @@ as one event:
 | `at` | when `position` was true, in seconds since 1970 |
 | `paused` | true when paused; `held` true while Flash Bot is being spoken to |
 | `volume` | 0 to 100 |
-| `where` | a name to show: "this computer", the robot's name, the speakers |
-| `out`, `device` | `computer`, `bot` (device is the robot's id) or `airplay` |
+| `where` | a name to show: "this computer", the device's name, the speakers |
+| `out`, `device` | `computer`, `device` (`device` is its id) or `airplay` |
 | `live` | a station with no start or end |
 | `can_seek`, `has_next`, `has_previous` | which controls to offer |
 
@@ -39,9 +39,9 @@ While it plays and is not paused, show the time moving yourself:
 `position + (now - at)`, held to `duration`. Flash sends a fresh event at
 every change, so there is no need to ask over and over.
 
-Music playing on Flash Bot is included: the robot plays what Flash sends it,
-so Flash always knows where it is, and the robot's own screen controls come
-back to Flash as the same commands below.
+Music playing on a paired device is included: it plays what Flash sends it,
+so Flash always knows where it is, and its own controls come back to Flash
+as the same commands below.
 
 ## Driving it
 
@@ -54,7 +54,7 @@ back to Flash as the same commands below.
 | `next` | | the next song in its YouTube mix, in the same place |
 | `seek` | `"value": seconds` | jumps there |
 | `volume` | `"value": 0-100` | send it once the slider settles |
-| `move` | `"output": "computer"`, `"bot:<id>"` or `"airplay:<name>"` | carries on there from the same spot |
+| `move` | `"output": "computer"`, `"device:<id>"` or `"airplay:<name>"` | carries on there from the same spot |
 
 The answer is `{"said": "...", "now": {...}}`. `said` is for a spoken or
 written reply only: a player shows `now` and says nothing on success. A
@@ -62,3 +62,28 @@ failure comes back as an error with words to show.
 
 Where it can play: `POST /api/command {"name": "music-outputs"}` gives
 `{"outputs": [{"id", "label"}, ...]}`; skip the entry whose id is empty.
+
+## Asked on a device that can't play
+
+Asked to play a song on a paired device that doesn't play music (a phone,
+a watch), with no place named and none set in Settings, Music, Flash plays
+it on this computer, and says so, with the other places it can go. "Move it
+to the kitchen" then carries on there.
+
+## A device that plays
+
+An extension whose device has `"plays_music": true` in its manifest makes
+each of its paired devices a place music can go. Nothing else is built in.
+It hears these signals, sent to the one device only:
+
+| Signal | Data | Does |
+| --- | --- | --- |
+| `music` | `path`, `rate`, `title`, `artist`, `position`, `duration`, `next`, `seek`, `volume` | fetch `path` from Flash (16-bit mono PCM at `rate`) and play it |
+| `music-stop` | | stop the sound (a pause sends this too) |
+| `music-volume` | `volume` | 0 to 100 |
+| `music-state` | `title`, `artist`, `position`, `duration`, `paused`, `volume`, `next`, `seek` | what to show; an empty `title` means it plays elsewhere now |
+
+It drives the player with `music-player` as above, and once its sound is
+heard it sends `{"name": "music", "arg": "heard", "value": seconds}` (how
+long ago it started), so moving the song keeps the very spot. Spoken to
+while it plays, `music` `hold` pauses it and `release` lets it go on.

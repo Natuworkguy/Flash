@@ -265,11 +265,11 @@ def play_web(service: str, query: str) -> str:
 # What each service can do, said plainly: none of them lets another
 # program play its songs, so they play in their own app or player.
 _CAN = {
-    "youtube": "Flash plays it itself, anywhere, Flash Bot included (with "
-               "yt-dlp installed).",
+    "youtube": "Flash plays it itself, anywhere, paired devices included "
+               "(with yt-dlp installed).",
     "youtube_music": "Plays the song in your signed-in player in the "
-                     "browser, Premium included. On Flash Bot, Flash plays "
-                     "the song from YouTube.",
+                     "browser, Premium included. On a paired device, Flash "
+                     "plays the song from YouTube.",
     "amazon_music": "Has no way for Flash to pick a song: it opens your "
                     "signed-in player on its search.",
     "pandora": "Has no way for Flash to pick a song: it opens your "
@@ -314,15 +314,15 @@ def services() -> list[dict]:
         if service in player.APPS and mac:
             if has_app is False:
                 if service != "spotify":
-                    row["said"] += (f" Its Mac app isn't here, so Flash Bot "
-                                    f"can't play {NAMES[service]}.")
+                    row["said"] += (f" Its Mac app isn't here, so a paired "
+                                    f"device can't play {NAMES[service]}.")
                 else:
-                    row["said"] += " Flash Bot needs the app."
+                    row["said"] += " A paired device needs the app."
             elif not to_bot:
-                row["said"] += " Flash Bot plays what its Mac app plays."
+                row["said"] += " A paired device plays what its Mac app plays."
             else:
-                row["said"] += (" Its Mac app can't reach Flash Bot here: "
-                                + to_bot)
+                row["said"] += (" Its Mac app can't reach a paired device "
+                                "here: " + to_bot)
         out.append(row)
     return out
 

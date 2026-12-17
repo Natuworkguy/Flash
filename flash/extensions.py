@@ -479,6 +479,9 @@ class Device:
     # One plugged into this computer can be given the Wi-Fi and signed in
     # from the Devices page: the extension hears signal "usb-setup".
     usb_setup: bool = False
+    # Its devices play music: Flash's own player can send songs to one
+    # (docs/NOW_PLAYING.md, "A device that plays").
+    plays_music: bool = False
 
 
 MAX_DEVICE_STEPS = 8
@@ -515,6 +518,10 @@ def _device(entry: Any, name: str) -> Device:
     usb_setup = entry.get("usb_setup", False)
     if not isinstance(usb_setup, bool):
         raise ExtensionError('"device": "usb_setup" has to be true or false')
+    plays_music = entry.get("plays_music", False)
+    if not isinstance(plays_music, bool):
+        raise ExtensionError('"device": "plays_music" has to be true or '
+                             'false')
     prompt = _text(entry.get("prompt"), "device.prompt")
     if len(prompt) > MAX_DEVICE_PROMPT_CHARS:
         raise ExtensionError(f'"device": "prompt" is at most '
@@ -523,7 +530,8 @@ def _device(entry: Any, name: str) -> Device:
                   matches=[m.strip()[:40] for m in matches][:6],
                   connect=[t.strip() for t in steps if t.strip()], app=app,
                   icon=_text(entry.get("icon"), "device.icon")[:24],
-                  prompt=prompt, usb_setup=usb_setup)
+                  prompt=prompt, usb_setup=usb_setup,
+                  plays_music=plays_music)
 
 
 @dataclass

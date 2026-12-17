@@ -2472,7 +2472,7 @@ body.page-projects #dock, body.page-settings #dock, body.page-tool #dock { displ
 #music-bar .music-volume { width: 90px; accent-color: var(--accent); }
 @media (max-width: 520px) { #music-bar .music-volume { display: none; } }
 /* What Flash plays itself, floating at the top like a call with a spark:
-   wherever it plays (this computer, Flash Bot, AirPlay). */
+   wherever it plays (this computer, a paired device, AirPlay). */
 #own-music { position: fixed; top: 12px; left: 0; right: 0; margin: 0 auto; z-index: 58; width: min(620px, calc(100vw - 32px)); display: grid; grid-template-columns: auto 1fr auto; align-items: center; column-gap: 12px; row-gap: 8px; padding: 10px 12px 10px 10px; border-radius: 20px; border: 1px solid var(--border-strong, var(--border)); background: color-mix(in srgb, var(--surface) 92%, transparent); backdrop-filter: blur(18px) saturate(1.4); -webkit-backdrop-filter: blur(18px) saturate(1.4); box-shadow: var(--shadow-lg, 0 8px 30px rgba(0,0,0,.18)); animation: rise-far 0.45s var(--ease) both; }
 #own-music[hidden] { display: none; }
 body:has(#call-elsewhere:not([hidden])) #own-music { top: 64px; }
@@ -20852,7 +20852,7 @@ async function drawConnectors(body, given = null) {
 // when you don't say.
 function drawMusicConnector(box) {
   if (!box.isConnected) return;
-  box.innerHTML = `<h2 class="settings-section settings-gap">Music</h2><p class="settings-sub">Apple Music on a Mac, and YouTube Music, Amazon Music, Pandora, Tidal, Deezer or SoundCloud in your own signed-in player. Flash's own player sends your music, radio and YouTube to Flash Bot, this computer or AirPlay. Say “play it on Flash Bot” or “move it to the kitchen”.</p>
+  box.innerHTML = `<h2 class="settings-section settings-gap">Music</h2><p class="settings-sub">Apple Music on a Mac, and YouTube Music, Amazon Music, Pandora, Tidal, Deezer or SoundCloud in your own signed-in player. Flash's own player sends your music, radio and YouTube to this computer, AirPlay speakers or a paired device that plays music. Say “move it to the kitchen”.</p>
     <div class="email-card music-card"><span class="email-icon">${icon("music")}</span><span class="what"><span class="name-row"><b>Flash's player</b><span class="state">Checking…</span></span><span class="said"></span></span><span class="email-actions"></span></div>`;
   const card = box.querySelector(".music-card");
   const serviceRow = el("div", "setting-row static music-row", `<span class="what"><b>Music service</b><span>Where songs come from when you don't say. Automatic is Apple Music on a Mac and YouTube Music elsewhere. Web services open in your own signed-in player.</span></span><span class="side"><select aria-label="Music service"><option value="">Automatic</option><option value="apple_music">Apple Music</option><option value="youtube_music">YouTube Music</option><option value="youtube">YouTube</option><option value="spotify">Spotify</option><option value="amazon_music">Amazon Music</option><option value="pandora">Pandora</option><option value="tidal">Tidal</option><option value="deezer">Deezer</option><option value="soundcloud">SoundCloud</option></select></span>`);
@@ -20862,7 +20862,7 @@ function drawMusicConnector(box) {
     savePref("music-service", servicePick.value);
     toast(`Songs come from ${servicePick.selectedOptions[0].textContent} now`);
   };
-  const outRow = el("div", "setting-row static music-row", `<span class="what"><b>Play music on</b><span>Where music plays when you don't say. Flash Bot and AirPlay speakers play your own music, radio and YouTube. Said to Flash Bot, it plays on Flash Bot.</span></span><span class="side"><select aria-label="Play music on"><option value="">Where I ask</option></select></span>`);
+  const outRow = el("div", "setting-row static music-row", `<span class="what"><b>Play music on</b><span>Where music plays when you don't say. Said to a paired device that plays music, it plays there; asked on a phone or a watch, it plays on this computer.</span></span><span class="side"><select aria-label="Play music on"><option value="">Where I ask</option></select></span>`);
   const outPick = outRow.querySelector("select");
   outPick.value = pref("music-out", "");
   outPick.onchange = () => {
@@ -20877,20 +20877,20 @@ function drawMusicConnector(box) {
     outPick.replaceChildren(...(found.outputs || []).map(o => new Option(o.label, o.id)));
     outPick.value = found.out || "";
     card.querySelector(".state").textContent = found.ready ? "Needs ffmpeg" : "Ready";
-    const robots = (found.outputs || []).filter(o => o.id.startsWith("bot:")).length;
+    const devices = (found.outputs || []).filter(o => o.id.startsWith("device:")).length;
     const airplay = (found.outputs || []).filter(o => o.id.startsWith("airplay:")).length;
-    card.querySelector(".said").textContent = found.ready || `Plays on this computer${robots ? `, ${robots} Flash Bot${robots === 1 ? "" : "s"}` : ""}${airplay ? ` and ${airplay} AirPlay speaker${airplay === 1 ? "" : "s"}` : ""}.`;
+    card.querySelector(".said").textContent = found.ready || `Plays on this computer${devices ? `, ${devices} paired device${devices === 1 ? "" : "s"}` : ""}${airplay ? ` and ${airplay} AirPlay speaker${airplay === 1 ? "" : "s"}` : ""}.`;
   }).catch(() => { card.querySelector(".state").textContent = ""; });
 }
 
 // Each music service and what it can do here. None of them lets another
 // program play its songs, so each plays in its own app or player, and
-// Flash Bot plays what a Mac app plays.
+// a paired device plays what a Mac app plays.
 async function drawMusicServices(box) {
   let found;
   try { found = await command("music-services"); } catch (error) { box.textContent = error.message || "Couldn't read the music services."; return; }
   if (!box.isConnected) return;
-  box.innerHTML = `<h3 class="settings-section settings-gap">Services</h3><p class="settings-sub">No music service lets another program play its songs, so each plays in its own app or player. On a Mac, Flash Bot plays what those apps play.</p>`;
+  box.innerHTML = `<h3 class="settings-section settings-gap">Services</h3><p class="settings-sub">No music service lets another program play its songs, so each plays in its own app or player. On a Mac, a paired device can play what those apps play.</p>`;
   for (const s of found.services || []) {
     const card = el("div", "email-card music-service-card", `<span class="email-icon">${icon("music")}</span><span class="what"><span class="name-row"><b></b><span class="state"></span></span><span class="said"></span></span>`);
     card.querySelector("b").textContent = s.name;
@@ -25375,7 +25375,7 @@ $("#music-bar .music-close").onclick = () => { musicDo("stop"); command("music",
 $("#music-bar .music-close").innerHTML = icon("x");
 $("#music-bar .music-volume").oninput = (e) => musicDo("volume", e.target.value);
 
-// What Flash plays itself (on this computer with no window, on Flash Bot
+// What Flash plays itself (on this computer with no window, on a paired device
 // or AirPlay): floating at the top with its controls, kept current by the
 // "now-playing" news every page hears, and moved from here.
 const ownMusic = { now: {}, at: 0, outputs: [], timer: 0, tick: 0, seeking: false, volumeTimer: 0 };
@@ -25432,7 +25432,7 @@ function showOwnMusic(now) {
 
 function ownMusicHere() {
   const n = ownMusic.now;
-  if (n.out === "bot") return ownMusic.outputs.find((o) => o.id === `bot:${n.device}`)?.id || ownMusic.outputs.find((o) => o.id.startsWith("bot:"))?.id || "";
+  if (n.out === "device") return ownMusic.outputs.find((o) => o.id === `device:${n.device}`)?.id || "";
   if (n.out === "airplay") return ownMusic.outputs.find((o) => o.id === `airplay:${(n.device || "").split(",")[0]}`)?.id || "";
   return "computer";
 }

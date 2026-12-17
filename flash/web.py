@@ -12946,21 +12946,30 @@ def _switch_lan(server: "Server", lan: bool) -> None:
 
 
 def _player_hooks(session: "Session") -> None:
-    """Flash's own player signals robots through this session's stream,
-    and finds the paired robots in its signed-in devices."""
+    """Flash's own player signals devices through this session's stream,
+    and finds the paired devices that play music: those whose extension
+    says so in its manifest ("plays_music"). None is built in."""
 
     from . import player
 
     player.publish = session.hub.publish
 
-    def robots() -> list[dict]:
+    def devices() -> list[dict]:
         found = session.access.listing("", set(), only=lambda b: (
             DEVICE_AGENT in b.get("agent", "")))
-        return [{"id": b["id"], "name": b["device"], "desk": b["desk"],
-                 "seen": b["seen"], "ext": b.get("extension") or "bot"}
-                for b in found if b.get("product") == "robot"]
+        out = []
+        for b in found:
+            ext = asked_on.device_extension(
+                str(b.get("extension") or ""), str(b.get("said") or ""))
+            device = ext.device if ext is not None else None
+            if device is None or not device.plays_music:
+                continue
+            out.append({"id": b["id"], "name": b["device"],
+                        "label": device.label, "desk": b["desk"],
+                        "seen": b["seen"], "ext": ext.name})
+        return out
 
-    player.robots = robots
+    player.devices = devices
 
 
 _home_speaking = threading.Lock()

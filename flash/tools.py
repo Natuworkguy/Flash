@@ -8353,15 +8353,36 @@ _HERE_WORDS = ({"computer"}, {"this", "computer"}, {"this", "mac"}, {"mac"},
                {"here"}, {"laptop"}, {"pc"}, {"desktop"})
 
 
-def _asked_robot() -> str:
-    """The robot this turn was said to, by its device id, or ""."""
+def _asked_on() -> dict:
+    """Where this turn was asked from (extensions.turn_from), or {}."""
 
     from . import extensions
 
     chat = getattr(_owner, "name", "") or ""
-    asked = extensions.turn_from.get(chat, {}) if chat else {}
-    return str(asked.get("device") or "") if asked.get("from") == "robot" \
-        else ""
+    return extensions.turn_from.get(chat, {}) if chat else {}
+
+
+def _asked_player() -> str:
+    """The paired device this turn was said to, by its id, when it plays
+    music itself; else ""."""
+
+    from . import player
+
+    asked = _asked_on()
+    mine = str(asked.get("device") or "") if asked.get("paired") else ""
+    return mine if mine and any(
+        d.get("id") == mine for d in player.device_list()) else ""
+
+
+def _asked_elsewhere() -> str:
+    """The name of the paired device this turn was asked on when it can't
+    play music itself (a phone, a watch), else "": the song then plays
+    where Flash can play it, never nowhere."""
+
+    asked = _asked_on()
+    if not asked.get("paired") or _asked_player():
+        return ""
+    return str(asked.get("called") or asked.get("name") or "your device")
 
 
 # The words that name each music service, to tell one the person named
@@ -8405,18 +8426,24 @@ def _music_target(text: str) -> Optional[tuple]:
     if not text:
         return None
     kind, _, rest = text.partition(":")
-    if kind in ("computer", "bot", "airplay") and (rest or kind != "airplay"):
-        if kind == "bot":
-            return ("bot", f"id:{rest}" if rest else "", None)
+    kind = "device" if kind == "bot" else kind  # as saved before
+    if kind in ("computer", "device", "airplay") and (
+            rest or kind != "airplay"):
+        if kind == "device":
+            return ("device", f"id:{rest}" if rest else "", None)
         return (kind, "", [rest] if rest else None)
     words = set(re.findall(r"[a-z0-9]+", text.lower()))
     if words in _HERE_WORDS:
         return ("computer", "", None)
-    robots = player.robot_list()
-    if words in ({"flash", "bot"}, {"robot"}, {"bot"}, {"flashbot"}) or any(
-            words and words <= set(re.findall(r"[a-z0-9]+", str(
-                r.get("name", "")).lower())) for r in robots):
-        return ("bot", text, None)
+    # A paired device that plays music, by its name or what its extension
+    # calls it ("robot" for the one there is).
+    found = player.device_list()
+    if found and (sorted(words) in [sorted(g) for g in player.GENERIC] or any(
+            words and (words <= set(re.findall(r"[a-z0-9]+", str(
+                d.get("name", "")).lower())) or words <= set(re.findall(
+                    r"[a-z0-9]+", str(d.get("label", "")).lower())))
+            for d in found)):
+        return ("device", text, None)
     if media.on_mac():
         names = [n for n in re.split(r"\s*(?:,| and )\s*", text) if n]
         with contextlib.suppress(Exception):
@@ -8429,8 +8456,8 @@ def _music_target(text: str) -> Optional[tuple]:
 def play_music(query: str = "", service: str = "",
                action: str = "play", value: Any = 0, device: str = "") -> str:
     """Play a song by name, a radio station on a speaker, or music on
-    Flash Bot, this computer or AirPlay; or pause, resume, stop, move or
-    turn down what plays."""
+    this computer, AirPlay or a paired device that plays it; or pause,
+    resume, stop, move or turn down what plays."""
 
     from . import computer, media, music, page_prefs, player
 
@@ -8449,24 +8476,24 @@ def play_music(query: str = "", service: str = "",
             target = _music_target(device or str(query or ""))
             app = (service if service in player.APPS else
                    player.app_playing()) if target is not None and \
-                target[0] == "bot" and not player.playing() else ""
+                target[0] == "device" and not player.playing() else ""
             if target is not None and player.playing():
                 result = player.move(*target)
             elif app:
-                # A music app's sound, sent on to the robot.
+                # A music app's sound, sent on to the device.
                 result = player.play(player.from_app(app), *target)
-            elif target is not None and target[0] == "bot" and \
+            elif target is not None and target[0] == "device" and \
                     _last_web.get("query"):
                 # Playing in the browser: Flash plays the same song on the
-                # robot itself.
+                # device itself.
                 result = player.play(player.find(
                     _last_web["query"], "youtube"), *target) + (
                     " Pause the browser's player.")
                 _last_web.clear()
-            elif target is not None and target[0] == "bot":
+            elif target is not None and target[0] == "device":
                 raise music.MusicError(
                     "What plays in a browser can't be moved: play the song "
-                    "again with device Flash Bot, and Flash plays it there "
+                    "again with that device named, and Flash plays it there "
                     "itself.")
             else:
                 result = media.move(device or str(query or ""))
@@ -8474,11 +8501,17 @@ def play_music(query: str = "", service: str = "",
             if not str(query or "").strip():
                 raise music.MusicError("Name the song, station or link.")
             target = _music_target(device)
+            elsewhere = ""
             if target is None and not device:
-                robot = _asked_robot()
-                target = (("bot", f"id:{robot}", None) if robot else
+                mine = _asked_player()
+                target = (("device", f"id:{mine}", None) if mine else
                           _music_target(page_prefs.read().get("music-out",
                                                               "")))
+                elsewhere = _asked_elsewhere()
+                if target is None and elsewhere:
+                    # Asked on a phone or a watch, which can't play it: on
+                    # this computer, rather than nowhere.
+                    target = ("computer", "", None)
             if service in ("apple", "music"):
                 service = "apple_music"
             if service and not _service_named(service):
@@ -8486,6 +8519,16 @@ def play_music(query: str = "", service: str = "",
                 service = ""
             service = service or music.default_service()
             result = _play_on(target, query, service, device)
+            if elsewhere and target == ("computer", "", None):
+                others = [o["label"] for o in player.outputs()
+                          if o["id"] not in ("", "computer")]
+                result += (f" {elsewhere} can't play music itself, so it "
+                           "plays on this computer.")
+                if others:
+                    result += (" It can also play on "
+                               + (", ".join(others[:-1]) + " or "
+                                  if len(others) > 1 else "")
+                               + others[-1] + ": say where to move it.")
         elif action in ("pause", "resume", "stop", "next", "previous",
                         "volume") and player.playing() and not (device and media.ha_ready() and
                                           _music_target(device) is None):
@@ -8529,14 +8572,14 @@ def play_music(query: str = "", service: str = "",
     return result
 
 
-# The last song sent to a service's web player, so "move it to Flash Bot"
+# The last song sent to a service's web player, so "move it to the robot"
 # can play it there: {service, query}.
 _last_web: dict = {}
 
 
 def _play_on(target: Optional[tuple], query: str, service: str,
              device: str) -> str:
-    """Play QUERY from SERVICE: on TARGET (Flash Bot, this computer or
+    """Play QUERY from SERVICE: on TARGET (a paired device, this computer or
     AirPlay) when one is named or set, else where the service plays."""
 
     from . import media, music, player
@@ -8549,10 +8592,10 @@ def _play_on(target: Optional[tuple], query: str, service: str,
             return media.play(query, ", ".join(speakers or []), service)
         if out == "computer" and app:
             target = None  # its own app is on this computer
-        elif out == "bot" and service in player.APPS and \
+        elif out == "device" and service in player.APPS and \
                 not player.apps_ready():
             # Its own app plays the song, and Flash sends the app's sound
-            # to the robot.
+            # to the device.
             if player.playing():
                 player.control("stop")
             if service == "spotify":
@@ -8594,7 +8637,7 @@ def _play_on(target: Optional[tuple], query: str, service: str,
         return music.play_apple_music(query)
     if service == "youtube_music" and not player.can_play_here():
         # Flash plays it itself: no window, its own controls, and it can
-        # move to Flash Bot.
+        # move to a paired device.
         try:
             return player.play(player.find(query, "youtube"), "computer")
         except player.PlayerError:
@@ -11007,17 +11050,19 @@ tools: list[dict[str, Any]] = [
                 "Music elsewhere). Web services (youtube_music, amazon_music, "
                 "pandora, tidal, deezer, soundcloud) open in the user's "
                 "signed-in player; 'youtube' plays in Flash's own small "
-                "player. device: 'Flash Bot' (or a robot's name), 'computer' "
-                "or an AirPlay speaker plays it there through Flash's own "
-                "player (their music files, radio, or YouTube). On a Mac, "
-                "Flash Bot also plays apple_music, spotify, amazon_music, "
-                "tidal, deezer and pandora through their own app: Flash "
-                "sends the app's sound to the robot ('move' with device "
-                "Flash Bot sends what an app plays now); a Home "
-                "Assistant speaker plays radio. Said to a Flash Bot with no "
-                "device, it plays on that robot. 'move' with device carries "
-                "on what plays there. The user can say \"Hey Flash, pause "
-                "the music\" without you."
+                "player. device: a paired device that plays music (its "
+                "name; 'speakers' lists them), 'computer' or an AirPlay "
+                "speaker plays it there through Flash's own player (their "
+                "music files, radio, or YouTube). On a Mac, a paired device "
+                "also plays apple_music, spotify, amazon_music, tidal, "
+                "deezer and pandora through their own app: Flash sends the "
+                "app's sound to it ('move' with its name sends what an app "
+                "plays now); a Home Assistant speaker plays radio. Said to "
+                "a device that plays music, with no device named, it plays "
+                "there; asked on one that can't (a phone, a watch), it "
+                "plays on the computer and says where else it can. 'move' "
+                "with device carries on what plays there. The user can say "
+                "\"Hey Flash, pause the music\" without you."
             ),
             "parameters": {
                 "type": "object",
@@ -11038,8 +11083,9 @@ tools: list[dict[str, Any]] = [
                                         "next", "previous", "volume", "move",
                                         "speakers"]},
                     "device": {"type": "string", "description": (
-                        "Where: Flash Bot, computer, an AirPlay speaker or "
-                        "a Home Assistant speaker. Empty: the user's default"
+                        "Where: a paired device's name, computer, an AirPlay "
+                        "speaker or a Home Assistant speaker. Empty: the "
+                        "user's default"
                         ", else where it was asked.")},
                     "value": {"type": "integer",
                               "description": "The volume, 0-100."},

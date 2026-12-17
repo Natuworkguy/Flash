@@ -143,7 +143,7 @@ def test_a_service_the_person_didnt_name_is_their_own(monkeypatch):
     monkeypatch.setattr(tools, "_play_on",
                         lambda target, query, service, device:
                         played.append(service) or "ok")
-    monkeypatch.setattr(tools, "_asked_robot", lambda: "")
+    monkeypatch.setattr(tools, "_asked_player", lambda: "")
     monkeypatch.setattr(page_prefs, "read",
                         lambda: {"music-service": "youtube_music"})
     monkeypatch.setitem(extensions.turn_from, "c1", {
@@ -170,4 +170,4 @@ def test_without_the_spotify_app_it_says_so_and_uses_the_web_player(
     monkeypatch.setattr(player, "apps_ready", lambda: "")
     found = {s["id"]: s for s in music.services()}
     assert found["spotify"]["state"] == "No app"
-    assert "Flash Bot can't play Tidal" in found["tidal"]["said"]
+    assert "a paired device can't play Tidal" in found["tidal"]["said"]

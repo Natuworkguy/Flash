@@ -113,10 +113,11 @@ def _music_service(value: str) -> str:
 
 def _music_out(value: str) -> str:
     value = " ".join(value.split())
-    if re.fullmatch(r"|computer|bot(:[\w.-]{1,40})?|airplay:[^\n]{1,80}",
-                    value):
+    if re.fullmatch(
+            r"|computer|(?:device|bot)(:[\w.-]{1,40})?|airplay:[^\n]{1,80}",
+            value):
         return value
-    raise PrefError("Music plays on computer, bot, bot:<id> or "
+    raise PrefError("Music plays on computer, device:<id> or "
                     "airplay:<speaker>.")
 
 

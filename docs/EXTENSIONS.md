@@ -405,6 +405,7 @@ so its panels start hidden in the sidebar; Customize sidebar shows them.
 | `app` | Where to get the device's app, a web address. |
 | `prompt` | What the model is told with each message said or typed on one of its devices, up to 2000 characters: "this TV is the one they are talking to; turn it down with tv_remote". |
 | `usb_setup` | `true` when one plugged into this computer can be given the Wi-Fi and signed in from the Devices page (Set up over USB). The extension hears signal `usb-setup` with `{"key": ...}`; its helper, with Flash's own token, runs command `device-setup` `take` (key) once for `wifi`, `password`, `server` and `code`, writes them to the device, and says how it went with `device-setup` `report` (key, `state` working, done or failed, `line`). The password is never in an event. |
+| `plays_music` | `true` when its devices play music: each paired one is a place Flash's own player can send songs, beside this computer and AirPlay speakers, and it hears the signals in [Now playing](NOW_PLAYING.md#a-device-that-plays). |
 
 A message from a paired device is told to the model as asked on it ("Said
 out loud to Flash on the TV"), with the extension's `prompt`, when it has

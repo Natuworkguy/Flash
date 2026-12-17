@@ -5,21 +5,23 @@ file on this Mac, or one in your music folder), a radio station, a file or
 a link, or a song on YouTube when yt-dlp is installed. Flash reads it with
 ffmpeg and sends it to one place at a time:
 
-- Flash Bot: its own speaker, over your network (a stream it fetches from
-  Flash, with a key made for this song alone);
+- a paired device that plays music: its own speaker, over your network (a
+  stream it fetches from Flash, with a key made for this song alone);
 - this computer: through mpv, else on a Mac the Music app, else ffplay;
 - AirPlay speakers, on a Mac, through the Music app.
 
 A music app on a Mac (Apple Music, Spotify, and the desktop apps of
 other services) plays its own songs, which nobody else can decode; Flash
-can still send what that app plays to Flash Bot, by listening to the app
+can still send what that app plays to a paired device, by listening to the app
 alone (a process tap, macOS 14.2 or later) and keeping it quiet on the
 Mac while it does.
 
-"Move it to Flash Bot" carries on from where it was. A robot can't hear
-while it plays (its microphone and speaker share one chip), so when it is
-spoken to it holds the music, and lets it go when the talk is over; a pause
-you asked for stays paused.
+Any paired device whose extension says it plays music ("plays_music" in
+its manifest's device) is a place it can go, beside this computer and the
+AirPlay speakers this computer reaches: none is built in. "Move it to the
+kitchen" carries on from where it was. A device that can't hear while it
+plays holds the music when spoken to, and lets it go when the talk is
+over; a pause you asked for stays paused.
 """
 
 from __future__ import annotations
@@ -38,13 +40,13 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Optional
 
-RATE = 24000  # what Flash Bot plays: 16-bit mono at this rate
-OUTPUTS = ("bot", "computer", "airplay")
+RATE = 24000  # what a paired device plays: 16-bit mono at this rate
+OUTPUTS = ("device", "computer", "airplay")
 FOLDER = "FLASH_MUSIC_FOLDER"  # where your own music is, else ~/Music
 SOUNDS = (".mp3", ".m4a", ".aac", ".flac", ".wav", ".ogg", ".opus", ".aiff")
 MOST_FILES = 20000
 TIMEOUT = 20
-# Music apps whose sound can be sent to Flash Bot: the service, and its
+# Music apps whose sound can be sent to a paired device: the service, and its
 # app's name in /Applications.
 APPS = {"apple_music": "Music", "spotify": "Spotify",
         "amazon_music": "Amazon Music", "tidal": "TIDAL",
@@ -53,9 +55,9 @@ APPS = {"apple_music": "Music", "spotify": "Spotify",
 SCRIPTED = ("apple_music", "spotify")
 
 # Set by the web server as it starts: how to signal a device, and the
-# paired robots ({id, name, desk, seen, ext}).
+# paired devices that play music ({id, name, label, desk, seen, ext}).
 publish: Optional[Callable[[dict], None]] = None
-robots: Optional[Callable[[], list[dict]]] = None
+devices: Optional[Callable[[], list[dict]]] = None
 
 _lock = threading.RLock()
 _now: dict[str, Any] = {}
@@ -278,20 +280,20 @@ def app_installed(service: str) -> Optional[bool]:
 
 
 def apps_ready() -> str:
-    """"" when this Mac can send a music app's sound to Flash Bot, else
+    """"" when this Mac can send a music app's sound to a paired device, else
     why not."""
 
     from . import calltap
 
     if sys.platform != "darwin":
-        return "Sending a music app's sound to Flash Bot needs a Mac."
+        return "Sending a music app's sound to a device needs a Mac."
     version = calltap._mac_version()  # pylint: disable=W0212
     if version and version < (14, 2):
-        return ("Sending a music app's sound to Flash Bot needs macOS 14.2 "
+        return ("Sending a music app's sound to a device needs macOS 14.2 "
                 "or later.")
     if not (calltap._target().exists()  # pylint: disable=W0212
             or shutil.which("swiftc")):
-        return ("Sending a music app's sound to Flash Bot needs Xcode's "
+        return ("Sending a music app's sound to a device needs Xcode's "
                 "command line tools: xcode-select --install")
     return ""
 
@@ -311,20 +313,20 @@ def app_pids(service: str) -> list[int]:
 
 
 def from_app(service: str) -> dict:
-    """What SERVICE's app plays, as something to play on Flash Bot."""
+    """What SERVICE's app plays, as something to play on a paired device."""
 
     from .music import NAMES
 
     if service not in APPS:
         raise PlayerError(
-            "Flash Bot can play the sound of Apple Music, Spotify, Amazon "
-            "Music, Tidal, Deezer or Pandora's Mac app.")
+            "A paired device can play the sound of Apple Music, Spotify, "
+            "Amazon Music, Tidal, Deezer or Pandora's Mac app.")
     why = apps_ready()
     if why:
         raise PlayerError(why)
     if app_installed(service) is False:
         raise PlayerError(f"{NAMES.get(service, service)}'s app isn't on "
-                          "this Mac, so Flash Bot can't play it.")
+                          "this Mac, so Flash can't send it on.")
     if not app_pids(service):
         raise PlayerError(f"{NAMES.get(service, service)} isn't open on "
                           "this Mac.")
@@ -361,8 +363,8 @@ def _app_say(service: str, verb: str) -> None:
 
 
 def _app_stream(service: str) -> Optional[subprocess.Popen]:
-    """The app's sound alone, as Flash Bot plays it, the app kept quiet on
-    the Mac meanwhile; None when it can't be heard."""
+    """The app's sound alone, as a paired device plays it, the app kept quiet
+    on the Mac meanwhile; None when it can't be heard."""
 
     from . import calltap
 
@@ -382,33 +384,40 @@ def _app_stream(service: str) -> Optional[subprocess.Popen]:
 # Where it goes -------------------------------------------------------------
 
 
-def robot_list() -> list[dict]:
-    if robots is None:
+def device_list() -> list[dict]:
+    if devices is None:
         return []
     try:
-        return list(robots() or [])
-    except Exception:  # noqa: BLE001 -- no robots is not a failure
+        return list(devices() or [])
+    except Exception:  # noqa: BLE001 -- none paired is not a failure
         return []
 
 
-def find_robot(name: str = "", device: str = "") -> dict:
-    """The robot NAMEd, or with id DEVICE, else the one on the desk, else
+# Words that mean "the one that plays", whichever it is.
+GENERIC = (["robot"], ["the", "robot"], ["bot"], ["device"], ["speaker"])
+
+
+def find_device(name: str = "", device: str = "") -> dict:
+    """The device that plays music NAMEd (its own name, or what its
+    extension calls it), or with id DEVICE, else the one on the desk, else
     the one seen most lately."""
 
-    found = robot_list()
+    found = device_list()
     if not found:
-        raise PlayerError("No Flash Bot is paired with Flash.")
+        raise PlayerError("No paired device plays music: it plays on this "
+                          "computer or AirPlay speakers.")
     words = _words(name)
-    generic = not words or words in (["flash", "bot"], ["robot"], ["bot"],
-                                     ["the", "robot"], ["flashbot"])
     for r in found:
         if device and r.get("id") == device:
             return r
-    if not generic:
+    if words and words not in GENERIC:
         for r in found:
             if all(w in _words(r.get("name", "")) for w in words):
                 return r
-        raise PlayerError(f"No robot called {name!r}: "
+        for r in found:
+            if all(w in _words(r.get("label", "")) for w in words):
+                return r
+        raise PlayerError(f"Nothing called {name!r} plays music: "
                           + ", ".join(r.get("name", "?") for r in found)
                           + ".")
     return next((r for r in found if r.get("desk")), None) or max(
@@ -420,9 +429,9 @@ def outputs() -> list[dict]:
 
     out = [{"id": "", "label": "Where I ask"},
            {"id": "computer", "label": "This computer"}]
-    for r in robot_list():
-        out.append({"id": f"bot:{r.get('id', '')}",
-                    "label": r.get("name") or "Flash Bot"})
+    for r in device_list():
+        out.append({"id": f"device:{r.get('id', '')}",
+                    "label": r.get("name") or r.get("label") or "Device"})
     if sys.platform == "darwin":
         from . import media
 
@@ -436,11 +445,11 @@ def outputs() -> list[dict]:
 
 def _signal(which: str, **data: Any) -> None:
     if publish is None:
-        raise PlayerError("Flash Bot is reached through Flash's web page, "
-                          "which isn't running.")
+        raise PlayerError("Paired devices are reached through Flash's web "
+                          "page, which isn't running.")
     with _lock:
         to = _now.get("device", "")
-        ext = _now.get("ext", "bot")
+        ext = _now.get("ext", "")
     publish({"type": "extension-signal", "name": ext, "signal": which,
              "data": data, **({"to": to} if to else {})})
 
@@ -477,7 +486,7 @@ def heard(key: str = "", seconds: float = 0.0) -> None:
     with _lock:
         if not _now or (key and key != _now.get("key")) or _now.get("paused"):
             return
-        if not key and _now.get("out") != "bot":
+        if not key and _now.get("out") != "device":
             return  # only the robot says so without the key
         _now["waiting"] = False
         _now["started"] = time.monotonic() - max(0.0, float(seconds))
@@ -501,7 +510,7 @@ def _follow(process: subprocess.Popen, key: str) -> None:
 
 
 def stream(key: str, form: str) -> Optional[subprocess.Popen]:
-    """ffmpeg reading what plays now as FORM ("pcm" for Flash Bot, "mp3"
+    """ffmpeg reading what plays now as FORM ("pcm" for a paired device, "mp3"
     for the Music app), for the one who holds its KEY; None otherwise."""
 
     with _lock:
@@ -556,11 +565,12 @@ def flowing(key: str) -> None:
 
 
 def finished(key: str, ran_out: bool) -> None:
-    """A stream to Flash Bot ended: RAN_OUT (the song is over), it is done."""
+    """A stream to a paired device ended: RAN_OUT (the song is over), it is
+    done."""
 
     with _lock:
         if not (ran_out and _now and _now.get("key") == key and
-                not _now.get("paused") and _now.get("out") == "bot"):
+                not _now.get("paused") and _now.get("out") == "device"):
             return
         _now.clear()
     _announce(True)  # over: every player puts itself away
@@ -653,7 +663,7 @@ def _start() -> None:
     out = _now["out"]
     if _now.get("from_app"):
         _app_say(_now["from_app"], "play")
-    if out == "bot":
+    if out == "device":
         _now["waiting"] = True  # until the robot has the sound
         data: dict[str, Any] = {"path": stream_path("pcm"), "rate": RATE,
                                 "title": _now["title"],
@@ -689,15 +699,15 @@ def _halt() -> None:
     if _now.pop("music_app", False):
         with contextlib.suppress(Exception):
             _osa('tell application "Music" to stop')
-    if _now.get("out") == "bot":
+    if _now.get("out") == "device":
         with contextlib.suppress(PlayerError):
             _signal("music-stop")
 
 
 def _where() -> str:
     out = _now.get("out")
-    if out == "bot":
-        return _now.get("robot_name") or "Flash Bot"
+    if out == "device":
+        return _now.get("device_name") or "the device"
     if out == "airplay":
         return ", ".join(_now.get("speakers") or ["AirPlay"])
     return "this computer"
@@ -705,18 +715,20 @@ def _where() -> str:
 
 def _aim(out: str, device: str = "", speakers: Optional[list] = None) -> None:
     if out not in OUTPUTS:
-        raise PlayerError("It plays on Flash Bot, this computer, or AirPlay "
-                          "speakers.")
-    if _now.get("from_app") and out != "bot":
+        raise PlayerError("It plays on this computer, AirPlay speakers, or "
+                          "a paired device that plays music.")
+    if _now.get("from_app") and out != "device":
         raise PlayerError("A music app plays on this Mac and its speakers "
-                          "itself: Flash sends it on only to Flash Bot.")
+                          "itself: Flash sends it on only to a paired "
+                          "device.")
     _now["out"] = out
-    if out == "bot":
-        robot = (find_robot(device=device[3:]) if device.startswith("id:")
-                 else find_robot(name=device))
-        _now["device"] = robot.get("id", "")
-        _now["ext"] = robot.get("ext") or "bot"
-        _now["robot_name"] = robot.get("name") or "Flash Bot"
+    if out == "device":
+        found = (find_device(device=device[3:]) if device.startswith("id:")
+                 else find_device(name=device))
+        _now["device"] = found.get("id", "")
+        _now["ext"] = found.get("ext", "")
+        _now["device_name"] = found.get("name") or found.get("label") or \
+            "the device"
     elif out == "airplay":
         if sys.platform != "darwin":
             raise PlayerError("AirPlay speakers are played to from a Mac.")
@@ -725,7 +737,7 @@ def _aim(out: str, device: str = "", speakers: Optional[list] = None) -> None:
 
 def play(found: dict, out: str, device: str = "",
          speakers: Optional[list] = None) -> str:
-    """Play FOUND (find()) on OUT: "bot" (DEVICE names the robot, or
+    """Play FOUND (find()) on OUT: "device" (DEVICE names it, or
     "id:..."), "computer", or "airplay" (to SPEAKERS)."""
 
     why = ready()
@@ -767,7 +779,7 @@ def playing() -> bool:
         if app is None and length and not _now.get("paused") and \
                 _elapsed() > length + 3:
             _halt()
-            _now.clear()  # played to its end elsewhere (on Flash Bot)
+            _now.clear()  # played to its end elsewhere (on a paired device)
             return False
         return True
 
@@ -828,7 +840,7 @@ def move(out: str, device: str = "", speakers: Optional[list] = None) -> str:
         if not playing():
             raise PlayerError("Flash isn't playing anything itself.")
         offset = _elapsed()
-        if _now.get("from_app") and out != "bot":
+        if _now.get("from_app") and out != "device":
             # Back to the Mac: the app plays there itself again.
             title = _now["title"]
             _halt()
@@ -851,13 +863,13 @@ def control(action: str, value: Any = 0) -> str:
 
     if action == "next":
         return next_song()
-    was_bot = _now.get("out") == "bot"
+    was_device = _now.get("out") == "device"
     said = _control(action, value)
-    _announce(was_bot)
+    _announce(was_device)
     return said
 
 
-def _announce(to_bot: bool = False) -> None:
+def _announce(to_device: bool = False) -> None:
     """What plays now, to every page and paired app ("now-playing"), and to
     the robot it plays on, for its screen ("music-state")."""
 
@@ -866,14 +878,14 @@ def _announce(to_bot: bool = False) -> None:
     shown = now()
     with contextlib.suppress(Exception):
         publish({"type": "now-playing", "now": shown})
-    if to_bot or shown.get("out") == "bot":
+    if to_device or shown.get("out") == "device":
         # Played elsewhere now (or stopped): the robot puts its player away.
-        mine = shown if shown.get("out") == "bot" else {}
+        mine = shown if shown.get("out") == "device" else {}
         with contextlib.suppress(PlayerError):
-            _signal("music-state", **_for_bot(mine))
+            _signal("music-state", **_for_device(mine))
 
 
-def _for_bot(shown: dict) -> dict:
+def _for_device(shown: dict) -> dict:
     """What the robot's screen shows of SHOWN: short names, no addresses."""
 
     return {"title": shown.get("title", ""), "artist": shown.get("artist", ""),
@@ -919,7 +931,7 @@ def _control(action: str, value: Any = 0) -> str:
             _now["volume"] = level
             if _now.get("paused"):
                 return f"Volume {level}."
-            if _now.get("out") == "bot":
+            if _now.get("out") == "device":
                 _signal("music-volume", volume=level)
             elif _now.get("music_app"):
                 _osa(f'tell application "Music" to set sound volume to '
@@ -963,7 +975,7 @@ SHOWN = ("id", "artist", "duration", "art", "mix")
 # The songs played before this one (by previous and next), newest last.
 _history: list[dict] = []
 # Kept about where it plays, from one song to the next.
-_PLACE = ("out", "device", "ext", "robot_name", "speakers", "volume")
+_PLACE = ("out", "device", "ext", "device_name", "speakers", "volume")
 
 
 def next_song() -> str:

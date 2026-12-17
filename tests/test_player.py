@@ -1,4 +1,5 @@
-"""Flash's own player: music sent to Flash Bot, this computer or AirPlay."""
+"""Flash's own player: music sent to a paired device, this computer or
+AirPlay."""
 
 from __future__ import annotations
 
@@ -20,11 +21,11 @@ class Sent(list):
 def bot(monkeypatch):
     sent = Sent()
     monkeypatch.setattr(player, "publish", sent.append)
-    monkeypatch.setattr(player, "robots", lambda: [
+    monkeypatch.setattr(player, "devices", lambda: [
         {"id": "r1", "name": "Desk Bot", "desk": True, "seen": 5,
-         "ext": "bot"},
+         "ext": "bot", "label": "Flash Bot"},
         {"id": "r2", "name": "Kitchen Bot", "desk": False, "seen": 9,
-         "ext": "bot"}])
+         "ext": "bot", "label": "Flash Bot"}])
     monkeypatch.setattr(player, "ready", lambda: "")
     player._now.clear()
     yield sent
@@ -51,7 +52,7 @@ def test_own_music_is_found_in_the_music_folder(tmp_path, monkeypatch):
 
 
 def test_it_plays_on_the_robot_with_a_key_of_its_own(bot):
-    said = player.play({"title": "Song", "src": "/m/song.mp3"}, "bot",
+    said = player.play({"title": "Song", "src": "/m/song.mp3"}, "device",
                        "kitchen")
     assert said == "Playing Song on Kitchen Bot."
     assert signals(bot) == [("music", "r2")]
@@ -61,14 +62,14 @@ def test_it_plays_on_the_robot_with_a_key_of_its_own(bot):
     assert data["rate"] == player.RATE
     assert player.stream("wrong", "pcm") is None
     # The robot on the desk, when none is named.
-    player.play({"title": "Other", "src": "/m/o.mp3"}, "bot")
+    player.play({"title": "Other", "src": "/m/o.mp3"}, "device")
     assert bot[-1]["to"] == "r1"
-    with pytest.raises(player.PlayerError, match="No robot called"):
-        player.play({"title": "X", "src": "/m/x.mp3"}, "bot", "garage")
+    with pytest.raises(player.PlayerError, match="Nothing called"):
+        player.play({"title": "X", "src": "/m/x.mp3"}, "device", "garage")
 
 
 def test_a_robot_spoken_to_holds_the_music_and_lets_it_go(bot):
-    player.play({"title": "Song", "src": "/m/song.mp3"}, "bot", "desk")
+    player.play({"title": "Song", "src": "/m/song.mp3"}, "device", "desk")
     first = player._now["key"]
     assert player.control("hold") == "Paused."
     assert signals(bot)[-1] == ("music-stop", "r1")
@@ -99,7 +100,7 @@ def test_the_stream_starts_where_it_was(bot, monkeypatch):
 
     monkeypatch.setattr(player.shutil, "which", lambda name: "/bin/" + name)
     monkeypatch.setattr(player.subprocess, "Popen", Fake)
-    player.play({"title": "Song", "src": "/m/song.mp3"}, "bot")
+    player.play({"title": "Song", "src": "/m/song.mp3"}, "device")
     player._now["offset"] = 42.0
     player._now["started"] = player.time.monotonic()
     assert player.stream(player._now["key"], "pcm") is not None
@@ -107,7 +108,7 @@ def test_the_stream_starts_where_it_was(bot, monkeypatch):
     assert argv[argv.index("-ss") + 1].startswith("42")
     assert "s16le" in argv and str(player.RATE) in argv
     # A radio station is live: no going back in it.
-    player.play({"title": "KEXP", "src": "http://x/s", "live": True}, "bot")
+    player.play({"title": "KEXP", "src": "http://x/s", "live": True}, "device")
     player.stream(player._now["key"], "mp3")
     assert "-ss" not in started[-1] and "mp3" in started[-1]
 
@@ -128,19 +129,19 @@ def test_moving_carries_on_from_the_same_place(bot, monkeypatch):
     monkeypatch.setattr(player.shutil, "which",
                         lambda name: "/bin/mpv" if name == "mpv" else None)
     monkeypatch.setattr(player.subprocess, "Popen", Proc)
-    player.play({"title": "Song", "src": "/m/song.mp3"}, "bot")
+    player.play({"title": "Song", "src": "/m/song.mp3"}, "device")
     player.heard(player._now["key"], 30)
     said = player.move("computer")
     assert said == "Song is playing on this computer now."
     assert signals(bot)[-1] == ("music-stop", "r1")
     assert any(a.startswith("--start=30") for a in opened[-1])
-    assert player.move("bot", "kitchen").endswith("on Kitchen Bot now.")
+    assert player.move("device", "kitchen").endswith("on Kitchen Bot now.")
 
 
 def test_said_to_a_robot_it_plays_there(bot, monkeypatch):
     monkeypatch.setattr(tools._owner, "name", "abcd1234", raising=False)
     monkeypatch.setitem(extensions.turn_from, "abcd1234",
-                        {"from": "robot", "device": "r2"})
+                        {"from": "robot", "device": "r2", "paired": True})
     monkeypatch.setattr(player, "find", lambda q, s="": {
         "title": q, "src": "/m/a.mp3"})
     said = tools.play_music("a song", "youtube_music")
@@ -152,7 +153,7 @@ def test_said_to_a_robot_it_plays_there(bot, monkeypatch):
 
 def test_the_default_place_is_kept_by_flash(bot, monkeypatch, tmp_path):
     monkeypatch.setattr(page_prefs, "_path", lambda: tmp_path / "p.json")
-    page_prefs.put("music-out", "bot:r1")
+    page_prefs.put("music-out", "device:r1")
     page_prefs.put("music-service", "pandora")
     with pytest.raises(page_prefs.PrefError):
         page_prefs.put("music-out", "the moon")
@@ -200,7 +201,7 @@ def test_a_mac_apps_sound_plays_on_the_robot_muted_on_the_mac(
     found = player.from_app("tidal")
     assert found == {"title": "Tidal on this Mac", "src": "app:tidal",
                      "live": True, "app": "tidal"}
-    player.play(found, "bot", "kitchen")
+    player.play(found, "device", "kitchen")
     assert signals(bot) == [("music", "r2")]
     assert player.stream(player._now["key"], "pcm") is not None
     assert started[-1] == [str(helper), str(player.RATE), "--only",
@@ -217,7 +218,7 @@ def test_an_app_that_isnt_open_says_so(monkeypatch):
     monkeypatch.setattr(player, "app_pids", lambda s: [])
     with pytest.raises(player.PlayerError, match="Deezer isn't open"):
         player.from_app("deezer")
-    with pytest.raises(player.PlayerError, match="Flash Bot can play"):
+    with pytest.raises(player.PlayerError, match="A paired device can play"):
         player.from_app("youtube")
     monkeypatch.setattr(player, "apps_ready", lambda: "needs a Mac")
     with pytest.raises(player.PlayerError, match="needs a Mac"):
@@ -245,7 +246,7 @@ def test_a_youtube_song_skips_your_own_library(monkeypatch):
 
 
 def test_previous_starts_the_song_again(bot):
-    player.play({"title": "Song", "src": "/m/song.mp3"}, "bot", "desk")
+    player.play({"title": "Song", "src": "/m/song.mp3"}, "device", "desk")
     player._now["offset"] = 80.0
     first = player._now["key"]
     player.control("previous")
@@ -287,7 +288,7 @@ def test_the_clock_waits_for_the_sound_so_moving_keeps_the_spot(
     monkeypatch.setattr(player.shutil, "which", lambda name: "/bin/" + name)
     monkeypatch.setattr(player.subprocess, "Popen", Fake)
     player.play({"title": "Song", "src": "/m/song.mp3", "duration": 200},
-                "bot")
+                "device")
     key = player._now["key"]
     player._now["offset"] = 50.0
     player._now["started"] -= 5  # Flash took a while to send it
@@ -309,7 +310,7 @@ def test_the_clock_waits_for_the_sound_so_moving_keeps_the_spot(
 
 def test_seek_and_next_play_in_the_same_place(bot, monkeypatch):
     player.play({"title": "One", "src": "/m/1.mp3", "id": "aaa",
-                 "duration": 180}, "bot", "kitchen")
+                 "duration": 180}, "device", "kitchen")
     player.heard(player._now["key"], 0)
     assert player.control("seek", 95) == "One from 1:35."
     assert player._now["offset"] == 95.0
@@ -334,14 +335,14 @@ def test_seek_and_next_play_in_the_same_place(bot, monkeypatch):
 def test_every_page_and_the_robot_hear_what_plays(monkeypatch):
     heard = []
     monkeypatch.setattr(player, "publish", heard.append)
-    monkeypatch.setattr(player, "robots", lambda: [
+    monkeypatch.setattr(player, "devices", lambda: [
         {"id": "r1", "name": "Desk Bot", "desk": True, "seen": 5,
-         "ext": "bot"}])
+         "ext": "bot", "label": "Flash Bot"}])
     monkeypatch.setattr(player, "ready", lambda: "")
     player._now.clear()
     try:
         player.play({"title": "Song", "src": "/m/song.mp3", "artist": "Band",
-                     "duration": 120, "art": "https://i/x.jpg"}, "bot")
+                     "duration": 120, "art": "https://i/x.jpg"}, "device")
         news = [e for e in heard if e.get("type") == "now-playing"]
         assert news and news[-1]["now"]["title"] == "Song"
         assert news[-1]["now"]["artist"] == "Band"
@@ -361,7 +362,7 @@ def test_the_page_and_the_robot_drive_the_player(bot, tmp_path, monkeypatch):
     from flash import web
 
     monkeypatch.setenv("FLASH_HOME", str(tmp_path))
-    player.play({"title": "One", "src": "/m/1.mp3", "duration": 180}, "bot")
+    player.play({"title": "One", "src": "/m/1.mp3", "duration": 180}, "device")
     session = web.Session()
     key = player._now["key"]
     player.flowing(key)
@@ -375,3 +376,36 @@ def test_the_page_and_the_robot_drive_the_player(bot, tmp_path, monkeypatch):
     with pytest.raises(ValueError, match="Unknown"):
         web.command(session, {"name": "music-player", "arg": "louder"})
     assert web.command(session, {"name": "music-now"})["now"]["title"] == "One"
+
+
+def test_asked_on_a_phone_it_plays_on_the_computer_and_says_where_else(
+        bot, monkeypatch, tmp_path):
+    monkeypatch.setattr(page_prefs, "_path", lambda: tmp_path / "p.json")
+    monkeypatch.setattr(tools._owner, "name", "abcd1234", raising=False)
+    monkeypatch.setitem(extensions.turn_from, "abcd1234", {
+        "from": "typed", "device": "p1", "paired": True,
+        "called": "Nathan's iPhone"})
+    monkeypatch.setattr(player, "find", lambda q, s="": {
+        "title": q, "src": "/m/a.mp3"})
+    played = []
+    monkeypatch.setattr(player, "play", lambda found, out, *a: played.append(
+        out) or f"Playing {found['title']} on this computer.")
+    said = tools.play_music("a song", "youtube")
+    assert played == ["computer"]
+    assert "Nathan's iPhone can't play music itself" in said
+    assert "Desk Bot or Kitchen Bot" in said
+    # A place set in Settings is still where it goes.
+    page_prefs.put("music-out", "device:r2")
+    played.clear()
+    tools.play_music("a song", "youtube")
+    assert played == ["device"]
+
+
+def test_only_devices_whose_extension_plays_music_are_places(tmp_path):
+    from flash import extensions as ext
+
+    with pytest.raises(ext.ExtensionError, match="plays_music"):
+        ext._device({"label": "Lamp", "plays_music": "yes"}, "lamp")
+    assert ext._device({"label": "Speaker", "plays_music": True},
+                       "s").plays_music
+    assert not ext._device({"label": "Watch"}, "w").plays_music
