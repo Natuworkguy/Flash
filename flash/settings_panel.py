@@ -22,9 +22,11 @@ own, which writes the same files the page reads.
 from __future__ import annotations
 
 import json
+import os
 import threading
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Optional
 
 # What each kind of setting is: a switch is on or off; a choice is one of
@@ -531,6 +533,22 @@ def _music_outs(panel: Panel) -> list[tuple[str, str]]:
             for o in found]
 
 
+def _jingles(panel: Panel) -> list[tuple[str, str]]:
+    found = panel.read("jingles").get("jingles") or []
+    return [(str(j.get("id") or ""), str(j.get("title") or j.get("id")))
+            for j in found]
+
+
+def _add_jingle(panel: Panel, form: dict) -> Any:
+    import base64
+
+    path = Path(os.path.expanduser(str(form.get("path") or "").strip()))
+    if not path.is_file():
+        raise SettingError(f"There's no file at {path}.")
+    return panel.run("jingle-add", file=path.name,
+                     data=base64.b64encode(path.read_bytes()).decode())
+
+
 def _music_services(panel: Panel) -> list[tuple[str, str]]:
     from .music import NAMES
 
@@ -1035,6 +1053,18 @@ GENERAL = Page("general", "General", [
         _browser("general.voice-print", "Who's talking",
                  "Recording your voice print uses the page's microphone, "
                  "so it's done in the page."),
+    ]),
+    Section("Timers and alarms", [
+        _pref("general.timer-jingle", "Jingle",
+              "What plays when a timer or alarm goes off, on this computer "
+              "and on your watch, which taps your wrist as it plays.",
+              "timer-jingle", "", _jingles),
+        Setting("general.jingle-play", "Play the jingle", kind="action",
+                write=lambda p, _v: p.run("jingle-play")),
+        Setting("general.jingle-add", "Add a sound of your own",
+                "A .wav, .mp3, .m4a, .aiff or .caf file on this computer.",
+                kind="form", fields=(Field("path", "File"),),
+                write=_add_jingle),
     ]),
     Section("Calls", [
         _read_switch("general.call-monitor", "Hear calls on this computer",

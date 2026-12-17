@@ -7594,10 +7594,65 @@ def command(session: Session, body: dict, browser: str = "") -> dict:
 
     if name == "clock":
         # Timers and alarms, as they stand: what the page's clock panel
-        # and the watch show.
-        from . import clock
+        # and the watch show, with the jingle's tag so a watch knows when
+        # to fetch it again.
+        from . import clock, jingles
 
-        return clock.state()
+        out = clock.state()
+        with contextlib.suppress(Exception):
+            out["jingle"] = jingles.tag()
+        return out
+
+    if name == "jingles":
+        # The jingles a timer can play, and the one that does.
+        from . import jingles
+
+        return {"jingles": jingles.choices(), "chosen": jingles.chosen()}
+
+    if name == "jingle":
+        # The chosen jingle's audio, for a watch or phone to play.
+        from . import jingles
+
+        return jingles.for_device(jingles.check(arg) if arg else "")
+
+    if name == "jingle-play":
+        # Plays one once on this computer, to hear it.
+        from . import jingles
+
+        value = jingles.check(arg)
+        threading.Thread(target=jingles.play_once, args=(value,),
+                         name="jingle", daemon=True).start()
+        return {"said": "Playing it"}
+
+    if name == "jingle-add":
+        # A sound of your own: its file name and its bytes as base64.
+        import base64
+        import binascii
+
+        from . import jingles
+        from .page_prefs import put as put_pref
+
+        try:
+            data = base64.b64decode(str(body.get("data") or ""),
+                                    validate=True)
+        except (binascii.Error, ValueError):
+            raise ValueError("That sound file didn't come through.") \
+                from None
+        value = jingles.add(str(body.get("file") or arg), data)
+        put_pref(jingles.PREF, value)
+        session.hub.publish({"type": "status"})
+        return {"jingles": jingles.choices(), "chosen": value}
+
+    if name == "jingle-remove":
+        from . import jingles
+        from .page_prefs import put as put_pref, read as read_prefs
+
+        value = jingles.check(arg)
+        jingles.remove(value)
+        if read_prefs().get(jingles.PREF) == value:
+            put_pref(jingles.PREF, "")
+            session.hub.publish({"type": "status"})
+        return {"jingles": jingles.choices(), "chosen": jingles.chosen()}
 
     if name == "clock-act":
         # arg: cancel, stop, snooze, pause, resume, add_time, on, off; the

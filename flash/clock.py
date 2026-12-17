@@ -467,20 +467,21 @@ def ringing_now() -> bool:
 
 
 def _ring_sound() -> None:
-    """The computer's speakers ring while anything does."""
+    """The computer's speakers play the jingle while anything rings."""
 
     global _sound
     if _sound is not None and _sound.is_alive():
         return
 
     def run():
+        # The jingle you chose (Settings), not a phone's ring.
         try:
-            from .sparkcalls import ringtone
+            from . import jingles
         except Exception:  # noqa: BLE001
             return
         while ringing_now():
             with contextlib.suppress(Exception):
-                ringtone(ringing_now)
+                jingles.ring(ringing_now, RING_LIMIT)
             time.sleep(.5)
 
     _sound = threading.Thread(target=run, name="clock-ring", daemon=True)

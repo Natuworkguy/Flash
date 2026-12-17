@@ -120,6 +120,15 @@ def _music_out(value: str) -> str:
                     "airplay:<speaker>.")
 
 
+def _timer_jingle(value: str) -> str:
+    from .jingles import check
+
+    try:
+        return check(value)
+    except ValueError as error:
+        raise PrefError(str(error)) from None
+
+
 # Each key the page keeps, by its own name, and how a value is checked.
 KEYS: dict[str, Callable[[str], str]] = {
     "theme": _one_of(*THEMES),
@@ -132,6 +141,7 @@ KEYS: dict[str, Callable[[str], str]] = {
     "wake": _one_of("on", ""),
     "developer": _one_of("1", ""),
     "music-service": _music_service,
+    "timer-jingle": _timer_jingle,
     "music-out": _music_out,
 }
 

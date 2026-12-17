@@ -2426,6 +2426,8 @@ body.page-projects #dock, body.page-settings #dock, body.page-tool #dock { displ
 .settings-section { font-size: 15px; font-weight: 600; margin: 0 0 4px; }
 .settings-sub { color: var(--text-3); font-size: 14px; margin: 0 0 16px; }
 .music-box .music-card { margin-bottom: 10px; }
+.jingle-row .side { gap: 8px; }
+.jingle-row select { font: 13.5px var(--sans); color: var(--text); background: var(--bg); border: 1px solid var(--border-strong); border-radius: 9px; padding: 7px 10px; outline: 0; }
 .email-card { display: flex; gap: 14px; align-items: flex-start; padding: 16px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
 .email-icon { width: 36px; height: 36px; border-radius: 10px; flex: none; display: grid; place-items: center; background: var(--hover); color: var(--text-2); }
 .email-icon svg { width: 18px; height: 18px; }
@@ -5804,7 +5806,7 @@ function pref(key, fallback) { try { return localStorage.getItem("flash-" + key)
 // Settings the page once kept in each browser. Flash keeps them now, so
 // every page and /settings in the terminal share them; this browser keeps
 // a copy, for the moment before Flash answers.
-const SHARED_PREFS = ["theme", "look", "voice-look", "chess-style", "model-tree", "tree-bare", "hidden-models", "wake", "developer", "music-service", "music-out"];
+const SHARED_PREFS = ["theme", "look", "voice-look", "chess-style", "model-tree", "tree-bare", "hidden-models", "wake", "developer", "music-service", "music-out", "timer-jingle"];
 function savePref(key, value) {
   try { localStorage.setItem("flash-" + key, value); } catch (_) { /* per viewer only */ }
   const kept = info.page_prefs;
@@ -12630,6 +12632,9 @@ function drawGeneral(body) {
   };
   body.insertAdjacentHTML("beforeend", `<h2 class="settings-section settings-gap">Who's talking</h2><p class="settings-sub">Flash learns your voice, and anyone else's you add, so it knows who it is talking to. A voice it doesn't know is a guest: they can ask for lights, music, timers, the weather and searches, but can't hear your mail, messages, calendar or files, and can't unlock, disarm or open anything. Doors and locks still ask before they open, whoever is talking.</p><div class="vp-box"></div>`);
   drawVoicePrint(body.querySelector(".vp-box:last-of-type"), info.voice_print || {});
+  // Timers and alarms: the jingle they play, here and on the watch.
+  body.insertAdjacentHTML("beforeend", `<h2 class="settings-section settings-gap">Timers and alarms</h2><div class="jingle-box"></div>`);
+  drawJingles(body.querySelector(".jingle-box:last-of-type"));
   body.insertAdjacentHTML("beforeend", `<h2 class="settings-section settings-gap">Calls</h2>`);
   body.appendChild(monitorRow);
   body.appendChild(monitorDeviceRow);
@@ -20256,6 +20261,52 @@ function drawMusic(box) {
     const airplay = (found.outputs || []).filter(o => o.id.startsWith("airplay:")).length;
     card.querySelector(".said").textContent = found.ready || `Plays on this computer${robots ? `, ${robots} Flash Bot${robots === 1 ? "" : "s"}` : ""}${airplay ? ` and ${airplay} AirPlay speaker${airplay === 1 ? "" : "s"}` : ""}.`;
   }).catch(() => { card.querySelector(".state").textContent = ""; });
+}
+
+// The jingle a timer or alarm plays: one of Flash's own or a sound you add,
+// heard on this computer and on the watch, which taps your wrist too.
+async function drawJingles(box) {
+  let j;
+  try { j = await command("jingles"); } catch (error) { box.textContent = error.message || "Couldn't read the jingles."; return; }
+  if (!box.isConnected) return;
+  box.innerHTML = `<div class="setting-row static jingle-row"><span class="what"><b>Jingle</b><span>What plays when a timer or alarm goes off, on this computer and on your watch, which taps your wrist as it plays.</span></span><span class="side"><select aria-label="Jingle"></select><button type="button" class="btn small jingle-hear">Play</button></span></div>
+    <div class="buttons email-buttons jingle-buttons"><button type="button" class="btn with-icon jingle-add">${icon("plus")}<span>Add a sound of your own</span></button><button type="button" class="btn danger jingle-remove" hidden>Remove this sound</button><input type="file" accept=".wav,.mp3,.m4a,.aiff,.aif,.caf,audio/*" hidden></div>`;
+  const pick = box.querySelector("select"), remove = box.querySelector(".jingle-remove"), file = box.querySelector("input[type=file]");
+  pick.replaceChildren(...j.jingles.map((x) => new Option(x.title, x.id)));
+  pick.value = j.chosen || pref("timer-jingle", "chime");
+  const showRemove = () => { remove.hidden = !pick.value.startsWith("own:"); };
+  showRemove();
+  pick.onchange = async () => {
+    showRemove();
+    savePref("timer-jingle", pick.value);
+    toast(`Timers play ${pick.selectedOptions[0].textContent} now`);
+  };
+  box.querySelector(".jingle-hear").onclick = () => command("jingle-play", pick.value).catch(showFailure);
+  box.querySelector(".jingle-add").onclick = () => file.click();
+  file.onchange = () => {
+    const chosen = file.files[0];
+    file.value = "";
+    if (!chosen) return;
+    if (chosen.size > 4 * 1024 * 1024) { toast("A jingle can be up to 4 MB"); return; }
+    const reader = new FileReader();
+    reader.onload = async () => {
+      try {
+        const added = await command("jingle-add", "", null, { file: chosen.name, data: String(reader.result).split(",")[1] || "" });
+        if (info.page_prefs) info.page_prefs["timer-jingle"] = added.chosen;
+        toast("Timers play your sound now");
+        drawJingles(box);
+      } catch (error) { showFailure(error); }
+    };
+    reader.readAsDataURL(chosen);
+  };
+  remove.onclick = async () => {
+    try {
+      const left = await command("jingle-remove", pick.value);
+      if (info.page_prefs) info.page_prefs["timer-jingle"] = left.chosen;
+      toast("Removed it");
+      drawJingles(box);
+    } catch (error) { showFailure(error); }
+  };
 }
 
 // Supported Bluetooth headphones are discovered on the computer running Flash.

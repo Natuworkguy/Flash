@@ -238,6 +238,10 @@ python run.py
   it takes to hear the rest, then comes back, so listening is untouched
   until you call. "Resume the music", "next song", "turn it up" and
   "turn it down" work too, on Flash's player or any app's.
+- **Timer jingles**: a timer or alarm plays a jingle, not a phone's ring:
+  Chime, Marimba, Bells, Sunrise, Arcade or Pop, or a sound of your own
+  (Settings > General > Timers and alarms, or `/settings`). The watch plays
+  the same jingle and taps your wrist while it rings.
 - **Where music plays**: with no service named, songs come from Apple
   Music on a Mac and YouTube Music elsewhere (Settings > Connectors > Music
   changes it). YouTube Music, Amazon Music, Pandora, Tidal, Deezer and
