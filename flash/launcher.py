@@ -243,6 +243,8 @@ USAGE = {
                                         "drives when you ask.",
     "NSLocalNetworkUsageDescription": "Flash's web UI can be opened from "
                                       "your other devices.",
+    "NSBluetoothAlwaysUsageDescription": "Flash changes your headphones' "
+                                         "listening mode when you ask.",
 }
 
 # Flash.app's own signature. macOS keeps what Flash.app was allowed (Full
@@ -362,8 +364,11 @@ def _swiftc() -> Optional[str]:
 def _window_stamp(base: list[str]) -> str:
     """What the window app is made from: its source and the command it runs."""
 
+    # What macOS is told Flash asks for is in it too: a new one makes the
+    # app again, or macOS ends the part of Flash that asks.
     return hashlib.sha256(
         WINDOW_SOURCE.read_bytes() + json.dumps(base).encode()
+        + json.dumps(USAGE, sort_keys=True).encode()
     ).hexdigest()
 
 

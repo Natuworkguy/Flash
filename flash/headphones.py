@@ -28,9 +28,67 @@ class HeadphoneError(Exception):
     pass
 
 
+# CBManagerAuthorization: 3 is allowed. Anything else, and touching
+# Bluetooth would have macOS end this process (it does so to an app that may
+# not use Bluetooth), which shows "Python quit unexpectedly".
+ALLOWED = 3
+
+
+def _bluetooth_allowed():
+    """macOS's word on whether this process may use Bluetooth, read without
+    using Bluetooth: True, False, or None when it can't be read."""
+
+    try:
+        import objc
+
+        objc.loadBundle("CoreBluetooth", {},
+                        bundle_path="/System/Library/Frameworks/CoreBluetooth.framework")
+        manager = objc.lookUpClass("CBManager")
+        return int(manager.authorization()) == ALLOWED
+    except Exception:  # noqa: BLE001 -- unknown is said as unknown
+        return None
+
+
+def _connected_here():
+    """Whether a supported pair is connected, from System Information, which
+    uses no Bluetooth of this process's own; None when it can't tell."""
+
+    try:
+        done = subprocess.run(  # nosec B603 B607 -- macOS's own tool
+            ["/usr/sbin/system_profiler", "SPBluetoothDataType", "-json"],
+            capture_output=True, text=True, timeout=20,
+            stdin=subprocess.DEVNULL, check=False)
+        found = json.loads(done.stdout)["SPBluetoothDataType"]
+    except Exception:  # noqa: BLE001 -- unknown is said as unknown
+        return None
+    for place in found if isinstance(found, list) else []:
+        for entry in place.get("device_connected") or []:
+            for about in (entry.values() if isinstance(entry, dict) else []):
+                if not isinstance(about, dict):
+                    continue
+                try:
+                    vendor = int(str(about.get("device_vendorID", "")), 16)
+                    product = int(str(about.get("device_productID", "")), 16)
+                except ValueError:
+                    continue
+                if vendor == 0x05A7 and product in MODELS:
+                    return True
+    return False
+
+
 def _device():
     if sys.platform != "darwin":
         return None
+    if _connected_here() is False:
+        # Nothing to talk to: Bluetooth is never touched.
+        return None
+    if not _bluetooth_allowed():
+        from . import macapp
+
+        raise HeadphoneError(
+            f"macOS hasn't let {macapp.holder()} use Bluetooth, so Flash left "
+            "the headphones alone. Turn it on in System Settings > Privacy & "
+            "Security > Bluetooth, then check again.")
     try:
         from IOBluetooth import IOBluetoothDevice
     except ImportError as exc:
@@ -171,9 +229,25 @@ def _exchange(device, selected=None):
 # Flash down with it. A helper that crashes only fails this one answer.
 HELPER_ENV = "FLASH_HEADPHONES_HERE"
 HELPER_TIMEOUT = 30
+# After the helper crashes, Flash doesn't run it again by itself: each crash
+# is a macOS popup. Only Check again tries once more.
+CRASHED = "headphones-crashed"
+# A check is kept this long, so drawing Settings again doesn't run another.
+KEEP = 20.0
+_kept = {}
 
 
-def status(mode=None):
+def _crash_mark():
+    from .paths import FLASH_DIR
+
+    return FLASH_DIR / CRASHED
+
+
+def crashed():
+    return _crash_mark().exists()
+
+
+def status(mode=None, again=False):
     if sys.platform != "darwin":
         if mode is not None:
             raise HeadphoneError("Headphone controls are currently available on macOS.")
@@ -183,7 +257,19 @@ def status(mode=None):
     if os.environ.get(HELPER_ENV) == "1":
         return _status_here(mode)
     with _lock:
-        return _ask_helper(mode)
+        if again:
+            _kept.clear()
+            _crash_mark().unlink(missing_ok=True)
+        elif crashed():
+            raise HeadphoneError(
+                "Checking for headphones crashed on this Mac before, so Flash "
+                "stopped trying. Check again tries once more.")
+        if mode is None and _kept and time.monotonic() - _kept["at"] < KEEP:
+            return dict(_kept["said"])
+        _kept.clear()
+        said = _ask_helper(mode)
+        _kept.update(at=time.monotonic(), said=dict(said))
+        return said
 
 
 def _helper_command(mode):
@@ -203,8 +289,11 @@ def _ask_helper(mode):
     except OSError as exc:
         raise HeadphoneError(f"Couldn't check for headphones ({exc}).") from exc
     if done.returncode < 0 or not done.stdout.strip():
-        raise HeadphoneError("Checking for headphones failed on this Mac. Flash kept running; "
-                             "try again, or restart the headphones' Bluetooth.")
+        mark = _crash_mark()
+        mark.parent.mkdir(parents=True, exist_ok=True)
+        mark.write_text(f"{time.time():.0f} {done.returncode}\n")
+        raise HeadphoneError("Checking for headphones failed on this Mac, so Flash stopped "
+                             "trying. Flash kept running; Check again tries once more.")
     try:
         said = json.loads(done.stdout.strip().splitlines()[-1])
     except ValueError as exc:

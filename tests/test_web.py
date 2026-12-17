@@ -6959,3 +6959,17 @@ def test_an_installed_extension_shows_its_own_icon(server, monkeypatch,
     assert request(server, "GET", "/extension-icon/nobody")[0] == 404
     assert request(server, "GET", "/extension-icon/pinned",
                    token=False)[0] == 403
+
+
+def test_no_two_page_functions_share_a_name():
+    # A second function of the same name quietly replaces the first: the
+    # Connectors music section once drew the music bar instead.
+    import re
+    from collections import Counter
+    from pathlib import Path
+
+    page = (Path(web.__file__).parent / "web" / "index.html").read_text(
+        encoding="utf-8")
+    names = Counter(re.findall(r"^(?:async )?function ([A-Za-z0-9_$]+)",
+                               page, re.M))
+    assert [name for name, count in names.items() if count > 1] == []

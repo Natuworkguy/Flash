@@ -20789,7 +20789,7 @@ async function drawConnectors(body, given = null) {
   body.querySelectorAll(".settings-sub code")[1].textContent = shortPath(c.path);
   drawCalendarSettings(body.querySelector(".cal-box"));
   drawSmartHome(body.querySelector(".home-box"));
-  drawMusic(body.querySelector(".music-box"));
+  drawMusicConnector(body.querySelector(".music-box"));
   drawHeadphones(body.querySelector(".headphone-box"));
   const list = body.querySelector(".conn-list");
   for (const server of c.connectors) list.appendChild(connectorCard(body, server));
@@ -20813,7 +20813,7 @@ async function drawConnectors(body, given = null) {
 
 // Music: Flash's own player, where songs come from and where they play
 // when you don't say.
-function drawMusic(box) {
+function drawMusicConnector(box) {
   if (!box.isConnected) return;
   box.innerHTML = `<h2 class="settings-section settings-gap">Music</h2><p class="settings-sub">Apple Music on a Mac, and YouTube Music, Amazon Music, Pandora, Tidal, Deezer or SoundCloud in your own signed-in player. Flash's own player sends your music, radio and YouTube to Flash Bot, this computer or AirPlay. Say “play it on Flash Bot” or “move it to the kitchen”.</p>
     <div class="email-card music-card"><span class="email-icon">${icon("music")}</span><span class="what"><span class="name-row"><b>Flash's player</b><span class="state">Checking…</span></span><span class="said"></span></span><span class="email-actions"></span></div>`;
@@ -20945,7 +20945,7 @@ async function drawJingles(box) {
 }
 
 // Supported Bluetooth headphones are discovered on the computer running Flash.
-async function drawHeadphones(box) {
+async function drawHeadphones(box, again = false) {
   if (!box.isConnected) return;
   box.innerHTML = `<h2 class="settings-section settings-gap">Headphones</h2>
     <div class="email-card"><span class="what"><span class="name-row"><b>Headphones</b><span class="state"></span></span><span class="said">Checking…</span></span><span class="email-actions"></span></div>
@@ -20959,10 +20959,10 @@ async function drawHeadphones(box) {
   const actions = card.querySelector(".email-actions");
   const refresh = el("button", "btn small", "Check again");
   refresh.type = "button";
-  refresh.onclick = () => drawHeadphones(box);
+  refresh.onclick = () => drawHeadphones(box, true);
   let found;
   try {
-    found = await command("headphones");
+    found = await command("headphones", again ? "again" : "");
   } catch (error) {
     if (!box.isConnected) return;
     message.textContent = error.message || "Couldn't check the headphones.";

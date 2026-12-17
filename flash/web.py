@@ -8332,7 +8332,7 @@ def command(session: Session, body: dict, browser: str = "") -> dict:
                 if not isinstance(value, int) or isinstance(value, bool):
                     raise ValueError("Choose a headphone mode.")
                 return headphones.status(value)
-            return headphones.status()
+            return headphones.status(again=arg == "again")
         except headphones.HeadphoneError as exc:
             raise ValueError(str(exc)) from exc
 
