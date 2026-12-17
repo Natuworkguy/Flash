@@ -9492,6 +9492,12 @@ def command(session: Session, body: dict, browser: str = "") -> dict:
         session.hub.publish({"type": "status"})
         return tunnel_info(session)
 
+    if name == "browser-link":
+        # A paired phone opens Flash in its browser at the address it
+        # already reaches Flash at, with no tunnel: the page's token, for
+        # the owner's own devices only (members never get it).
+        return {"token": session.access.token}
+
     if name == "public-address":
         # The owner's own tunnel or forwarded port: Flash answers to it,
         # and devices learn it as a way to reach this computer.

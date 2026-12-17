@@ -144,8 +144,9 @@ def _environment(service: Service) -> Optional[dict]:
     return extensions.environment(added) if added else None
 
 
-# How long a service has to say its address before it is given up on.
-START_SECONDS = 45.0
+# How long a service has to say its address before it is given up on. A
+# free service can take over a minute to hand one out when it is busy.
+START_SECONDS = 90.0
 # How long Flash keeps trying to reach itself through a new address, and
 # how long it lets the name settle first: a brand new name asked for too
 # soon can be remembered as not existing.
@@ -158,6 +159,40 @@ OFF = "off"
 STARTING = "starting"
 ON = "on"
 FAILED = "failed"
+
+
+# What a service's own words mean, for a person: (words in its log,
+# what to tell them), first match wins.
+_PLAIN = (
+    (("no such host", "dial tcp", "network is unreachable",
+      "connection refused", "timeout", "i/o timeout", "tls handshake"),
+     " The computer couldn't reach the tunnel service. Check that it's"
+     " online, then try again."),
+    (("429", "too many requests", "rate limit"),
+     " The tunnel service is busy and turned the request away. Wait a"
+     " minute, then try again."),
+    (("login", "log in", "sign in", "authenticate", "authtoken",
+      "unauthorized", "credentials"),
+     " The tunnel program needs you to sign in to it on the computer"
+     " first."),
+    (("requesting new quick tunnel", "requesting", "waiting", "starting"),
+     " The tunnel service was still handing out an address. It can be"
+     " slow; try again in a minute."),
+    (("address already in use", "bind"),
+     " Something else on the computer is using what the tunnel needs."),
+)
+
+
+def plain_why(said: list) -> str:
+    """A sentence on why a tunnel did not come up, from what its program
+    said last; "" when nothing it said is understood."""
+
+    for line in reversed(said[-6:]):
+        low = str(line).lower()
+        for marks, words in _PLAIN:
+            if any(mark in low for mark in marks):
+                return words
+    return ""
 
 
 class TunnelError(Exception):
@@ -296,10 +331,11 @@ class Tunnel:
                 + self._last())
 
     def _last(self) -> str:
-        """What the service said last, for a why."""
+        """What the service's last words mean, in plain words, for a why;
+        its own lines stay in the log, never in what a person reads."""
 
         said = [line for line in self._said if not line.startswith("+")]
-        return f" It said: {said[-1]}" if said else ""
+        return plain_why(said)
 
     def _read(self, process: subprocess.Popen, service: Service) -> None:
         pattern = re.compile(service.address, re.IGNORECASE)
@@ -326,11 +362,9 @@ class Tunnel:
         process.wait()
         if process is self._process and self.state in (STARTING, ON):
             # It ended by itself: the network, the service, a sign-in.
-            last = next((line for line in reversed(self._said)
-                         if not line.startswith("+")), "")
             self.state = FAILED
-            self.why = f"{service.title} stopped" + (
-                f": {last}" if last else ".")
+            self.why = f"{service.title} stopped." + plain_why(
+                [line for line in self._said if not line.startswith("+")])
             self.url = ""
             self._found.set()
 

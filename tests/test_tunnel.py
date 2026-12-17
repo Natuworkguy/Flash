@@ -76,9 +76,19 @@ def test_a_tunnel_that_gives_no_address_fails_and_says_why(program):
         "host\n", encoding="utf-8")
     found = tunnel.Tunnel()
 
-    with pytest.raises(tunnel.TunnelError, match="no such host"):
+    with pytest.raises(tunnel.TunnelError,
+                       match="couldn't reach the tunnel service") as raised:
         found.start("cloudflare", 7433, wait=1)
     assert found.state == tunnel.FAILED and found.host == ""  # nosec
+    # Plain words only: never the program's own log line.
+    assert "INF" not in str(raised.value)  # nosec B101
+
+
+def test_a_slow_service_is_told_in_plain_words():
+    said = ["INF Requesting new quick Tunnel..."]
+    assert "still handing out an address" in tunnel.plain_why(said)  # nosec
+    assert tunnel.plain_why(["INF something new"]) == ""  # nosec B101
+    assert tunnel.START_SECONDS >= 90  # nosec B101
 
 
 def test_the_address_counts_only_once_the_tunnel_is_connected(program):
@@ -301,3 +311,10 @@ def test_only_an_https_address_counts(tmp_path):
 
     with pytest.raises(tunnel.TunnelError, match="no address"):
         tunnel.Tunnel().start("relay", 7433, wait=2)
+
+
+def test_a_phone_gets_the_page_token_to_open_flash_in_its_browser(server):
+    said = web.command(server.session, {"name": "browser-link"})
+    assert said == {"token": server.session.access.token}  # nosec B101
+    assert "browser-link" not in web.MEMBER_COMMANDS  # nosec B101
+    assert "browser-link" not in web.MEMBER_READS  # nosec B101
