@@ -8186,6 +8186,27 @@ def command(session: Session, body: dict, browser: str = "") -> dict:
                 "out": read_prefs().get("music-out", ""),
                 "ready": own_player.ready()}
 
+    if name == "tether":
+        # Tether from a phone: the arena's state (started if need be), the
+        # keys you hold and a line over your head. You are always "you";
+        # Flash plays its side from its own browser, as on the computer.
+        from . import tether
+
+        if arg in ("", "state"):
+            tether.start()
+            return tether.GAME.state()
+        if arg == "keys":
+            tether.start()
+            held = body.get("keys") or []
+            tether.GAME.keys("you", [str(k) for k in held][:12]
+                             if isinstance(held, list) else [],
+                             bool(body.get("ready")))
+            return tether.GAME.state()
+        if arg == "say":
+            tether.GAME.say("you", str(body.get("text") or "")[:120])
+            return {}
+        raise ValueError(f"Not a thing to do in Tether: {arg!r}.")
+
     if name == "music-now":
         # What Flash plays itself, for the page's controls.
         from . import player as own_player

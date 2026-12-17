@@ -142,3 +142,24 @@ def test_the_page_carries_its_own_reflex_and_rules():
     for word in ("P.go", "P.near", "P.stay", "P.follow", "P.dodge", "M.seen"):
         assert word in reflex
     assert "window.flashSay" in page
+
+
+def test_a_phone_plays_your_side_through_flashs_commands(tmp_path, monkeypatch):
+    import pytest
+
+    from flash import web
+
+    monkeypatch.setenv("FLASH_HOME", str(tmp_path))
+    monkeypatch.setattr(tether, "GAME", fresh())
+    monkeypatch.setattr(tether, "start", lambda port=0: "http://127.0.0.1:1/")
+    session = web.Session()
+    state = web.command(session, {"name": "tether", "arg": "state"})
+    assert state["phase"] == "lobby" and set(state["players"]) == {"you", "flash"}
+    got = web.command(session, {"name": "tether", "arg": "keys",
+                                "keys": ["ArrowUp"], "ready": True})
+    assert got["players"]["you"]["ready"] is True
+    assert tether.GAME.p["you"]["keys"] == {"ArrowUp"}
+    web.command(session, {"name": "tether", "arg": "say", "text": "left!"})
+    assert tether.GAME.p["you"]["said"] == "left!"
+    with pytest.raises(ValueError, match="Tether"):
+        web.command(session, {"name": "tether", "arg": "cheat"})
