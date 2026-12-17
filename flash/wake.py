@@ -60,15 +60,17 @@ def pending(device: str) -> dict:
 
 
 def take(device: str) -> dict:
-    """Asked by the device itself as it checks: whether to wake, and why.
-    Taken once."""
+    """Asked by the device itself as it checks: whether to wake, why, and
+    how many seconds ago it was asked (-1 for none). Taken once."""
 
     with _lock:
         wakes = _load()
         found = wakes.pop(str(device or ""), None)
         if found is not None:
             _save(wakes)
-    return {"wake": found is not None, "why": (found or {}).get("why", "")}
+    ago = int(time.time() - float(found.get("at", 0))) if found else -1
+    return {"wake": found is not None, "why": (found or {}).get("why", ""),
+            "ago": ago}
 
 
 def cancel(device: str) -> None:

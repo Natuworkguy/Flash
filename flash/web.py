@@ -7647,6 +7647,14 @@ def command(session: Session, body: dict, browser: str = "") -> dict:
                                  "to": found["id"]})
         return said
 
+    if name == "device-wake-pending":
+        # Whether a wake asked for ARG (its id or name) is still waiting
+        # for it to check in: it is asleep, or can't check.
+        from . import wake
+
+        found = _device(session, browser, arg)
+        return {"pending": bool(wake.pending(found["id"]))}
+
     if name == "device-wake-check":
         # Asked by a sleeping device as it checks: whether it is wanted.
         from . import wake
