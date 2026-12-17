@@ -2675,8 +2675,13 @@ class Session:
             found.append(f"https://{self.tunnel.host}")
         found += [url for url in own_addresses() if url not in found]
         if self.lan and self.port:
+            # On a tailnet, its name and address reach Flash from anywhere
+            # the owner's devices are.
+            private = tailnet_addresses()
+            found += [f"http://{name}:{self.port}" for name in tailnet_names()]
+            found += [f"http://{ip}:{self.port}" for ip in private]
             found += [f"http://{ip}:{self.port}"
-                      for ip in lan_addresses(every=True)]
+                      for ip in lan_addresses(every=True) if ip not in private]
             host = socket.gethostname().split(".")[0]
             if host and host != "localhost":
                 found.append(f"http://{host}.local:{self.port}")
@@ -11242,7 +11247,8 @@ class Handler(BaseHTTPRequestHandler):
             pass
 
         machine = socket.gethostname().lower().removesuffix(".local")
-        return name in (machine, machine + ".local")
+        return (name in (machine, machine + ".local")
+                or name in tailnet_names())
 
     def _address(self) -> str:
         """Where the browser is: through the tunnel, the address the
@@ -12509,6 +12515,62 @@ def lan_addresses(every: bool = False) -> list[str]:
         finally:
             probe.close()
     return found or ["127.0.0.1"]
+
+
+# A tailnet, a private network of the owner's own devices, gives each
+# machine an address in this range, which no home network hands out.
+_TAILNET = ipaddress.ip_network("100.64.0.0/10")
+# Its name for this machine, asked of the network's own name server by
+# address: (when asked, names).
+_tailnet_named: tuple[float, list[str]] = (0.0, [])
+_TAILNET_NAME_FOR = 300
+
+
+def tailnet_addresses() -> list[str]:
+    """This machine's addresses on a tailnet, if it is on one."""
+
+    _, interfaces = _interfaces()
+    found: list[str] = []
+    for ips in interfaces.values():
+        for ip in ips:
+            try:
+                inside = ipaddress.ip_address(ip) in _TAILNET
+            except ValueError:
+                continue
+            if inside and ip not in found:
+                found.append(ip)
+    return found
+
+
+def tailnet_names() -> list[str]:
+    """The names a tailnet gives this machine, like
+    studio.example.ts.net: what its address looks up as, asked at most
+    once in five minutes, waiting a second and a half at most; [] when
+    it has none."""
+
+    global _tailnet_named
+    asked, names = _tailnet_named
+    if time.monotonic() - asked < _TAILNET_NAME_FOR and asked:
+        return list(names)
+    found: list[str] = []
+
+    def look(ip: str) -> None:
+        try:
+            name = socket.gethostbyaddr(ip)[0].rstrip(".").lower()
+        except (OSError, UnicodeError):
+            return
+        if "." in name and name not in found:
+            try:
+                ipaddress.ip_address(name)
+            except ValueError:
+                found.append(name)
+
+    for ip in tailnet_addresses():
+        asking = threading.Thread(target=look, args=(ip,), daemon=True)
+        asking.start()
+        asking.join(1.5)
+    _tailnet_named = (time.monotonic(), list(found))
+    return list(found)
 
 
 def lan_address() -> str:

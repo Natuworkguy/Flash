@@ -1026,6 +1026,8 @@ class TestPairing:
         # This machine's addresses and name, whatever runs the tests.
         monkeypatch.setattr(web, "lan_addresses",
                             lambda every=False: ["192.0.2.2"])
+        monkeypatch.setattr(web, "tailnet_addresses", lambda: [])
+        monkeypatch.setattr(web, "tailnet_names", lambda: [])
         monkeypatch.setattr(web.socket, "gethostname", lambda: "studio.lan")
         session = web.Session()
         assert web.command(session, {"name": "addresses"}) == {
@@ -1038,6 +1040,8 @@ class TestPairing:
             self, monkeypatch):
         monkeypatch.setattr(web, "lan_addresses",
                             lambda every=False: ["192.0.2.2"])
+        monkeypatch.setattr(web, "tailnet_addresses", lambda: [])
+        monkeypatch.setattr(web, "tailnet_names", lambda: [])
         monkeypatch.setattr(web.socket, "gethostname", lambda: "localhost")
         session = web.Session()
         session.lan, session.port = True, 7433
