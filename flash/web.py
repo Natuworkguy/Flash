@@ -8608,30 +8608,13 @@ def command(session: Session, body: dict, browser: str = "") -> dict:
         return found
 
     if name == "smarthome-connect":
-        from . import smarthome, vault
+        from . import smarthome
 
-        url = str(body.get("url") or "").strip().rstrip("/")
-        token = str(body.get("token") or "").strip()
-        if not url or not token:
-            raise ValueError("Give Home Assistant's address and a token.")
-        if not url.startswith(("http://", "https://")):
-            url = "http://" + url
-        was = (smarthome.address(), vault.get(smarthome.TOKEN))
-        ai.set_config_var(smarthome.URL_SETTING, url)
-        vault.set_secret(smarthome.TOKEN, token)
         try:
-            said = smarthome.check()
-            count = len([x for x in smarthome.listing().splitlines() if x])
+            return smarthome.connect(str(body.get("url") or ""),
+                                     str(body.get("token") or ""))
         except smarthome.HomeError as exc:
-            # Not kept: what worked before stays.
-            ai.set_config_var(smarthome.URL_SETTING, was[0])
-            if was[1]:
-                vault.set_secret(smarthome.TOKEN, was[1])
-            else:
-                vault.delete(smarthome.TOKEN)
             raise ValueError(str(exc)) from None
-        return {"connected": True, "url": url, "said": said,
-                "devices": count}
 
     if name == "speakers":
         from . import media
@@ -8670,6 +8653,43 @@ def command(session: Session, body: dict, browser: str = "") -> dict:
                                          homewatch.QUIET_DEFAULT),
                  "watching": homewatch.watched(), "state": "off",
                  "error": ""})
+
+    if name == "home-setup":
+        from . import homesetup
+
+        url = str(body.get("url") or "").strip()
+        try:
+            if arg == "find":
+                busy = session.installer.snapshot()
+                return {"found": homesetup.find(extra=url),
+                        "docker": bool(homesetup.docker()),
+                        "here": homesetup.LOCAL,
+                        "install": busy if busy["packages"] == [
+                            homesetup.NAME] else None}
+            if arg == "install":
+                return session.installer.run_steps(
+                    [homesetup.NAME], homesetup.install_steps(),
+                    said=homesetup.INSTALL_SAID)
+            if arg == "probe":
+                return homesetup.probe(url or homesetup.LOCAL)
+            if arg == "owner":
+                access = homesetup.make_owner(
+                    url, str(body.get("fullname") or ""),
+                    str(body.get("username") or ""),
+                    str(body.get("password") or ""))
+                return homesetup.finish(url, access)
+            if arg == "signin":
+                got = homesetup.sign_in(
+                    url, str(body.get("username") or ""),
+                    str(body.get("password") or ""),
+                    code=str(body.get("code") or ""),
+                    flow=str(body.get("flow") or ""))
+                if "access" not in got:
+                    return got
+                return homesetup.finish(url, got["access"])
+        except (homesetup.SetupError, installer.InstallError) as exc:
+            raise ValueError(str(exc)) from None
+        raise ValueError("Say find, install, probe, owner or signin.")
 
     if name == "smarthome-off":
         from . import smarthome, vault

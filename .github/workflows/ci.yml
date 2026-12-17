@@ -99,6 +99,8 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force "dist/Install Flash" | Out-Null
           Copy-Item "installer/windows/Install Flash.cmd", installer/windows/InstallFlash.ps1, install.ps1 "dist/Install Flash/"
+          New-Item -ItemType Directory -Force "dist/Install Flash/window" | Out-Null
+          Copy-Item installer/window/window.ps1 "dist/Install Flash/window/"
           Compress-Archive -Path "dist/Install Flash" -DestinationPath "dist/Install Flash (Windows).zip" -Force
       - uses: actions/upload-artifact@v4
         with:

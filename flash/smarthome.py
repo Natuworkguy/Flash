@@ -138,6 +138,36 @@ def check() -> str:
     return str((said or {}).get("message") or "Home Assistant answered")
 
 
+def connect(url: str, token: str) -> dict:
+    """Keep URL and TOKEN, once Home Assistant takes them: what it said and
+    how many devices it has. HomeError, with what worked before kept,
+    when it does not."""
+
+    from . import ai
+
+    url = str(url or "").strip().rstrip("/")
+    token = str(token or "").strip()
+    if not url or not token:
+        raise HomeError("Give Home Assistant's address and a token.")
+    if not url.startswith(("http://", "https://")):
+        url = "http://" + url
+    was = (address(), vault.get(TOKEN))
+    ai.set_config_var(URL_SETTING, url)
+    vault.set_secret(TOKEN, token)
+    try:
+        said = check()
+        count = len([x for x in listing().splitlines() if x])
+    except HomeError:
+        # Not kept: what worked before stays.
+        ai.set_config_var(URL_SETTING, was[0])
+        if was[1]:
+            vault.set_secret(TOKEN, was[1])
+        else:
+            vault.delete(TOKEN)
+        raise
+    return {"connected": True, "url": url, "said": said, "devices": count}
+
+
 def states() -> list[dict]:
     found = _call("GET", "/api/states")
     return found if isinstance(found, list) else []

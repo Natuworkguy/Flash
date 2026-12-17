@@ -10,12 +10,13 @@ OUT="${1:-$ROOT/dist}"
 DEV=""; for a in "$@"; do [ "$a" = "--dev" ] && DEV=1; done
 APP="$OUT/Install Flash.app"
 rm -rf "$APP"
-mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/window"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/window/fonts"
 swiftc -O -o "$APP/Contents/MacOS/Install Flash" "$HERE/InstallFlash.swift" -framework Cocoa -framework WebKit
 cp "$ROOT/install.sh" "$APP/Contents/Resources/install.sh"
 cp "$HERE/askpass.sh" "$APP/Contents/Resources/askpass.sh"
 chmod +x "$APP/Contents/Resources/askpass.sh"
-cp "$ROOT/installer/window/index.html" "$ROOT/installer/window/film.mp4" "$APP/Contents/Resources/window/"
+cp "$ROOT/installer/window/index.html" "$ROOT/installer/window/window.sh" "$APP/Contents/Resources/window/"
+cp "$ROOT/installer/window/fonts/"* "$APP/Contents/Resources/window/fonts/"
 [ -n "$DEV" ] && touch "$APP/Contents/Resources/dev"
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>

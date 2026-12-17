@@ -623,6 +623,12 @@ body.empty #suggestions { display: flex; flex-wrap: wrap; justify-content: cente
 @keyframes ui-shimmer { to { background-position: -150% 0; } }
 .ui-spin { width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--border-strong); border-top-color: var(--accent); animation: ui-spin 0.8s linear infinite; }
 @keyframes ui-spin { to { transform: rotate(360deg); } }
+/* Home Assistant being installed: a bar that moves while nothing says how
+   far along it is. */
+.setup-progress { position: relative; height: 4px; margin: 14px 0 10px; border-radius: 2px; overflow: hidden; background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.setup-progress span { position: absolute; inset: 0 auto 0 0; width: 34%; border-radius: 2px; background: var(--accent); animation: setup-slide 1.6s cubic-bezier(.2, .7, .2, 1) infinite; }
+@keyframes setup-slide { from { left: -34%; } to { left: 100%; } }
+@media (prefers-reduced-motion: reduce) { .setup-progress span { animation: none; width: 100%; opacity: .5; } }
 .ui-card .c0 { --c: var(--c0); } .ui-card .c1 { --c: var(--c1); } .ui-card .c2 { --c: var(--c2); } .ui-card .c3 { --c: var(--c3); } .ui-card .c4 { --c: var(--c4); } .ui-card .c5 { --c: var(--c5); }
 
 /* Charts. */
@@ -21177,10 +21183,14 @@ async function drawSmartHome(box) {
     return;
   }
   drawSpeakers(box);
-  const connect = el("button", "btn small primary", "Connect");
+  const setup = el("button", "btn small primary", "Set up for me");
+  setup.type = "button";
+  setup.onclick = () => setUpHome(box);
+  actions.append(setup);
+  const connect = el("button", "btn small", "Connect with a token");
   connect.type = "button";
   connect.onclick = () => {
-    openForm(`<h2>Connect Home Assistant</h2><p class="sub">Its address, as you open it in a browser, and a long-lived access token: in Home Assistant, click your name, then Security, then Create token. The token goes in Flash's vault.</p>
+    const form = openForm(`<h2>Connect Home Assistant</h2><p class="sub">Its address, as you open it in a browser, and a long-lived access token: in Home Assistant, click your name, then Security, then Create token. The token goes in Flash's vault.</p>
       <label class="field"><span>Address</span><input name="url" class="mono" required placeholder="http://homeassistant.local:8123"></label>
       <label class="field"><span>Token</span><input name="token" class="mono" type="password" required></label>
       <div class="dialog-buttons"><button type="button" class="btn" data-cancel>Cancel</button><button type="submit" class="btn primary">Connect</button></div>`,
@@ -21189,8 +21199,114 @@ async function drawSmartHome(box) {
         toast(`Connected: ${said.devices} device${said.devices === 1 ? "" : "s"} to control`);
         drawSmartHome(box);
       });
+    form.querySelector("[data-cancel]").onclick = closeForm;
   };
   actions.append(connect);
+}
+
+// Home Assistant set up for you: one found on this network or this
+// computer, or installed here when you choose it, then its account made
+// (a new one) or signed in to, and a token for Flash made and kept.
+// Nothing is installed unless you press Install.
+async function setUpHome(box) {
+  let r;
+  try { r = await command("home-setup", "find"); } catch (error) { showFailure(error); return; }
+  if (r.install && r.install.running) { homeInstalling(box, r.here); return; }
+  if ((r.found || []).length) { homeAccount(box, r.found[0]); return; }
+  const form = openForm(`<h2>Set up Home Assistant</h2><p class="sub">No Home Assistant answers on this network or on this computer. If you have one, give its address. ${r.docker
+      ? "Or Flash can install one on this computer: Home Assistant's own container, in Docker, with its files in ~/.flash/homeassistant. The first download is about 1.5 GB."
+      : "To have Flash install one on this computer, install Docker first (Settings, Programs), then come back here."}</p>
+    <label class="field"><span>Address</span><input name="url" class="mono" placeholder="http://homeassistant.local:8123"></label>
+    <div class="dialog-buttons"><button type="button" class="btn" data-cancel>Cancel</button>${r.docker ? '<button type="button" class="btn" data-install>Install it here</button>' : ""}<button type="submit" class="btn primary">Use this address</button></div>`,
+    async (data) => {
+      if (!String(data.url || "").trim()) throw new Error("Give its address, or install one here.");
+      const found = await command("home-setup", "probe", null, { url: data.url });
+      if (!found.up) throw new Error(found.error || "Nothing answers at that address.");
+      homeAccount(box, found);
+      return false;
+    });
+  form.querySelector("[data-cancel]").onclick = closeForm;
+  const install = form.querySelector("[data-install]");
+  if (install) install.onclick = async () => {
+    install.disabled = true;
+    try { await command("home-setup", "install"); homeInstalling(box, r.here); }
+    catch (error) { install.disabled = false; richText(form.querySelector(".form-error"), error.message || String(error)); }
+  };
+}
+
+// Home Assistant being installed here: Docker's progress, then its first
+// start, then its account.
+function homeInstalling(box, url) {
+  const form = openForm(`<h2>Installing Home Assistant</h2><p class="sub home-setup-step">Downloading Home Assistant. You can close this: it carries on, and Set up for me picks it up again.</p>
+    <div class="setup-progress" role="progressbar" aria-label="Installing Home Assistant"><span></span></div>
+    <p class="settings-sub mono home-setup-line"></p>
+    <div class="dialog-buttons"><button type="button" class="btn" data-cancel>Close</button></div>`, async () => false);
+  form.querySelector("[data-cancel]").onclick = closeForm;
+  const step = form.querySelector(".home-setup-step"), line = form.querySelector(".home-setup-line");
+  const shown = () => form.isConnected && !$("#form").hidden;
+  const fail = (text) => { if (shown()) richText(form.querySelector(".form-error"), text); };
+  const startedAt = Date.now();
+  const tick = async () => {
+    if (!shown()) return;
+    let s;
+    try { s = await command("install-status"); } catch (error) { fail(error.message || String(error)); return; }
+    line.textContent = (s.lines || []).slice(-1)[0] || "";
+    if (s.running) { setTimeout(tick, 2000); return; }
+    if (s.ok === false) { fail("Home Assistant was not installed. " + ((s.lines || []).slice(-2).join(" ") || "")); return; }
+    step.textContent = "Home Assistant is starting. Its first start takes a few minutes.";
+    const wait = async () => {
+      if (!shown()) return;
+      let p;
+      try { p = await command("home-setup", "probe", null, { url }); } catch (_) { p = { up: false }; }
+      if (p.up) { homeAccount(box, p); return; }
+      if (Date.now() - startedAt > 20 * 60 * 1000) { fail("Home Assistant hasn't answered yet. Press Set up for me again in a few minutes."); return; }
+      setTimeout(wait, 5000);
+    };
+    wait();
+  };
+  tick();
+}
+
+// Its account: made, for a new Home Assistant, or signed in to, with a
+// two-step code when it asks for one. Home Assistant keeps the password;
+// Flash keeps only the token it makes.
+function homeAccount(box, found) {
+  const done = (said) => {
+    toast(`Home Assistant connected: ${said.devices} device${said.devices === 1 ? "" : "s"} to control`);
+    closeForm();
+    drawSmartHome(box);
+  };
+  if (found.new) {
+    const form = openForm(`<h2>Make your Home Assistant account</h2><p class="sub">Home Assistant at <span class="mono">${esc(found.url)}</span> is new. This makes its owner account, the one you sign in to it with. Home Assistant keeps the password, and Flash keeps only a token it makes for itself.</p>
+      <label class="field"><span>Your name</span><input name="fullname" required autocomplete="name"></label>
+      <label class="field"><span>Username</span><input name="username" class="mono" required autocomplete="username" autocapitalize="off"></label>
+      <label class="field"><span>Password</span><input name="password" type="password" required minlength="8" autocomplete="new-password"></label>
+      <div class="dialog-buttons"><button type="button" class="btn" data-cancel>Cancel</button><button type="submit" class="btn primary">Make it and connect</button></div>`,
+      async (data) => { done(await command("home-setup", "owner", null, { ...data, url: found.url })); return false; });
+    form.querySelector("[data-cancel]").onclick = closeForm;
+    return;
+  }
+  let flow = "";
+  const form = openForm(`<h2>Sign in to Home Assistant</h2><p class="sub">Home Assistant answers at <span class="mono">${esc(found.url)}</span>. Sign in with your account there, and Flash makes a token for itself. Your password isn't kept.</p>
+    <label class="field home-signin"><span>Username</span><input name="username" class="mono" required autocomplete="username" autocapitalize="off"></label>
+    <label class="field home-signin"><span>Password</span><input name="password" type="password" required autocomplete="current-password"></label>
+    <label class="field home-code" hidden><span>Two-step code</span><input name="code" class="mono" inputmode="numeric" autocomplete="one-time-code"></label>
+    <div class="dialog-buttons"><button type="button" class="btn" data-cancel>Cancel</button><button type="submit" class="btn primary">Sign in and connect</button></div>`,
+    async (data) => {
+      const said = await command("home-setup", "signin", null, { ...data, url: found.url, flow });
+      if (said.needs === "code") {
+        flow = said.flow;
+        form.querySelectorAll(".home-signin").forEach((n) => { n.hidden = true; n.querySelector("input").required = false; });
+        const code = form.querySelector(".home-code");
+        code.hidden = false;
+        code.querySelector("input").required = true;
+        code.querySelector("input").focus();
+        return false;
+      }
+      done(said);
+      return false;
+    });
+  form.querySelector("[data-cancel]").onclick = closeForm;
 }
 
 // Home alerts: what Flash says as the home changes, and whether aloud.

@@ -12,6 +12,7 @@ yt-dlp
 imageio-ffmpeg
 pypdf
 python-docx
+python-pptx
 winotify; platform_system == "Windows"
 segno
 cryptography

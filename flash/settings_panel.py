@@ -1634,6 +1634,46 @@ def _feeds(panel: Panel) -> list[Setting]:
     return rows
 
 
+def _home_sign_in(panel: Panel, form: dict) -> dict:
+    """Home Assistant signed in to, and a token for Flash made: its own
+    address, or the one found. A two-step code goes in with the rest."""
+
+    url = str(form.get("url") or "").strip()
+    if not url:
+        found = panel.run("home-setup", "find").get("found") or []
+        if not found:
+            raise SettingError("No Home Assistant answers here. Give its "
+                               "address.")
+        url = found[0]["url"]
+    said = panel.run("home-setup", "signin", url=url,
+                     username=form.get("username", ""),
+                     password=form.get("password", ""))
+    if said.get("needs") == "code":
+        if not str(form.get("code") or "").strip():
+            raise SettingError("Home Assistant asks for your two-step code: "
+                               "put it in Code and sign in again.")
+        said = panel.run("home-setup", "signin", url=url,
+                         flow=said.get("flow", ""), code=form.get("code"))
+    return said
+
+
+def _home_owner(panel: Panel, form: dict) -> dict:
+    """A new Home Assistant's owner account made, and Flash connected."""
+
+    url = str(form.get("url") or "").strip()
+    if not url:
+        found = [f for f in panel.run("home-setup", "find").get("found")
+                 or [] if f.get("new")]
+        if not found:
+            raise SettingError("No new Home Assistant answers here. Give "
+                               "its address.")
+        url = found[0]["url"]
+    return panel.run("home-setup", "owner", url=url,
+                     fullname=form.get("fullname", ""),
+                     username=form.get("username", ""),
+                     password=form.get("password", ""))
+
+
 def _speakers(panel: Panel) -> list[tuple[str, str]]:
     return [("", "None")] + [(str(n), str(n)) for n in
                              panel.read("speakers").get("names") or []]
@@ -1705,8 +1745,27 @@ CONNECTORS = Page("connectors", "Connectors", [
         Setting("connectors.smarthome", "Home Assistant", kind="info",
                 read=lambda p: p.read("smarthome").get("url") or
                 "Not connected."),
-        Setting("connectors.smarthome-connect", "Connect", "Its address "
-                "and a long-lived token.", kind="form",
+        Setting("connectors.smarthome-signin", "Sign in", "With your "
+                "Home Assistant account: Flash makes a token for itself "
+                "and keeps no password. Leave the address empty to use "
+                "the one found here.", kind="form",
+                fields=(Field("url", "Address", required=False),
+                        Field("username", "Username"),
+                        Field("password", "Password", secret=True),
+                        Field("code", "Code", required=False)),
+                write=_home_sign_in,
+                shown=lambda p: not p.read("smarthome").get("connected")),
+        Setting("connectors.smarthome-owner", "Make its account", "For a "
+                "new Home Assistant: its owner account, the one you sign "
+                "in to it with.", kind="form",
+                fields=(Field("url", "Address", required=False),
+                        Field("fullname", "Your name"),
+                        Field("username", "Username"),
+                        Field("password", "Password", secret=True)),
+                write=_home_owner,
+                shown=lambda p: not p.read("smarthome").get("connected")),
+        Setting("connectors.smarthome-connect", "Connect with a token",
+                "Its address and a long-lived token.", kind="form",
                 fields=(Field("url", "Address"),
                         Field("token", "Token", secret=True)),
                 write=lambda p, f: p.run("smarthome-connect", **f)),

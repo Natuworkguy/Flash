@@ -3,209 +3,286 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
 <title>Setup</title>
 <style>
+  /* XN's look: paper with a faint grid, Newsreader to read, XN One for labels and buttons, ink with clay. */
+  @font-face { font-family: "Newsreader"; src: url("fonts/newsreader.woff2") format("woff2"); font-weight: 200 800; font-style: normal; }
+  @font-face { font-family: "Newsreader"; src: url("fonts/newsreader-italic.woff2") format("woff2"); font-weight: 200 800; font-style: italic; }
+  @font-face { font-family: "XN One"; src: url("fonts/XNOne-Regular.ttf") format("truetype"); }
   :root {
-    --accent: #ff7a4d;
-    --ink: #ffffff;
-    --soft: rgba(255, 255, 255, .68);
-    --faint: rgba(255, 255, 255, .38);
-    --glass: rgba(255, 255, 255, .08);
-    --edge: rgba(255, 255, 255, .16);
-    --ease: cubic-bezier(.22, 1, .36, 1);
-    --display: "SF Pro Display", -apple-system, BlinkMacSystemFont, "Segoe UI Variable Display", "Segoe UI", Inter, system-ui, sans-serif;
-    --mono: "SF Mono", ui-monospace, "Cascadia Mono", Menlo, Consolas, monospace;
+    --paper: #F4F1EA; --paper2: #ECE8DE; --ink: #1E1D1A; --ink2: #5E5A52; --ink3: #6C675D;
+    --rule: #D9D3C6; --clay: #A4502F; --warn: #9A6B1F; --bad: #A33A2A;
+    --ease: cubic-bezier(.2, .7, .2, 1);
+    --read: "Newsreader", "Iowan Old Style", Georgia, serif;
+    --label: "XN One", -apple-system, "Segoe UI", system-ui, sans-serif;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --paper: #1B1A17; --paper2: #232220; --ink: #ECE8DF; --ink2: #A9A397; --ink3: #8C867A;
+      --rule: #36342F; --clay: #DB7B57; --warn: #D7A85A; --bad: #E07A68; }
   }
   * { box-sizing: border-box; margin: 0; }
-  html, body { height: 100%; background: #000; color: var(--ink); font-family: var(--display); overflow: hidden;
+  html, body { height: 100%; background: var(--paper); color: var(--ink); font-family: var(--read); overflow: hidden;
     -webkit-font-smoothing: antialiased; user-select: none; cursor: default; }
-  video { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: cover; transform: scale(1.04); }
-  .scrim { position: fixed; inset: 0;
-    background: linear-gradient(100deg, rgba(0, 0, 0, .62) 0%, rgba(0, 0, 0, .28) 55%, rgba(0, 0, 0, .12) 100%),
-                linear-gradient(0deg, rgba(0, 0, 0, .5), transparent 45%); }
-  .grain { position: fixed; inset: -50%; opacity: .07; pointer-events: none; animation: grain 1.2s steps(6) infinite;
-    background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>"); }
-  @keyframes grain { 0% { transform: translate(0, 0) } 50% { transform: translate(-4%, 3%) } 100% { transform: translate(3%, -2%) } }
+  /* graph paper: fine lines every 16px, firmer every fourth */
+  body::before { content: ""; position: fixed; inset: 0; pointer-events: none; opacity: .45;
+    background-image:
+      linear-gradient(to right, var(--rule) 1px, transparent 1px),
+      linear-gradient(to bottom, var(--rule) 1px, transparent 1px),
+      linear-gradient(to right, var(--rule) .5px, transparent .5px),
+      linear-gradient(to bottom, var(--rule) .5px, transparent .5px);
+    background-size: 64px 64px, 64px 64px, 16px 16px, 16px 16px; }
+  body::after { content: ""; position: fixed; inset: 0; pointer-events: none;
+    background: radial-gradient(ellipse at 30% 40%, transparent 30%, var(--paper) 95%); }
 
-  main { position: relative; height: 100%; display: grid; grid-template-columns: 1.15fr .85fr; gap: 40px; padding: 52px 56px 64px; }
-  .left { display: flex; flex-direction: column; justify-content: space-between; min-width: 0; }
-  .eyebrow { display: flex; align-items: center; gap: 10px; font: 600 11px/1 var(--mono); letter-spacing: .24em; text-transform: uppercase; color: var(--soft); }
-  .eyebrow i { width: 22px; height: 2px; background: var(--ink); border-radius: 2px; }
-  h1 { font-weight: 900; font-size: clamp(54px, 8.2vw, 92px); line-height: .9; letter-spacing: -.045em; margin-top: 18px;
-    text-shadow: 0 20px 60px rgba(0, 0, 0, .25); }
-  h1 span { display: block; }
-  h1 .hot { background: linear-gradient(90deg, #fff, var(--accent)); -webkit-background-clip: text; background-clip: text; color: transparent; }
-  .sub { margin-top: 18px; max-width: 420px; font-size: 15px; font-weight: 500; line-height: 1.45; color: var(--soft); }
-  .big { display: flex; align-items: flex-start; gap: 6px; font-weight: 900; font-variant-numeric: tabular-nums; letter-spacing: -.06em; }
-  .big b { font-size: clamp(80px, 13vw, 140px); line-height: .8; }
-  .big small { font-size: 28px; margin-top: 4px; color: var(--soft); letter-spacing: 0; }
-  .tick { width: 112px; height: 112px; display: none; }
-  .tick path { stroke: #fff; stroke-width: 9; fill: none; stroke-linecap: round; stroke-linejoin: round;
-    stroke-dasharray: 120; stroke-dashoffset: 120; transition: stroke-dashoffset .9s var(--ease) .2s; }
-  .done .tick { display: block; } .done .tick path { stroke-dashoffset: 0; } .done .big b, .done .big small { display: none; }
+  main { position: relative; z-index: 1; height: 100%; display: grid; grid-template-columns: minmax(0, 1fr) 420px;
+    gap: 48px; padding: 52px 56px 48px; }
+  .left { display: flex; flex-direction: column; min-width: 0; }
+  .brand { display: flex; align-items: center; gap: 12px; color: var(--ink2); }
+  .brand svg { width: 34px; height: 34px; }
+  .brand span { font: 13px/1 var(--label); letter-spacing: .14em; text-transform: uppercase; }
+  h1 { font: 400 58px/1.02 var(--read); letter-spacing: -.02em; margin-top: 40px; }
+  h1 em { font-style: italic; color: var(--clay); }
+  .sub { margin-top: 18px; max-width: 440px; font-size: 18px; line-height: 1.5; color: var(--ink2); }
+  .grow { flex: 1; min-height: 24px; }
 
-  .card { align-self: center; padding: 10px; border-radius: 26px; background: var(--glass);
-    border: 1px solid var(--edge); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .22), 0 30px 80px rgba(0, 0, 0, .35);
-    backdrop-filter: blur(28px) saturate(1.4); -webkit-backdrop-filter: blur(28px) saturate(1.4); }
-  .row { display: grid; grid-template-columns: 30px 1fr; gap: 12px; align-items: center; padding: 11px 12px; border-radius: 16px;
-    opacity: 0; transform: translateY(10px); filter: blur(8px); transition: opacity .7s var(--ease), transform .7s var(--ease), filter .7s var(--ease), background .4s; }
-  .row.in { opacity: 1; transform: none; filter: none; }
-  .row.run { background: rgba(255, 255, 255, .08); }
-  .row .t { font-size: 14px; font-weight: 650; letter-spacing: -.01em; }
-  .row .n { font-size: 12px; color: var(--soft); margin-top: 2px; line-height: 1.35; }
-  .row.wait .t { color: var(--faint); font-weight: 550; }
-  .mark { width: 26px; height: 26px; position: relative; }
-  .mark svg { position: absolute; inset: 0; width: 100%; height: 100%; }
-  .wait .mark svg circle { stroke: rgba(255, 255, 255, .25); }
-  .run .mark svg { animation: spin .9s linear infinite; }
-  .run .mark svg circle { stroke: var(--accent); stroke-dasharray: 22 60; }
-  .ok .mark svg, .warn .mark svg, .fail .mark svg, .ask .mark svg { animation: pop .5s var(--ease); }
-  @keyframes spin { to { transform: rotate(360deg) } }
-  @keyframes pop { 0% { transform: scale(.4); opacity: 0 } 100% { transform: scale(1); opacity: 1 } }
+  /* buttons sit at the left, never centred */
+  .actions { display: flex; align-items: center; gap: 22px; margin-top: 28px; }
+  button { font: 15px/1 var(--label); letter-spacing: .02em; border: 0; cursor: pointer; background: none; color: var(--ink); }
+  .primary { background: var(--ink); color: var(--paper); height: 46px; padding: 0 28px; border-radius: 999px;
+    transition: background .25s var(--ease), transform .25s var(--ease); }
+  .primary:hover { transform: translateY(-1px); }
+  .primary:active { background: var(--clay); transform: none; }
+  .quiet { height: 46px; padding: 0 2px; text-decoration: underline; text-underline-offset: 5px; text-decoration-thickness: 1px; color: var(--ink2); }
+  .quiet:hover { color: var(--ink); }
+  .tidy { display: flex; align-items: center; gap: 10px; margin-top: 18px; font: 13px var(--label); color: var(--ink3); cursor: pointer; }
+  .tidy input { width: 16px; height: 16px; margin: 0; accent-color: var(--clay); cursor: pointer; }
+  [hidden] { display: none !important; }
+
+  /* how far along: a thin clay line and its number */
+  .progress { margin-top: 8px; }
+  .progress .num { font: italic 300 64px/1 var(--read); font-variant-numeric: tabular-nums; color: var(--ink); }
+  .progress .num small { font-size: 26px; color: var(--ink3); margin-left: 4px; }
+  .progress .line { height: 3px; margin-top: 18px; max-width: 440px; border-radius: 3px; background: var(--rule); overflow: hidden; }
+  .progress .line i { display: block; height: 100%; width: 0; background: var(--clay); border-radius: 3px; transition: width .8s var(--ease); }
+
+  /* the right: what it installs, then the steps as they go */
+  .right { display: flex; flex-direction: column; gap: 14px; min-height: 0; padding-top: 6px; }
+  .label { font: 12px/1 var(--label); letter-spacing: .14em; text-transform: uppercase; color: var(--ink3); }
+  .card { background: var(--paper2); border: 1px solid var(--rule); border-radius: 16px; padding: 8px; }
+  .list { display: flex; flex-direction: column; gap: 4px; overflow: auto; min-height: 0; }
+  .item { display: grid; grid-template-columns: 26px 1fr; gap: 12px; align-items: start; padding: 10px 12px; border-radius: 11px;
+    opacity: 0; transform: translateY(8px); transition: opacity .6s var(--ease), transform .6s var(--ease), background .3s; }
+  .item.in { opacity: 1; transform: none; }
+  .item .t { font-size: 16px; line-height: 1.3; }
+  .item .n { font: 12.5px/1.4 var(--label); color: var(--ink3); margin-top: 4px; word-break: break-word; }
+  .item .n:empty { display: none; }
+  .dash { width: 14px; height: 1.5px; background: var(--clay); margin: 11px 0 0 4px; }
+  .item.run, .item.ask { background: var(--paper); }
+  .item.wait .t { color: var(--ink3); }
+  .mark { width: 22px; height: 22px; margin-top: 1px; }
+  .mark span, .mark svg { width: 100%; height: 100%; display: block; }
+  .run .mark svg { animation: spin 1s linear infinite; }
   .ask .mark { animation: pulse 1.4s ease-in-out infinite; }
-  @keyframes pulse { 50% { opacity: .45 } }
+  .ok .mark svg, .warn .mark svg, .fail .mark svg { animation: pop .45s var(--ease); }
+  @keyframes spin { to { transform: rotate(360deg) } }
+  @keyframes pulse { 50% { opacity: .4 } }
+  @keyframes pop { from { transform: scale(.5); opacity: 0 } to { transform: none; opacity: 1 } }
 
-  .bar { position: fixed; left: 56px; right: 56px; bottom: 34px; height: 3px; border-radius: 3px; background: rgba(255, 255, 255, .14); overflow: hidden; }
-  .bar i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, #fff, var(--accent)); border-radius: 3px;
-    box-shadow: 0 0 18px var(--accent); transition: width .8s var(--ease); }
-  .done .bar, .failed .bar { opacity: 0; transition: opacity .6s; }
+  /* a choice before it starts */
+  .option { display: grid; grid-template-columns: 22px 1fr; gap: 12px; align-items: start; padding: 14px 16px; cursor: pointer; }
+  .option input { width: 18px; height: 18px; margin: 2px 0 0; accent-color: var(--clay); cursor: pointer; }
+  .option .t { font-size: 16px; line-height: 1.3; }
+  .option .n { font-size: 14px; line-height: 1.45; color: var(--ink2); margin-top: 4px; }
 
-  .actions { display: flex; gap: 10px; margin-top: 26px; opacity: 0; transform: translateY(10px); pointer-events: none;
-    transition: opacity .7s var(--ease) .5s, transform .7s var(--ease) .5s; }
-  .done .actions { opacity: 1; transform: none; pointer-events: auto; }
-  button { font: 700 14px var(--display); border: 0; border-radius: 999px; height: 42px; padding: 0 24px; cursor: pointer;
-    transition: transform .25s var(--ease), box-shadow .25s; }
-  .primary { background: #fff; color: #000; } .primary:hover { transform: scale(1.04); box-shadow: 0 0 30px rgba(255, 255, 255, .35); }
-  .primary:active { transform: scale(.96); }
-  .ghost { background: rgba(255, 255, 255, .1); color: #fff; border: 1px solid var(--edge); } .ghost:hover { background: rgba(255, 255, 255, .16); }
-  .tidy { display: flex; align-items: center; gap: 10px; margin-top: 16px; font-size: 13px; font-weight: 550; color: var(--soft);
-    cursor: pointer; opacity: 0; pointer-events: none; transition: opacity .7s var(--ease) .6s; }
-  .done .tidy { opacity: 1; pointer-events: auto; }
-  .tidy input { width: 16px; height: 16px; margin: 0; accent-color: var(--accent); cursor: pointer; }
-  .tidy[hidden] { display: none; }
-
-  .swap { transition: opacity .5s var(--ease), filter .5s var(--ease), transform .5s var(--ease); }
-  .swap.out { opacity: 0; filter: blur(12px); transform: translateY(-8px); }
-  .failed h1 .hot { background: linear-gradient(90deg, #fff, #ff6b6b); -webkit-background-clip: text; background-clip: text; }
-  @media (max-width: 760px) { main { grid-template-columns: 1fr; } .card { display: none; } }
-  @media (prefers-reduced-motion: reduce) { .grain, .run .mark svg { animation: none; } }
+  .screen { transition: opacity .45s var(--ease), transform .45s var(--ease); }
+  .screen.out { opacity: 0; transform: translateY(-6px); }
+  @media (max-width: 820px) { main { grid-template-columns: 1fr; } .right { display: none; } }
+  @media (prefers-reduced-motion: reduce) { .run .mark svg, .ask .mark { animation: none; } .item { transition: none; } }
 </style>
 </head>
 <body>
-<video id="film" src="film.mp4" autoplay muted loop playsinline></video>
-<div class="scrim"></div>
-<div class="grain"></div>
-<main id="main">
+<main>
   <section class="left">
-    <div>
-      <div class="eyebrow"><i></i><span id="eyebrow">Setup</span></div>
-      <h1 class="swap" id="title"><span id="t1">Setting up</span><span class="hot" id="t2">&nbsp;</span></h1>
-      <p class="sub swap" id="sub">&nbsp;</p>
-      <div class="actions">
-        <button class="primary" id="open">Open</button>
-        <button class="ghost" id="close">Close</button>
-      </div>
-      <label class="tidy" id="tidy"><input type="checkbox" id="remove" checked><span>Delete the installer when I'm done</span></label>
+    <div class="brand">
+      <!-- XN's logo -->
+      <svg viewBox="0 0 2048 2048" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="106" stroke-linecap="round" stroke-linejoin="round">
+        <polyline points="463.5,760.5 1023.5,1287.5 1023.5,760.5 1585,1287.5 1585,760.5"/><polyline points="463.5,1287.5 1023.5,760.5"/></g></svg>
+      <span>XN Software</span>
     </div>
-    <div class="big"><b id="pct">0</b><small>%</small>
-      <svg class="tick" viewBox="0 0 100 100"><path d="M24 52 L42 70 L78 32"/></svg></div>
+    <div class="screen" id="words">
+      <h1 id="title">&nbsp;</h1>
+      <p class="sub" id="sub">&nbsp;</p>
+    </div>
+    <div class="grow"></div>
+    <div class="progress" id="progress" hidden>
+      <div class="num"><span id="pct">0</span><small>%</small></div>
+      <div class="line"><i id="bar"></i></div>
+    </div>
+    <div class="actions" id="startActions" hidden>
+      <button class="primary" id="start">Install</button>
+      <button class="quiet" id="quit">Quit</button>
+    </div>
+    <div class="actions" id="doneActions" hidden>
+      <button class="primary" id="open">Open</button>
+      <button class="quiet" id="close">Close</button>
+    </div>
+    <label class="tidy" id="tidy" hidden><input type="checkbox" id="remove" checked><span>Delete the installer when I'm done</span></label>
   </section>
-  <section class="card" id="steps"></section>
+  <section class="right screen" id="right">
+    <div class="label" id="listLabel">The steps</div>
+    <div class="card list" id="list"></div>
+    <div id="options"></div>
+  </section>
 </main>
-<div class="bar"><i id="bar"></i></div>
 <script>
   // The installer writes status.json as it goes; this page only reads it. Steps are {title, state, note}, state one of
-  // wait, run, ok, warn, ask (waiting on the terminal, for a password), fail.
+  // wait, run, ok, warn, ask (waiting on you, for a password or a window), fail. In the installer app the window
+  // is native: it hands in what the installer does first (setupStart), and each status (setupStatus).
   const $ = id => document.getElementById(id);
+  const ring = (more, w) => `<svg viewBox="0 0 22 22"><circle cx="11" cy="11" r="9" fill="none" stroke="currentColor" stroke-width="${w}" ${more}/></svg>`;
   const marks = {
-    wait: '<svg viewBox="0 0 26 26"><circle cx="13" cy="13" r="10" fill="none" stroke-width="2"/></svg>',
-    run: '<svg viewBox="0 0 26 26"><circle cx="13" cy="13" r="10" fill="none" stroke-width="3" stroke-linecap="round"/></svg>',
-    ok: '<svg viewBox="0 0 26 26"><circle cx="13" cy="13" r="12" fill="#fff"/><path d="M8 13.5l3.2 3.2L18.5 9.5" fill="none" stroke="#000" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>',
-    warn: '<svg viewBox="0 0 26 26"><circle cx="13" cy="13" r="12" fill="#ffb648"/><path d="M13 7.5v7" stroke="#000" stroke-width="2.6" stroke-linecap="round"/><circle cx="13" cy="18.5" r="1.6" fill="#000"/></svg>',
-    ask: '<svg viewBox="0 0 26 26"><circle cx="13" cy="13" r="12" fill="rgba(255,255,255,.18)"/><circle cx="10" cy="13" r="3.2" fill="none" stroke="#fff" stroke-width="2"/><path d="M13 13h7m-2 0v3" stroke="#fff" stroke-width="2" stroke-linecap="round"/></svg>',
-    fail: '<svg viewBox="0 0 26 26"><circle cx="13" cy="13" r="12" fill="#ff5d5d"/><path d="M9 9l8 8M17 9l-8 8" stroke="#fff" stroke-width="2.4" stroke-linecap="round"/></svg>',
+    wait: `<span style="color:var(--rule)">${ring('', 1.5)}</span>`,
+    run: `<span style="color:var(--clay)">${ring('stroke-dasharray="18 60" stroke-linecap="round"', 2.2)}</span>`,
+    ask: `<span style="color:var(--clay)"><svg viewBox="0 0 22 22"><circle cx="11" cy="11" r="9" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="11" cy="11" r="2.5" fill="currentColor"/></svg></span>`,
+    ok: `<span style="color:var(--ink)"><svg viewBox="0 0 22 22"><circle cx="11" cy="11" r="10" fill="currentColor"/><path d="M6.6 11.4l2.9 2.9 6-6.3" fill="none" stroke="var(--paper)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span>`,
+    warn: `<span style="color:var(--warn)"><svg viewBox="0 0 22 22"><circle cx="11" cy="11" r="9" fill="none" stroke="currentColor" stroke-width="2"/><path d="M11 6.5v5.5" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/><circle cx="11" cy="15.2" r="1.3" fill="currentColor"/></svg></span>`,
+    fail: `<span style="color:var(--bad)"><svg viewBox="0 0 22 22"><circle cx="11" cy="11" r="10" fill="currentColor"/><path d="M7.5 7.5l7 7M14.5 7.5l-7 7" stroke="var(--paper)" stroke-width="2" stroke-linecap="round"/></svg></span>`,
   };
-  let shown = 0, phase = '', rows = [];
+  const native = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.setup;
+  let shown = 0, phase = '', rows = [], started = !native, product = 'Flash';
+  const BUSY = 'This takes a while: everything it uses comes with it. You can keep working.';
 
-  function swapText(el, text) {
-    if (el.dataset.text === text) return;
-    el.dataset.text = text;
-    if (!el.dataset.ready) { el.dataset.ready = 1; el.textContent = text; return; }
-    const box = el.closest('.swap') || el;
+  const esc = t => String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+  // The heading and the line under it, faded over when they change.
+  function words(title, sub) {
+    const box = $('words'), key = title + '\u0000' + sub;
+    if (box.dataset.key === key) return;
+    const first = !box.dataset.key;
+    box.dataset.key = key;
+    const fill = () => { $('title').innerHTML = title; $('sub').textContent = sub || '\u00a0'; box.classList.remove('out'); };
+    if (first) { fill(); return; }
     box.classList.add('out');
-    setTimeout(() => { el.textContent = text; box.classList.remove('out'); }, 420);
+    setTimeout(fill, 300);
   }
 
+  // Before it starts: what it puts on this computer, and any choices, with Install at the bottom left.
+  window.setupStart = (s) => {
+    if (started) return;
+    product = s.product || product;
+    document.title = `Install ${product}`;
+    words(`Install <em>${esc(product)}</em>.`, s.note || '');
+    $('listLabel').textContent = s.listLabel || 'What it puts on this computer';
+    $('list').innerHTML = '';
+    (s.items || []).forEach((item, i) => {
+      const row = document.createElement('div');
+      row.className = 'item';
+      row.innerHTML = '<div class="dash"></div><div><div class="t"></div><div class="n"></div></div>';
+      row.querySelector('.t').textContent = item.title;
+      row.querySelector('.n').textContent = item.note || '';
+      $('list').appendChild(row);
+      setTimeout(() => row.classList.add('in'), 80 + i * 50);
+    });
+    $('options').innerHTML = '';
+    (s.options || []).forEach(o => {
+      const box = document.createElement('label');
+      box.className = 'card option';
+      box.innerHTML = '<input type="checkbox"><div><div class="t"></div><div class="n"></div></div>';
+      box.querySelector('input').dataset.id = o.id;
+      box.querySelector('input').checked = !!o.on;
+      box.querySelector('.t').textContent = o.title;
+      box.querySelector('.n').textContent = o.note || '';
+      $('options').appendChild(box);
+    });
+    $('start').textContent = s.button || 'Install';
+    $('startActions').hidden = false;
+  };
+
+  $('start').onclick = () => {
+    const options = {};
+    document.querySelectorAll('#options input').forEach(i => { options[i.dataset.id] = i.checked; });
+    started = true;
+    $('startActions').hidden = true;
+    $('right').classList.add('out');
+    setTimeout(() => {
+      if (!rows.length) $('list').innerHTML = '';
+      $('options').innerHTML = ''; $('listLabel').textContent = 'The steps'; $('right').classList.remove('out');
+    }, 300);
+    $('progress').hidden = false;
+    words(`Setting up <em>${esc(product)}</em>.`, BUSY);
+    if (native) native.postMessage('start:' + JSON.stringify({ options }));
+  };
+  $('quit').onclick = () => { if (native) native.postMessage('close'); };
+
   function draw(s) {
-    document.documentElement.style.setProperty('--accent', s.accent || '#ff7a4d');
-    document.title = `${s.product} setup`;
-    $('eyebrow').textContent = `${s.product} · Setup`;
+    if (!started) return;
+    product = s.product || product;
+    document.title = `${product} setup`;
+    $('progress').hidden = !!(s.done || s.failed);
     const steps = s.steps || [];
-    // rows, built once, then updated in place
+    if (!rows.length && steps.length) $('list').innerHTML = '';
     steps.forEach((step, i) => {
       if (!rows[i]) {
         const row = document.createElement('div');
         row.innerHTML = '<div class="mark"></div><div><div class="t"></div><div class="n"></div></div>';
-        $('steps').appendChild(row); rows[i] = row;
-        setTimeout(() => row.classList.add('in'), 120 + i * 70);
+        $('list').appendChild(row); rows[i] = row;
+        setTimeout(() => row.classList.add('in'), 60 + i * 45);
       }
       const row = rows[i];
       if (row.dataset.state !== step.state) { row.dataset.state = step.state; row.querySelector('.mark').innerHTML = marks[step.state] || marks.wait; }
-      row.className = `row ${step.state}${row.classList.contains('in') ? ' in' : ''}`;
+      row.className = `item ${step.state}${row.classList.contains('in') ? ' in' : ''}`;
       row.querySelector('.t').textContent = step.title;
-      row.querySelector('.n').textContent = step.state === 'ask' ? 'Type your password in the terminal window.' : (step.note || '');
+      row.querySelector('.n').textContent = step.note || (step.state === 'ask' ? 'Waiting on you' : '');
+      if (step.state === 'run' || step.state === 'ask') row.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
     });
     const total = steps.length || 1;
-    const got = steps.reduce((n, st) => n + (st.state === 'ok' || st.state === 'warn' ? 1 : st.state === 'run' || st.state === 'ask' ? .45 : 0), 0);
+    const got = steps.reduce((n, st) => n + (st.state === 'ok' || st.state === 'warn' ? 1 : st.state === 'run' || st.state === 'ask' ? .4 : 0), 0);
     const pct = s.done ? 100 : Math.min(99, Math.round(got / total * 100));
     $('bar').style.width = pct + '%';
 
-    const now = s.failed ? 'failed' : s.done ? 'done' : 'run';
-    if (now !== phase) {
-      phase = now;
-      document.body.className = now === 'run' ? '' : now;
-    }
+    phase = s.failed ? 'failed' : s.done ? 'done' : 'run';
+    const name = esc(product);
     if (s.failed) {
-      swapText($('t1'), "That didn't"); swapText($('t2'), 'work.');
-      swapText($('sub'), `${s.failed} The details are in the terminal window.`);
+      words(`<em>${name}</em> didn't finish.`, s.failed);
+      $('doneActions').hidden = false; $('open').hidden = true;
     } else if (s.done) {
-      swapText($('t1'), `${s.product} is`); swapText($('t2'), 'ready.');
-      swapText($('sub'), s.doneNote || 'Everything is in place.');
-      $('open').textContent = s.open || `Open ${s.product}`;
-      $('open').style.display = s.open === '' ? 'none' : '';
+      const warned = steps.filter(st => st.state === 'warn').length;
+      words(`<em>${name}</em> is ready.`, (s.doneNote || 'Everything is in place.') +
+        (warned ? ` ${warned === 1 ? 'One step' : warned + ' steps'} left a note beside ${warned === 1 ? 'it' : 'them'}.` : ''));
+      $('open').textContent = s.open || `Open ${product}`;
+      $('open').hidden = s.open === '';
+      $('doneActions').hidden = false;
+      if (native) $('tidy').hidden = false;
     } else {
-      swapText($('t1'), 'Setting up'); swapText($('t2'), `${s.product}.`);
-      swapText($('sub'), s.note || 'This takes a few minutes. You can leave it running.');
+      const asking = steps.find(st => st.state === 'ask');
+      words(`Setting up <em>${name}</em>.`, asking ? `${asking.title}: ${asking.note || 'waiting on you'}.` : (s.note || BUSY));
     }
     // the number counts up to where it should be, never jumps
     const target = pct;
-    const step = () => { if (shown < target) { shown += Math.max(1, Math.round((target - shown) / 8)); $('pct').textContent = Math.min(shown, target); requestAnimationFrame(step); } };
-    step();
+    const tick = () => { if (shown < target) { shown += Math.max(1, Math.round((target - shown) / 8)); $('pct').textContent = Math.min(shown, target); requestAnimationFrame(tick); } };
+    tick();
   }
 
-  // In the installer app the window is native: it hands the status in (setupStatus) and handles Open and Close.
-  const native = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.setup;
   window.setupStatus = (s) => { try { draw(s); } catch (e) { /* a status half written: the next one comes */ } };
 
   async function poll() {
     if (native) return;
     try {
       const r = await fetch('status.json?t=' + Date.now(), { cache: 'no-store' });
-      if (r.ok) draw(await r.json());
+      if (r.ok) { $('progress').hidden = false; draw(await r.json()); }
     } catch (e) { /* the installer has finished and its server gone: leave the page as it is */ }
     if (phase !== 'done' && phase !== 'failed') setTimeout(poll, 400);
   }
+  if (!native) words(`Setting up <em>${esc(product)}</em>.`, BUSY);
   poll();
 
   // Open and Close say whether the installer goes too (the box, ticked unless unticked): the app deletes itself
   // as it quits. Only the app can, so the box shows only there.
-  if (!native) $('tidy').hidden = true;
   const post = path => native ? Promise.resolve(native.postMessage(path.slice(1)))
     : fetch(path, { method: 'POST' }).catch(() => {});
   const how = what => (native && $('remove').checked) ? `/${what}:delete` : `/${what}`;
   $('open').onclick = async () => { await post(how('open')); setTimeout(() => window.close(), 300); };
   $('close').onclick = async () => { await post(how('close')); window.close(); };
-  if (matchMedia('(prefers-reduced-motion: reduce)').matches) $('film').pause();
 </script>
 </body>
 </html>

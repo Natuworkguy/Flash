@@ -75,8 +75,19 @@ class Report:
         return "\n".join(lines)
 
 
+# Where LibreOffice keeps it when its installer leaves it off the PATH:
+# the Mac's app, and Windows' Program Files.
+SOFFICE_PLACES = (
+    "/Applications/LibreOffice.app/Contents/MacOS/soffice",
+    r"C:\Program Files\LibreOffice\program\soffice.exe",
+    r"C:\Program Files (x86)\LibreOffice\program\soffice.exe",
+)
+
+
 def _soffice() -> str:
     found = shutil.which("soffice") or shutil.which("libreoffice")
+    if not found:
+        found = next((p for p in SOFFICE_PLACES if Path(p).exists()), "")
     if not found:
         raise CheckError(
             "checking an office file needs LibreOffice: install it "

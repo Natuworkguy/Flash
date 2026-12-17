@@ -6256,20 +6256,81 @@ def _web_tunnel(arg: str) -> None:
     ))
 
 
+def _setup_command(args: Any) -> bool:
+    """flash setup models: the speech models voice mode downloads on
+    first use, fetched now. flash setup home-assistant: Home Assistant
+    found, installed here when chosen (--here), and connected."""
+
+    if args.target == "home-assistant":
+        from . import homesetup
+
+        talking = sys.stdin.isatty()
+
+        def say(line: str) -> None:
+            console.print(Text("  " + line, style=DIM))
+
+        def ask(question: str) -> str:
+            if not talking:
+                return ""
+            return console.input("  " + question)
+
+        def secret(question: str) -> str:
+            return console.input("  " + question, password=True) \
+                if talking else ""
+
+        here = True if args.here else (None if talking else False)
+        return homesetup.guided(
+            ask, secret, say, here=here,
+            account=talking and not args.no_account)
+
+    from . import voice
+
+    shown = {"label": "", "step": -1}
+    live = sys.stdout.isatty()
+
+    def progress(label: str, percent: int) -> None:
+        step = int(percent) // 10
+        if live:
+            print(f"\r  {label}: {int(percent)}%   ", end="", flush=True)
+        elif label != shown["label"] or step != shown["step"]:
+            print(f"  {label}: {int(percent)}%", flush=True)
+        shown.update(label=label, step=step)
+
+    why = voice.ensure_models(progress)
+    if live and shown["label"]:
+        print()
+    if why:
+        show_error(f"The speech models are not all here: {why}")
+        return False
+    console.print(Text("  The speech models are here: voice mode is ready "
+                       "to listen and speak.", style=DIM))
+    return True
+
+
 def _smarthome_command(arg: str) -> None:
-    """/smarthome: the devices and how each is. /smarthome connect
-    <address> connects Home Assistant (the token is asked for, and kept
-    in the vault); /smarthome off forgets it; /smarthome alerts on,
-    safety or off sets what Flash says as the home changes; anything else
-    narrows the list, like /smarthome kitchen."""
+    """/smarthome: the devices and how each is. /smarthome setup finds,
+    installs (when chosen) and connects Home Assistant, its account
+    included; /smarthome connect <address> connects one with a token
+    (asked for, and kept in the vault); /smarthome off forgets it;
+    /smarthome alerts on, safety or off sets what Flash says as the home
+    changes; anything else narrows the list, like /smarthome kitchen."""
 
     from . import smarthome, vault
 
     words = arg.split()
     try:
+        if words[:1] == ["setup"]:
+            from . import homesetup
+
+            homesetup.guided(
+                lambda q: console.input("  " + q),
+                lambda q: console.input("  " + q, password=True),
+                lambda line: console.print(Text("  " + line, style=DIM)),
+                url=words[1] if len(words) > 1 else "")
+            return
         if words[:1] == ["connect"]:
             if len(words) < 2:
-                show_error("Use /smarthome connect "
+                show_error("Use /smarthome setup, or /smarthome connect "
                            "http://homeassistant.local:8123")
                 return
             url = words[1].rstrip("/")
@@ -7817,6 +7878,9 @@ def _main() -> None:
     if args.command == "uninstall":
         _uninstall_command(args)
         return
+
+    if args.command == "setup":
+        sys.exit(0 if _setup_command(args) else 1)
 
     if (
         args.extension_install

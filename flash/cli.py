@@ -10,7 +10,10 @@ from .version import __version__
 
 EXTENSION_COMMANDS = ("install", "update", "remove", "list")
 # Commands of their own, not about extensions.
-OTHER_COMMANDS = ("doctor", "completion", "uninstall")
+OTHER_COMMANDS = ("doctor", "completion", "uninstall", "setup")
+# What `flash setup` sets up: the speech models voice mode downloads on
+# first use, and Home Assistant.
+SETUP_TARGETS = ("models", "home-assistant")
 # The shells `flash completion` writes the hook for.
 SHELLS = ("bash", "zsh", "fish", "tcsh", "powershell")
 # zsh's completion system, which the hook's compdef needs, started when
@@ -28,6 +31,7 @@ COMMANDS_SAID = {
     "list": "list the installed extensions",
     "doctor": "check that everything Flash needs works",
     "completion": "print what turns on Tab completion",
+    "setup": "download the speech models, or set up Home Assistant",
 }
 # Where an extension to install can come from, offered as it is typed.
 SOURCES = ("github@", "git@", "path@")
@@ -41,6 +45,8 @@ def _targets(prefix: str, parsed_args: Any, **_kwargs: Any) -> list[str]:
     command = getattr(parsed_args, "command", None)
     if command == "completion":
         return [s for s in SHELLS if s.startswith(prefix)]
+    if command == "setup":
+        return [s for s in SETUP_TARGETS if s.startswith(prefix)]
     if command in ("update", "remove"):
         from . import extensions  # only read when it is asked for
 
@@ -101,7 +107,10 @@ def build_parser() -> argparse.ArgumentParser:
             "doctor checks that everything Flash needs works; "
             "completion [SHELL] prints what turns on Tab completion for "
             "flash in your shell (bash by default); "
-            "uninstall takes Flash off this machine"
+            "uninstall takes Flash off this machine; "
+            "setup models downloads the speech models voice mode uses, "
+            "and setup home-assistant finds, installs (with --here) and "
+            "connects Home Assistant"
         ),
     )
     command.completer = _commands  # type: ignore[attr-defined]
@@ -133,6 +142,18 @@ def build_parser() -> argparse.ArgumentParser:
         "--fix",
         action="store_true",
         help="with doctor, run the commands that fix what it found",
+    )
+    parser.add_argument(
+        "--here",
+        action="store_true",
+        help="with setup home-assistant, install Home Assistant on this "
+             "computer (in Docker) when none answers, without asking",
+    )
+    parser.add_argument(
+        "--no-account",
+        action="store_true",
+        help="with setup home-assistant, stop once it runs, leaving its "
+             "account for Flash's Settings",
     )
     parser.add_argument(
         "--uri",
@@ -331,9 +352,13 @@ def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
         parser.error(f"flash {args.command} needs "
                      + ("a source, like github@owner/repo"
                         if args.command == "install" else "a name"))
+    if args.command == "setup" and args.target not in SETUP_TARGETS:
+        parser.error("flash setup needs one of: " + ", ".join(SETUP_TARGETS))
     if args.target and args.command not in ("install", "update", "remove",
-                                            "completion"):
+                                            "completion", "setup"):
         parser.error(f"unexpected {args.target!r}")
+    if (args.here or args.no_account) and args.command != "setup":
+        parser.error("--here and --no-account go with setup home-assistant")
     # What the rest of Flash reads.
     args.extension_install = args.target if args.command == "install" \
         else None

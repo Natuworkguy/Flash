@@ -59,8 +59,17 @@ there. To install without a terminal, there is an installer app: *Install
 Flash.app* on a Mac (`installer/mac/build.sh` makes it; it is also built by
 CI) and *Install Flash.cmd* on Windows (`installer/windows`), which set
 Flash up in a native window of their own, asking for a password in the
-system's own dialog when a step needs one. `--dev` (`-Dev` on Windows) installs the
-dev branch, where changes land first. It also adds a Flash shortcut (the Start menu on
+system's own dialog when a step needs one. Every installer puts in what Flash
+uses as well as Flash: ffmpeg, mpv, yt-dlp, poppler, ImageMagick, LibreOffice,
+llama.cpp, Ollama, the voices and speech models, and a browser for page
+screenshots, then checks each one and says in plain words what didn't go in.
+It can also set up Home Assistant, only when you choose it: the box in the
+installer app, a question in the terminal, or `--home-assistant`
+(`-HomeAssistant` on Windows). Flash finds one on your network, or runs one
+in Docker, and links it to its smart home tools. `flash setup home-assistant`
+does the same later, and so does Settings, Connectors, Smart home, Set up for
+me; `flash setup models` fetches the speech models again. `--dev` (`-Dev` on
+Windows) installs the dev branch, where changes land first. It also adds a Flash shortcut (the Start menu on
 Windows, ~/Applications on a Mac, the applications menu on Linux) that
 opens the web UI in your browser, starting it out of sight if it is not
 running; `flash --shortcut` makes it again, `flash --shortcut remove`
