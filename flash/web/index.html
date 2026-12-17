@@ -5401,10 +5401,13 @@ html.mac-app:not(.mac-full) :is(#call-elsewhere, #public-banner, .sc-wrap.mini .
 #board { position: fixed; inset: 0; z-index: 80; display: flex; flex-direction: column; background: var(--bg); animation: pop 0.2s var(--ease); }
 #board[hidden] { display: none; }
 #board .board-top { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px; padding: 16px 24px; border-bottom: 1px solid var(--border); }
-#board .board-name { display: flex; flex-direction: column; gap: 2px; }
+#board .board-name { display: flex; flex-direction: column; gap: 4px; }
 #board .board-title { font-family: var(--serif); font-weight: 400; font-size: 22px; color: var(--text); }
 #board .board-said { color: var(--text-3); font-size: 12px; }
 #board .board-tools { display: flex; flex-wrap: wrap; gap: 8px; }
+/* In the Mac app the board covers the whole window, title bar included: its top row starts right of the window's
+   buttons, its name on the buttons' line, and the row moves the window like a title bar. */
+html.mac-app:not(.mac-full) #board .board-top { min-height: calc(var(--title-bar) * var(--mu)); padding: calc(10px * var(--mu)) 24px calc(14px * var(--mu)) calc(var(--lights-end) * var(--mu)); }
 #board .board-canvas { flex: 1; width: 100%; min-height: 0; touch-action: none; cursor: grab; }
 #board.drawing .board-canvas { cursor: crosshair; }
 </style>
@@ -5620,7 +5623,7 @@ window.flashAppZoom = (z) => {
 (() => {
   const host = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.flashWindow;
   if (!host) return;
-  const BARS = ".side-top, #top, #ext-panel header, .viewer-bar, #ext-dock header, .tc-wrap.full .tc-head";
+  const BARS = ".side-top, #top, #ext-panel header, .viewer-bar, #ext-dock header, .tc-wrap.full .tc-head, #board .board-top";
   const LIVE = "button, a, input, textarea, select, label, summary, iframe, video, audio, [contenteditable], [role=button], [role=tab], [role=menuitem], [role=link], [tabindex], [draggable=true]";
   document.addEventListener("mousedown", (e) => {
     const h = document.documentElement;
