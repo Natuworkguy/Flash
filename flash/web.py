@@ -887,8 +887,10 @@ class Hub:
             self.note_seq += 1
             made = {
                 "id": self.note_seq, "at": time.time(), "kind": kind,
-                "title": " ".join(str(title).split())[:120],
-                "text": str(text).strip()[:NOTE_CHARS], "chat": chat,
+                # A spoken reply's cues are the voice's, never shown.
+                "title": " ".join(humanvoice.strip(str(title)).split())[:120],
+                "text": humanvoice.strip(str(text)).strip()[:NOTE_CHARS],
+                "chat": chat,
             }
             self.notes.append(made)
         for listener in list(self.listeners):
@@ -2451,6 +2453,30 @@ class Session:
             self.ensure_watching()
 
     # Chats ---------------------------------------------------------
+
+    def device_extension(self, key: str) -> Optional[str]:
+        """For the paired device holding KEY: the extension it paired
+        through ("" for none), whose own cues it is sent. None for a page,
+        which is sent replies as written and hides their cues itself."""
+
+        found = self.access.about(key) if key else {}
+        if DEVICE_AGENT not in found.get("agent", ""):
+            return None
+        return str(found.get("ext") or "")
+
+    def replies_lately(self, chats: int = 4, each: int = 3) -> list[str]:
+        """The latest replies, as written, cues and all, the newest first:
+        what a device reads out was shown it without them."""
+
+        newest = sorted(list(self.chats.values()),
+                        key=lambda c: c.updated, reverse=True)[:chats]
+        out: list[str] = []
+        for chat in newest:
+            if chat.partial:
+                out.append(chat.partial)
+            out += [str(e.get("text") or "") for e in reversed(chat.log[-40:])
+                    if e.get("type") == "assistant"][:each]
+        return out
 
     def _device_id(self, key: str) -> str:
         """The id of the paired device holding KEY, or "" for a page."""
@@ -6293,7 +6319,8 @@ def chat_markdown(chat: "Chat") -> str:
             if text:
                 parts += ["## You", "", text, ""]
         elif kind == "assistant":
-            text = str(entry.get("text") or "").strip()
+            # A spoken reply's cues are the voice's, never written down.
+            text = humanvoice.strip(str(entry.get("text") or "")).strip()
             if text:
                 parts += ["## Flash", "", text, ""]
     return "\n".join(parts).rstrip() + "\n"
@@ -11672,7 +11699,21 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def _json(self, value: Any, status: int = HTTPStatus.OK) -> None:
+        keep = self._device_extension()
+        if keep is not None:
+            # A device shows a reply as it comes: its voice cues ("[warm]")
+            # stay out, all but its own extension's.
+            value = humanvoice.uncued(value, keep)
         self._send(status, json.dumps(value).encode(), "application/json")
+
+    def _device_extension(self) -> Optional[str]:
+        """As Session.device_extension(), for whoever asked: None for a
+        page."""
+
+        session = getattr(self.server, "session", None)
+        if session is None or not getattr(self, "browser", ""):
+            return None
+        return session.device_extension(self.browser)
 
     def _music_stream(self, query: dict) -> None:
         from . import player
@@ -12473,7 +12514,12 @@ class Handler(BaseHTTPRequestHandler):
                     pitch=_int(body.get("pitch")))
             else:
                 own = voice.spark_voice(str(body.get("spark") or ""))
-            said = voice.speakable(str(body.get("text") or ""))
+            said = str(body.get("text") or "")
+            if self._device_extension() is not None:
+                # A device was shown the reply without its cues: they
+                # go back in, so it is said as it was meant.
+                said = humanvoice.recue(said, session.replies_lately())
+            said = voice.speakable(said)
             wav, why = voice.synthesize(said, speaker=own["voice"]) \
                 if own.get("voice") else voice.synthesize(said)
             if why:
@@ -12623,6 +12669,10 @@ class Handler(BaseHTTPRequestHandler):
         """A Server-Sent Events stream of everything that happens."""
 
         hub = self.server.session.hub
+        keep = self._device_extension()
+        # For a device: the reply each chat is streaming, its cues held
+        # back until they are whole and then left out.
+        streams: dict[str, humanvoice.Uncued] = {}
         queue = hub.subscribe(self.browser)
         if self.browser:
             # Settings, Security shows which browsers are watching.
@@ -12654,6 +12704,10 @@ class Handler(BaseHTTPRequestHandler):
                     continue
                 if event is None:
                     break
+                if keep is not None:
+                    event = _for_device(event, streams, keep)
+                    if event is None:
+                        continue
                 data = f"data: {json.dumps(event)}\n\n".encode()
                 self.wfile.write(data)
                 self.wfile.flush()
@@ -12663,6 +12717,28 @@ class Handler(BaseHTTPRequestHandler):
             hub.unsubscribe(queue)
             if self.browser and not self.server.closing.is_set():
                 hub.publish({"type": "browsers"})
+
+
+def _for_device(event: dict, streams: dict, keep: str) -> Optional[dict]:
+    """EVENT as a paired device is sent it: the voice cues out of any
+    reply in it, all but those of KEEP, the extension it paired through.
+    A reply streaming in is fed through STREAMS, one for each chat, so a
+    cue cut in two between tokens never shows; None when nothing of a
+    token is left to send yet."""
+
+    chat = str(event.get("chat") or "")
+    kind = event.get("type")
+    if kind == "token":
+        stream = streams.get(chat)
+        if stream is None:
+            stream = streams[chat] = humanvoice.Uncued(keep)
+        text = stream.feed(str(event.get("text") or ""))
+        return {**event, "text": text} if text else None
+    if kind in ("assistant", "partial-reset", "cleared"):
+        # The reply is whole now, or starts again: anything held of it
+        # is in the reply itself.
+        streams.pop(chat, None)
+    return humanvoice.uncued(event, keep)
 
 
 class Server(ThreadingHTTPServer):

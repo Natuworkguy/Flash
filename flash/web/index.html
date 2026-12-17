@@ -7338,8 +7338,8 @@ document.addEventListener("submit", (e) => {
 // inside code, or where a $ reads like a price rather than algebra.
 const MATH_RE = /\uE000(\d+)\uE001/g;
 // A spoken reply's cues: a feeling ("[happy]") or a sound ("[laugh]"),
-// said in its voice and never shown (humanvoice.py has the list).
-const CUE_RE = /\[(happy|excited|playful|warm|curious|surprised|thoughtful|calm|serious|sorry|sad|laugh|chuckle|sigh|breath|hm|gasp)\][ \t]*/gi;
+// said in its voice and never shown (humanvoice.py has the list). "[ warm ]" is one too.
+const CUE_RE = /\[\s*(happy|excited|playful|warm|curious|surprised|thoughtful|calm|serious|sorry|sad|laugh|chuckle|sigh|breath|hm|gasp)\s*\][ \t]*/gi;
 // A cue for a device an installed extension drives, "[bot:love]": hidden, and passed on with the
 // line when voice mode speaks through that device, which acts on it as it says the line.
 const DEVICE_CUE_RE = /\[([a-z][a-z0-9_]{0,40}):([a-z][a-z0-9_-]{0,40})\][ \t]*/gi;

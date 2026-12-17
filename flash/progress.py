@@ -39,6 +39,7 @@ a turn-start or a turn-end.
 
 import json
 import queue
+import re
 import subprocess  # nosec B404
 import threading
 import time
@@ -86,6 +87,24 @@ def _deliver() -> None:
                 pass
 
 
+def _shown(data: dict) -> dict:
+    """DATA as an extension and a progress email are given it: a reply's
+    voice cues ("[warm]") taken out, as it is shown anywhere else."""
+
+    from .humanvoice import strip  # deferred: read on demand
+
+    out = dict(data)
+    for name in ("summary", "error", "question", "text"):
+        if isinstance(out.get(name), str):
+            out[name] = re.sub(r"[ \t]{2,}", " ", strip(out[name])).strip()
+    if isinstance(out.get("steps"), list):
+        out["steps"] = [{**step, "text": strip(step["text"]).strip()}
+                        if isinstance(step, dict)
+                        and isinstance(step.get("text"), str) else step
+                        for step in out["steps"]]
+    return out
+
+
 def _emit(event: str, **data: Any) -> None:
     from . import progress_mail
 
@@ -95,7 +114,7 @@ def _emit(event: str, **data: Any) -> None:
     ):
         return
     _queue_event(event, {"event": event, **current, "at": time.time(),
-                         **data})
+                         **_shown(data)})
 
 
 def tell(event: str, **data: Any) -> None:
@@ -104,7 +123,8 @@ def tell(event: str, **data: Any) -> None:
 
     if not _subscribers(event):
         return
-    _queue_event(event, {"event": event, "at": time.time(), **data})
+    _queue_event(event, {"event": event, "at": time.time(),
+                         **_shown(data)})
 
 
 def _queue_event(event: str, payload: dict) -> None:
@@ -161,7 +181,12 @@ def end(ok: bool, summary: str = "", error: str = "") -> None:
         return
     error = getattr(_turn, "error", "") or error
     ok = ok and not error
-    lines = [line for line in str(summary or "").splitlines() if line.strip()]
+    # A spoken reply's first line may be only its cue: what is shown of
+    # it counts.
+    from .humanvoice import strip
+
+    lines = [line for line in strip(str(summary or "")).splitlines()
+             if line.strip()]
     _emit(
         "turn-end", ok=ok, summary=lines[0].strip()[:SUMMARY_CHARS]
         if lines else "", error="" if ok else (error or "Stopped."),

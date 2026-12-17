@@ -24,7 +24,7 @@ import random
 import re
 import zlib
 from dataclasses import dataclass
-from typing import Optional
+from typing import Any, Optional
 
 
 @dataclass(frozen=True)
@@ -56,8 +56,10 @@ SOUNDS = ("laugh", "chuckle", "sigh", "breath", "hm", "gasp")
 SILENT_SOUNDS = ("breath",)
 SAID_SOUNDS = {"laugh": "Ha ha!", "chuckle": "Heh.", "hm": "Hmm."}
 
+# Written "[warm]", and now and then "[ warm ]": both are the cue.
 _CUE = re.compile(
-    r"\[(" + "|".join([*MOODS, *SOUNDS]) + r")\][ \t]*", re.IGNORECASE,
+    r"\[\s*(" + "|".join([*MOODS, *SOUNDS]) + r")\s*\][ \t]*",
+    re.IGNORECASE,
 )
 # What the model might write for a sound it has no cue for: kept out of
 # what is said, since a voice reads "(laughs)" out as words.
@@ -85,22 +87,163 @@ def device_cues(text: str) -> list[tuple[str, str]]:
             if extensions.find(m.group(1).lower()) is not None]
 
 
-def drop_device_cues(text: str) -> str:
-    """TEXT without its device cues (an installed extension's only)."""
+def drop_device_cues(text: str, keep: str = "") -> str:
+    """TEXT without its device cues (an installed extension's only).
+    KEEP: the extension whose own cues stay, for its device, which acts
+    on them."""
 
     if "[" not in (text or "") or ":" not in text:
         return text or ""
     from . import extensions
 
-    return _DEVICE.sub(
-        lambda m: "" if extensions.find(m.group(1).lower()) is not None
-        else m.group(0), text)
+    keep = (keep or "").lower()
+
+    def drop(m: re.Match) -> str:
+        name = m.group(1).lower()
+        if name == keep or extensions.find(name) is None:
+            return m.group(0)
+        return ""
+
+    return _DEVICE.sub(drop, text)
 
 
-def strip(text: str) -> str:
-    """TEXT with its cues taken out: as it is shown, captioned, or kept."""
+def strip(text: str, keep: str = "") -> str:
+    """TEXT with its cues taken out: as it is shown, captioned, or kept.
+    KEEP: an extension whose device cues stay, for its own device."""
 
-    return _STAGE.sub("", _CUE.sub("", drop_device_cues(text or "")))
+    text = text or ""
+    if "[" not in text and "*" not in text and "(" not in text:
+        return text
+    return _STAGE.sub("", _CUE.sub("", drop_device_cues(text, keep)))
+
+
+# What may be the start of a cue, at the end of a reply still coming in:
+# held back until the rest arrives, so a device never shows "[wa".
+_OPEN = re.compile(r"(?:\[[^\[\]\n]{0,40}|\*[A-Za-z]{0,12}\*?"
+                   r"|\([A-Za-z]{0,12})\Z")
+_CUE_AT_END = re.compile(
+    r"(?:" + _CUE.pattern + r"|(?:" + _STAGE.pattern + r")[ \t]*)\Z",
+    re.IGNORECASE)
+
+
+class Uncued:
+    """A reply as it streams in, a piece at a time, with its cues kept
+    out of what comes back: what is safe to show of each piece. A cue
+    cut in two between pieces is held until its end arrives."""
+
+    def __init__(self, keep: str = "") -> None:
+        self.keep = keep
+        self.held = ""
+        self.eat = False  # a cue just went: the space after it goes too
+
+    def feed(self, piece: str) -> str:
+        text = self.held + (piece or "")
+        found = _OPEN.search(text)
+        safe, self.held = (text[:found.start()], text[found.start():]) \
+            if found else (text, "")
+        return self._shown(safe)
+
+    def flush(self) -> str:
+        """What was held back, once no more is coming."""
+
+        safe, self.held = self.held, ""
+        return self._shown(safe)
+
+    def _shown(self, safe: str) -> str:
+        if not safe:
+            return ""
+        if self.eat:
+            safe = safe.lstrip(" \t")
+        out = strip(safe, self.keep)
+        if safe:
+            self.eat = not out or bool(_CUE_AT_END.search(safe))
+        return out
+
+
+def uncued(value: Any, keep: str = "") -> Any:
+    """VALUE, a piece of what Flash sends (JSON), with the cues out of
+    every reply in it: an assistant entry's text, a reply still being
+    written ("partial"), and what was said on a call. KEEP: as for
+    strip()."""
+
+    if isinstance(value, list):
+        return [uncued(item, keep) for item in value]
+    if not isinstance(value, dict):
+        return value
+    reply = value.get("type") == "assistant" \
+        or value.get("role") == "assistant" or bool(value.get("call"))
+    out = {}
+    for name, item in value.items():
+        if isinstance(item, str):
+            if name == "partial" or reply and name in ("text", "content"):
+                item = strip(item, keep)
+            out[name] = item
+        else:
+            out[name] = uncued(item, keep)
+    return out
+
+
+def _letters(text: str) -> tuple[str, list[int]]:
+    """TEXT's letters and digits, lowercased, and where each one is."""
+
+    at = [i for i, ch in enumerate(text) if ch.isalnum()]
+    return "".join(text[i] for i in at).lower(), at
+
+
+RECUE_LETTERS = 3
+
+
+def recue(text: str, replies: list[str]) -> str:
+    """TEXT, a stretch of a reply as a device was shown it, without its
+    cues, given back to be said: with the cues it was written with put
+    back, from REPLIES (as written, the newest first), so it is said in
+    the voice it was meant in. TEXT as it was when it has cues of its
+    own, or is in none of them."""
+
+    text = text or ""
+    if _CUE.search(text):
+        return text
+    want, places = _letters(text)
+    if len(want) < RECUE_LETTERS:
+        return text
+    for reply in replies:
+        if not reply or not _CUE.search(reply):
+            continue
+        cues = list(_CUE.finditer(reply))
+        # The reply's letters outside its cues, and where each one is.
+        bare = [False] * len(reply)
+        for cue in cues:
+            for i in range(cue.start(), cue.end()):
+                bare[i] = True
+        at = [i for i, ch in enumerate(reply)
+              if ch.isalnum() and not bare[i]]
+        letters = "".join(reply[i] for i in at).lower()
+        start = letters.find(want)
+        if start < 0:
+            continue
+        end = start + len(want)
+        # The cues in that stretch, and any just before its first word.
+        since = at[start - 1] + 1 if start else 0
+        until = at[end - 1]
+        put = []
+        for cue in cues:
+            if since <= cue.start() <= until:
+                # How many of the stretch's letters come before it.
+                before = sum(1 for i in at[start:end] if i < cue.start())
+                put.append((before, "[" + cue.group(1).lower() + "] "))
+        if not put:
+            return text
+        out, last = [], 0
+        for before, cue in put:
+            spot = places[before] if before < len(places) else len(text)
+            # Before the whole word, "**" and all.
+            while spot > last and not text[spot - 1].isspace():
+                spot -= 1
+            out += [text[last:spot], cue]
+            last = spot
+        out.append(text[last:])
+        return "".join(out).strip()
+    return text
 
 
 def pieces(sentence: str) -> tuple[str, list[tuple[str, str]]]:
