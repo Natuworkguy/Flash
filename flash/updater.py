@@ -51,15 +51,22 @@ VOICE_PACKAGES = ("sounddevice", "vosk", "piper-tts")
 KOKORO_PACKAGE = "kokoro-onnx"
 PHONON_PACKAGE = "ptts"
 MOONSHINE_PACKAGE = "moonshine-voice"
+# Parakeet listening's, on a Mac with Apple silicon, where it is what
+# listens by default: always put in there, as install.sh does.
+PARAKEET_PACKAGE = "parakeet-mlx"
 
 
 def voice_packages() -> list[str]:
     """The voice packages an update puts back: Kokoro's and Moonshine's
-    too, when the user had added them."""
+    too, when the user had added them, and Parakeet's on a Mac with
+    Apple silicon."""
 
     import importlib.util
+    import platform
 
     packages = list(VOICE_PACKAGES)
+    if platform.system() == "Darwin" and platform.machine() == "arm64":
+        packages.append(PARAKEET_PACKAGE)
     for module, package in (("kokoro_onnx", KOKORO_PACKAGE),
                             ("ptts", PHONON_PACKAGE),
                             ("moonshine_voice", MOONSHINE_PACKAGE)):

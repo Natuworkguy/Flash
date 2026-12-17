@@ -33,6 +33,7 @@ PACKAGES: dict[str, list[list[str]]] = {
     "kokoro-onnx": [],
     "ptts": [],
     "moonshine-voice": [],
+    "parakeet-mlx": [],
     "playwright": [[sys.executable, "-m", "playwright", "install",
                     "chromium"]],
     "python-pptx": [],

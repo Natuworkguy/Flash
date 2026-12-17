@@ -437,6 +437,11 @@ fi
 
 step "Voice mode"
 NEEDED_VOICE_PACKAGES="sounddevice vosk piper-tts"
+# On a Mac with Apple silicon, Parakeet listens by default: the most
+# accurate and quickest, on the GPU through MLX.
+if [ "$(uname -s)" = "Darwin" ] && [ "$(uname -m)" = "arm64" ]; then
+    NEEDED_VOICE_PACKAGES="$NEEDED_VOICE_PACKAGES parakeet-mlx"
+fi
 # `inject` leaves a package that is already in the venv at whatever
 # version it was, so the forced reinstall behind it is what actually
 # moves one. `runpip` hands its arguments straight to pip, so the

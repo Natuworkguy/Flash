@@ -1335,9 +1335,26 @@ alongside.
 pipx inject flash moonshine-voice  # or: pip install "flash[moonshine]"
 ```
 
+On a Mac with Apple silicon, Flash listens with Parakeet by default: the
+most accurate it offers and the quickest, on the Mac's GPU. It gets about
+6 words in 100 wrong on the public English benchmarks (the small Vosk
+model gets several times that), and hears a sentence in a blink. The
+words on screen while you talk are heard again every half second, and
+each sentence once more when you pause. `parakeet-v2` is English;
+`parakeet-v3` is as good in 25 European languages. Its model is about
+2.5 GB and downloads the first time voice mode starts, and it needs the
+`parakeet-mlx` package, which the installer and every update put in on
+such a Mac. Until that package is in, Vosk keeps listening, as it always
+did, and Settings, Voice models offers to install it. A listening model
+you picked yourself stays picked: choose Parakeet there to switch.
+
+```bash
+pipx inject flash parakeet-mlx  # or: pip install "flash[parakeet]"
+```
+
 In the web UI none of these commands need typing: wherever Flash finds a
 package missing (starting voice mode, a Phonon or Kokoro voice, a
-Moonshine model, a tool that failed for want of one), it shows an Install
+Moonshine or Parakeet model, a tool that failed for want of one), it shows an Install
 button that runs the right command for your install. Logs shows what it prints as it
 goes, and opens by itself if the install fails.
 

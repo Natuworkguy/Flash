@@ -7341,6 +7341,8 @@ def voice_models(session: "Session") -> dict:
                     voice.is_kokoro(c.name) and not kokoro
                 ) else voice.MOONSHINE_HINT if (
                     voice.is_moonshine(c.name) and not moonshine
+                ) else voice.PARAKEET_HINT if (
+                    voice.is_parakeet(c.name) and not parakeet
                 ) else "",
             }
             for c in voice.by_engine(voice.offered(kind))
@@ -7349,6 +7351,7 @@ def voice_models(session: "Session") -> dict:
     kokoro = voice.kokoro_ready()
     phonon = voice.phonon_ready()
     moonshine = voice.moonshine_ready()
+    parakeet = voice.parakeet_ready()
 
     job = session.voice_job
     return {
@@ -9466,6 +9469,8 @@ def command(session: Session, body: dict, browser: str = "") -> dict:
             raise ValueError(voice.PHONON_HINT)
         if voice.is_moonshine(arg) and not voice.moonshine_ready():
             raise ValueError(voice.MOONSHINE_HINT)
+        if voice.is_parakeet(arg) and not voice.parakeet_ready():
+            raise ValueError(voice.PARAKEET_HINT)
         if getattr(voice, installed)(arg):
             ai.set_config_var(VOICE_SETTINGS[kind], arg)
             return voice_models(session)

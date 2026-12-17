@@ -1423,6 +1423,7 @@ def test_moonshine_without_its_package_says_how(moonshine, monkeypatch):
 def test_an_update_puts_moonshine_back_when_it_was_in(monkeypatch):
     from flash import updater
 
+    monkeypatch.setattr("platform.system", lambda: "Linux")
     found = types.SimpleNamespace()
     monkeypatch.setattr(
         "importlib.util.find_spec",

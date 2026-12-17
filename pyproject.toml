@@ -29,6 +29,9 @@ phonon = { file = ["requirements-phonon.txt"] }
 # Moonshine listening, which hears more accurately than Vosk:
 # pip install "flash[moonshine]".
 moonshine = { file = ["requirements-moonshine.txt"] }
+# Parakeet listening, the most accurate and quickest, on a Mac with Apple
+# silicon: pip install "flash[parakeet]".
+parakeet = { file = ["requirements-parakeet.txt"] }
 
 [project.scripts]
 flash = "flash.__main__:main"

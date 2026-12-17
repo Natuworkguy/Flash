@@ -1,7 +1,8 @@
 """Speech recognition and speech synthesis for voice mode.
 
-Both models run locally and are downloaded on first use: Vosk or
-Moonshine for listening and Piper or Kokoro for speaking. Nothing here
+Both models run locally and are downloaded on first use: Parakeet (on a
+Mac with Apple silicon), Moonshine or Vosk for listening, and Piper or
+Kokoro for speaking. Nothing here
 prints; the caller is handed progress and state through callbacks so the
 CLI keeps one voice for its output.
 """
@@ -13,6 +14,7 @@ import json
 import logging
 import math
 import os
+import platform
 import re
 import shutil
 import sys
@@ -66,6 +68,15 @@ MOONSHINE_PACKAGE = "moonshine-voice"
 MOONSHINE_HINT = (
     f"Moonshine listening needs the {MOONSHINE_PACKAGE} package. Install "
     f"it with `{_ADD} {MOONSHINE_PACKAGE}`."
+)
+PARAKEET_PACKAGE = "parakeet-mlx"
+PARAKEET_HINT = (
+    f"Parakeet listening needs the {PARAKEET_PACKAGE} package. Install "
+    f"it with `{_ADD} {PARAKEET_PACKAGE}`."
+)
+PARAKEET_NOT_HERE = (
+    "Parakeet runs on a Mac with Apple silicon. Pick another listening "
+    "model."
 )
 
 MIC_HINT = (
@@ -122,28 +133,44 @@ def _number(name: str, default: float, *, minimum: float) -> float:
         return default
 
 
-def vosk_model() -> str:
-    """Name of the model used for listening: a Vosk one, or Moonshine."""
+def default_listening() -> str:
+    """What listens when nothing is picked: Parakeet, the most accurate
+    and quickest, on a Mac with Apple silicon that has its package. The
+    small Vosk model everywhere else, and on such a Mac until Parakeet's
+    package is in, so voice mode never stops working for want of it."""
 
-    return _setting("VOICE_VOSK_MODEL", DEFAULT_VOSK_MODEL)
+    if parakeet_supported() and parakeet_ready():
+        return DEFAULT_PARAKEET
+    return DEFAULT_VOSK_MODEL
+
+
+def listening_picked() -> bool:
+    """Whether a listening model was picked, rather than the default."""
+
+    return bool(_setting("VOICE_VOSK_MODEL", ""))
+
+
+def vosk_model() -> str:
+    """Name of the model used for listening: Parakeet, Moonshine or a
+    Vosk one."""
+
+    return _setting("VOICE_VOSK_MODEL", default_listening())
+
+
+def is_vosk(name: str) -> bool:
+    return str(name or "").startswith("vosk")
 
 
 def wake_model() -> str:
     """The Vosk model that listens for "Hey Flash": the one in use, or,
-    while Moonshine listens, a Vosk model already here, the small one
-    first."""
+    while another engine listens, a Vosk model already here, the small
+    one first."""
 
     name = vosk_model()
-    if (
-        not is_moonshine(name)
-        and not is_extension(name)
-        and not apple_listen.is_apple(name)
-    ):
+    if is_vosk(name):
         return name
     for choice in LISTENING:
-        if not is_moonshine(choice.name) and listening_installed(
-            choice.name
-        ):
+        if is_vosk(choice.name) and listening_installed(choice.name):
             return choice.name
     return DEFAULT_VOSK_MODEL
 
@@ -322,6 +349,35 @@ def _moonshine_size(name: str) -> int:
     return sum(MOONSHINE_MODELS[name][1])
 
 
+# Parakeet hears the most accurately of all Flash offers, and the most
+# quickly: about 6% of words wrong on the public English benchmarks, near
+# the best open models many times its size, and it hears a whole sentence
+# in a blink on Apple silicon's GPU, through MLX. It runs only there. A
+# model is the MLX copy's two files, pinned to one revision, named
+# parakeet-<version>. "Hey Flash" stays with a Vosk model, as for
+# Moonshine.
+PARAKEET = "parakeet-"
+PARAKEET_BASE = "https://huggingface.co/mlx-community"
+PARAKEET_FILES = ("config.json", "model.safetensors")
+# Each one's repository, revision, and the size of each of its files, in
+# PARAKEET_FILES' order.
+PARAKEET_MODELS = {
+    f"{PARAKEET}v2": (
+        "parakeet-tdt-0.6b-v2", "8ae155301e23d820d82aa60d24817c900e69e487",
+        (36_176, 2_471_559_904),
+    ),
+    f"{PARAKEET}v3": (
+        "parakeet-tdt-0.6b-v3", "ed2b7e8c15f9aaa0b5772e2efb986255eaef7e15",
+        (244_093, 2_508_288_736),
+    ),
+}
+DEFAULT_PARAKEET = f"{PARAKEET}v2"
+
+
+def _parakeet_size(name: str) -> int:
+    return sum(PARAKEET_MODELS[name][2])
+
+
 # Vosk is trained on 16 kHz mono audio and resamples nothing itself.
 SAMPLE_RATE = 16000
 BLOCK_FRAMES = 1600  # 100 ms of audio per read
@@ -350,9 +406,17 @@ LISTENING = (
     Choice(f"{MOONSHINE}small", _moonshine_size(f"{MOONSHINE}small"),
            "Moonshine Small, the best balance"),
     Choice(f"{MOONSHINE}medium", _moonshine_size(f"{MOONSHINE}medium"),
-           "Moonshine Medium, the most accurate"),
+           "Moonshine Medium, its most accurate"),
     Choice("vosk-model-en-us-0.22", 1_913_365_522,
            "Vosk's largest, for strong machines"),
+)
+
+# Offered only on a Mac with Apple silicon, first, being the best.
+PARAKEET_CHOICES = (
+    Choice(DEFAULT_PARAKEET, _parakeet_size(DEFAULT_PARAKEET),
+           "Parakeet, the most accurate and quickest, in English"),
+    Choice(f"{PARAKEET}v3", _parakeet_size(f"{PARAKEET}v3"),
+           "Parakeet v3, as good in 25 European languages"),
 )
 
 # And to speak with: the best first, Phonon, then the second best, Kokoro,
@@ -477,9 +541,18 @@ def offered(kind: str) -> tuple[Choice, ...]:
     """Every model of KIND Settings offers: extensions' first, then
     Flash's own, then this Mac's Siri voices."""
 
-    return (*extension_choices(kind), *KINDS[kind],
+    return (*extension_choices(kind),
+            *(parakeet_choices() if kind == "listening" else ()),
+            *KINDS[kind],
             *(siri_choices() if kind == "speaking" else ()),
             *(apple_choices() if kind == "listening" else ()))
+
+
+def parakeet_choices() -> tuple:
+    """Parakeet's models, on a Mac with Apple silicon, the only kind of
+    machine MLX runs them on."""
+
+    return PARAKEET_CHOICES if parakeet_supported() else ()
 
 
 def apple_choices() -> list[Choice]:
@@ -506,7 +579,9 @@ def engine_of(name: str) -> str:
         return "Kokoro"
     if is_moonshine(name):
         return "Moonshine"
-    return "Vosk" if str(name or "").startswith("vosk") else "Piper"
+    if is_parakeet(name):
+        return "Parakeet"
+    return "Vosk" if is_vosk(name) else "Piper"
 
 
 def engine_label(name: str) -> str:
@@ -518,7 +593,8 @@ def engine_label(name: str) -> str:
     # The voices to speak with, ranked: the best, and the second best.
     ranked = {"Phonon": "Phonon, the best", "Kokoro": "Kokoro, second best",
               "Siri": "Siri, built into this Mac",
-              "Apple": "Apple, built into this Mac"}
+              "Apple": "Apple, built into this Mac",
+              "Parakeet": "Parakeet, the best"}
     return ranked.get(engine_of(name), engine_of(name))
 
 
@@ -598,11 +674,37 @@ def moonshine_ready() -> bool:
     return True
 
 
+def is_parakeet(name: str) -> bool:
+    return str(name or "").startswith(PARAKEET)
+
+
+def parakeet_supported() -> bool:
+    """Whether this is a Mac with Apple silicon, where MLX runs."""
+
+    return platform.system() == "Darwin" and platform.machine() == "arm64"
+
+
+def parakeet_ready() -> bool:
+    """Whether the package Parakeet runs on is installed. Only looked
+    for, not imported: MLX takes a moment to load."""
+
+    import importlib.util
+
+    try:
+        return importlib.util.find_spec("parakeet_mlx") is not None
+    except (ImportError, ValueError):
+        return False
+
+
 def listening_installed(name: str) -> bool:
     if apple_listen.is_apple(name):
         return apple_listen.available()
     if is_extension(name):
         return _extension_speech(name, "listening") is not None
+    if is_parakeet(name):
+        return name in PARAKEET_MODELS and all(
+            (MODELS_DIR / name / file).is_file() for file in PARAKEET_FILES
+        )
     if is_moonshine(name):
         return name in MOONSHINE_MODELS and all(
             (MODELS_DIR / name / file).is_file() for file in MOONSHINE_FILES
@@ -661,11 +763,10 @@ def missing_packages() -> list[str]:
         else ("ptts", PHONON_PACKAGE) if is_phonon(piper_voice())
         else ("piper", "piper-tts")
     )
-    # Vosk listens for "Hey Flash" even while Moonshine does the rest.
-    hearing = (
-        [("moonshine_voice", MOONSHINE_PACKAGE)]
-        if is_moonshine(vosk_model()) else []
-    )
+    # Vosk listens for "Hey Flash" even while Moonshine or Parakeet
+    # does the rest.
+    hearing = _hearing_package(vosk_model())
+    hearing = [hearing] if hearing else []
     for module, package in (
         ("vosk", "vosk"),
         *hearing,
@@ -682,10 +783,23 @@ def missing_packages() -> list[str]:
     return missing
 
 
+def _hearing_package(name: str) -> Optional[tuple[str, str]]:
+    """The module and package listening model NAME runs on, beside Vosk,
+    if it needs one."""
+
+    if is_moonshine(name):
+        return "moonshine_voice", MOONSHINE_PACKAGE
+    if is_parakeet(name):
+        return "parakeet_mlx", PARAKEET_PACKAGE
+    return None
+
+
 def install_hint() -> str:
     """How to install what voice mode is missing."""
 
     missing = missing_packages()
+    if PARAKEET_PACKAGE in missing:
+        return PARAKEET_HINT
     if MOONSHINE_PACKAGE in missing:
         return MOONSHINE_HINT
     if PHONON_PACKAGE in missing:
@@ -697,7 +811,8 @@ def listening_missing() -> list[str]:
     """What hearing alone still needs installed: no voice to speak with,
     and no sounddevice, since the page has the microphone."""
 
-    hearing = MOONSHINE_PACKAGE if is_moonshine(vosk_model()) else "vosk"
+    package = _hearing_package(vosk_model())
+    hearing = package[1] if package else "vosk"
     return [p for p in missing_packages() if p == hearing]
 
 
@@ -804,7 +919,8 @@ def ensure_models(
 def download_listening(
     name: str, on_progress: Progress, stop: Optional[threading.Event] = None,
 ) -> str:
-    """Fetch and unpack the Vosk model NAME, or fetch the Moonshine one.
+    """Fetch and unpack the Vosk model NAME, or fetch the Moonshine or
+    Parakeet one.
     Returns "" once it is in."""
 
     if listening_installed(name):
@@ -812,6 +928,8 @@ def download_listening(
 
     if is_moonshine(name):
         return _download_moonshine(name, on_progress, stop)
+    if is_parakeet(name):
+        return _download_parakeet(name, on_progress, stop)
 
     MODELS_DIR.mkdir(parents=True, exist_ok=True)
     archive = MODELS_DIR / f"{name}.zip"
@@ -951,6 +1069,39 @@ def _download_moonshine(
     return ""
 
 
+def _download_parakeet(
+    name: str, on_progress: Progress, stop: Optional[threading.Event] = None,
+) -> str:
+    """Fetch the files of the Parakeet model NAME not here yet, shown as
+    one download, each checked against the size it should be."""
+
+    if name not in PARAKEET_MODELS:
+        return f"{name!r} is not a Parakeet model Flash offers."
+    repo, revision, sizes = PARAKEET_MODELS[name]
+    folder = MODELS_DIR / name
+    base = f"{PARAKEET_BASE}/{repo}/resolve/{revision}"
+    total = sum(sizes)
+    done = 0
+    for file, file_size in zip(PARAKEET_FILES, sizes):
+        path = folder / file
+        if not path.is_file():
+            def overall(label: str, percent: int) -> None:
+                on_progress(label, min(100, int(
+                    (done + file_size * percent / 100) * 100 / total
+                )))
+
+            why = _download(f"{base}/{file}", path, "Parakeet", overall,
+                            stop)
+            if why:
+                return why
+            if path.stat().st_size != file_size:
+                path.unlink(missing_ok=True)
+                return (f"Parakeet's {file} did not arrive whole. Try the "
+                        "download again.")
+        done += file_size
+    return ""
+
+
 # The two kinds of model voice mode runs on, and the setting that names
 # the one in use of each.
 KINDS = {"listening": LISTENING, "speaking": SPEAKING}
@@ -1025,13 +1176,14 @@ def remove_listening(name: str) -> None:
     """Delete the listening model NAME, which must be one Settings
     offers."""
 
-    if name not in {c.name for c in LISTENING}:
+    if name not in {c.name for c in (*LISTENING, *PARAKEET_CHOICES)}:
         raise ValueError(f"{name!r} is not a listening model Flash offers")
-    if (is_moonshine(vosk_model()) and name == wake_model()
+    if (not is_vosk(vosk_model()) and name == wake_model()
             and listening_installed(name)):
         raise ValueError(
-            f"{name} listens for \"Hey Flash\" while Moonshine does the "
-            "rest. Pick a Vosk model first."
+            f"{name} listens for \"Hey Flash\" while "
+            f"{engine_of(vosk_model())} does the rest. Pick a Vosk model "
+            "first."
         )
     shutil.rmtree(MODELS_DIR / name, ignore_errors=True)
 
@@ -1152,9 +1304,11 @@ def _load_listener():
     keeping the old one.
     """
 
-    global _listener
+    return _load_vosk(vosk_model_dir())
 
-    directory = vosk_model_dir()
+
+def _load_vosk(directory: Path):
+    global _listener
 
     if _listener is None or _listener[0] != directory:
         import vosk
@@ -1301,6 +1455,148 @@ class MoonshineHearing:
             self._stream.close()
 
 
+# Parakeet's model is one, on the GPU: it hears one piece at a time.
+_parakeet = None
+_parakeet_lock = threading.Lock()
+# While someone talks, what they said so far is heard again after each
+# half second more of it. A stretch of speech is done at a pause, or once
+# it runs long, at the next quiet moment, and heard once more, whole: so
+# no stretch heard again is ever long, whatever the length of the turn.
+PARAKEET_LIVE_SECONDS = 0.5
+PARAKEET_PAUSE_SECONDS = 0.6
+PARAKEET_STRETCH_SECONDS = 15.0
+PARAKEET_LONGEST_SECONDS = 25.0
+
+
+def _load_parakeet():
+    """Load and cache the Parakeet model in use, as _load_listener does
+    Vosk's, in the half precision MLX runs it quickest in."""
+
+    global _parakeet
+
+    name = vosk_model()
+    if _parakeet is None or _parakeet[0] != name:
+        from parakeet_mlx import from_pretrained
+
+        _parakeet = (name, from_pretrained(str(MODELS_DIR / name)))
+
+    return _parakeet[1]
+
+
+def _parakeet_text(model, pcm: bytes) -> str:
+    """What was said in PCM, 16 kHz mono 16-bit, heard whole by MODEL."""
+
+    import mlx.core as mx
+    import numpy
+    from parakeet_mlx.audio import get_logmel
+
+    config = model.preprocessor_config
+    samples = numpy.frombuffer(pcm[:len(pcm) - len(pcm) % 2], dtype="<i2")
+    if len(samples) < max(config.hop_length, config.win_length):
+        return ""
+    audio = mx.array(samples.astype(numpy.float32) / 32768.0)
+    with _parakeet_lock:
+        # The spectrum in full precision, then the model's own.
+        mel = get_logmel(audio, config).astype(mx.bfloat16)
+        result = model.generate(mel)[0]
+    return " ".join(str(result.text or "").split())
+
+
+class ParakeetHearing:
+    """Hearing, with Parakeet: the words so far are the stretch being
+    said heard again as it grows, and each stretch is heard whole once
+    it is done."""
+
+    def __init__(self, model, live: bool = True) -> None:
+        self._model = model
+        self._live = live
+        self._said: list[str] = []
+        self._pcm = bytearray()
+        self._partial = ""
+        self._heard_upto = 0
+        self._spoke = False
+        self._quiet = 0.0
+        self._threshold = silence_threshold()
+
+    def _seconds(self, size: int) -> float:
+        return size / (SAMPLE_RATE * 2)
+
+    def _done(self) -> None:
+        """The stretch so far is over: hear it whole and keep it."""
+
+        if self._pcm and self._spoke:
+            piece = _parakeet_text(self._model, bytes(self._pcm))
+            if piece:
+                self._said.append(piece)
+        self._pcm = bytearray()
+        self._partial = ""
+        self._heard_upto = 0
+        self._spoke = False
+        self._quiet = 0.0
+
+    def _block(self, block: bytes) -> None:
+        self._pcm += block
+        loud = _level(block) >= self._threshold
+        self._spoke = self._spoke or loud
+        self._quiet = 0.0 if loud else self._quiet + self._seconds(
+            len(block))
+        if not self._spoke:
+            # Nothing said yet: none of the quiet before it is kept.
+            self._pcm = self._pcm[-int(SAMPLE_RATE * 2 * 0.3):]
+            return
+        length = self._seconds(len(self._pcm))
+        if (self._quiet >= PARAKEET_PAUSE_SECONDS
+                or (length >= PARAKEET_STRETCH_SECONDS and not loud)
+                or length >= PARAKEET_LONGEST_SECONDS):
+            self._done()
+        elif self._live and self._seconds(
+                len(self._pcm) - self._heard_upto) >= PARAKEET_LIVE_SECONDS:
+            self._heard_upto = len(self._pcm)
+            self._partial = _parakeet_text(self._model, bytes(self._pcm))
+
+    def feed(self, pcm: bytes) -> str:
+        step = BLOCK_FRAMES * 2
+        for start in range(0, len(pcm) - len(pcm) % 2, step):
+            self._block(pcm[start:start + step])
+        return self.words()
+
+    def words(self) -> str:
+        return " ".join(p for p in self.pieces() if p).strip()
+
+    def pieces(self) -> list[str]:
+        return [*self._said, self._partial]
+
+    def ended(self) -> list[str]:
+        self._done()
+        return list(self._said)
+
+    def final(self) -> str:
+        return " ".join(p for p in self.ended() if p).strip()
+
+    def close(self) -> None:
+        self._pcm = bytearray()
+
+
+def _fallback_hearing(live: bool, why: str):
+    """When Parakeet was only the default and will not load, Vosk hears
+    instead, the way it did before, if its small model is here."""
+
+    if listening_picked() or not is_parakeet(vosk_model()):
+        return None, why
+    if not listening_installed(DEFAULT_VOSK_MODEL):
+        return None, why
+    try:
+        import vosk
+
+        with _models_lock:
+            model = _load_vosk(vosk_model_dir(DEFAULT_VOSK_MODEL))
+    except Exception:  # noqa: BLE001
+        return None, why
+    logging.getLogger(__name__).warning(
+        "Parakeet could not listen (%s); Vosk is listening instead.", why)
+    return Hearing(vosk.KaldiRecognizer(model, SAMPLE_RATE), live=live), ""
+
+
 class ExtensionHearing:
     """Hearing through an extension's listening model: the audio is kept
     as it comes, and heard whole once the speaker stops, so there are no
@@ -1356,6 +1652,23 @@ def _hearing(live: bool = True):
             return None, (f"{vosk_model()} is not installed: its extension "
                           "is gone. Pick another listening model.")
         return ExtensionHearing(found), ""
+
+    if is_parakeet(vosk_model()):
+        if not parakeet_supported():
+            return None, PARAKEET_NOT_HERE
+        if vosk_model() not in PARAKEET_MODELS:
+            return None, (f"{vosk_model()} is not a Parakeet model Flash "
+                          "offers. Pick another listening model.")
+        try:
+            import parakeet_mlx  # noqa: F401
+        except Exception:  # noqa: BLE001
+            return _fallback_hearing(live, PARAKEET_HINT)
+        try:
+            with _models_lock:
+                return ParakeetHearing(_load_parakeet(), live=live), ""
+        except Exception as exc:  # noqa: BLE001
+            return _fallback_hearing(
+                live, f"could not load the listening model: {exc}")
 
     moonshine = is_moonshine(vosk_model())
     try:
