@@ -1,7 +1,6 @@
 # pylint: disable=C0114,C0115,C0116
 
 import base64
-import json
 import subprocess  # nosec B404
 import time
 from types import SimpleNamespace
@@ -22,7 +21,6 @@ def git(folder, *args):
 @pytest.fixture(autouse=True)
 def home(tmp_path, monkeypatch):
     monkeypatch.setattr(workbench, "_home", lambda: tmp_path / ".flash")
-    workbench._jwt_cache.clear()
     return tmp_path / ".flash"
 
 
@@ -192,86 +190,6 @@ def test_a_task_in_the_same_chat_keeps_it():
     assert first == again  # nosec B101
 
 
-def _key():
-    from cryptography.hazmat.primitives import serialization
-    from cryptography.hazmat.primitives.asymmetric import ec
-
-    key = ec.generate_private_key(ec.SECP256R1())
-    return key, key.private_bytes(
-        serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
-        serialization.NoEncryption()).decode()
-
-
-def test_push_setup_signs_a_token_apple_can_check(home):
-    from cryptography.hazmat.primitives import hashes
-    from cryptography.hazmat.primitives.asymmetric import ec
-    from cryptography.hazmat.primitives.asymmetric.utils import (
-        encode_dss_signature,
-    )
-
-    session = FakeSession()
-    key, pem = _key()
-    assert not run(session, "push-status")["ready"]  # nosec B101
-    with pytest.raises(workbench.WorkbenchError):
-        run(session, "push-setup", key="not a key")
-    status = run(session, "push-setup", key=pem, key_id="ABC123",
-                 team_id="TEAM1", topic="com.me.flash")
-    assert status["ready"]  # nosec B101
-    assert (home / "apns-key.p8").stat().st_mode & 0o777 == 0o600  # nosec
-    token = workbench._jwt(workbench.push_settings(), 1000.0)
-    head, claims, signature = token.split(".")
-    pad = lambda s: base64.urlsafe_b64decode(s + "=" * (-len(s) % 4))  # noqa
-    assert json.loads(pad(head)) == {"alg": "ES256", "kid": "ABC123"}  # nosec
-    assert json.loads(pad(claims)) == {"iss": "TEAM1", "iat": 1000}  # nosec
-    raw = pad(signature)
-    key.public_key().verify(
-        encode_dss_signature(int.from_bytes(raw[:32], "big"),
-                             int.from_bytes(raw[32:], "big")),
-        f"{head}.{claims}".encode(), ec.ECDSA(hashes.SHA256()))
-
-
-def test_notes_are_pushed_and_gone_phones_forgotten(monkeypatch):
-    session = FakeSession()
-    _, pem = _key()
-    run(session, "push-setup", key=pem, key_id="K", team_id="T",
-        topic="com.me.flash")
-    run(session, "push-register", token="ab" * 32, env="development",
-        name="Phone", server="home")
-    workbench.push_register({"token": "cd" * 32}, "dev2")
-    assert len(run(session, "push-status")["devices"]) == 2  # nosec B101
-    sent = []
-
-    def send_one(kept, device, body, now):
-        sent.append((device["token"][:2], body))
-        return 200 if device["token"].startswith("ab") else 410
-
-    monkeypatch.setattr(workbench, "_send_one", send_one)
-    assert workbench.push({"kind": "ask", "title": "Allow?",
-                           "text": "rm -rf build", "chat": "c9"}) == 1
-    body = sent[0][1]
-    assert body["aps"]["category"] == "flash.ask"  # nosec B101
-    assert body["aps"]["thread-id"] == "c9"  # nosec B101
-    assert body["server"] == "home"  # nosec B101
-    assert [d["device"] for d in workbench.push_status()["devices"]
-            ] == ["dev1"]  # nosec B101
-    # The same phone registering again replaces its old token.
-    run(session, "push-register", token="ef" * 32)
-    assert len(workbench.push_settings()["devices"]) == 1  # nosec B101
-    run(session, "push-unregister")
-    assert workbench.push_settings()["devices"] == []  # nosec B101
-
-
-def test_a_phone_only_hears_of_chats_it_may_see(monkeypatch):
-    _, pem = _key()
-    workbench.push_setup({"key": pem, "key_id": "K", "team_id": "T",
-                          "topic": "t"})
-    workbench.push_register({"token": "ab" * 32}, "d1", "sam")
-    workbench.push_register({"token": "cd" * 32}, "d2", "")
-    monkeypatch.setattr(workbench, "_send_one", lambda *a: 200)
-    may = lambda device, note: device.get("person") != "sam"  # noqa: E731
-    assert workbench.push({"title": "x", "chat": "c1"}, may=may) == 1  # nosec
-
-
 def test_the_hub_tells_listeners_of_each_note():
     hub = web.Hub()
     heard = []
@@ -292,46 +210,3 @@ def test_mermaid_is_handed_to_a_phone():
 def test_members_of_a_team_cant_use_them():
     with pytest.raises(ValueError):
         web._member_may("git-commit", "", {})
-
-
-def test_a_relay_takes_notes_without_an_apple_key(monkeypatch):
-    session = FakeSession()
-    with pytest.raises(workbench.WorkbenchError):
-        run(session, "push-relay", relay="https://relay.example")
-    status = run(session, "push-relay", relay="https://relay.example/mine")
-    assert status["relay"] == "https://relay.example/mine"  # nosec B101
-    assert not status["ready"]  # nosec B101  (no Apple key needed)
-    note = {"kind": "reply", "title": "Fix login", "text": "Done, it works",
-            "chat": "c4"}
-    made = workbench.relay_message(note, workbench.push_settings())
-    assert made["url"] == "https://relay.example"  # nosec B101
-    assert made["json"]["topic"] == "mine"  # nosec B101
-    assert made["json"]["click"] == "flash://chat/c4"  # nosec B101
-    # What Flash wrote stays off the relay unless asked for.
-    assert made["json"]["message"] == "Flash replied."  # nosec B101
-    run(session, "push-relay", relay_text=True, relay_token="tk")
-    kept = workbench.push_settings()
-    assert workbench.relay_message(note, kept)["json"]["message"] == \
-        "Done, it works"  # nosec B101
-    posted = []
-
-    class Answer:
-        status = 200
-
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *exc):
-            return False
-
-    def urlopen(request, timeout):
-        posted.append((request.full_url, request.get_header("Authorization"),
-                       json.loads(request.data)))
-        return Answer()
-
-    monkeypatch.setattr(workbench.urllib.request, "urlopen", urlopen)
-    assert workbench.push(note) == 1  # nosec B101
-    assert posted[0][:2] == ("https://relay.example", "Bearer tk")  # nosec
-    assert run(session, "push-status")["relay_token"] is True  # nosec
-    run(session, "push-relay", relay="")
-    assert workbench.push(note) == 0  # nosec B101

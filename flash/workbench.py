@@ -1,6 +1,6 @@
 """What a phone works with besides chats: the code a chat changed (git),
-the files in its folder, a board of cards, tasks that run on a schedule,
-and notifications pushed to the phone while its app is closed.
+the files in its folder, a board of cards and tasks that run on a
+schedule.
 
 The folder of a chat is its worktree, else its project's folder, else the
 folder Flash runs in. Git is the user's own: commits carry their own name
@@ -9,10 +9,7 @@ and settings, and a push goes where the branch already pushes.
 The board and the tasks are kept in ~/.flash/board.json and
 ~/.flash/tasks.json. A task is a message sent at the times its schedule
 names ("every weekday at 9", or a cron line), in a new chat each time or
-in the same one. Pushes go through Apple's push service with the user's
-own key (~/.flash/apns-key.p8), set up from the phone, which needs a paid
-developer account; or, without one, through a relay: a topic on a relay
-server that a relay app on the phone subscribes to.
+in the same one.
 """
 
 from __future__ import annotations
@@ -20,12 +17,9 @@ from __future__ import annotations
 import base64
 import json
 import os
-import shutil
 import subprocess  # nosec B404
 import threading
 import time
-import urllib.parse
-import urllib.request
 import uuid
 from collections.abc import Callable
 from pathlib import Path
@@ -33,7 +27,7 @@ from typing import Any, Optional
 
 from . import cron, workspace
 
-PREFIXES = ("git-", "files", "file-read", "board", "task", "push-", "asset")
+PREFIXES = ("git-", "files", "file-read", "board", "task", "asset")
 
 GIT_SECONDS = 30
 PUSH_SECONDS = 120
@@ -463,291 +457,10 @@ def _tick(session: Any) -> None:
                                  f"{task.get('name')}: {exc}")
 
 
-# Push ------------------------------------------------------------------------
-
-
-def push_settings() -> dict:
-    kept = _read("push.json", {})
-    return {"key_id": str(kept.get("key_id") or ""),
-            "team_id": str(kept.get("team_id") or ""),
-            "topic": str(kept.get("topic") or ""),
-            "devices": [d for d in kept.get("devices") or []
-                        if isinstance(d, dict) and d.get("token")],
-            "relay": str(kept.get("relay") or ""),
-            "relay_token": str(kept.get("relay_token") or ""),
-            "relay_text": bool(kept.get("relay_text"))}
-
-
-def _key_path() -> Path:
-    return _home() / "apns-key.p8"
-
-
-def push_status() -> dict:
-    kept = push_settings()
-    return {"ready": bool(kept["key_id"] and kept["team_id"]
-                          and kept["topic"] and _key_path().is_file()),
-            "key_id": kept["key_id"], "team_id": kept["team_id"],
-            "topic": kept["topic"],
-            "devices": [{"name": d.get("name", ""), "env": d.get("env", ""),
-                         "device": d.get("device", "")}
-                        for d in kept["devices"]],
-            "relay": kept["relay"], "relay_text": kept["relay_text"],
-            "relay_token": bool(kept["relay_token"])}
-
-
-def push_setup(body: dict) -> dict:
-    key = str(body.get("key") or "")
-    kept = push_settings()
-    if key:
-        if "PRIVATE KEY" not in key:
-            raise WorkbenchError("That isn't a push key (.p8) file.")
-        path = _key_path()
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(key, encoding="utf-8")
-        os.chmod(path, 0o600)
-    for field in ("key_id", "team_id", "topic"):
-        if body.get(field):
-            kept[field] = _plain(body[field], 100)
-    _write("push.json", kept)
-    _jwt_cache.clear()
-    return push_status()
-
-
-def push_register(body: dict, device: str, person: str = "") -> dict:
-    token = "".join(ch for ch in str(body.get("token") or "")
-                    if ch in "0123456789abcdefABCDEF")
-    if len(token) < 32:
-        raise WorkbenchError("That isn't a push token.")
-    with _lock:
-        kept = push_settings()
-        kept["devices"] = [d for d in kept["devices"]
-                           if d.get("token") != token
-                           and not (device and d.get("device") == device)]
-        kept["devices"].append({
-            "token": token, "device": device,
-            "env": "development" if body.get("env") == "development"
-            else "production",
-            "name": _plain(body.get("name"), 60), "person": person,
-            "server": _plain(body.get("server"), 60), "at": time.time()})
-        if body.get("topic") and not kept["topic"]:
-            kept["topic"] = _plain(body["topic"], 100)
-        _write("push.json", kept)
-    return push_status()
-
-
-def push_unregister(device: str, token: str = "") -> dict:
-    with _lock:
-        kept = push_settings()
-        kept["devices"] = [d for d in kept["devices"]
-                           if not ((device and d.get("device") == device)
-                                   or (token and d.get("token") == token))]
-        _write("push.json", kept)
-    return push_status()
-
-
-_jwt_cache: dict = {}
-
-
-def _b64(data: bytes) -> str:
-    return base64.urlsafe_b64encode(data).rstrip(b"=").decode()
-
-
-def raw_signature(der: bytes) -> bytes:
-    """An ECDSA signature as DER, made the 64 bytes a JWT carries."""
-
-    from cryptography.hazmat.primitives.asymmetric.utils import (
-        decode_dss_signature,
-    )
-
-    r, s = decode_dss_signature(der)
-    return r.to_bytes(32, "big") + s.to_bytes(32, "big")
-
-
-def _jwt(kept: dict, now: float) -> str:
-    made = _jwt_cache.get("token")
-    if made and now - _jwt_cache.get("at", 0) < 40 * 60:
-        return made
-    from cryptography.hazmat.primitives import hashes, serialization
-    from cryptography.hazmat.primitives.asymmetric import ec
-
-    key = serialization.load_pem_private_key(_key_path().read_bytes(),
-                                             password=None)
-    if not isinstance(key, ec.EllipticCurvePrivateKey):
-        raise WorkbenchError("That push key isn't an Apple push key.")
-    head = _b64(json.dumps({"alg": "ES256", "kid": kept["key_id"]}).encode())
-    claims = _b64(json.dumps({"iss": kept["team_id"],
-                              "iat": int(now)}).encode())
-    signed = key.sign(f"{head}.{claims}".encode(), ec.ECDSA(hashes.SHA256()))
-    token = f"{head}.{claims}.{_b64(raw_signature(signed))}"
-    _jwt_cache.update(token=token, at=now)
-    return token
-
-
-CATEGORIES = {"ask": "flash.ask", "reply": "flash.reply"}
-
-
-def payload(note: dict, server: str = "") -> dict:
-    alert = {"title": note.get("title") or "Flash",
-             "body": note.get("text") or ""}
-    aps: dict = {"alert": alert, "sound": "default"}
-    if note.get("kind") in CATEGORIES:
-        aps["category"] = CATEGORIES[note["kind"]]
-    if note.get("chat"):
-        aps["thread-id"] = note["chat"]
-    return {"aps": aps, "chat": note.get("chat", ""), "server": server,
-            "kind": note.get("kind", "")}
-
-
-def _send_one(kept: dict, device: dict, body: dict, now: float) -> int:
-    host = ("api.sandbox.push.apple.com" if device.get("env") == "development"
-            else "api.push.apple.com")
-    curl = shutil.which("curl")
-    if not curl:
-        raise WorkbenchError("Pushing needs curl on this computer.")
-    done = subprocess.run(  # nosec B603
-        [curl, "-sS", "--http2", "-o", os.devnull, "-w", "%{http_code}",
-         "-H", f"authorization: bearer {_jwt(kept, now)}",
-         "-H", f"apns-topic: {kept['topic']}",
-         "-H", "apns-push-type: alert", "-H", "apns-priority: 10",
-         "--data-binary", "@-",
-         f"https://{host}/3/device/{device['token']}"],
-        input=json.dumps(body), capture_output=True, text=True, timeout=20)
-    try:
-        return int(done.stdout.strip()[-3:])
-    except ValueError:
-        return 0
-
-
-def push(note: dict, now: Optional[float] = None,
-         may: Optional[Callable[[dict, dict], bool]] = None) -> int:
-    """NOTE pushed to every phone that asked for them and MAY see it, and
-    to the relay when one is set; how many took it. A phone Apple says is
-    gone is forgotten."""
-
-    kept = push_settings()
-    sent = 0
-    if kept["relay"] and (may is None or may({}, note)):
-        sent += relay(note, kept)
-    if not push_status()["ready"]:
-        return sent
-    now = time.time() if now is None else now
-    gone = []
-    for device in kept["devices"]:
-        if may is not None and not may(device, note):
-            continue
-        try:
-            code = _send_one(kept, device, payload(note, device.get("server",
-                                                                    "")), now)
-        except (OSError, subprocess.SubprocessError, WorkbenchError,
-                ValueError):
-            continue
-        if code == 200:
-            sent += 1
-        elif code in (400, 410):
-            gone.append(device["token"])
-    for token in gone:
-        push_unregister("", token)
-    return sent
-
-
-# A relay ---------------------------------------------------------------------
-# Without an Apple developer account an app can't be pushed to. A relay can:
-# Flash sends each note to a topic on a relay server, and a relay app on the
-# phone that subscribes to that topic shows it; tapping it opens Flash.
-
-RELAY_SECONDS = 15
-TAGS = {"ask": ["question"], "reply": ["speech_balloon"], "call": ["phone"]}
-
-
-def relay_setup(body: dict) -> dict:
-    """The relay's address (https://server/topic), whether notes carry
-    what Flash wrote or only what happened, and its access token if the
-    topic is protected. An empty address turns it off."""
-
-    with _lock:
-        kept = push_settings()
-        if "relay" in body:
-            address = str(body.get("relay") or "").strip()
-            if address:
-                parsed = urllib.parse.urlsplit(address)
-                if parsed.scheme not in ("https", "http") or not \
-                        parsed.netloc or parsed.path.strip("/") == "":
-                    raise WorkbenchError(
-                        "A relay address looks like https://server/topic.")
-            kept["relay"] = address
-        if "relay_text" in body:
-            kept["relay_text"] = bool(body["relay_text"])
-        if "relay_token" in body:
-            kept["relay_token"] = str(body["relay_token"] or "").strip()
-        _write("push.json", kept)
-    return push_status()
-
-
-def relay_message(note: dict, kept: dict) -> dict:
-    """What goes to the relay for NOTE: a server, a topic and the JSON."""
-
-    parsed = urllib.parse.urlsplit(kept["relay"])
-    topic = parsed.path.strip("/").split("/")[-1]
-    title = note.get("title") or "Flash"
-    text = note.get("text") or ""
-    if not kept["relay_text"] or not text:
-        text = {"ask": "Flash is asking you something.",
-                "reply": "Flash replied."}.get(note.get("kind", ""),
-                                               "Flash has something for you.")
-    body = {"topic": topic, "title": title, "message": text,
-            "tags": TAGS.get(note.get("kind", ""), [])}
-    if note.get("chat"):
-        body["click"] = f"flash://chat/{note['chat']}"
-    root = urllib.parse.urlunsplit((parsed.scheme, parsed.netloc, "", "",
-                                    ""))
-    return {"url": root, "json": body}
-
-
-def relay(note: dict, kept: Optional[dict] = None) -> int:
-    """NOTE sent to the relay: 1 if it took it."""
-
-    kept = push_settings() if kept is None else kept
-    if not kept["relay"]:
-        return 0
-    made = relay_message(note, kept)
-    request = urllib.request.Request(  # nosec B310: an address he set
-        made["url"], data=json.dumps(made["json"]).encode(),
-        headers={"Content-Type": "application/json",
-                 **({"Authorization": f"Bearer {kept['relay_token']}"}
-                    if kept["relay_token"] else {})},
-        method="POST")
-    try:
-        with urllib.request.urlopen(  # nosec B310
-                request, timeout=RELAY_SECONDS) as answer:
-            return 1 if 200 <= answer.status < 300 else 0
-    except (OSError, ValueError):
-        return 0
-
-
-def _may_see(session: Any) -> Callable[[dict, dict], bool]:
-    """Whether a phone may be told of a note: a team's member only of the
-    chats they may see."""
-
-    from . import people
-
-    def may(device: dict, note: dict) -> bool:
-        chat = session.chats.get(str(note.get("chat") or ""))
-        if chat is None or not people.enabled():
-            return True
-        return people.can_see(chat.owner, chat.shared,
-                              device.get("person") or people.OWNER)
-
-    return may
-
-
 # Started with the server -----------------------------------------------------
 
 
 def start(session: Any) -> None:
-    may = _may_see(session)
-    session.hub.listeners.append(lambda note: threading.Thread(
-        target=push, args=(note,), kwargs={"may": may}, daemon=True,
-        name="push").start())
     threading.Thread(target=_tick, args=(session,), daemon=True,
                      name="tasks").start()
 
@@ -770,23 +483,6 @@ def command(session: Any, name: str, arg: str, chat_id: str, body: dict,
         return _board_command(session, name, arg, body)
     if name.startswith("task"):
         return _task_command(session, name, arg, body)
-    if name.startswith("push-"):
-        if name == "push-status":
-            return push_status()
-        if name == "push-setup":
-            return push_setup(body)
-        if name == "push-relay":
-            return relay_setup(body)
-        if name == "push-register":
-            return push_register(body, device(), person)
-        if name == "push-unregister":
-            return push_unregister(device(), str(body.get("token") or ""))
-        if name == "push-test":
-            sent = push({"kind": "notify", "title": "Flash",
-                         "text": "Notifications reach this phone."})
-            return {"sent": sent, **push_status()}
-        raise WorkbenchError("No such push step.")
-
     folder = folder_of(session, chat_id)
     if name == "files":
         return files(folder, arg, bool(body.get("hidden")))

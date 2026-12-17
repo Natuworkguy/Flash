@@ -10333,7 +10333,6 @@ MEMBER_COMMANDS = {
     "profile-save", "memory-preview", "memory-import", "memory-add",
     "memory-edit", "memory-forget", "context", "chat-json", "project-new",
     "project-update", "project-delete", "project-share", "dirs",
-    "push-register", "push-unregister",
 }
 MEMBER_PREFIXES = ("course",)
 # Asked with nothing more than their name, these only read, for the page
