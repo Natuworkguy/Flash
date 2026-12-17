@@ -347,3 +347,75 @@ def test_each_spark_writes_in_its_own_hand(tmp_path, monkeypatch):
         a, b = [i["strokes"] for i in whiteboard.state()["items"]]
     assert a != b  # nosec B101
     assert whiteboard.team_board("t1") == "team-t1"  # nosec B101
+
+
+_ROCKET = [
+    {"name": "body", "shape": "polygon",
+     "points": [[50, 0], [80, 40], [80, 160], [20, 160], [20, 40]]},
+    {"name": "window", "shape": "circle", "x": 50, "y": 75, "r": 22},
+    {"name": "left fin", "shape": "polygon", "points": [[20, 120], [0, 170], [20, 160]]},
+    {"name": "right fin", "shape": "polygon", "points": [[80, 120], [100, 170], [80, 160]]},
+    {"name": "flame", "shape": "curve", "color": "clay",
+     "points": [[35, 160], [42, 190], [50, 175], [58, 195], [65, 160]]},
+]
+
+
+def _held(inner, outer):
+    a, b = whiteboard.bounds(inner), whiteboard.bounds(outer)
+    return a[0] >= b[0] and a[1] >= b[1] and a[2] <= b[2] and a[3] <= b[3]
+
+
+def test_a_rocket_is_drawn_in_named_parts_and_words_go_in_its_window(tmp_path, monkeypatch):
+    _fresh(tmp_path, monkeypatch)
+    whiteboard.notes("Launch day", [{"heading": "Plan", "points": ["Fuel", "Go"]}])
+    said = whiteboard.tool(action="sketch", parts=_ROCKET, w=220)
+    assert "window" in said and "Error" not in said  # nosec B101
+    window = whiteboard._targets("window")
+    assert len(window) == 1 and window[0]["name"] == "window"  # nosec B101
+    said = whiteboard.tool(action="write", text="Hi Nathan", inside="window")
+    assert "inside" in said and "Error" not in said  # nosec B101
+    words = [i for i in whiteboard._load()["items"] if i.get("inside") == window[0]["id"]]
+    assert words and _held(words, window)  # nosec B101
+    assert not boardart.overlaps()  # nosec B101
+    assert "inside " + window[0]["id"] in whiteboard.read()  # nosec B101
+    # The rocket moves, and its words go with it.
+    whiteboard.tool(action="change", id=window[0]["group"], dx=300, dy=40)
+    assert _held(words, whiteboard._targets("window"))  # nosec B101
+
+
+def test_misplaced_words_move_into_the_window_in_one_step(tmp_path, monkeypatch):
+    _fresh(tmp_path, monkeypatch)
+    whiteboard.tool(action="sketch", parts=_ROCKET, w=220)
+    whiteboard.tool(action="write", text="Crew of three")
+    line = whiteboard._targets("Crew of three")
+    said = whiteboard.tool(action="change", id=line[0]["id"], inside="window")
+    assert "Error" not in said and "inside" in said  # nosec B101
+    assert _held(whiteboard._targets(line[0]["id"]), whiteboard._targets("window"))  # nosec B101
+
+
+def test_words_go_at_an_exact_spot(tmp_path, monkeypatch):
+    _fresh(tmp_path, monkeypatch)
+    whiteboard.tool(action="sketch", parts=_ROCKET, w=220)
+    said = whiteboard.tool(action="write", text="Here", x=400, y=500)
+    x0, y0, _, _ = whiteboard.bounds(whiteboard._targets("Here"))
+    assert "Error" not in said and abs(x0 - 400) < 6 and abs(y0 - 500) < 8  # nosec B101
+
+
+def test_words_and_lines_are_replaced_where_they_are(tmp_path, monkeypatch):
+    _fresh(tmp_path, monkeypatch)
+    whiteboard.tool(action="sketch", parts=_ROCKET, w=220)
+    whiteboard.tool(action="write", text="Hi", inside="window")
+    window = whiteboard._targets("window")[0]
+    said = whiteboard.tool(action="replace", id="window", text="Bye")
+    inside = [i for i in whiteboard._load()["items"] if i.get("inside") == window["id"]]
+    assert "Error" not in said and [i["text"] for i in inside] == ["Bye"]  # nosec B101
+    whiteboard.tool(action="draw", shape="arrow", points=[[0, 600], [100, 600]])
+    arrow = whiteboard._load()["items"][-1]
+    said = whiteboard.tool(action="change", id=arrow["id"], points=[[0, 700], [100, 650]])
+    after = whiteboard._targets(arrow["id"])[0]
+    assert "Error" not in said and whiteboard.bounds([after])[1] > 640  # nosec B101
+    whiteboard.write("First line of a note\nSecond line")
+    group = whiteboard._load()["items"][-1]["group"]
+    said = whiteboard.tool(action="change", id=group, text="One new line")
+    left = [i for i in whiteboard._load()["items"] if i.get("group") == group and i.get("text")]
+    assert "Error" not in said and [i["text"] for i in left] == ["One new line"]  # nosec B101

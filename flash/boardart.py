@@ -137,7 +137,7 @@ def overlaps(skip: set = frozenset()) -> list[tuple[str, str]]:
     boxes = {i["id"]: wb.bounds([i]) for i in items}
     together = set()
     for i in items:
-        for k in ("in", "under", "on"):
+        for k in ("in", "under", "on", "inside"):
             if i.get(k):
                 together.add(frozenset((i["id"], i[k])))
         for end in i.get("link") or []:
@@ -227,9 +227,11 @@ def _onto_sheet(y: float, h: float) -> float:
 
 
 def place(art: Art, near: Any = None, by: str = "flash", what: str = "drawing",
-          max_w: Optional[float] = None) -> tuple[str, list[dict]]:
-    """Put ART on the board in free space; its pieces become items, one
-    group. Returns the group's name and the items."""
+          max_w: Optional[float] = None, at: Optional[tuple] = None
+          ) -> tuple[str, list[dict]]:
+    """Put ART on the board in free space, or with its top left at AT
+    exactly; its pieces become items, one group. Returns the group's
+    name and the items."""
 
     x0, y0, x1, y1 = art.bounds()
     w, h = x1 - x0, y1 - y0
@@ -237,8 +239,11 @@ def place(art: Art, near: Any = None, by: str = "flash", what: str = "drawing",
     left, room = wb._room()
     limit = max_w or room
     shrink = min(1.0, limit / max(w, 1.0))
-    x, y, s = spot(w * shrink, h * shrink, near)
-    s *= shrink
+    if at is not None:
+        x, y, s = float(at[0]), float(at[1]), 1.0
+    else:
+        x, y, s = spot(w * shrink, h * shrink, near)
+        s *= shrink
     made: list[dict] = []
     ids: dict[int, str] = {}
     for n, pc in enumerate(art.pieces):
@@ -252,7 +257,7 @@ def place(art: Art, near: Any = None, by: str = "flash", what: str = "drawing",
             bx, by_, size = meta["base"]
             item["base"] = [round(x + (bx - x0) * s, 1), round(y + (by_ - y0) * s, 1),
                             round(size * s, 2)]
-        for k in ("shape", "head", "words"):
+        for k in ("shape", "head", "words", "name"):
             if k in meta:
                 item[k] = meta[k]
         if "alpha" in meta:
@@ -264,6 +269,8 @@ def place(art: Art, near: Any = None, by: str = "flash", what: str = "drawing",
             item["in"] = ids[meta["in_"]]
         if "on_" in meta:
             item["on"] = ids[meta["on_"]]
+        if "inside_" in meta:
+            item["inside"] = ids[meta["inside_"]]
         if "link_" in meta:
             item["link"] = [ids[meta["link_"][0]], ids[meta["link_"][1]]]
     group = wb._group(made)
@@ -999,9 +1006,32 @@ def _preset(name: str) -> list[list[list[float]]]:
 
 
 def sketch(shape: str = "", strokes: Any = None, w: Any = None, label: str = "",
-           color: str = "ink", near: Any = None, by: str = "flash") -> str:
-    """A freehand drawing: a simple named one, or STROKES (lists of [x, y]
-    in any units, scaled to W wide), in free space."""
+           color: str = "ink", near: Any = None, by: str = "flash",
+           parts: Any = None, x: Any = None, y: Any = None) -> str:
+    """A freehand drawing: a simple named one, STROKES (lists of [x, y]
+    in any units, scaled to W wide), or PARTS, a drawing of as many shapes
+    and paths as it needs, each its own item and named if given a name.
+    It goes in free space, or with its top left at X, Y exactly."""
+
+    at = (float(x), float(y)) if _is_num(x) and _is_num(y) else None
+    color = color if color in wb.COLORS else "ink"
+    if parts:
+        if not isinstance(parts, list):
+            raise wb.BoardError("parts is a list of shapes.")
+        with wb._lock:
+            board = wb._load()
+            board["open"] = True
+            art = _drawing(parts, w, color, label)
+            group, made = place(art, near, by, "drawing", at=at)
+            wb._save()
+            named = [f"{i['name']} {i['id']}" for i in made if i.get("name")]
+            said = f"Drew it as {group} {wb._where(made)}, {len(made)} items"
+            if named:
+                said += ". Parts: " + ", ".join(named[:24])
+            clash = [p for p in overlaps() if p[0] in _ids(made) or p[1] in _ids(made)]
+            if clash:
+                said += f". It overlaps {_pairs(clash)}"
+            return said + "."
 
     raw = []
     for st in strokes or []:
@@ -1018,7 +1048,6 @@ def sketch(shape: str = "", strokes: Any = None, w: Any = None, label: str = "",
     span = max(max(xs) - min(xs), max(ys) - min(ys), 1.0)
     size = float(w) if _is_num(w) else 120.0
     k = max(20.0, min(600.0, size)) / span
-    color = color if color in wb.COLORS else "ink"
     with wb._lock:
         board = wb._load()
         board["open"] = True
@@ -1030,9 +1059,194 @@ def sketch(shape: str = "", strokes: Any = None, w: Any = None, label: str = "",
             x0, _, x1, y1 = art.bounds()
             lw = handwriting.width(label, NODE_TEXT)
             art.words(label, (x0 + x1) / 2 - lw / 2, y1 + 24, NODE_TEXT, color)
-        group, made = place(art, near, by, "sketch")
+        group, made = place(art, near, by, "sketch", at=at)
         wb._save()
         return f"Drew the sketch as {group} {wb._where(made)}."
+
+
+# --- Words inside a shape ----------------------------------------------------------
+
+
+ROUND = ("circle", "ellipse", "round", "oval", "arc")
+
+
+def _is_round(items: list[dict]) -> bool:
+    return len(items) == 1 and (items[0].get("shape") in ROUND
+                                or items[0].get("kind") == "circle")
+
+
+def fit(text: str, box: tuple, round_: bool = False, size: Optional[float] = None
+        ) -> tuple[list[tuple[str, float, float]], float]:
+    """TEXT laid out in the middle of BOX (left, top, right, bottom),
+    wrapped to its width and made smaller until it fits: each line with
+    the x and baseline it starts at, and the size used. A round shape
+    keeps the words to the square inside it."""
+
+    x0, y0, x1, y1 = box
+    cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+    w, h = x1 - x0, y1 - y0
+    if round_:
+        w, h = w * 0.7, h * 0.7
+    w, h = max(8.0, w - 8), max(6.0, h - 6)
+    size = float(size) if _is_num(size) else wb.SIZES["text"]
+    size = max(4.0, min(size, h / 1.35))
+    while True:
+        lines = handwriting.wrap(text, size, w) or [text]
+        tw = max(handwriting.width(ln, size) for ln in lines)
+        th = len(lines) * size * 1.4
+        if (tw <= w and th <= h) or size <= 4.0:
+            break
+        size = max(4.0, size * 0.9)
+    top = cy - th / 2
+    out = []
+    for j, ln in enumerate(lines):
+        lw = handwriting.width(ln, size)
+        out.append((ln, cx - lw / 2, top + j * size * 1.4 + size * 1.1))
+    return out, size
+
+
+def words_inside(target: list[dict], text: str, color: str = "ink",
+                 by: str = "flash", size: Optional[float] = None,
+                 group: Optional[str] = None) -> tuple[list[dict], float]:
+    """TEXT written in the middle of TARGET (a shape, a drawing's part or
+    a whole drawing), sized to fit. The words ride along when it moves."""
+
+    text = handwriting.plain(str(text or "").strip())
+    if not text:
+        raise wb.BoardError("Nothing to write.")
+    laid, used = fit(text, wb.bounds(target), _is_round(target), size)
+    made = []
+    for ln, x, y in laid:
+        strokes, _ = handwriting.write(ln, x, y, used, wb._seed(ln))
+        item = wb._add("label", strokes, by=by, text=ln, color=color,
+                       pen=1.4 if used >= 11 else 1.1)
+        item["base"] = [round(x, 1), round(y, 1), round(used, 2)]
+        if len(target) == 1:
+            item["inside"] = target[0]["id"]
+        if group:
+            item["group"] = group
+        made.append(item)
+    return made, used
+
+
+# --- Drawings built from parts -----------------------------------------------------
+
+
+def _curve(points: list, closed: bool = False) -> list[list[float]]:
+    """A smooth curve through POINTS."""
+
+    pts = list(points) + ([points[0], points[1], points[2]] if closed and len(points) > 2 else [])
+    if len(pts) < 3:
+        return [list(p) for p in pts]
+    ext = [pts[0]] + pts + [pts[-1]]
+    out = []
+    for i in range(1, len(ext) - 2):
+        p0, p1, p2, p3 = ext[i - 1], ext[i], ext[i + 1], ext[i + 2]
+        for k in range(8):
+            t = k / 8
+            out.append([0.5 * ((2 * p1[j]) + (-p0[j] + p2[j]) * t
+                               + (2 * p0[j] - 5 * p1[j] + 4 * p2[j] - p3[j]) * t * t
+                               + (-p0[j] + 3 * p1[j] - 3 * p2[j] + p3[j]) * t ** 3)
+                        for j in (0, 1)])
+    out.append(list(pts[-2] if closed else pts[-1]))
+    return out
+
+
+def _arc(cx: float, cy: float, rx: float, ry: float, a0: float, a1: float
+         ) -> list[list[float]]:
+    steps = max(6, int(abs(a1 - a0) / 8))
+    return [[cx + rx * math.cos(math.radians(a0 + (a1 - a0) * k / steps)),
+             cy + ry * math.sin(math.radians(a0 + (a1 - a0) * k / steps))]
+            for k in range(steps + 1)]
+
+
+def _part_shape(part: dict) -> tuple[str, list[list[list[float]]]]:
+    """A part's shape and its outline in the drawing's own units: one or
+    more lists of [x, y]."""
+
+    shape = str(part.get("shape") or part.get("kind") or "path").strip().lower()
+    shape = {"rect": "box", "rectangle": "box", "square": "box", "oval": "ellipse",
+             "polyline": "path", "triangle": "polygon", "ring": "circle",
+             "dot": "circle"}.get(shape, shape)
+    num = lambda k, d=0.0: float(part[k]) if _is_num(part.get(k)) else d  # noqa: E731
+    pts = [[float(p[0]), float(p[1])] for p in part.get("points") or []
+           if isinstance(p, (list, tuple)) and len(p) >= 2
+           and _is_num(p[0]) and _is_num(p[1])]
+    closed = bool(part.get("closed"))
+    if shape in ("box", "round"):
+        x, y, w, h = num("x"), num("y"), num("w", 40), num("h", 30)
+        if shape == "round":
+            r = min(h / 3, w / 4)
+            path = []
+            for cx, cy, a0 in ((x + w - r, y + r, -90), (x + w - r, y + h - r, 0),
+                               (x + r, y + h - r, 90), (x + r, y + r, 180)):
+                path += _arc(cx, cy, r, r, a0, a0 + 90)
+            return shape, [path + [path[0]]]
+        return shape, [[[x, y], [x + w, y], [x + w, y + h], [x, y + h], [x, y]]]
+    if shape in ("circle", "ellipse", "arc"):
+        cx, cy = num("x"), num("y")
+        rx = num("r", 20) if not _is_num(part.get("w")) else num("w") / 2
+        ry = num("r", 20) if not _is_num(part.get("h")) else num("h") / 2
+        if shape == "arc":
+            return shape, [_arc(cx, cy, rx, ry, num("from", 0), num("to", 180))]
+        return shape, [_arc(cx, cy, rx, ry, 0, 360)]
+    if len(pts) < 2:
+        raise wb.BoardError(f"The part {part.get('name') or shape!r} needs points "
+                            "[[x, y], ...], or x, y with w, h or r.")
+    if shape == "curve":
+        return shape, [_curve(pts, closed)]
+    if shape == "polygon" or closed:
+        return shape, [pts + [pts[0]]]
+    if shape in ("line", "arrow", "path"):
+        return shape, [pts]
+    raise wb.BoardError(f"No part shape {shape!r}: line, arrow, path, curve, "
+                        "polygon, box, round, circle, ellipse or arc.")
+
+
+def _drawing(parts: list, w: Any, color: str, label: str) -> Art:
+    """An Art of PARTS, each its own piece, sized to W wide."""
+
+    built = []
+    for n, part in enumerate(parts):
+        if not isinstance(part, dict):
+            raise wb.BoardError("Each part is an object: {name, shape, points "
+                                "or x, y, w, h, r, color, text}.")
+        shape, outline = _part_shape(part)
+        built.append((part, shape, outline))
+    xs = [p[0] for _, _, o in built for st in o for p in st]
+    ys = [p[1] for _, _, o in built for st in o for p in st]
+    span = max(max(xs) - min(xs), max(ys) - min(ys), 1.0)
+    size = float(w) if _is_num(w) else 260.0
+    k = max(30.0, min(700.0, size)) / span
+    ox, oy = min(xs), min(ys)
+    art = Art()
+    for n, (part, shape, outline) in enumerate(built):
+        ink = str(part.get("color") or color)
+        ink = ink if ink in wb.COLORS else "ink"
+        pen = float(part["width"]) if _is_num(part.get("width")) else 1.9
+        strokes = [_line([[(p[0] - ox) * k, (p[1] - oy) * k] for p in st],
+                         _seed("part", n, part.get("name"), shape), 0.6)
+                   for st in outline]
+        if shape == "arrow":
+            a, b = strokes[0][-2], strokes[0][-1]
+            strokes += _head(a, b, _seed("parth", n))
+        meta = {"shape": shape}
+        if part.get("name"):
+            meta["name"] = str(part["name"]).strip().lower()[:40]
+        at = art.add(shape if shape in ("line", "arrow", "box", "circle") else "part",
+                     strokes, ink, max(0.6, min(8.0, pen)), **meta)
+        words = str(part.get("text") or part.get("label") or "").strip()
+        if words:
+            box = (min(p[0] for st in strokes for p in st), min(p[1] for st in strokes for p in st),
+                   max(p[0] for st in strokes for p in st), max(p[1] for st in strokes for p in st))
+            laid, used = fit(handwriting.plain(words), box, shape in ROUND)
+            for ln, lx, ly in laid:
+                art.words(ln, lx, ly, used, ink, inside_=at)
+    if label:
+        x0, _, x1, y1 = art.bounds()
+        lw = handwriting.width(label, NODE_TEXT)
+        art.words(label, (x0 + x1) / 2 - lw / 2, y1 + 24, NODE_TEXT, color)
+    return art
 
 
 # --- Changing what is there ---------------------------------------------------------
@@ -1054,7 +1268,8 @@ def _with_parts(found: list[dict]) -> list[dict]:
         for i in items:
             if i["id"] in ids:
                 continue
-            if i.get("in") in ids or i.get("on") in ids or i.get("under") in ids:
+            if (i.get("in") in ids or i.get("on") in ids or i.get("under") in ids
+                    or i.get("inside") in ids):
                 ids.add(i["id"])
                 grew = True
     out = [i for i in items if i["id"] in ids]
@@ -1255,25 +1470,77 @@ def _rewrite_in_box(item: dict, box: dict, text: str, size: float) -> list[dict]
 
 def change(what: Any, text: Any = None, color: Any = None, width: Any = None,
            dx: Any = None, dy: Any = None, x: Any = None, y: Any = None,
-           scale: Any = None, near: Any = None, by: str = "flash") -> str:
-    """Change what is on the board where it is: new words, a color, a pen
-    width, a move (by DX, DY, to X, Y, or beside NEAR), or a size."""
+           scale: Any = None, near: Any = None, by: str = "flash",
+           inside: Any = None, points: Any = None) -> str:
+    """Change what is on the board where it is: new words (one line, a
+    whole piece of writing, or the words inside a shape), a line or arrow
+    drawn again through new POINTS, a color, a pen width, a move (by DX,
+    DY, to X, Y, beside NEAR, or into the middle of INSIDE, made smaller
+    to fit), or a size. Each keeps its id and its place."""
 
     with wb._lock:
         board = wb._load()
         found = wb._targets(what)
         said = []
         if text not in (None, ""):
+            items = board["items"]
             texts = [i for i in found if i.get("text")]
             for shape in found:
                 if shape.get("words") and not texts:
-                    texts = [next(i for i in board["items"] if i.get("in") == shape["id"])]
-            if len(texts) != 1:
-                raise wb.BoardError("New words go on one line or label at a time: "
-                                    "name its id (like i4).")
-            made = _rewrite(texts[0], str(text))
-            said.append(f"rewrote {texts[0]['id']} as {str(text)!r} {wb._where(made)}")
-            found = [i for i in wb._load()["items"] if i in found or i in made]
+                    texts = [next(i for i in items if i.get("in") == shape["id"])]
+            # A shape or part with words written inside it: those words.
+            if not texts and len(found) == 1:
+                texts = [i for i in items if i.get("inside") == found[0]["id"] and i.get("text")]
+            texts = [t for t in texts if not t.get("cont")] or texts
+            holder = {t.get("inside") for t in texts}
+            if texts and len(holder) == 1 and None not in holder:
+                # Words inside a shape: all of them, written again to fit.
+                target = [i for i in items if i["id"] == texts[0]["inside"]]
+                every = [i for i in items if i.get("inside") == target[0]["id"] and i.get("text")]
+                at = items.index(every[0])
+                keep = {k: every[0][k] for k in ("group", "part") if k in every[0]}
+                size = (every[0].get("base") or [0, 0, None])[2]
+                ink = every[0].get("color", "ink")
+                for i in every:
+                    items.remove(i)
+                made, used = words_inside(target, str(text), ink, by, size)
+                for n, m in enumerate(made):
+                    items.remove(m)
+                    items.insert(at + n, m)
+                    m.update(keep)
+                said.append(f"rewrote the words inside {target[0]['id']} as "
+                            f"{str(text)!r} {wb._where(made)}")
+                found = [i for i in items if i in found or i in made or i in target]
+            else:
+                if len(texts) > 1 and len({t.get("group") for t in texts}) == 1 \
+                        and not any(t.get("in") for t in texts):
+                    # Several lines of one piece of writing: the new words
+                    # take the first line's place, the rest go.
+                    for t in texts[1:]:
+                        items.remove(t)
+                    texts = texts[:1]
+                if len(texts) != 1:
+                    raise wb.BoardError("New words go on one piece of writing or "
+                                        "label at a time: name its id (like i4).")
+                made = _rewrite(texts[0], str(text))
+                said.append(f"rewrote {texts[0]['id']} as {str(text)!r} {wb._where(made)}")
+                found = [i for i in wb._load()["items"] if i in found or i in made]
+        if points not in (None, "", []):
+            given = [[float(p[0]), float(p[1])] for p in points
+                     if isinstance(p, (list, tuple)) and len(p) >= 2
+                     and _is_num(p[0]) and _is_num(p[1])]
+            lines = [i for i in found if not i.get("text")]
+            if len(lines) != 1 or len(given) < 2:
+                raise wb.BoardError("New points redraw one line, arrow or path: "
+                                    "name it by id and give [[x, y], [x, y], ...].")
+            line = lines[0]
+            strokes = [_line(given, _seed("redo", line["id"], given), 0.8)]
+            if line.get("kind") == "arrow" or line.get("head") or line.get("shape") == "arrow":
+                strokes += _head(given[-2], given[-1], _seed("redoh", line["id"]))
+            line["strokes"] = strokes
+            line.pop("link", None)
+            wb._touch(line)
+            said.append(f"drew {line['id']} again through the new points {wb._where([line])}")
         parts = _with_parts(found)
         if color not in (None, ""):
             if str(color) not in wb.COLORS:
@@ -1303,20 +1570,71 @@ def change(what: Any, text: Any = None, color: Any = None, width: Any = None,
             x0, y0, x1, y1 = wb.bounds(parts)
             sx, sy, _ = spot(x1 - x0, y1 - y0, near, skip=_ids(parts))
             mx, my = sx - x0, sy - y0
+        moved_in = None
+        if inside not in (None, "", []):
+            target = wb._targets(inside)
+            if _ids(target) & _ids(parts):
+                raise wb.BoardError("Something can't go inside itself.")
+        if inside not in (None, "", []) and parts and all(
+                i.get("text") and not i.get("in") for i in parts):
+            # Words moved into a shape: written again there, wrapped and
+            # sized to fit, the first line keeping its id.
+            items = board["items"]
+            first = parts[0]
+            at = items.index(first)
+            size = (first.get("base") or [0, 0, None])[2]
+            for i in parts:
+                items.remove(i)
+            made, used = words_inside(target, " ".join(i["text"] for i in parts),
+                                      first.get("color", "ink"), by, size)
+            made[0]["id"] = first["id"]
+            for n, m in enumerate(made):
+                items.remove(m)
+                items.insert(at + n, m)
+                for k in ("group", "part"):
+                    if k in first:
+                        m[k] = first[k]
+            said.append(f"wrote it inside {_where_name(target)} at size {used:.1f}, "
+                        f"{wb._where(made)}")
+            found, parts, moved_in = made, made, made
+        elif inside not in (None, "", []):
+            tx0, ty0, tx1, ty1 = wb.bounds(target)
+            room_w, room_h = tx1 - tx0, ty1 - ty0
+            if _is_round(target):
+                room_w, room_h = room_w * 0.7, room_h * 0.7
+            x0, y0, x1, y1 = wb.bounds(parts)
+            k = min(1.0, (room_w - 8) / max(1.0, x1 - x0), (room_h - 6) / max(1.0, y1 - y0))
+            if k < 1.0:
+                _scale(parts, max(0.15, k), x0, y0)
+                said.append(f"made it {max(0.15, k):.2f}x to fit")
+            x0, y0, x1, y1 = wb.bounds(parts)
+            mx = (tx0 + tx1) / 2 - (x0 + x1) / 2
+            my = (ty0 + ty1) / 2 - (y0 + y1) / 2
+            if not (mx or my):
+                said.append(f"it sits inside {_where_name(target)}")
         if mx or my:
             _move(parts, mx, my)
-            said.append(f"moved it to {wb._where(parts)}")
+            said.append(f"moved it to {wb._where(parts)}"
+                        + (f", inside {_where_name(wb._targets(inside))}"
+                           if inside not in (None, "", []) and not moved_in else ""))
         moved = _ids(parts)
         _reroute(moved)
         if not said:
-            raise wb.BoardError("Say what to change: text, color, width, scale, "
-                                "or where to move it (dx/dy, x/y or near).")
+            raise wb.BoardError("Say what to change: text, points, color, width, "
+                                "scale, or where to move it (dx/dy, x/y, near or "
+                                "inside).")
         wb._save()
         clash = [p for p in overlaps() if p[0] in moved or p[1] in moved]
         out = "Changed " + ", ".join(str(i["id"]) for i in found[:6]) + ": " + "; ".join(said)
         if clash:
             out += f". It now overlaps {_pairs(clash)}"
         return out + "."
+
+
+def _where_name(items: list[dict]) -> str:
+    one = items[0] if len(items) == 1 else None
+    name = f" ({one['name']})" if one and one.get("name") else ""
+    return f"{one['id'] if one else 'them'}{name} {wb._where(items)}"
 
 
 def tidy(what: Any = "all", by: str = "flash") -> str:

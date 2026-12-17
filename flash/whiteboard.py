@@ -274,7 +274,7 @@ def read() -> str:
             seen_groups.add(group)
             members = [i for i in items if i.get("group") == group]
             what = ("notes" if any(i.get("part") or i.get("kind") == "title"
-                                   for i in members) else "writing")
+                                   for i in members) else members[0].get("art") or "writing")
             lines.append(f"{group} ({what}) {_where(members)}:")
         part = item.get("part")
         if group and part and (group, part) not in seen_parts:
@@ -286,6 +286,8 @@ def read() -> str:
         if text and shown and shown[0]["text"].startswith(text.rstrip("-")):
             text = shown.pop(0)["text"]
         kind = item.get("kind", "")
+        if item.get("name"):
+            kind += f" {item['name']!r}"
         whole = [item]
         for later in items[items.index(item) + 1:]:
             if not later.get("cont"):
@@ -305,7 +307,8 @@ def read() -> str:
             lines.append(f"{indent}{item['id']} {kind} {where} from {a} to {b}")
             continue
         if text:
-            lines.append(f"{indent}{item['id']} {kind} {where} {text!r}")
+            inside = f" inside {item['inside']}" if item.get("inside") else ""
+            lines.append(f"{indent}{item['id']} {kind} {where} {text!r}{inside}")
         elif item.get("by") == "you":
             lines.append(f"{indent}{item['id']} drawn by the user {where}")
         else:
@@ -500,15 +503,61 @@ def paper(on: bool = True) -> str:
                 if on else "Back to the endless board.")
 
 
-def write(text: str, color: str = "ink", kind: str = "text") -> str:
-    """Write TEXT on the next lines, wrapped, in Flash's hand."""
+def write(text: str, color: str = "ink", kind: str = "text", x: Any = None,
+          y: Any = None, inside: Any = None, size: Any = None,
+          by: str = "flash") -> str:
+    """Write TEXT in Flash's hand: on the next lines, wrapped; with its top
+    left at X, Y exactly; or in the middle of INSIDE (a shape, a drawing's
+    part or a whole drawing), wrapped and made smaller until it fits."""
 
     text = str(text or "").strip()
     if not text:
         raise BoardError("Nothing to write.")
+    num = lambda v: v not in (None, "") and str(v).replace(".", "", 1).lstrip("-").isdigit()  # noqa: E731
     with _lock:
         board = _load()
         board["open"] = True
+        if inside not in (None, "", []):
+            from . import boardart
+            target = _targets(inside)
+            made, used = boardart.words_inside(target, text, color, by,
+                                               float(size) if num(size) else None)
+            group = _group(made)
+            _save()
+            name = target[0].get("name") if len(target) == 1 else None
+            said = (f"Wrote {text!r} inside {target[0]['id'] if len(target) == 1 else 'them'}"
+                    + (f" ({name})" if name else "")
+                    + f" as {group} {_where(made)}, size {used:.1f}")
+            if used < 7:
+                said += ": small to fit, so a bigger shape or fewer words would read better"
+            return said + "."
+        if num(x) and num(y):
+            size_ = float(size) if num(size) else SIZES.get(kind, SIZES["text"])
+            left, room = _room()
+            x0, top = float(x), float(y)
+            wide = max(80.0, left + room - x0) if board["paper"] else max(80.0, BOARD_W - x0, 240.0)
+            made = []
+            for n, part in enumerate(handwriting.wrap(text.replace("\n", " "), size_, wide)):
+                base = top + size_ + n * size_ * 1.3
+                strokes, _ = handwriting.write(part, x0, base, size_, _seed(part))
+                item = _add(kind if kind in SIZES else "text", strokes, by=by, text=part,
+                            color=color, pen=1.4 if size_ < 18 else 2.0)
+                item["base"] = [round(x0, 1), round(base, 1), round(size_, 2)]
+                if n:
+                    item["cont"] = True
+                made.append(item)
+            group = _group(made)
+            bottom = bounds(made)[3]
+            if bottom > board["cursor"]["y"]:
+                board["cursor"] = {"x": 0.0, "y": bottom + 10}
+            _save()
+            from . import boardart
+            ids = {i["id"] for i in made}
+            clash = [p for p in boardart.overlaps() if p[0] in ids or p[1] in ids]
+            said = f"Wrote {len(made)} line{'s' if len(made) != 1 else ''} as {group} {_where(made)}"
+            if clash:
+                said += f". It overlaps {boardart._pairs(clash)}"
+            return said + "."
         if board["items"]:
             _gap(6)
         made = []
@@ -661,14 +710,20 @@ def _targets(what: Any) -> list[dict]:
             last = items[-1] if items else None
             hit = [i for i in items if last and last.get("group")
                    and i.get("group") == last["group"]] or ([last] if last else [])
-        elif low.startswith("g") and "." in low:
+        elif low.startswith("g") and "." in low and low.partition(".")[0][1:].isdigit():
             group, _, part = low.partition(".")
             hit = [i for i in items if i.get("group") == group
-                   and str(i.get("part", "")) == part]
+                   and (str(i.get("part", "")) == part
+                        or str(i.get("name", "")).lower() == part)]
         elif low.startswith("g") and low[1:].isdigit():
             hit = [i for i in items if i.get("group") == low]
         elif low.startswith("i") and low[1:].isdigit():
             hit = [i for i in items if i["id"] == low]
+        elif any(str(i.get("name", "")).lower() == low for i in items):
+            # A named part of a drawing, from the newest drawing that has it.
+            named = [i for i in items if str(i.get("name", "")).lower() == low]
+            newest = named[-1].get("group")
+            hit = [i for i in named if i.get("group") == newest] or named[-1:]
         else:
             # Words on the board: the line, or the whole part for a heading,
             # or the whole notes for their title.
@@ -1285,15 +1340,24 @@ SCHEMA = {
             "Pick the action: notes for words (one title per board), diagram "
             "for structure (nodes and edges, no coordinates: flowchart, mind, "
             "tree, timeline, boxes), graph for numbers (line, bar, pie, "
-            "scatter, function), sketch for a picture, draw with around or "
-            "between/from-to to mark what is there. Change things in place "
-            "with change (id 'title' and text for a new title; an id and text "
-            "for new words; near, dx/dy, scale, color, width to move or "
-            "restyle), notes with replace to rewrite a set of notes, erase to "
-            "remove, tidy to pull apart what overlaps, undo to take back the "
-            "last change. Never write a second copy to change something, and "
-            "never guess coordinates: name things by id (i4), group (g1), "
-            "part (g1.2), 'title', 'last', 'all' or words on the board.\n\n"
+            "scatter, function), sketch for a picture: a named figure, or "
+            "parts for anything more complex (a rocket, a room, a machine), "
+            "built from as many named shapes and paths as it needs, each "
+            "its own item you can name later (like 'window'). draw with "
+            "around or between/from-to to mark what is there. Words go in "
+            "a shape with write and inside (a part's name, an id or a "
+            "group): centred and sized to fit, never moved elsewhere; at an "
+            "exact spot with write and x, y. Change things in place, keeping "
+            "their ids, with change (also called replace): text for new "
+            "words (a line, a whole piece of writing, or the words inside a "
+            "shape), points to draw a line or arrow again, inside to move "
+            "something into a shape, near, dx/dy, x/y, scale, color, width "
+            "to move or restyle; notes with replace to rewrite a set of "
+            "notes, erase to remove, tidy to pull apart what overlaps, undo "
+            "to take back the last change. Never erase and write again to "
+            "change something; change it. Never guess coordinates: name "
+            "things by id (i4), group (g1), part (g1.2 or g1.window), a "
+            "part's name, 'title', 'last', 'all' or words on the board.\n\n"
             "Every result gives ids, boxes [left,top to right,bottom] and "
             "anything that overlaps; read lists everything with its box and "
             "the free space. Fix any overlap before you answer, and say only "
@@ -1307,7 +1371,7 @@ SCHEMA = {
             "properties": {
                 "action": {"type": "string",
                            "enum": ["read", "notes", "diagram", "graph", "sketch",
-                                    "draw", "write", "change", "erase", "tidy",
+                                    "draw", "write", "change", "replace", "erase", "tidy",
                                     "undo", "open", "close", "camera", "clear",
                                     "paper", "pdf", "print", "find", "bring"]},
                 "kind": {"type": "string",
@@ -1352,6 +1416,34 @@ SCHEMA = {
                            "description": "sketch: star, heart, triangle, cloud, "
                                           "person, house, sun, check, cross, "
                                           "lightning, smile or arrow."},
+                "parts": {
+                    "type": "array",
+                    "description": "sketch: a drawing built from parts, in "
+                                   "the drawing's own units (it is sized by "
+                                   "w, 260 if left out). Each part: name "
+                                   "(to find it later, like 'window'), shape "
+                                   "(line, arrow, path, curve, polygon, box, "
+                                   "round, circle, ellipse, arc), points "
+                                   "[[x, y], ...] for line, arrow, path, "
+                                   "curve and polygon (closed: true closes a "
+                                   "path or curve), x, y, w, h for box and "
+                                   "round (top left), x, y and r, or w and h, "
+                                   "for circle, ellipse and arc (centre; arc "
+                                   "from and to in degrees, 0 right, 90 "
+                                   "down), color, width, and text to write "
+                                   "inside it.",
+                    "items": {"type": "object"}},
+                "inside": {"type": "string",
+                           "description": "write: put the words in the middle "
+                                          "of this (a part's name like "
+                                          "'window', an id, a group), sized "
+                                          "to fit; change: move it into the "
+                                          "middle of this, made smaller to "
+                                          "fit."},
+                "size": {"type": "number",
+                         "description": "write: how big the letters are; 13.5 "
+                                        "if left out (made smaller to fit "
+                                        "inside a shape)."},
                 "strokes": {"type": "array",
                             "description": "sketch: your own drawing, lists of "
                                            "[x, y] in any units; it is sized by w.",
@@ -1384,7 +1476,9 @@ SCHEMA = {
                 "points": {"type": "array",
                            "description": "notes: points with no heading; "
                                           "draw: [[x, y], ...] for a line, "
-                                          "arrow, path or underline.",
+                                          "arrow, path or underline; change: "
+                                          "new points for a line, arrow or "
+                                          "path, drawn again in place.",
                            "items": {}},
                 "text": {"type": "string",
                          "description": "write: the words; change: the new words."},
@@ -1408,7 +1502,10 @@ SCHEMA = {
                             "description": "draw: room left between a box or "
                                            "circle and what it is around; 12 "
                                            "if left out."},
-                "x": {"type": "number"}, "y": {"type": "number"},
+                "x": {"type": "number",
+                      "description": "write, sketch, draw, change: an exact "
+                                     "spot, x right and y down (the top left)."},
+                "y": {"type": "number"},
                 "w": {"type": "number"}, "h": {"type": "number"},
                 "r": {"type": "number", "description": "circle: radius."},
                 "label": {"type": "string",
@@ -1454,7 +1551,9 @@ def tool(**args: Any) -> str:
                          replace=args.get("replace"))
         if action == "write":
             return write(str(args.get("text") or ""),
-                         str(args.get("color") or "ink"))
+                         str(args.get("color") or "ink"), x=args.get("x"),
+                         y=args.get("y"), inside=args.get("inside"),
+                         size=args.get("size"), by=by)
         if action == "draw":
             return draw(str(args.get("shape") or ""), args.get("points"),
                         args.get("x"), args.get("y"), args.get("w"),
@@ -1486,8 +1585,9 @@ def tool(**args: Any) -> str:
                                    args.get("strokes"), args.get("w"),
                                    str(args.get("label") or ""),
                                    str(args.get("color") or "ink"),
-                                   args.get("near"), by)
-        if action in ("change", "edit", "move"):
+                                   args.get("near"), by, parts=args.get("parts"),
+                                   x=args.get("x"), y=args.get("y"))
+        if action in ("change", "edit", "move", "replace"):
             what = args.get("id") or args.get("around")
             if not what:
                 raise BoardError("Say what to change with id (i4, g1, g1.2, "
@@ -1495,7 +1595,9 @@ def tool(**args: Any) -> str:
             return boardart.change(what, args.get("text"), args.get("color"),
                                    args.get("width"), args.get("dx"),
                                    args.get("dy"), args.get("x"), args.get("y"),
-                                   args.get("scale"), args.get("near"), by)
+                                   args.get("scale"), args.get("near"), by,
+                                   inside=args.get("inside"),
+                                   points=args.get("points"))
         if action == "tidy":
             return boardart.tidy(args.get("id") or "all", by)
         if action == "undo":
