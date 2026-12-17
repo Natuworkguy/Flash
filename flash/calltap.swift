@@ -5,6 +5,10 @@
 // "System Audio Recording" permission the first time.
 //
 //   flash-call-tap RATE [PID ...]
+//   flash-call-tap RATE --only [--mute] PID ...
+//
+// With --only it hears those processes alone (an app's music, sent on to
+// Flash Bot), and --mute keeps them quiet on this Mac while it does.
 //
 // It stops when its stdin closes, which is when Flash lets it go.
 
@@ -20,7 +24,10 @@ func fail(_ said: String) -> Never {
 signal(SIGPIPE, SIG_IGN)
 let args = CommandLine.arguments
 let outRate = args.count > 1 ? (Double(args[1]) ?? 16000) : 16000
-let leftOut = args.dropFirst(2).compactMap { pid_t($0) }
+let flags = Set(args.dropFirst(2).filter { $0.hasPrefix("--") })
+let only = flags.contains("--only")
+let mute = flags.contains("--mute")
+let pids = args.dropFirst(2).compactMap { pid_t($0) }
 
 func address(_ selector: AudioObjectPropertySelector) -> AudioObjectPropertyAddress {
     AudioObjectPropertyAddress(mSelector: selector, mScope: kAudioObjectPropertyScopeGlobal,
@@ -53,13 +60,16 @@ func defaultOutputUID() -> String? {
     return found.takeRetainedValue() as String
 }
 
-let tap = CATapDescription(stereoGlobalTapButExcludeProcesses: leftOut.compactMap(processObject))
+let objects = pids.compactMap(processObject)
+if only && objects.isEmpty { fail("that app isn't making any sound yet") }
+let tap = only ? CATapDescription(stereoMixdownOfProcesses: objects)
+               : CATapDescription(stereoGlobalTapButExcludeProcesses: objects)
 tap.uuid = UUID()
 tap.isPrivate = true
-tap.muteBehavior = .unmuted
+tap.muteBehavior = only && mute ? .mutedWhenTapped : .unmuted
 var tapID = AudioObjectID(kAudioObjectUnknown)
 guard AudioHardwareCreateProcessTap(tap, &tapID) == noErr else {
-    fail("macOS would not let Flash hear the call: allow it under System Settings, Privacy & Security, System Audio Recording")
+    fail("macOS would not let Flash hear this Mac's sound: allow it under System Settings, Privacy & Security, System Audio Recording")
 }
 
 guard let outputUID = defaultOutputUID() else {

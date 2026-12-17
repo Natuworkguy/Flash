@@ -252,6 +252,100 @@ def play_web(service: str, query: str) -> str:
             "here.")
 
 
+# Connecting them ---------------------------------------------------------
+
+# What each service can do, said plainly: none of them lets another
+# program play its songs, so they play in their own app or player.
+_CAN = {
+    "youtube": "Flash plays it itself, anywhere, Flash Bot included (with "
+               "yt-dlp installed).",
+    "youtube_music": "Plays in your signed-in player in the browser. On "
+                     "Flash Bot, Flash plays the song from YouTube.",
+    "amazon_music": "Has no way for Flash to pick a song: it opens your "
+                    "signed-in player on its search.",
+    "pandora": "Has no way for Flash to pick a song: it opens your "
+               "signed-in player on its search.",
+    "tidal": "Has no way for Flash to pick a song: it opens your "
+             "signed-in player on its search.",
+    "deezer": "Has no way for Flash to pick a song: it opens your "
+              "signed-in player on its search.",
+    "soundcloud": "Opens your signed-in player on its search.",
+}
+
+
+def spotify_connected() -> bool:
+    from . import vault
+
+    return bool(vault.get(SPOTIFY_ID) and vault.get(SPOTIFY_SECRET))
+
+
+def services() -> list[dict]:
+    """Each music service: {id, name, state, said, connect, connected},
+    connect true for one that is connected here (Spotify)."""
+
+    from . import player
+
+    mac = sys.platform == "darwin"
+    to_bot = "" if not player.apps_ready() else None
+    out = []
+    for service in SERVICES:
+        row = {"id": service, "name": NAMES[service], "connect": False,
+               "connected": False, "state": "Ready", "said": ""}
+        if service == "apple_music":
+            row["said"] = ("Plays in the Music app on this Mac."
+                           if mac else "Plays only on a Mac.")
+            row["state"] = "Ready" if mac else "Mac only"
+        elif service == "spotify":
+            row["connect"] = True
+            row["connected"] = spotify_connected()
+            row["state"] = "Connected" if row["connected"] else "Not connected"
+            row["said"] = (
+                "Plays in the Spotify app, any song by name." if
+                row["connected"] else
+                "Connect it so Flash finds any song: make a free app at "
+                "developer.spotify.com and paste its client ID and secret.")
+        else:
+            row["said"] = _CAN[service]
+        if service in player.APPS and mac:
+            row["said"] += (" Flash Bot plays what its Mac app plays."
+                            if to_bot == "" else
+                            " Its Mac app can't reach Flash Bot here: "
+                            + player.apps_ready())
+        out.append(row)
+    return out
+
+
+def connect(service: str, client: str = "", secret: str = "") -> None:
+    """Keeps SERVICE's keys in the vault (Spotify's client ID and secret),
+    checked with the service first."""
+
+    from . import vault
+
+    if service != "spotify":
+        raise MusicError(f"{NAMES.get(service, service)} has nothing to "
+                         "connect: it plays in its own app or player.")
+    client, secret = str(client or "").strip(), str(secret or "").strip()
+    if not client or not secret:
+        raise MusicError("Spotify needs its client ID and its secret.")
+    pair = base64.b64encode(f"{client}:{secret}".encode()).decode()
+    token = httpx.post(
+        "https://accounts.spotify.com/api/token",
+        data={"grant_type": "client_credentials"},
+        headers={"Authorization": f"Basic {pair}"}, timeout=TIMEOUT)
+    if token.status_code != 200:
+        raise MusicError("Spotify didn't take that client ID and secret.")
+    vault.set_secret(SPOTIFY_ID, client)
+    vault.set_secret(SPOTIFY_SECRET, secret)
+
+
+def disconnect(service: str) -> None:
+    from . import vault
+
+    if service == "spotify":
+        vault.delete(SPOTIFY_ID)
+        vault.delete(SPOTIFY_SECRET)
+
+
 # The terminal's player --------------------------------------------------
 
 

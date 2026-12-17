@@ -8416,8 +8416,14 @@ def play_music(query: str = "", service: str = "",
             result = "Speakers: " + ", ".join(names)
         elif action == "move":
             target = _music_target(device or str(query or ""))
+            app = (service if service in player.APPS else
+                   player.app_playing()) if target is not None and \
+                target[0] == "bot" and not player.playing() else ""
             if target is not None and player.playing():
                 result = player.move(*target)
+            elif app:
+                # A music app's sound, sent on to the robot.
+                result = player.play(player.from_app(app), *target)
             elif target is not None and target[0] == "bot":
                 raise music.MusicError(
                     "Flash Bot plays what Flash plays itself: play the song "
@@ -8495,6 +8501,23 @@ def _play_on(target: Optional[tuple], query: str, service: str,
             return media.play(query, ", ".join(speakers or []), service)
         if out == "computer" and app:
             target = None  # its own app is on this computer
+        elif out == "bot" and service in player.APPS and \
+                not player.apps_ready():
+            # Its own app plays the song, and Flash sends the app's sound
+            # to the robot.
+            if player.playing():
+                player.control("stop")
+            if service == "spotify":
+                started = music.play_spotify(query)
+            elif service == "apple_music":
+                started = music.play_apple_music(query)
+            else:
+                started = (f"Start {query!r} in "
+                           f"{music.NAMES.get(service, service)}: Flash "
+                           "can't pick a song there.")
+            time.sleep(1.5)  # the app's sound starts
+            said = player.play(player.from_app(service), out, dev, speakers)
+            return f"{started} {said}"
         else:
             if player.playing():
                 player.control("stop")
@@ -10929,7 +10952,11 @@ tools: list[dict[str, Any]] = [
                 "signed-in player; 'youtube' plays in Flash's own small "
                 "player. device: 'Flash Bot' (or a robot's name), 'computer' "
                 "or an AirPlay speaker plays it there through Flash's own "
-                "player (their music files, radio, or YouTube); a Home "
+                "player (their music files, radio, or YouTube). On a Mac, "
+                "Flash Bot also plays apple_music, spotify, amazon_music, "
+                "tidal, deezer and pandora through their own app: Flash "
+                "sends the app's sound to the robot ('move' with device "
+                "Flash Bot sends what an app plays now); a Home "
                 "Assistant speaker plays radio. Said to a Flash Bot with no "
                 "device, it plays on that robot. 'move' with device carries "
                 "on what plays there. The user can say \"Hey Flash, pause "

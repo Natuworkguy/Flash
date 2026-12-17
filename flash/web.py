@@ -8103,6 +8103,19 @@ def command(session: Session, body: dict, browser: str = "") -> dict:
             return {"said": ""}
         return {"said": own_player.control(arg)}
 
+    if name == "music-services":
+        # Each music service, what it can do here, and the one to connect.
+        from . import music
+
+        if arg in ("connect", "disconnect"):
+            service = str(body.get("service") or "")
+            if arg == "connect":
+                music.connect(service, str(body.get("client") or ""),
+                              str(body.get("secret") or ""))
+            else:
+                music.disconnect(service)
+        return {"services": music.services()}
+
     if name == "music-outputs":
         from . import player as own_player
         from .page_prefs import read as read_prefs

@@ -1554,6 +1554,21 @@ def _connectors(panel: Panel) -> list[Setting]:
     return rows
 
 
+def _spotify(panel: Panel) -> dict:
+    found = panel.read("music-services").get("services") or []
+    return next((s for s in found if s.get("id") == "spotify"), {})
+
+
+def _music_rows(panel: Panel) -> list[Setting]:
+    rows = []
+    for service in panel.read("music-services").get("services") or []:
+        said = f"{service.get('state') or ''}. {service.get('said') or ''}"
+        rows.append(Setting(f"connectors.music-about-{service['id']}",
+                            str(service.get("name") or service["id"]),
+                            kind="info", read=lambda _p, s=said: s))
+    return rows
+
+
 def _feeds(panel: Panel) -> list[Setting]:
     rows = []
     for name, url in (panel.read("calendar").get("feeds") or {}).items():
@@ -1659,7 +1674,22 @@ CONNECTORS = Page("connectors", "Connectors", [
         _pref("connectors.music-out", "Play music on",
               "Where music plays when you don't say. Said to Flash Bot, it "
               "plays on Flash Bot.", "music-out", "", _music_outs),
-    ]),
+        Setting("connectors.music-spotify", "Connect Spotify",
+                "A free app's client ID and secret, from "
+                "developer.spotify.com, so Flash finds any song.",
+                kind="form",
+                fields=(Field("client", "Client ID"),
+                        Field("secret", "Client secret", secret=True)),
+                write=lambda p, f: p.run("music-services", "connect",
+                                         service="spotify", **f),
+                shown=lambda p: not _spotify(p).get("connected")),
+        Setting("connectors.music-spotify-off", "Disconnect Spotify",
+                kind="action",
+                write=lambda p, _v: p.run("music-services", "disconnect",
+                                          service="spotify"),
+                shown=lambda p: bool(_spotify(p).get("connected")),
+                confirm="Disconnect Spotify?"),
+    ], rows=_music_rows),
 ])
 
 

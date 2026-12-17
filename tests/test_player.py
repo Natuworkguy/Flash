@@ -167,3 +167,45 @@ def test_web_services_open_in_your_own_player(monkeypatch):
     assert opened[-1] == "https://music.amazon.com/search/big%20song"
     music.play_web("pandora", "jazz")
     assert opened[-1] == "https://www.pandora.com/search/jazz/all"
+
+
+def test_a_mac_apps_sound_plays_on_the_robot_muted_on_the_mac(
+        bot, monkeypatch, tmp_path):
+    monkeypatch.setattr(player, "apps_ready", lambda: "")
+    monkeypatch.setattr(player, "app_pids", lambda s: [41, 42])
+    helper = tmp_path / "tap"
+    from flash import calltap
+
+    monkeypatch.setattr(calltap, "build", lambda: helper)
+    started: list[list] = []
+
+    class Process:
+        stdout = None
+
+        def __init__(self, args, **_kw):
+            started.append(args)
+
+    monkeypatch.setattr(player.subprocess, "Popen", Process)
+    monkeypatch.setattr(player, "_app_say", lambda s, v: None)
+    found = player.from_app("tidal")
+    assert found == {"title": "Tidal on this Mac", "src": "app:tidal",
+                     "live": True, "app": "tidal"}
+    player.play(found, "bot", "kitchen")
+    assert signals(bot) == [("music", "r2")]
+    assert player.stream(player._now["key"], "pcm") is not None
+    assert started[-1] == [str(helper), str(player.RATE), "--only",
+                           "--mute", "41", "42"]
+    # It can't go to AirPlay or this computer: the app plays here itself.
+    assert player.stream(player._now["key"], "mp3") is None
+
+
+def test_an_app_that_isnt_open_says_so(monkeypatch):
+    monkeypatch.setattr(player, "apps_ready", lambda: "")
+    monkeypatch.setattr(player, "app_pids", lambda s: [])
+    with pytest.raises(player.PlayerError, match="Deezer isn't open"):
+        player.from_app("deezer")
+    with pytest.raises(player.PlayerError, match="Flash Bot can play"):
+        player.from_app("youtube")
+    monkeypatch.setattr(player, "apps_ready", lambda: "needs a Mac")
+    with pytest.raises(player.PlayerError, match="needs a Mac"):
+        player.from_app("spotify")

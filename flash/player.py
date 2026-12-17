@@ -10,6 +10,12 @@ ffmpeg and sends it to one place at a time:
 - this computer: through mpv, else on a Mac the Music app, else ffplay;
 - AirPlay speakers, on a Mac, through the Music app.
 
+A music app on a Mac (Apple Music, Spotify, and the desktop apps of
+other services) plays its own songs, which nobody else can decode; Flash
+can still send what that app plays to Flash Bot, by listening to the app
+alone (a process tap, macOS 14.2 or later) and keeping it quiet on the
+Mac while it does.
+
 "Move it to Flash Bot" carries on from where it was. A robot can't hear
 while it plays (its microphone and speaker share one chip), so when it is
 spoken to it holds the music, and lets it go when the talk is over; a pause
@@ -38,6 +44,13 @@ FOLDER = "FLASH_MUSIC_FOLDER"  # where your own music is, else ~/Music
 SOUNDS = (".mp3", ".m4a", ".aac", ".flac", ".wav", ".ogg", ".opus", ".aiff")
 MOST_FILES = 20000
 TIMEOUT = 20
+# Music apps whose sound can be sent to Flash Bot: the service, and its
+# app's name in /Applications.
+APPS = {"apple_music": "Music", "spotify": "Spotify",
+        "amazon_music": "Amazon Music", "tidal": "TIDAL",
+        "deezer": "Deezer", "pandora": "Pandora"}
+# The ones Flash can pause and play by script; the rest by the media keys.
+SCRIPTED = ("apple_music", "spotify")
 
 # Set by the web server as it starts: how to signal a device, and the
 # paired robots ({id, name, desk, seen, ext}).
@@ -187,6 +200,108 @@ def find(query: str, service: str = "") -> dict:
         "station.")
 
 
+# A music app's sound ------------------------------------------------------
+
+
+def apps_ready() -> str:
+    """"" when this Mac can send a music app's sound to Flash Bot, else
+    why not."""
+
+    from . import calltap
+
+    if sys.platform != "darwin":
+        return "Sending a music app's sound to Flash Bot needs a Mac."
+    version = calltap._mac_version()  # pylint: disable=W0212
+    if version and version < (14, 2):
+        return ("Sending a music app's sound to Flash Bot needs macOS 14.2 "
+                "or later.")
+    if not (calltap._target().exists()  # pylint: disable=W0212
+            or shutil.which("swiftc")):
+        return ("Sending a music app's sound to Flash Bot needs Xcode's "
+                "command line tools: xcode-select --install")
+    return ""
+
+
+def app_pids(service: str) -> list[int]:
+    """The processes of SERVICE's app, its helpers too (one of them may be
+    the one making the sound)."""
+
+    app = APPS.get(service)
+    tool = shutil.which("pgrep")
+    if not app or not tool:
+        return []
+    found = subprocess.run(  # nosec B603 -- pgrep, with a fixed name
+        [tool, "-f", f"/{app}.app/Contents/"], capture_output=True,
+        text=True, timeout=5, check=False)
+    return [int(p) for p in found.stdout.split() if p.isdigit()]
+
+
+def from_app(service: str) -> dict:
+    """What SERVICE's app plays, as something to play on Flash Bot."""
+
+    from .music import NAMES
+
+    if service not in APPS:
+        raise PlayerError(
+            "Flash Bot can play the sound of Apple Music, Spotify, Amazon "
+            "Music, Tidal, Deezer or Pandora's Mac app.")
+    why = apps_ready()
+    if why:
+        raise PlayerError(why)
+    if not app_pids(service):
+        raise PlayerError(f"{NAMES.get(service, service)} isn't open on "
+                          "this Mac.")
+    return {"title": f"{NAMES.get(service, service)} on this Mac",
+            "src": "app:" + service, "live": True, "app": service}
+
+
+def app_playing() -> str:
+    """The music app playing now on this Mac (one Flash can ask), or ""."""
+
+    if sys.platform != "darwin":
+        return ""
+    for service in SCRIPTED:
+        if not app_pids(service):
+            continue
+        with contextlib.suppress(Exception):
+            state = _osa(f'tell application "{APPS[service]}" to return '
+                         "player state as text")
+            if state.strip() == "playing":
+                return service
+    return ""
+
+
+def _app_say(service: str, verb: str) -> None:
+    """Pause or play SERVICE's app ("pause" or "play")."""
+
+    with contextlib.suppress(Exception):
+        if service in SCRIPTED:
+            _osa(f'tell application "{APPS[service]}" to {verb}')
+            return
+        from . import computer
+
+        computer.do("pause" if verb == "pause" else "play")
+
+
+def _app_stream(service: str) -> Optional[subprocess.Popen]:
+    """The app's sound alone, as Flash Bot plays it, the app kept quiet on
+    the Mac meanwhile; None when it can't be heard."""
+
+    from . import calltap
+
+    pids = app_pids(service)
+    if not pids:
+        return None
+    try:
+        helper = calltap.build()
+    except calltap.TapError:
+        return None
+    return subprocess.Popen(  # nosec B603 -- our own helper
+        [str(helper), str(RATE), "--only", "--mute", *map(str, pids)],
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL)
+
+
 # Where it goes -------------------------------------------------------------
 
 
@@ -288,6 +403,12 @@ def stream(key: str, form: str) -> Optional[subprocess.Popen]:
         src, offset = _now["src"], _now.get("offset", 0.0)
         _now["started"] = time.monotonic()
         live = _now.get("live")
+    if src.startswith("app:"):
+        process = _app_stream(src[4:]) if form == "pcm" else None
+        if process is not None:
+            with _lock:
+                _now.setdefault("procs", []).append(process)
+        return process
     tool = shutil.which("ffmpeg")
     if not tool:
         return None
@@ -378,6 +499,8 @@ def _start() -> None:
     _now["paused"] = False
     _now["held"] = False
     out = _now["out"]
+    if _now.get("app"):
+        _app_say(_now["app"], "play")
     if out == "bot":
         data: dict[str, Any] = {"path": stream_path("pcm"), "rate": RATE,
                                 "title": _now["title"]}
@@ -425,6 +548,9 @@ def _aim(out: str, device: str = "", speakers: Optional[list] = None) -> None:
     if out not in OUTPUTS:
         raise PlayerError("It plays on Flash Bot, this computer, or AirPlay "
                           "speakers.")
+    if _now.get("app") and out != "bot":
+        raise PlayerError("A music app plays on this Mac and its speakers "
+                          "itself: Flash sends it on only to Flash Bot.")
     _now["out"] = out
     if out == "bot":
         robot = (find_robot(device=device[3:]) if device.startswith("id:")
@@ -453,6 +579,8 @@ def play(found: dict, out: str, device: str = "",
         _now.clear()
         _now.update(title=found["title"], src=found["src"],
                     live=bool(found.get("live")), offset=0.0)
+        if found.get("app"):
+            _now["app"] = found["app"]
         if volume is not None:
             _now["volume"] = volume
         try:
@@ -501,6 +629,12 @@ def move(out: str, device: str = "", speakers: Optional[list] = None) -> str:
         if not playing():
             raise PlayerError("Flash isn't playing anything itself.")
         offset = _elapsed()
+        if _now.get("app") and out != "bot":
+            # Back to the Mac: the app plays there itself again.
+            title = _now["title"]
+            _halt()
+            _now.clear()
+            return f"{title} plays on this Mac's own speakers again."
         _halt()
         _now["offset"] = offset
         _aim(out, device, speakers)
@@ -523,6 +657,8 @@ def control(action: str, value: Any = 0) -> str:
                 return "Paused."
             _now["offset"] = _elapsed()
             _halt()
+            if _now.get("app"):
+                _app_say(_now["app"], "pause")
             _now["paused"] = True
             _now["held"] = action == "hold"
             return "Paused."
@@ -535,6 +671,8 @@ def control(action: str, value: Any = 0) -> str:
             return f"Playing {_now['title']} on {_where()} again."
         if action == "stop":
             _halt()
+            if _now.get("app"):
+                _app_say(_now["app"], "pause")
             _now.clear()
             return "Stopped."
         if action == "volume":

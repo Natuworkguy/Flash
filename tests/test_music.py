@@ -95,3 +95,45 @@ def test_spotify_without_a_client_opens_its_search(monkeypatch):
     said = music.play_spotify("blue in green")
     assert opened == ["spotify:search:blue%20in%20green"]
     assert music.SPOTIFY_ID in said
+
+
+def test_spotify_connects_with_keys_it_takes(monkeypatch):
+    from flash import vault
+
+    kept: dict = {}
+    monkeypatch.setattr(vault, "set_secret",
+                        lambda n, v: kept.__setitem__(n, v))
+    monkeypatch.setattr(vault, "delete", lambda n: bool(kept.pop(n, None)))
+    monkeypatch.setattr(vault, "get", kept.get)
+
+    class Answer:
+        def __init__(self, code):
+            self.status_code = code
+
+    monkeypatch.setattr(music.httpx, "post", lambda *a, **k: Answer(400))
+    with pytest.raises(music.MusicError, match="didn't take"):
+        music.connect("spotify", "id", "secret")
+    assert not kept
+    with pytest.raises(music.MusicError, match="needs its client ID"):
+        music.connect("spotify", "id", "")
+    with pytest.raises(music.MusicError, match="nothing to connect"):
+        music.connect("pandora")
+    monkeypatch.setattr(music.httpx, "post", lambda *a, **k: Answer(200))
+    found = web.command(None, {"name": "music-services", "arg": "connect",
+                               "service": "spotify", "client": " id ",
+                               "secret": "s"})
+    assert kept == {music.SPOTIFY_ID: "id", music.SPOTIFY_SECRET: "s"}
+    spotify = next(s for s in found["services"] if s["id"] == "spotify")
+    assert spotify["connected"] and spotify["state"] == "Connected"
+    web.command(None, {"name": "music-services", "arg": "disconnect",
+                       "service": "spotify"})
+    assert not kept
+
+
+def test_every_service_says_what_it_can_do():
+    found = music.services()
+    assert [s["id"] for s in found] == list(music.SERVICES)
+    for service in found:
+        assert service["said"] and service["state"]
+    pandora = next(s for s in found if s["id"] == "pandora")
+    assert "no way for Flash to pick a song" in pandora["said"]

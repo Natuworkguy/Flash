@@ -2429,6 +2429,11 @@ body.page-projects #dock, body.page-settings #dock, body.page-tool #dock { displ
 .settings-section { font-size: 15px; font-weight: 600; margin: 0 0 4px; }
 .settings-sub { color: var(--text-3); font-size: 14px; margin: 0 0 16px; }
 .music-box .music-card { margin-bottom: 10px; }
+.music-services { margin-top: 22px; }
+.music-services .music-service-card { margin-bottom: 10px; }
+.music-services .music-connect { margin: 4px 0 18px; padding: 14px; border: 1px solid var(--border); border-radius: 12px; }
+.music-services .music-buttons { justify-content: flex-start; margin: 0 0 18px; }
+.music-services .music-connect .music-buttons { margin: 0; }
 .jingle-row .side { gap: 8px; }
 .jingle-row select { font: 13.5px var(--sans); color: var(--text); background: var(--bg); border: 1px solid var(--border-strong); border-radius: 9px; padding: 7px 10px; outline: 0; }
 .email-card { display: flex; gap: 14px; align-items: flex-start; padding: 16px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
@@ -20827,7 +20832,9 @@ function drawMusic(box) {
     savePref("music-out", outPick.value);
     toast(`Music plays on ${outPick.selectedOptions[0].textContent} now`);
   };
-  box.append(serviceRow, outRow);
+  const services = el("div", "music-services");
+  box.append(serviceRow, outRow, services);
+  drawMusicServices(services);
   command("music-outputs").then(found => {
     if (!box.isConnected) return;
     outPick.replaceChildren(...(found.outputs || []).map(o => new Option(o.label, o.id)));
@@ -20837,6 +20844,46 @@ function drawMusic(box) {
     const airplay = (found.outputs || []).filter(o => o.id.startsWith("airplay:")).length;
     card.querySelector(".said").textContent = found.ready || `Plays on this computer${robots ? `, ${robots} Flash Bot${robots === 1 ? "" : "s"}` : ""}${airplay ? ` and ${airplay} AirPlay speaker${airplay === 1 ? "" : "s"}` : ""}.`;
   }).catch(() => { card.querySelector(".state").textContent = ""; });
+}
+
+// Each music service and what it can do here. None of them lets another
+// program play its songs, so each plays in its own app or player, and
+// Flash Bot plays what a Mac app plays. Spotify connects with a free
+// app's keys so Flash can find any song.
+async function drawMusicServices(box) {
+  let found;
+  try { found = await command("music-services"); } catch (error) { box.textContent = error.message || "Couldn't read the music services."; return; }
+  if (!box.isConnected) return;
+  box.innerHTML = `<h3 class="settings-section settings-gap">Services</h3><p class="settings-sub">No music service lets another program play its songs, so each plays in its own app or player. On a Mac, Flash Bot plays what those apps play.</p>`;
+  for (const s of found.services || []) {
+    const card = el("div", "email-card music-service-card", `<span class="email-icon">${icon("music")}</span><span class="what"><span class="name-row"><b></b><span class="state"></span></span><span class="said"></span></span>`);
+    card.querySelector("b").textContent = s.name;
+    card.querySelector(".state").textContent = s.state;
+    card.querySelector(".said").textContent = s.said;
+    box.append(card);
+    if (!s.connect) continue;
+    if (s.connected) {
+      const buttons = el("div", "buttons email-buttons music-buttons", `<button type="button" class="btn danger">Disconnect</button>`);
+      buttons.querySelector("button").onclick = async () => {
+        if (!confirm(`Disconnect ${s.name}?`)) return;
+        try { await command("music-services", "disconnect", null, { service: s.id }); toast(`${s.name} disconnected`); drawMusicServices(box); } catch (error) { showFailure(error); }
+      };
+      box.append(buttons);
+      continue;
+    }
+    const form = el("form", "music-connect", `<label class="field"><span>Client ID</span><input name="client" autocomplete="off" spellcheck="false" required></label><label class="field"><span>Client secret</span><input name="secret" type="password" autocomplete="off" required></label><div class="buttons email-buttons music-buttons"><button type="submit" class="btn primary">Connect ${s.name}</button></div>`);
+    form.onsubmit = async event => {
+      event.preventDefault();
+      const button = form.querySelector("button");
+      button.disabled = true;
+      try {
+        await command("music-services", "connect", null, { service: s.id, client: form.client.value, secret: form.secret.value });
+        toast(`${s.name} connected`);
+        drawMusicServices(box);
+      } catch (error) { button.disabled = false; showFailure(error); }
+    };
+    box.append(form);
+  }
 }
 
 // The jingle a timer or alarm plays: one of Flash's own or a sound you add,
