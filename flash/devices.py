@@ -128,6 +128,46 @@ def current_wifi(said: Optional[str] = None) -> str:
     return ""
 
 
+def wifi_password(wifi: str) -> str:
+    """The password this computer keeps for the Wi-Fi called WIFI. The
+    system asks first where it guards it (on a Mac, the keychain asks
+    you to allow it). Never logged or kept: the caller hands it on.
+    ValueError, with what happened, when it can't be read."""
+
+    wifi = str(wifi or "").strip()
+    if not wifi:
+        raise ValueError("Type the Wi-Fi's name.")
+    if sys.platform == "darwin":
+        command = ["security", "find-generic-password",
+                   "-D", "AirPort network password", "-a", wifi, "-w"]
+    elif sys.platform.startswith("linux"):
+        command = ["nmcli", "-s", "-g", "802-11-wireless-security.psk",
+                   "connection", "show", "id", wifi]
+    elif sys.platform == "win32":
+        command = ["netsh", "wlan", "show", "profile", f"name={wifi}",
+                   "key=clear"]
+    else:
+        raise ValueError("This computer can't give its Wi-Fi password. "
+                         "Type it instead.")
+    try:
+        done = subprocess.run(  # nosec B603 -- fixed command, no shell
+            command, capture_output=True, text=True, encoding="utf-8",
+            errors="replace", timeout=120, check=False)
+    except (OSError, subprocess.SubprocessError):
+        raise ValueError("Couldn't read this computer's Wi-Fi password. "
+                         "Type it instead.") from None
+    said = done.stdout
+    if sys.platform == "win32":
+        found = re.search(r"Key Content\s*:\s*(.*)", said)
+        said = found.group(1) if found else ""
+    password = said.strip("\r\n")
+    if done.returncode != 0 or not password:
+        raise ValueError(
+            f"This computer didn't give the password for {wifi}: it wasn't "
+            "allowed, or it isn't saved here. Type it instead.")
+    return password
+
+
 def _ago(seconds: float) -> str:
     seconds = max(0, int(seconds))
     if seconds < 120:

@@ -130,3 +130,80 @@ def test_the_wifi_this_computer_is_on():
     assert devices.current_wifi("no:Other\nyes:Home\n") == "Home"  # nosec B101
     away = "You are not associated with an AirPort network."
     assert devices.current_wifi(away) == ""  # nosec B101
+
+
+def wait_for(check, seconds=3.0):
+    import time
+
+    until = time.time() + seconds
+    while time.time() < until:
+        if check():
+            return True
+        time.sleep(0.02)
+    return False
+
+
+def test_the_password_can_come_from_this_computer_not_the_page(
+        server, robot, monkeypatch):
+    gate = threading.Event()
+
+    def saved(wifi):
+        gate.wait(2)
+        assert wifi == "Home"  # nosec B101
+        return "from-keychain"
+
+    monkeypatch.setattr(devices, "wifi_password", saved)
+    key = web.command(server.session, {
+        "name": "device-setup", "arg": "offer", "extension": "bot",
+        "wifi": "Home", "password": "ignored", "from_computer": True})["key"]
+    # nothing for the helper until this computer has given it
+    assert not [e for e in robot if e.get("type") == "extension-signal"]  # nosec B101
+    with pytest.raises(ValueError, match="gone"):
+        web.command(server.session,
+                    {"name": "device-setup", "arg": "take", "key": key})
+    gate.set()
+    assert wait_for(lambda: [e for e in robot  # nosec B101
+                             if e.get("type") == "extension-signal"])
+    given = web.command(server.session,
+                        {"name": "device-setup", "arg": "take", "key": key})
+    assert given["password"] == "from-keychain"  # nosec B101
+    assert "from-keychain" not in json.dumps(robot)  # nosec B101
+
+
+def test_a_password_this_computer_wont_give_says_so(server, robot,
+                                                    monkeypatch):
+    def refused(wifi):
+        raise ValueError("This computer didn't give the password for Home.")
+
+    monkeypatch.setattr(devices, "wifi_password", refused)
+    key = web.command(server.session, {
+        "name": "device-setup", "arg": "offer", "extension": "bot",
+        "wifi": "Home", "from_computer": True})["key"]
+    assert wait_for(lambda: web.command(  # nosec B101
+        server.session, {"name": "device-setup", "arg": "status",
+                         "key": key})["state"] == "failed")
+    assert not [e for e in robot if e.get("type") == "extension-signal"]  # nosec B101
+
+
+def test_nothing_secret_stays_once_it_is_over():
+    made = device_setup.offer("bot", "Home", "pw", "http://10.0.0.2:1",
+                              "123456")
+    device_setup.report(made["key"], "failed", "No robot.")
+    assert device_setup.take(made["key"]) is None  # nosec B101
+    rec = device_setup._setups[made["key"]]
+    assert rec["password"] == "" and rec["code"] == ""  # nosec B101
+
+
+def test_reading_the_saved_password_runs_no_shell(monkeypatch):
+    ran = []
+
+    class Done:
+        returncode, stdout = 0, "secret\n"
+
+    monkeypatch.setattr(devices.sys, "platform", "darwin")
+    monkeypatch.setattr(devices.subprocess, "run",
+                        lambda cmd, **k: ran.append((cmd, k)) or Done())
+    assert devices.wifi_password("Home; rm -rf /") == "secret"  # nosec B101
+    cmd, kwargs = ran[0]
+    assert cmd[-3:] == ["-a", "Home; rm -rf /", "-w"]  # nosec B101
+    assert not kwargs.get("shell")  # nosec B101

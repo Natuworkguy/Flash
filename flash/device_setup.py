@@ -7,7 +7,10 @@ and keeps all of it here under a key; the extension hears only the key
 never a device's or a page's), writes it to the device over its cable,
 and says how it went (report), which the page reads (status).
 
-The password is kept in memory only, and only until it is taken.
+The password is kept in memory only, and only until it is taken: never
+written to disk, logged, or put in an event. With "from this computer",
+Flash reads the saved password itself when asked (the system asks first),
+so it never passes through a page at all.
 """
 
 from __future__ import annotations
@@ -45,9 +48,10 @@ def check(wifi: str, password: str, server: str) -> None:
 
 
 def offer(extension: str, wifi: str, password: str, server: str,
-          code: str) -> dict:
+          code: str, pending: bool = False) -> dict:
     """A setup for EXTENSION's device: join WIFI (PASSWORD; "" keeps the
-    one it has for that Wi-Fi) and pair with Flash at SERVER using CODE."""
+    one it has for that Wi-Fi) and pair with Flash at SERVER using CODE.
+    PENDING: the password comes later (fill), read from this computer."""
 
     check(wifi, password, server)
     wifi = str(wifi or "").strip()
@@ -58,6 +62,7 @@ def offer(extension: str, wifi: str, password: str, server: str,
         _setups[key] = {"extension": str(extension or ""), "wifi": wifi,
                         "password": str(password or ""), "server": server,
                         "code": str(code or ""), "taken": False,
+                        "ready": not pending,
                         "state": "waiting", "line": "", "at": now}
     return {"key": key}
 
@@ -69,7 +74,7 @@ def take(key: str) -> Optional[dict]:
     with _lock:
         _prune(time.time())
         rec = _setups.get(str(key or ""))
-        if rec is None or rec["taken"]:
+        if rec is None or rec["taken"] or not rec["ready"]:
             return None
         rec["taken"] = True
         given = {"wifi": rec["wifi"], "password": rec["password"],
@@ -78,6 +83,18 @@ def take(key: str) -> Optional[dict]:
         rec["code"] = ""
         rec["state"] = "working"
         return given
+
+
+def fill(key: str, password: str) -> bool:
+    """The password read from this computer for KEY: ready to be taken."""
+
+    with _lock:
+        rec = _setups.get(str(key or ""))
+        if rec is None or rec["taken"]:
+            return False
+        rec["password"] = str(password or "")
+        rec["ready"] = True
+        return True
 
 
 def report(key: str, state: str, line: str = "") -> None:
@@ -91,6 +108,10 @@ def report(key: str, state: str, line: str = "") -> None:
             rec["state"] = state
             rec["line"] = str(line or "")[:300]
             rec["at"] = time.time()
+            if state != "working":
+                # Over: nothing secret stays, only how it went.
+                rec["password"] = rec["code"] = ""
+                rec["taken"] = True
 
 
 def status(key: str) -> dict:

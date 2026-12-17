@@ -2543,6 +2543,9 @@ body.page-projects #dock, body.page-settings #dock, body.page-tool #dock { displ
 .dev-usb .row { display: flex; flex-wrap: wrap; justify-content: flex-start; gap: 10px; margin: 0 0 14px; }
 .dev-usb .said { font-size: 13px; color: var(--text-3); margin: 0 0 14px; line-height: 1.45; }
 .dev-usb .said.bad { color: var(--del); }
+.dev-usb-here { display: flex; align-items: center; gap: 8px; margin: 0 0 14px; font-size: 13.5px; color: var(--text-2); cursor: pointer; }
+.dev-usb-here input { margin: 0; flex: none; }
+.dev-usb-warn { margin: 0 0 14px; padding: 10px 12px; border: 1px solid color-mix(in srgb, var(--warn) 45%, transparent); border-radius: 10px; background: color-mix(in srgb, var(--warn) 8%, transparent); font-size: 13px; line-height: 1.45; color: var(--text-2); }
 .dev-usb .said.good { color: var(--ok, var(--accent)); }
 .dev-warn { grid-column: 1 / -1; font-size: 13px; color: var(--warn); margin: 0; }
 .dev-group .browser-list { max-width: none; }
@@ -13220,7 +13223,9 @@ async function usbSetup(where, g) {
   if (box) { box.remove(); return; }
   box = el("form", "dev-usb");
   box.innerHTML = `<label class="field"><span>Wi-Fi name</span><input name="wifi" maxlength="32" autocomplete="off" spellcheck="false"></label>` +
-    `<label class="field"><span>Wi-Fi password</span><input name="password" type="password" maxlength="64" autocomplete="off"><small>Leave it empty to keep the one it already has for this Wi-Fi.</small></label>` +
+    `<label class="field dev-usb-pass"><span>Wi-Fi password</span><input name="password" type="password" maxlength="64" autocomplete="off"><small>Leave it empty to keep the one it already has for this Wi-Fi.</small></label>` +
+    `<label class="dev-usb-here"><input type="checkbox" name="here"><span>Use the password saved on this computer</span></label>` +
+    `<p class="dev-usb-warn" hidden>Flash reads this Wi-Fi's saved password from this computer when you press Send, and hands it straight to ${esc(g.label)} over its cable. It never goes through this page, and Flash doesn't keep it. Your computer may ask you to allow it.</p>` +
     `<p class="said"></p><div class="row"><button type="submit" class="btn primary small"></button><button type="button" class="btn small" data-close>Close</button></div>`;
   const said = box.querySelector(".said");
   const send = box.querySelector("[type=submit]");
@@ -13230,6 +13235,12 @@ async function usbSetup(where, g) {
   where.appendChild(box);
   const wifi = box.querySelector("[name=wifi]");
   const password = box.querySelector("[name=password]");
+  const here = box.querySelector("[name=here]");
+  here.onchange = () => {
+    box.querySelector(".dev-usb-pass").hidden = here.checked;
+    box.querySelector(".dev-usb-warn").hidden = !here.checked;
+    if (here.checked) password.value = "";
+  };
   wifi.focus();
   command("device-setup", "wifi").then((r) => { if (r.wifi && !wifi.value) wifi.value = r.wifi; }).catch(() => {});
   box.onsubmit = async (event) => {
@@ -13240,7 +13251,9 @@ async function usbSetup(where, g) {
     said.textContent = "Sending...";
     let made;
     try {
-      made = await command("device-setup", "offer", null, { extension: g.extension, wifi: wifi.value.trim(), password: password.value });
+      made = await command("device-setup", "offer", null, here.checked
+        ? { extension: g.extension, wifi: wifi.value.trim(), from_computer: true }
+        : { extension: g.extension, wifi: wifi.value.trim(), password: password.value });
     } catch (error) {
       said.className = "said bad";
       said.textContent = error.message || String(error);

@@ -1895,16 +1895,41 @@ def _device_setup(session: Any, browser: str, arg: str, body: dict) -> dict:
             found = lan_addresses()
             if found:
                 server = f"http://{found[0]}:{session.port}"
-        device_setup.check(str(body.get("wifi") or ""),
-                           str(body.get("password") or ""), server)
+        wifi = str(body.get("wifi") or "")
+        here = bool(body.get("from_computer"))
+        # Read from this computer: no password comes from the page at all.
+        typed = "" if here else str(body.get("password") or "")
+        device_setup.check(wifi, typed, server)
         made = device_setup.offer(
-            ext.name, str(body.get("wifi") or ""),
-            str(body.get("password") or ""), server,
-            session.pairing.start(ext.name)["code"] if server else "")
+            ext.name, wifi, typed, server,
+            session.pairing.start(ext.name)["code"] if server else "",
+            pending=here)
         session.pairing.announce(session.port)  # as when a code is made
-        session.hub.publish({"type": "extension-signal", "name": ext.name,
-                             "signal": "usb-setup",
-                             "data": {"key": made["key"]}})
+        signal = {"type": "extension-signal", "name": ext.name,
+                  "signal": "usb-setup", "data": {"key": made["key"]}}
+        if not here:
+            session.hub.publish(signal)
+            return made
+
+        def read() -> None:
+            device_setup.report(
+                made["key"], "working",
+                "Reading the Wi-Fi password. Allow it if this computer "
+                "asks.")
+            try:
+                found = devices.wifi_password(wifi)
+            except ValueError as exc:
+                device_setup.report(made["key"], "failed", str(exc))
+                return
+            ready = device_setup.fill(made["key"], found)
+            del found  # only the setup holds it, until the helper takes it
+            if ready:
+                device_setup.report(made["key"], "working",
+                                    "Read it. Sending it to the robot...")
+                session.hub.publish(signal)
+
+        threading.Thread(target=read, name="wifi-password",
+                         daemon=True).start()
         return made
     if browser:
         # The Wi-Fi password goes only to Flash's own helpers.
