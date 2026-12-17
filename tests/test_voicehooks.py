@@ -210,6 +210,75 @@ class TestTold:
             voicehooks.ask("words", "c", text="x")
 
 
+class TestKeptGoing:
+    @pytest.fixture(autouse=True)
+    def nothing_open(self):
+        voicehooks._open.clear()
+        yield
+        voicehooks._open.clear()
+
+    def test_a_conversation_going_on_is_told_again(
+            self, tmp_path, monkeypatch):
+        middle(tmp_path, "a", {})
+        sent = []
+        monkeypatch.setattr(voicehooks, "_queue_payload", sent.append)
+        voicehooks.tell("start", "c", how="wake")
+        voicehooks.tell("state", "c", state="thinking")
+        sent.clear()
+        now = voicehooks._open["c"]["told"]
+
+        voicehooks._look_after(now + 5)
+        assert sent == []  # nosec B101
+
+        # Its page still there: told again, the same state.
+        voicehooks.alive("c")
+        voicehooks._look_after(now + voicehooks.ALIVE_SECONDS + 1)
+        assert [(p["event"], p["state"]) for p in sent] == [  # nosec B101
+            ("state", "thinking"),
+        ]
+
+    def test_a_page_gone_quiet_has_its_conversation_ended(
+            self, tmp_path, monkeypatch):
+        middle(tmp_path, "a", {})
+        sent = []
+        monkeypatch.setattr(voicehooks, "_queue_payload", sent.append)
+        voicehooks.tell("start", "c", how="button")
+        sent.clear()
+        now = voicehooks._open["c"]["heard"]
+
+        voicehooks._look_after(now + voicehooks.GONE_SECONDS + 1)
+
+        assert [p["event"] for p in sent] == ["end"]  # nosec B101
+        assert "c" not in voicehooks._open  # nosec B101
+
+    def test_flash_s_own_microphone_is_never_taken_as_gone(
+            self, tmp_path, monkeypatch):
+        middle(tmp_path, "a", {})
+        sent = []
+        monkeypatch.setattr(voicehooks, "_queue_payload", sent.append)
+        voicehooks.tell("start", "c", how="wake", source="server")
+        sent.clear()
+        now = voicehooks._open["c"]["heard"]
+
+        voicehooks._look_after(now + voicehooks.GONE_SECONDS + 1)
+
+        assert [p["event"] for p in sent] == ["state"]  # nosec B101
+        voicehooks.tell("end", "c", source="server")
+        assert "c" not in voicehooks._open  # nosec B101
+
+    def test_an_end_is_never_dropped(self, monkeypatch):
+        full = __import__("queue").Queue(maxsize=2)
+        monkeypatch.setattr(voicehooks, "_queue", full)
+        monkeypatch.setattr(voicehooks, "_worker", object.__new__(
+            type("Busy", (), {"is_alive": lambda self: True})))
+        for text in ("a", "b", "c"):
+            voicehooks._queue_payload({"event": "words", "text": text})
+        voicehooks._queue_payload({"event": "end"})
+
+        kept = [full.get_nowait()["event"] for _ in range(full.qsize())]
+        assert kept == ["words", "end"]  # nosec B101
+
+
 class TestThePage:
     def test_the_page_asks_and_tells(self, tmp_path, server):  # noqa: F811
         middle(tmp_path, "a", {"heard": {"reply": "Done."}})
@@ -228,6 +297,10 @@ class TestThePage:
 
         assert request(server, "POST", "/api/voice/hook",
                        {"event": "lunch"})[0] == 400  # nosec B101
+        # The page saying it is still there.
+        assert request(server, "POST", "/api/voice/hook", {  # nosec B101
+            "event": "alive", "conversation": "k1",
+        })[0] == 200
 
     def test_the_page_knows_whether_anyone_listens(self, tmp_path):
         assert web.Session().state(lite=True)["status"][  # nosec B101

@@ -39,6 +39,13 @@ its own, so a slow program never holds the conversation up:
   thinking, speaking, paused or asking).
 - words: what the user is saying, as they say it ("text").
 - end: voice mode ended.
+
+A conversation that goes on is told its "state" again every
+ALIVE_SECONDS, the same state, so an extension showing it can tell it
+from one left behind. The page keeps its conversation open by saying
+so ("alive") as often; one whose page goes quiet for GONE_SECONDS, as
+when it was closed, is ended for it. "start" and "end" are never
+dropped, however slow the programs are.
 """
 
 import json
@@ -59,10 +66,20 @@ SOURCES = ("web", "server")
 DEFAULT_TIMEOUT = 5
 QUEUE_SIZE = 64
 TEXT_CHARS = 8000
+# How often a conversation still going is told again, and how long a
+# page's can go unheard from before it is taken to have gone.
+ALIVE_SECONDS = 30.0
+GONE_SECONDS = 90.0
+KEEPER_SECONDS = 5.0
 
 _queue: "queue.Queue[dict]" = queue.Queue(maxsize=QUEUE_SIZE)
 _worker: Optional[threading.Thread] = None
 _worker_lock = threading.Lock()
+# Each conversation going on: its last state, where it is held, and
+# when it was last heard from and last told.
+_open: dict[str, dict] = {}
+_open_lock = threading.Lock()
+_keeper: Optional[threading.Thread] = None
 
 
 def _listeners(event: str) -> list:
@@ -145,6 +162,7 @@ def ask(event: str, conversation: str = "", **data: Any) -> dict:
 
     if event not in ASKED:
         raise ValueError(f"{event!r} is not asked of extensions")
+    _touch(str(conversation or "")[:32])
     text = str(data.get("text") or "")[:TEXT_CHARS]
     decided: dict = {"ignore": False} if event == "wake" else {"text": text}
     if event == "heard":
@@ -187,22 +205,118 @@ def _deliver() -> None:
             _run(extension, payload)
 
 
+def _queue_payload(payload: dict) -> None:
+    """PAYLOAD, for the programs, in the background. When they cannot
+    keep up a moment is dropped, not queued without end, but never a
+    start or an end: an older moment makes room for those."""
+
+    global _worker
+
+    with _worker_lock:
+        if _worker is None or not _worker.is_alive():
+            _worker = threading.Thread(target=_deliver, daemon=True)
+            _worker.start()
+    while True:
+        try:
+            _queue.put_nowait(payload)
+            return
+        except queue.Full:
+            if payload["event"] not in ("start", "end"):
+                return
+        try:
+            _queue.get_nowait()
+        except queue.Empty:
+            pass
+
+
+def _follow(event: str, conversation: str, data: dict) -> None:
+    """What is known of CONVERSATION once EVENT is told of it."""
+
+    now = time.monotonic()
+    with _open_lock:
+        if event == "end":
+            _open.pop(conversation, None)
+            return
+        held = _open.get(conversation)
+        if held is None:
+            if event != "start" and event != "state":
+                return
+            held = _open[conversation] = {
+                "state": "listening",
+                "source": str(data.get("source") or "web"),
+            }
+        if event == "state":
+            held["state"] = _payload(event, conversation, data)["state"]
+        held["heard"] = held["told"] = now
+    _keep()
+
+
+def alive(conversation: str) -> None:
+    """The page holding CONVERSATION is still there."""
+
+    with _open_lock:
+        held = _open.get(str(conversation or "")[:32])
+        if held is not None:
+            held["heard"] = time.monotonic()
+
+
+def _touch(conversation: str) -> None:
+    """CONVERSATION was heard from, and its extensions told of it."""
+
+    with _open_lock:
+        held = _open.get(conversation)
+        if held is not None:
+            held["heard"] = held["told"] = time.monotonic()
+
+
+def _keep() -> None:
+    global _keeper
+
+    with _worker_lock:
+        if _keeper is None or not _keeper.is_alive():
+            _keeper = threading.Thread(target=_keeping, daemon=True)
+            _keeper.start()
+
+
+def _keeping() -> None:
+    while True:
+        time.sleep(KEEPER_SECONDS)
+        _look_after()
+
+
+def _look_after(now: Optional[float] = None) -> None:
+    """Each conversation going on told again that it still is, and a
+    page's that has gone quiet ended for it."""
+
+    now = time.monotonic() if now is None else now
+    ended, kept = [], []
+    with _open_lock:
+        for conversation, held in list(_open.items()):
+            if (held["source"] != "server"
+                    and now - held["heard"] > GONE_SECONDS):
+                _open.pop(conversation)
+                ended.append((conversation, held["source"]))
+            elif now - held["told"] >= ALIVE_SECONDS:
+                held["told"] = now
+                kept.append((conversation, held["source"], held["state"]))
+    for conversation, source in ended:
+        if _listeners("end"):
+            _queue_payload(_payload("end", conversation, {"source": source}))
+    for conversation, source, state in kept:
+        if _listeners("state"):
+            _queue_payload(_payload("state", conversation,
+                                    {"source": source, "state": state}))
+
+
 def tell(event: str, conversation: str = "", **data: Any) -> None:
     """EVENT, one of TOLD, sent to every extension that wants it, in the
     background. Dropped, not queued without end, when they cannot keep
-    up."""
-
-    global _worker
+    up, except a start or an end."""
 
     if event not in TOLD:
         raise ValueError(f"{event!r} is not told to extensions")
     if not _listeners(event):
         return
-    with _worker_lock:
-        if _worker is None or not _worker.is_alive():
-            _worker = threading.Thread(target=_deliver, daemon=True)
-            _worker.start()
-    try:
-        _queue.put_nowait(_payload(event, conversation, data))
-    except queue.Full:
-        pass
+    payload = _payload(event, conversation, data)
+    _follow(event, payload["conversation"], {**data, "source": payload["source"]})
+    _queue_payload(payload)

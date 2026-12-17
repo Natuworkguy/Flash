@@ -33,7 +33,8 @@ Only the turn the user is waiting on is reported: a turn is followed on
 the thread it runs on, so a sub-agent's or a spark's work, on threads of
 their own, is not. Events go out one at a time, in order, from a thread
 of their own, so a slow program never holds a turn up; one that is too
-slow to keep up has events dropped, not queued without end.
+slow to keep up has events dropped, not queued without end, though never
+a turn-start or a turn-end.
 """
 
 import json
@@ -113,10 +114,20 @@ def _queue_event(event: str, payload: dict) -> None:
         if _worker is None or not _worker.is_alive():
             _worker = threading.Thread(target=_deliver, daemon=True)
             _worker.start()
-    try:
-        _queue.put_nowait((event, payload))
-    except queue.Full:
-        pass
+    # When the programs cannot keep up an event is dropped, but never a
+    # turn's start or end: an older event makes room for those, so what
+    # follows a turn always hears that it ended.
+    while True:
+        try:
+            _queue.put_nowait((event, payload))
+            return
+        except queue.Full:
+            if event not in ("turn-start", "turn-end"):
+                return
+        try:
+            _queue.get_nowait()
+        except queue.Empty:
+            pass
 
 
 def begin(source: str, chat: str = "", title: str = "", request: str = "") \

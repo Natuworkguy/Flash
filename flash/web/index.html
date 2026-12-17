@@ -23201,6 +23201,18 @@ async function voiceAsk(event, data = {}) {
   catch (_) { return null; }
 }
 
+// While a conversation goes on, the page says so now and then, hidden
+// or not: Flash ends one whose page has gone quiet (closed, or asleep),
+// so nothing following it is left showing a conversation that is over.
+setInterval(() => { if (voiceHooked()) voiceTell("alive"); }, 30000);
+document.addEventListener("visibilitychange", () => { if (!document.hidden && voiceHooked()) voiceTell("alive"); });
+// A page closed mid-conversation ends it on its way out.
+addEventListener("pagehide", () => {
+  if (!voiceHooked()) return;
+  fetch("/api/voice/hook", { method: "POST", keepalive: true, credentials: "same-origin", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ event: "end", conversation: voice.talk }) }).catch(() => {});
+});
+
 function setVoice(state, hint) {
   if (state !== voice.state) voiceTell("state", { state });
   voice.state = state;

@@ -1969,6 +1969,9 @@ turn_from: dict[str, dict] = {}
 def environment(extension: Extension, chat: str = "") -> dict[str, str]:
     env = dict(os.environ)
     env["FLASH_EXTENSION_DIR"] = str(extension.path)
+    # Flash's own process, for what an extension starts that should end
+    # with it (an activity in Isola, say).
+    env["FLASH_PID"] = str(os.getpid())
     token = current_web_token()
     if token:
         env["FLASH_WEB_TOKEN"] = token

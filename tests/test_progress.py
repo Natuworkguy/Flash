@@ -212,6 +212,18 @@ class TestMilestones:
         ]
         assert seen[1]["ok"] is False
 
+    def test_a_turn_end_is_never_dropped(self, monkeypatch):
+        full = __import__("queue").Queue(maxsize=2)
+        monkeypatch.setattr(progress, "_queue", full)
+        monkeypatch.setattr(progress, "_worker", object.__new__(
+            type("Busy", (), {"is_alive": lambda self: True})))
+        for _ in range(3):
+            progress._queue_event("plan", {"event": "plan"})
+        progress._queue_event("turn-end", {"event": "turn-end"})
+
+        kept = [full.get_nowait()[0] for _ in range(full.qsize())]
+        assert kept == ["plan", "turn-end"]
+
     def test_nothing_without_a_subscriber(self, monkeypatch):
         sent = []
         monkeypatch.setattr(progress._queue, "put_nowait", sent.append)

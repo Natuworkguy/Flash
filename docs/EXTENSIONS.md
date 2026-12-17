@@ -276,7 +276,9 @@ same on every platform and needs no quoting.
   is available.
 - Programs run in your current working directory, with
   `FLASH_EXTENSION_DIR` set to the extension's folder, and its
-  [settings](#settings) in `FLASH_SETTINGS`. A tool called in a web
+  [settings](#settings) in `FLASH_SETTINGS`, and Flash's own process id
+  in `FLASH_PID`, for something that should end with Flash (an activity
+  in Isola, say). A tool called in a web
   chat, and a button pressed in one, also get `FLASH_CHAT`, that chat's
   id, to keep something of their own per chat (Riptide gives each chat
   a window of its own and sends that chat's work to it).
@@ -510,7 +512,8 @@ shared by one turn's events), `source` (`terminal` or `web`), `chat`,
 Only the turn you are waiting on is followed: a sub-agent's or a spark's
 work is not. Events go out one at a time, in order, on a thread of their
 own, so a slow program never holds a turn up; one too slow to keep up
-misses events rather than queueing them forever. A program run on
+misses events rather than queueing them forever, though never a
+`turn-start` or a `turn-end`. A program run on
 Flash's own Python (`"python"`) can `import flash` and use what Flash
 has, such as `flash.mail` and the email account set up with `/email`.
 
@@ -571,6 +574,13 @@ so a slow program never holds the conversation up:
 | `state` | `state`: `listening`, `hearing`, `thinking`, `speaking`, `paused` or `asking` |
 | `words` | `text`: what is being said, as it is said |
 | `end` | nothing more |
+
+A conversation still going is told its `state` again every 30 seconds,
+the same state as before, so a program showing it (an activity in
+Isola) can tell it from one left behind. A page closed mid-conversation
+ends it on the way out, and one that goes quiet for 90 seconds is ended
+for it, so `end` always comes. `start` and `end` are never dropped,
+however slow the program is.
 
 With several extensions installed, each is asked in turn, seeing the
 text as the one before left it; once one answers a `heard`, the rest

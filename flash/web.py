@@ -12200,6 +12200,10 @@ class Handler(BaseHTTPRequestHandler):
             talk = str(body.get("conversation") or "")
             data = {k: body[k] for k in ("text", "state", "how", "speaker")
                     if k in body}
+            if event == "alive":
+                # The page is still there, its conversation still going.
+                voicehooks.alive(talk)
+                return {}
             if event in voicehooks.ASKED:
                 return voicehooks.ask(event, talk, **data)
             if event in voicehooks.TOLD:
