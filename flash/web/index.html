@@ -2956,6 +2956,12 @@ button.item-row:hover { background: var(--hover); }
 .store-adds-row { display: flex; flex-direction: column; gap: 6px; }
 .store-adds-row b { font-size: 12.5px; font-weight: 600; color: var(--text-3); }
 .store-adds-row .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+/* The repository link sits with the sheet's buttons and looks like one. */
+.btn.store-repo { display: inline-flex; align-items: center; gap: 7px; color: var(--text); text-decoration: none; background: var(--surface); }
+.btn.store-repo:hover { background: var(--hover); text-decoration: none; }
+.btn.store-repo:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.btn.store-repo[hidden] { display: none; }
+.btn.store-repo svg { width: 15px; height: 15px; color: var(--text-2); flex: none; }
 .store-catalogs .item-list { border: 1px solid var(--border); border-radius: 14px; overflow: hidden; }
 .store-catalogs .item-list .item-row:first-child { border-top: 0; }
 @media (max-width: 560px) { .store-grid { grid-template-columns: 1fr; } .store-sheet-head { flex-wrap: wrap; } }
@@ -13305,7 +13311,7 @@ function openStoreEntry(entry, redraw) {
       <p class="store-about"></p>
       <div class="store-adds"><h3>What it adds</h3><div class="store-adds-body"><span class="spin"></span></div></div>
     </div>
-    <div class="dialog-buttons"><a class="btn store-repo" target="_blank" rel="noopener noreferrer" hidden>Its repository</a><span class="spacer"></span><button type="button" class="btn" data-cancel>Close</button></div>`, async () => {});
+    <div class="dialog-buttons"><a class="btn with-icon store-repo" target="_blank" rel="noopener noreferrer" hidden>${icon("external")}<span>Its repository</span></a><span class="spacer"></span><button type="button" class="btn" data-cancel>Close</button></div>`, async () => {});
   const sheet = form.querySelector(".store-sheet");
   sheet.querySelector(".store-sheet-head").prepend(storeIcon(entry, "big"));
   sheet.querySelector("h2").textContent = entry.title;
