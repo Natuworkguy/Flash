@@ -142,6 +142,41 @@ def test_moving_carries_on_from_the_same_place(bot, monkeypatch):
     assert player.move("device", "kitchen").endswith("on Kitchen Bot now.")
 
 
+def test_resume_here_brings_it_to_this_computer(bot, monkeypatch):
+    opened = []
+
+    class Proc:
+        def __init__(self, argv, **_):
+            opened.append(argv)
+
+        def poll(self):
+            return None
+
+        def wait(self):
+            player.threading.Event().wait(5)
+
+        def terminate(self):
+            pass
+
+    monkeypatch.setattr(player, "SETTLE", 0)
+    monkeypatch.setattr(player.shutil, "which",
+                        lambda name: "/bin/mpv" if name == "mpv" else None)
+    monkeypatch.setattr(player.subprocess, "Popen", Proc)
+    player.play({"title": "Song", "src": "/m/song.mp3"}, "device")
+    player.heard(player._now["key"], 30)
+    player.control("pause")
+    said = tools.play_music(action="resume", device="this machine")
+    assert said == "Playing Song on this computer again."
+    assert player.now()["out"] == "computer"
+    assert any(a.startswith("--start=30") for a in opened[-1])
+    # Already where they named: it only carries on, and says where.
+    player.control("pause")
+    assert tools.play_music(action="resume", device="computer") == \
+        "Playing Song on this computer again."
+    assert tools.play_music(action="resume") == \
+        "Song is playing on this computer."
+
+
 def test_said_to_a_robot_it_plays_there(bot, monkeypatch):
     monkeypatch.setattr(tools._owner, "name", "abcd1234", raising=False)
     monkeypatch.setitem(extensions.turn_from, "abcd1234",

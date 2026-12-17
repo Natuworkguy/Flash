@@ -8350,7 +8350,27 @@ def notify_user(message: str, title: str = "") -> str:
 
 
 _HERE_WORDS = ({"computer"}, {"this", "computer"}, {"this", "mac"}, {"mac"},
-               {"here"}, {"laptop"}, {"pc"}, {"desktop"})
+               {"here"}, {"laptop"}, {"pc"}, {"desktop"},
+               {"this", "machine"}, {"machine"}, {"this", "pc"},
+               {"this", "laptop"}, {"this", "desktop"}, {"on", "here"})
+
+
+def _plays_at(target: tuple) -> bool:
+    """Whether Flash's own player is playing on TARGET already."""
+
+    from . import player
+
+    out, dev, speakers = target
+    shown = player.now()
+    if out != shown.get("out"):
+        return False
+    if out == "device":
+        found = (player.find_device(device=dev[3:]) if dev.startswith("id:")
+                 else player.find_device(name=dev))
+        return found.get("id", "") == shown.get("device", "")
+    if out == "airplay":
+        return sorted(speakers or []) == sorted(shown.get("speakers") or [])
+    return True
 
 
 def _asked_on() -> dict:
@@ -8537,7 +8557,16 @@ def play_music(query: str = "", service: str = "",
         elif action in ("pause", "resume", "stop", "next", "previous",
                         "volume") and player.playing() and not (device and media.ha_ready() and
                                           _music_target(device) is None):
-            result = player.control(action, int(_clamp(value, 0, 100, 50)))
+            target = _music_target(device)
+            if action == "resume" and target is not None and \
+                    not _plays_at(target):
+                # "Resume it here": where they named, from where it was.
+                result = player.move(*target)
+                if player.playing() and player.now().get("paused"):
+                    result = player.control("resume")
+            else:
+                result = player.control(action,
+                                        int(_clamp(value, 0, 100, 50)))
         elif (action in ("pause", "resume", "stop", "next", "volume")
               and device and media.ha_ready()):
             level = int(_clamp(value, 0, 100, 50))
@@ -11091,7 +11120,10 @@ tools: list[dict[str, Any]] = [
                         "Where: a paired device's name, computer, an AirPlay "
                         "speaker or a Home Assistant speaker. Empty: the "
                         "user's default"
-                        ", else where it was asked.")},
+                        ", else where it was asked. With resume, where they "
+                        "said to resume it (\"here\" is computer): it moves "
+                        "there first. The result names where it plays: if "
+                        "that isn't where they asked, say so.")},
                     "value": {"type": "integer",
                               "description": "The volume, 0-100."},
                 },

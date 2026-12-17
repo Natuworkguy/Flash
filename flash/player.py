@@ -1109,7 +1109,7 @@ def _control(action: str, value: Any = 0) -> str:
             return "Paused."
         if action in ("resume", "release"):
             if not _now.get("paused"):
-                return "Playing."
+                return f"{_now['title']} is playing on {_where()}."
             if action == "release" and not _now.get("held"):
                 return "Paused, as you asked."
             _start()
