@@ -8518,7 +8518,12 @@ def play_music(query: str = "", service: str = "",
                 # Not said: the one picked in Settings, not a guess.
                 service = ""
             service = service or music.default_service()
-            result = _play_on(target, query, service, device)
+            named = music.NAMES.get(service, service)
+            try:
+                result = _play_on(target, query, service, device)
+            except music.MusicError as exc:
+                # Which service it was, so the answer never names another.
+                raise music.MusicError(f"{named}: {exc}") from exc
             if elsewhere and target == ("computer", "", None):
                 others = [o["label"] for o in player.outputs()
                           if o["id"] not in ("", "computer")]
@@ -8640,7 +8645,7 @@ def _play_on(target: Optional[tuple], query: str, service: str,
         # move to a paired device.
         try:
             return player.play(player.find(query, "youtube"), "computer")
-        except player.PlayerError:
+        except (player.PlayerError, music.MusicError):
             pass  # the signed-in player in the browser, as before
     if service in music.WEB:
         _last_web.update(service=service, query=query)

@@ -64,26 +64,97 @@ def youtube_id(text: str) -> str:
     return found.group(1) if found else ""
 
 
-def find_youtube(query: str) -> dict:
-    """The video QUERY names, or a link to one: {id, title, url}."""
+def _simpler(query: str) -> list[str]:
+    """QUERY, then the same with less in it: the title and artist without
+    the words around them, then the title alone ("X by Y" gives X)."""
 
-    given = youtube_id(query)
-    if given:
-        return {"id": given, "title": query,
-                "url": f"https://www.youtube.com/watch?v={given}"}
-    try:
-        from ddgs import DDGS
+    # Letter case never matters to finding a song: "Midnight Movie" and
+    # "midnight movie" search the same.
+    words = " ".join(str(query or "").split()).casefold()
+    out = [words]
+    bare = re.sub(r"^(?:play|put on)\s+|\s+(?:song|music video|official "
+                  r"video)$", "", words, flags=re.I).strip()
+    title, by, _artist = bare.rpartition(" by ")
+    for more in (bare, title if by else ""):
+        if more and more not in out:
+            out.append(more)
+    return out
 
-        results = DDGS().videos(f"{query} youtube", max_results=10)
-    except Exception as exc:  # noqa: BLE001  (the search's own failure)
-        raise MusicError(f"The search for it failed: {exc}") from None
+
+def _search_once(query: str) -> Optional[dict]:
+    """One search of the web's videos for QUERY on YouTube: the first
+    YouTube video, or None. Raises the search's own failure."""
+
+    from ddgs import DDGS
+
+    results = DDGS().videos(f"{query} youtube", max_results=10)
     for item in results or []:
         link = str(item.get("content") or item.get("embed_url") or "")
         video = youtube_id(link)
         if video:
             return {"id": video, "title": str(item.get("title") or query),
                     "url": f"https://www.youtube.com/watch?v={video}"}
-    raise MusicError(f"Found nothing on YouTube for {query!r}.")
+    return None
+
+
+def _search_ytdlp(query: str) -> Optional[dict]:
+    """YouTube's own search, through yt-dlp, when it is there."""
+
+    from . import player
+
+    tool = player.ytdlp()
+    if not tool:
+        return None
+    done = subprocess.run(  # nosec B603 -- yt-dlp, searching for words
+        [*tool, "--flat-playlist", "--print", "id", "--print", "title",
+         f"ytsearch1:{query}"], capture_output=True, text=True,
+        encoding="utf-8", errors="replace", timeout=TIMEOUT * 2, check=False)
+    lines = (done.stdout or "").strip().splitlines()
+    if done.returncode or len(lines) < 2 or not youtube_id(
+            f"https://youtu.be/{lines[0]}"):
+        raise MusicError((done.stderr or "").strip().splitlines()[-1]
+                         if (done.stderr or "").strip() else
+                         "YouTube's search answered nothing")
+    return {"id": lines[0], "title": lines[1] or query,
+            "url": f"https://www.youtube.com/watch?v={lines[0]}"}
+
+
+# How many times the web search is tried before YouTube's own: it can say
+# "No results found" one minute and find it the next.
+TRIES = 2
+
+
+def find_youtube(query: str) -> dict:
+    """The video QUERY names, or a link to one: {id, title, url}. The web's
+    video search (twice, a moment apart), then YouTube's own through
+    yt-dlp, each with QUERY and then with less in it. Fails only when
+    every one of them found nothing, naming what each said."""
+
+    given = youtube_id(query)
+    if given:
+        return {"id": given, "title": query,
+                "url": f"https://www.youtube.com/watch?v={given}"}
+    said: list[str] = []
+    for words in _simpler(query):
+        for attempt in range(TRIES):
+            try:
+                found = _search_once(words)
+            except Exception as exc:  # noqa: BLE001 (its own failure)
+                found = None
+                said.append(str(exc) or type(exc).__name__)
+            if found:
+                return found
+            if attempt + 1 < TRIES:
+                time.sleep(0.8)
+        try:
+            found = _search_ytdlp(words)
+        except (MusicError, OSError, subprocess.SubprocessError) as exc:
+            found = None
+            said.append(str(exc))
+        if found:
+            return found
+    why = f" ({said[-1]})" if said else ""
+    raise MusicError(f"YouTube search found nothing for {query!r}{why}.")
 
 
 # Saying it ----------------------------------------------------------------

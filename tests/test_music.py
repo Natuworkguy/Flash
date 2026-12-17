@@ -1,5 +1,7 @@
 # pylint: disable=C0114,C0116
 
+import subprocess
+
 import pytest
 
 from flash import music, player, theme, tools, voice, web
@@ -171,3 +173,78 @@ def test_without_the_spotify_app_it_says_so_and_uses_the_web_player(
     found = {s["id"]: s for s in music.services()}
     assert found["spotify"]["state"] == "No app"
     assert "a paired device can't play Tidal" in found["tidal"]["said"]
+
+
+def test_a_search_that_finds_nothing_is_tried_again(monkeypatch):
+    calls = []
+
+    class Fake:
+        def videos(self, query, max_results=10):
+            calls.append(query)
+            if len(calls) == 1:
+                raise Exception("No results found.")
+            return [{"content": "https://www.youtube.com/watch?v="
+                                "dQw4w9WgXcQ", "title": "The song"}]
+
+    import ddgs
+
+    monkeypatch.setattr(ddgs, "DDGS", Fake)
+    monkeypatch.setattr(music.time, "sleep", lambda s: None)
+    assert music.find_youtube("Scenes by Hippo Campus")["id"] == \
+        "dQw4w9WgXcQ"
+    assert len(calls) == 2
+
+
+def test_simpler_words_then_youtube_itself(monkeypatch):
+    seen = []
+
+    class Fake:
+        def videos(self, query, max_results=10):
+            seen.append(query)
+            raise Exception("No results found.")
+
+    import ddgs
+
+    monkeypatch.setattr(ddgs, "DDGS", Fake)
+    monkeypatch.setattr(music.time, "sleep", lambda s: None)
+    monkeypatch.setattr(player, "ytdlp", lambda: None)
+    with pytest.raises(music.MusicError) as error:
+        music.find_youtube("play Scenes by Hippo Campus")
+    assert "YouTube search found nothing" in str(error.value)
+    assert "No results found." in str(error.value)
+    assert seen[-1] == "scenes youtube"
+
+    def ran(cmd, **kw):
+        return subprocess.CompletedProcess(cmd, 0, "dQw4w9WgXcQ\nScenes\n",
+                                           "")
+
+    monkeypatch.setattr(player, "ytdlp", lambda: ["yt-dlp"])
+    monkeypatch.setattr(music.subprocess, "run", ran)
+    assert music.find_youtube("Scenes")["title"] == "Scenes"
+
+
+def test_a_failed_play_names_the_service(monkeypatch):
+    def fails(*a, **k):
+        raise music.MusicError("the search broke")
+
+    monkeypatch.setattr(tools, "_play_on", fails)
+    monkeypatch.setattr(music, "default_service", lambda: "youtube_music")
+    assert "YouTube Music: the search broke" in tools.play_music("a song")
+
+
+def test_any_casing_finds_the_same_song(monkeypatch):
+    seen = []
+
+    class Fake:
+        def videos(self, query, max_results=10):
+            seen.append(query)
+            return [{"content": "https://www.youtube.com/watch?v="
+                                "dQw4w9WgXcQ", "title": "The song"}]
+
+    import ddgs
+
+    monkeypatch.setattr(ddgs, "DDGS", Fake)
+    for said in ("Scenes from a Midnight Movie", "scenes from a midnight "
+                 "movie", "SCENES FROM A MIDNIGHT MOVIE"):
+        assert music.find_youtube(said)["id"] == "dQw4w9WgXcQ"
+    assert len(set(seen)) == 1
