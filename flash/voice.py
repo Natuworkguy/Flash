@@ -232,6 +232,12 @@ def no_speech_seconds() -> float:
     return _number("VOICE_NO_SPEECH_SECONDS", 8.0, minimum=1.0)
 
 
+def _end_pause(heard: str) -> float:
+    from . import humanvoice
+
+    return humanvoice.end_pause(heard)
+
+
 def silence_threshold() -> float:
     """Level (of 32768) above which a block is speech, not room noise."""
 
@@ -1979,7 +1985,10 @@ def listen(
                         close()
                         return "", ""
 
-                if settle and shown and elapsed - changed >= pause:
+                # A turn that trails off ("so, umm", "and the") waits
+                # longer for the rest; a finished one goes at the pause.
+                wait = pause * _end_pause(shown)
+                if settle and shown and elapsed - changed >= wait:
                     break
 
                 if _level(block) >= threshold:
@@ -1989,7 +1998,7 @@ def listen(
 
                 quiet += step
 
-                if heard and quiet >= pause:
+                if heard and quiet >= wait:
                     break
 
                 if not heard and elapsed >= patience:

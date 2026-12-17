@@ -222,6 +222,17 @@ _SAID = (
 )
 _BYTES = {"KB": "kilobytes", "MB": "megabytes", "GB": "gigabytes",
           "TB": "terabytes"}
+# Sounds a voice would spell out letter by letter ("mm" as "em em"),
+# written the way it says them as sounds. A number before "mm" keeps it
+# millimetres.
+_HUMS = (
+    (re.compile(r"(?<![\d.])(?<!\d )\b(?:m+-?h+m+|m+h+m+-?m*|m-?h+m+)\b", re.I),
+     "um-hmm"),
+    (re.compile(r"(?<![\d.])(?<!\d )\bm{2,}\b", re.I), "hmm"),
+    (re.compile(r"\bh+m+\b", re.I), "hmm"),
+    (re.compile(r"\bu+h{2,}\b", re.I), "uh"),
+    (re.compile(r"\bu+h+m+\b", re.I), "um"),
+)
 _TOKEN = re.compile(r"\S*/\S*")
 _FILE = re.compile(
     r"\b([\w-]+)\.(py|js|ts|tsx|jsx|json|md|txt|html|css|yml|yaml|toml|"
@@ -237,8 +248,17 @@ def for_ear(text: str) -> str:
     text = drop_device_cues(text or "")
     for pattern, said in _SAID:
         text = pattern.sub(said, text)
+    for pattern, said in _HUMS:
+        text = pattern.sub(lambda m, said=said: _same_case(m.group(0), said),
+                           text)
     text = _TOKEN.sub(_path_said, text)
     return _FILE.sub(r"\1 dot \2", text)
+
+
+def _same_case(heard: str, said: str) -> str:
+    """SAID with HEARD's opening capital, so "Mm." stays a sentence."""
+
+    return said[:1].upper() + said[1:] if heard[:1].isupper() else said
 
 
 def _path_said(found: re.Match) -> str:
@@ -278,16 +298,30 @@ _ASKING = {"what", "how", "why", "when", "where", "who", "which", "can",
            "should", "shall", "may", "have", "has"}
 
 
+# A filler said while thinking ("umm", "uhh", "hmm", "er"), however many
+# letters it is heard with.
+_FILLER = re.compile(r"(?:u+[hm]+|e+r+m*|h*m+|a+h+|e+h+|hm+m*)")
+# How much longer than usual to wait after a filler, and after a word a
+# sentence can't end on: a filler is someone still finding the words.
+FILLER_PAUSE = 3.0
+OPEN_PAUSE = 1.8
+
+
 def end_pause(heard: str) -> float:
     """How much longer than usual to wait, after a pause, before taking
-    the user to be done: more when what they said so far trails off ("and
-    then I..."), less when it sounds finished, a question above all."""
+    the user to be done: most after a filler ("so, umm"), more when what
+    they said so far trails off ("and then I...", "the", "to"), less when
+    it sounds finished, a question above all."""
 
-    words = re.sub(r"[^a-z' ]", " ", (heard or "").lower()).split()
+    said = (heard or "").rstrip()
+    words = re.sub(r"[^a-z' ]", " ", said.lower()).split()
     if not words:
         return 1.0
-    if words[-1] in _UNFINISHED or (heard or "").rstrip().endswith(","):
-        return 1.8
+    last = words[-1].strip("'")
+    if _FILLER.fullmatch(last):
+        return FILLER_PAUSE
+    if (last in _UNFINISHED or said.endswith((",", "...", "\u2026", "-", "\u2014"))):
+        return OPEN_PAUSE
     if len(words) >= 3 and words[0] in _ASKING:
         return 0.7
     if len(words) >= 4:

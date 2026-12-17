@@ -23525,10 +23525,14 @@ function clockNote() {
 // much longer (or shorter) than usual to wait. As humanvoice.end_pause.
 const TRAILING = new Set("and but so or because cause cuz the a an to of with for um uh er erm like if then my your our their his her its is are was were i i'm we you it's that's in on at from about when where which who whether just also maybe than into onto by as this these those what how why can could would should will do does did not very really some any more most let let's gonna wanna".split(" "));
 const ASKING = new Set("what how why when where who which can could would will is are do does did should shall may have has".split(" "));
+const FILLER = /^(?:u+[hm]+|e+r+m*|h*m+|a+h+|e+h+)$/;
 function endPause(heard) {
   const words = String(heard || "").toLowerCase().replace(/[^a-z' ]/g, " ").split(/\s+/).filter(Boolean);
   if (!words.length) return 1;
-  if (TRAILING.has(words[words.length - 1]) || /,\s*$/.test(heard)) return 1.8;
+  const last = words[words.length - 1].replace(/^'+|'+$/g, "");
+  // Still finding the words ("so, umm"): the longest wait.
+  if (FILLER.test(last)) return 3;
+  if (TRAILING.has(last) || /(,|\.\.\.|\u2026|-|\u2014)\s*$/.test(heard)) return 1.8;
   if (words.length >= 3 && ASKING.has(words[0])) return 0.7;
   if (words.length >= 4) return 0.85;
   return 1;

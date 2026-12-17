@@ -72,6 +72,12 @@ class TestTiming:
         assert humanvoice.end_pause("so I went and then I") > 1
         assert humanvoice.end_pause("open the notes for,") > 1
 
+    def test_a_trailing_filler_waits_longest(self):
+        for heard in ("so umm", "and uhh", "hmm", "I was thinking, erm"):
+            assert humanvoice.end_pause(heard) == humanvoice.FILLER_PAUSE
+        assert humanvoice.end_pause("so...") > 1
+        assert humanvoice.end_pause("umbrella") <= 1
+
     def test_a_whole_question_is_answered_sooner(self):
         assert humanvoice.end_pause("what time is it") < 1
 
@@ -264,3 +270,17 @@ def test_a_device_cue_is_hidden_and_unsaid_but_kept_for_the_device(
             and "[note:this]" in humanvoice.for_ear(reply))
     assert voice.speakable("[BOT:Love] Yes") == "Yes"
     assert "[bot:" not in voice.for_speech(reply)
+
+
+class TestHums:
+    def test_hums_are_said_as_sounds(self):
+        assert humanvoice.for_ear("Mm-hm.") == "Um-hmm."
+        assert humanvoice.for_ear("mhm") == "um-hmm"
+        assert humanvoice.for_ear("Mm.") == "Hmm."
+        assert humanvoice.for_ear("hm, okay") == "hmm, okay"
+        assert humanvoice.for_ear("uhh") == "uh"
+        assert humanvoice.for_ear("uh-huh") == "uh-huh"
+
+    def test_millimetres_stay(self):
+        assert humanvoice.for_ear("5 mm wide") == "5 mm wide"
+        assert humanvoice.for_ear("3mm") == "3mm"
