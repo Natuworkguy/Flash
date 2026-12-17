@@ -108,6 +108,26 @@ def network() -> str:
     return f"Connected through {iface.group(1)}" if iface else "No network."
 
 
+def current_wifi(said: Optional[str] = None) -> str:
+    """The name of the Wi-Fi this computer is on, to fill in for a device
+    being set up; "" when it can't tell (it is typed in then)."""
+
+    if said is None:
+        if sys.platform == "darwin":
+            said = _run("networksetup", "-getairportnetwork", "en0")
+        elif sys.platform.startswith("linux"):
+            said = _run("nmcli", "-t", "-f", "active,ssid", "dev", "wifi")
+        else:
+            said = ""
+    for line in said.splitlines():
+        line = line.strip()
+        if line.startswith("Current Wi-Fi Network:"):
+            return line.split(":", 1)[1].strip()
+        if line.startswith("yes:"):
+            return line[4:].strip()
+    return ""
+
+
 def _ago(seconds: float) -> str:
     seconds = max(0, int(seconds))
     if seconds < 120:

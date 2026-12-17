@@ -2536,6 +2536,13 @@ body.page-projects #dock, body.page-settings #dock, body.page-tool #dock { displ
 .dev-code .left { font-size: 12px; color: var(--text-3); }
 .dev-code .where { font-size: 12px; color: var(--text-3); max-width: 220px; overflow-wrap: anywhere; }
 .dev-code .row { display: flex; gap: 8px; }
+/* Setting one up over its USB cable: its Wi-Fi and a sign-in, typed here */
+.dev-usb { margin-top: 16px; padding: 16px 16px 4px; border: 1px solid var(--border); border-radius: 12px; background: var(--bg); max-width: 420px; }
+.dev-usb .field { margin-bottom: 14px; }
+.dev-usb .row { display: flex; flex-wrap: wrap; justify-content: flex-start; gap: 10px; margin: 0 0 14px; }
+.dev-usb .said { font-size: 13px; color: var(--text-3); margin: 0 0 14px; line-height: 1.45; }
+.dev-usb .said.bad { color: var(--del); }
+.dev-usb .said.good { color: var(--ok, var(--accent)); }
 .dev-warn { grid-column: 1 / -1; font-size: 13px; color: var(--warn); margin: 0; }
 .dev-group .browser-list { max-width: none; }
 #stopped-screen { position: fixed; inset: 0; z-index: 200; display: grid; place-items: center; background: color-mix(in srgb, var(--bg) 92%, transparent); backdrop-filter: blur(6px); animation: rise .3s var(--ease) both; }
@@ -5496,6 +5503,7 @@ window.flashAppZoom = (z) => {
 // Icons: stroked, 24-unit paths, drawn in the text colour.
 
 const ICON = {
+  plug: '<path d="M12 22v-5"/><path d="M9 8V2"/><path d="M15 8V2"/><path d="M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z"/>',
   steer: '<path d="m15 10 5 5-5 5"/><path d="M4 4v7a4 4 0 0 0 4 4h12"/>',
   clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
   book: '<path d="M12 7v14"/><path d="M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z"/>',
@@ -13167,6 +13175,12 @@ function deviceGroup(g, said) {
     scan.onclick = () => openPhone();
     acts.appendChild(scan);
   }
+  if (g.usb_setup) {
+    const usb = el("button", "btn small", `${icon("plug")}<span>Set up over USB</span>`);
+    usb.type = "button";
+    usb.onclick = () => usbSetup(group.querySelector(".how"), g);
+    acts.appendChild(usb);
+  }
   if (g.app) {
     const a = el("a", "app", "Get the app");
     a.href = g.app;
@@ -13201,6 +13215,63 @@ function deviceGroup(g, said) {
   if (!g.devices.length) list.innerHTML = `<div class="browser-empty">None yet.</div>`;
   for (const b of g.devices) list.appendChild(deviceRow(b, g));
   return group;
+}
+
+// One plugged into this computer: its Wi-Fi typed here, then Flash makes it a code and its
+// extension writes both to it over the cable. The password goes to Flash only, and only once.
+async function usbSetup(where, g) {
+  let box = where.querySelector(".dev-usb");
+  if (box) { box.remove(); return; }
+  box = el("form", "dev-usb");
+  box.innerHTML = `<label class="field"><span>Wi-Fi name</span><input name="wifi" maxlength="32" autocomplete="off" spellcheck="false"></label>` +
+    `<label class="field"><span>Wi-Fi password</span><input name="password" type="password" maxlength="64" autocomplete="off"><small>Leave it empty to keep the one it already has for this Wi-Fi.</small></label>` +
+    `<p class="said"></p><div class="row"><button type="submit" class="btn primary small"></button><button type="button" class="btn small" data-close>Close</button></div>`;
+  const said = box.querySelector(".said");
+  const send = box.querySelector("[type=submit]");
+  send.textContent = `Send to ${g.label}`;
+  said.textContent = `Plug ${g.label} into this computer with a USB-C data cable and turn it on. Flash signs it in and gives it this Wi-Fi.`;
+  box.querySelector("[data-close]").onclick = () => box.remove();
+  where.appendChild(box);
+  const wifi = box.querySelector("[name=wifi]");
+  const password = box.querySelector("[name=password]");
+  wifi.focus();
+  command("device-setup", "wifi").then((r) => { if (r.wifi && !wifi.value) wifi.value = r.wifi; }).catch(() => {});
+  box.onsubmit = async (event) => {
+    event.preventDefault();
+    if (!wifi.value.trim()) { wifi.focus(); return; }
+    send.disabled = true;
+    said.className = "said";
+    said.textContent = "Sending...";
+    let made;
+    try {
+      made = await command("device-setup", "offer", null, { extension: g.extension, wifi: wifi.value.trim(), password: password.value });
+    } catch (error) {
+      said.className = "said bad";
+      said.textContent = error.message || String(error);
+      send.disabled = false;
+      return;
+    }
+    password.value = "";
+    const until = Date.now() + 120000;
+    while (box.isConnected && Date.now() < until) {
+      await new Promise((ok) => setTimeout(ok, 1000));
+      let now;
+      try { now = await command("device-setup", "status", null, { key: made.key }); } catch { continue; }
+      if (now.line) said.textContent = now.line;
+      if (now.state === "done" || now.state === "failed" || !now.known) {
+        said.className = now.state === "done" ? "said good" : "said bad";
+        if (!now.known) said.textContent = "That setup ran out. Try again.";
+        send.disabled = false;
+        return;
+      }
+      if (now.state === "waiting" && Date.now() > until - 105000 && !now.line) said.textContent = `Waiting for the ${g.label} extension to pick it up...`;
+    }
+    if (box.isConnected) {
+      said.className = "said bad";
+      said.textContent = `${g.label} didn't answer. Check that it's plugged in with a data cable and turned on, then try again.`;
+      send.disabled = false;
+    }
+  };
 }
 
 async function pairCode(extension) {

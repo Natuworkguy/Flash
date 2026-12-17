@@ -1888,6 +1888,60 @@ def phone_group(listed: list, codes: dict) -> dict:
     }
 
 
+def _device_setup(session: Any, browser: str, arg: str, body: dict) -> dict:
+    """A device plugged into this computer, given the Wi-Fi and signed in
+    (command "device-setup"): wifi (the Wi-Fi this computer is on, to
+    fill in), offer (body extension, wifi, password), status (key), and
+    for the extension's helper take (key) and report (key, state, line)."""
+
+    from . import device_setup, devices
+
+    key = str(body.get("key") or "")
+    if arg == "status":
+        return device_setup.status(key)
+    if browser and session._device_id(browser):
+        raise ValueError("A paired device can't set up another.")
+    if arg == "wifi":
+        return {"wifi": devices.current_wifi()}
+    if arg == "offer":
+        ext_name = str(body.get("extension") or "")
+        ext = extensions.find(ext_name)
+        device = getattr(ext, "device", None) if ext else None
+        if device is None or not getattr(device, "usb_setup", False):
+            raise ValueError(
+                f"{ext_name or 'That extension'} can't set up a device over "
+                "USB.")
+        server = ""
+        if getattr(session, "lan", False) and getattr(session, "port", 0):
+            found = lan_addresses()
+            if found:
+                server = f"http://{found[0]}:{session.port}"
+        device_setup.check(str(body.get("wifi") or ""),
+                           str(body.get("password") or ""), server)
+        made = device_setup.offer(
+            ext.name, str(body.get("wifi") or ""),
+            str(body.get("password") or ""), server,
+            session.pairing.start(ext.name)["code"] if server else "")
+        session.pairing.announce(session.port)  # as when a code is made
+        session.hub.publish({"type": "extension-signal", "name": ext.name,
+                             "signal": "usb-setup",
+                             "data": {"key": made["key"]}})
+        return made
+    if browser:
+        # The Wi-Fi password goes only to Flash's own helpers.
+        raise ValueError("Only the extension's helper takes a setup.")
+    if arg == "take":
+        given = device_setup.take(key)
+        if given is None:
+            raise ValueError("That setup is gone. Start it again.")
+        return given
+    if arg == "report":
+        device_setup.report(key, str(body.get("state") or ""),
+                            str(body.get("line") or ""))
+        return {"ok": True}
+    raise ValueError("device-setup: wifi, offer, status, take or report.")
+
+
 def devices_page(session: Any, browser: str) -> dict:
     """What the Devices page shows (see command "devices")."""
 
@@ -1916,6 +1970,7 @@ def devices_page(session: Any, browser: str) -> dict:
             "connect": device.connect,
             "app": device.app,
             "icon": device.icon,
+            "usb_setup": bool(getattr(device, "usb_setup", False)),
             "panel": panels[0].id if panels else "",
             "code": codes.get(ext.name),
             "devices": mine,
@@ -7723,6 +7778,9 @@ def command(session: Session, body: dict, browser: str = "") -> dict:
             device_files.done(key)
             return {"ok": True}
         raise ValueError("device-file: offer, status, report or done.")
+
+    if name == "device-setup":
+        return _device_setup(session, browser, arg, body)
 
     if name == "jingles":
         # The jingles a timer can play, and the one that does.
