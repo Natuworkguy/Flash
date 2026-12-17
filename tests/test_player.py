@@ -123,9 +123,13 @@ def test_moving_carries_on_from_the_same_place(bot, monkeypatch):
         def poll(self):
             return None
 
+        def wait(self):
+            player.threading.Event().wait(5)
+
         def terminate(self):
             pass
 
+    monkeypatch.setattr(player, "SETTLE", 0)
     monkeypatch.setattr(player.shutil, "which",
                         lambda name: "/bin/mpv" if name == "mpv" else None)
     monkeypatch.setattr(player.subprocess, "Popen", Proc)
@@ -435,3 +439,43 @@ def test_only_devices_whose_extension_plays_music_are_places(tmp_path):
     assert ext._device({"label": "Speaker", "plays_music": True},
                        "s").plays_music
     assert not ext._device({"label": "Watch"}, "w").plays_music
+
+
+def test_a_song_that_dies_says_why(bot, monkeypatch, tmp_path):
+    monkeypatch.setattr(player, "LOG", tmp_path / "player.log")
+
+    class Dies:
+        returncode = 1
+
+        def __init__(self, argv, stderr=None, **_):
+            stderr.write(b"Failed to open https://x: 403 Forbidden\n")
+            stderr.flush()
+
+        def poll(self):
+            return 1
+
+        def wait(self):
+            return 1
+
+    monkeypatch.setattr(player.shutil, "which",
+                        lambda name: "/bin/mpv" if name == "mpv" else None)
+    monkeypatch.setattr(player.subprocess, "Popen", Dies)
+    seen = []
+    monkeypatch.setattr(player, "publish", seen.append)
+    with pytest.raises(player.PlayerError, match="403 Forbidden"):
+        player.play({"title": "Song", "src": "https://x"}, "computer")
+    assert not player.playing()
+    assert any("403 Forbidden" in n.get("error", "") for n in seen)
+    assert "Song: Failed to open" in (tmp_path / "player.log").read_text()
+
+
+def test_it_says_starting_until_sound_is_heard(bot):
+    with player._lock:
+        player._now.clear()
+        player._now.update(title="Song", src="/s", out="computer",
+                           started=player.time.monotonic(), waiting=True,
+                           key="k")
+    assert player.now()["starting"] is True
+    player.heard("k", 1)
+    assert player.now()["starting"] is False
+    player._now.clear()

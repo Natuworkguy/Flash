@@ -509,6 +509,86 @@ def _follow(process: subprocess.Popen, key: str) -> None:
     threading.Thread(target=read, daemon=True, name="player-clock").start()
 
 
+# Seconds a song is given to die at once (a link that can't be played),
+# so the chat says why rather than "Playing".
+SETTLE = 1.5
+
+# Why the last song stopped before its end, for the page and the chat.
+_failed: dict = {}
+LOG = Path.home() / ".flash" / "player.log"
+
+
+def _spawn(argv: list, **kw: Any) -> subprocess.Popen:
+    """The player program, its own words about what went wrong kept in a
+    file, so a song that dies says why."""
+
+    err = tempfile.NamedTemporaryFile(
+        prefix="flash-player-", suffix=".log", delete=False)
+    process = subprocess.Popen(  # nosec B603 -- a player, a found source
+        argv, stderr=err, **kw)
+    err.close()
+    process.flash_err = err.name  # type: ignore[attr-defined]
+    return process
+
+
+def _said(process: subprocess.Popen) -> str:
+    """The last thing PROCESS wrote about its trouble, short."""
+
+    path = getattr(process, "flash_err", "")
+    text = ""
+    with contextlib.suppress(OSError):
+        text = Path(path).read_text(encoding="utf-8", errors="replace")
+    with contextlib.suppress(OSError):
+        Path(path).unlink()
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    return lines[-1][:240] if lines else ""
+
+
+def _note(title: str, why: str) -> None:
+    with contextlib.suppress(OSError):
+        LOG.parent.mkdir(parents=True, exist_ok=True)
+        if LOG.exists() and LOG.stat().st_size > 200_000:
+            LOG.write_text("", encoding="utf-8")
+        with LOG.open("a", encoding="utf-8") as out:
+            out.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {title}: "
+                      f"{why}\n")
+
+
+def _watch(process: subprocess.Popen, key: str) -> None:
+    """When the player program ends: at the song's end it is over, before
+    it the song died, and the page and chat are told why."""
+
+    def wait() -> None:
+        process.wait()
+        why = _said(process)
+        with _lock:
+            if _now.get("app") is not process or _now.get("key") != key:
+                return  # stopped or moved on purpose
+            length = float(_now.get("duration") or 0)
+            ended = process.returncode == 0 or (
+                length and _elapsed() >= length - 5)
+            title = _now.get("title", "")
+            _now.clear()
+            if not ended:
+                why = why or f"the player stopped (code {process.returncode})"
+                _note(title, why)
+                _failed.clear()
+                _failed.update(title=title, why=why, at=time.time())
+        _announce(True)
+
+    threading.Thread(target=wait, daemon=True, name="player-watch").start()
+
+
+def failure(since: float = 0.0) -> str:
+    """Why the last song stopped before its end, if it did after SINCE
+    (seconds since 1970), else ""."""
+
+    with _lock:
+        if not _failed or _failed.get("at", 0) < since:
+            return ""
+        return f"{_failed['title']} stopped: {_failed['why']}"
+
+
 def stream(key: str, form: str) -> Optional[subprocess.Popen]:
     """ffmpeg reading what plays now as FORM ("pcm" for a paired device, "mp3"
     for the Music app), for the one who holds its KEY; None otherwise."""
@@ -583,32 +663,32 @@ def _app_start() -> None:
     if shutil.which("mpv"):
         folder = Path(tempfile.mkdtemp(prefix="flash-player-"))
         sock = str(folder / "mpv.sock")
-        argv = ["mpv", "--no-video", "--really-quiet",
+        argv = ["mpv", "--no-video", "--msg-level=all=error",
                 f"--input-ipc-server={sock}"]
         if offset > 1:
             argv.append(f"--start={offset:.1f}")
         if volume is not None:
             argv.append(f"--volume={volume}")
-        _now["app"] = subprocess.Popen(  # nosec B603 B607
-            [*argv, src], stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-            start_new_session=True)
+        _now["app"] = _spawn([*argv, src], stdin=subprocess.DEVNULL,
+                             stdout=subprocess.DEVNULL,
+                             start_new_session=True)
         _now["sock"] = sock
+        _watch(_now["app"], _now.get("key", ""))
         return
     if shutil.which("ffplay"):
-        argv = ["ffplay", "-nodisp", "-autoexit", "-loglevel", "quiet"]
+        argv = ["ffplay", "-nodisp", "-autoexit", "-loglevel", "error"]
         if offset > 1:
             argv += ["-ss", f"{offset:.1f}"]
         if volume is not None:
             argv += ["-volume", str(volume)]
-        _now["app"] = subprocess.Popen(  # nosec B603 B607
-            [*argv, src], stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-            start_new_session=True)
+        _now["app"] = _spawn([*argv, src], stdin=subprocess.DEVNULL,
+                             stdout=subprocess.DEVNULL,
+                             start_new_session=True)
+        _watch(_now["app"], _now.get("key", ""))
         return
     if sys.platform == "darwin" and ffmpeg():
         # No window and no app: ffmpeg plays to the Mac's own speakers.
-        argv = [ffmpeg(), "-nostdin", "-loglevel", "quiet"]
+        argv = [ffmpeg(), "-nostdin", "-loglevel", "error"]
         if re.match(r"https?://", src):
             argv += ["-reconnect", "1", "-reconnect_streamed", "1"]
         if offset > 1:
@@ -618,15 +698,16 @@ def _app_start() -> None:
             argv += ["-af", f"volume={max(0, int(volume)) / 100:.2f}"]
         # Its progress says how far it has played, so the spot is exact.
         argv += ["-progress", "pipe:1", "-nostats", "-f", "audiotoolbox", "-"]
-        process = subprocess.Popen(  # nosec B603 -- ffmpeg, a found source
-            argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL, start_new_session=True)
+        process = _spawn(argv, stdin=subprocess.DEVNULL,
+                         stdout=subprocess.PIPE, start_new_session=True)
         _now["waiting"] = True
         _follow(process, _now.get("key", ""))
         time.sleep(0.4)
         if process.poll() is None:
             _now["app"] = process
+            _watch(process, _now.get("key", ""))
             return
+        _said(process)
         _now["waiting"] = False
         # This ffmpeg can't play to the speakers: the Music app does.
     if sys.platform == "darwin":
@@ -762,7 +843,22 @@ def play(found: dict, out: str, device: str = "",
             _now.clear()
             raise
         said = f"Playing {found['title']} on {_where()}."
+        began, app = time.time(), _now.get("app")
     _announce()
+    if app is not None:
+        # A song that can't be played dies at once: say why, not "Playing".
+        for _ in range(int(SETTLE * 10)):
+            time.sleep(0.1)
+            if app.poll() is not None:
+                break
+        for _ in range(20):  # its watch, to say why
+            with _lock:
+                if app.poll() is None or _now.get("app") is not app:
+                    break
+            time.sleep(0.05)
+        why = failure(began)
+        if why:
+            raise PlayerError(why)
     return said
 
 
@@ -773,8 +869,9 @@ def playing() -> bool:
         app = _now.get("app")
         if app is not None and not _now.get("paused") and \
                 app.poll() is not None:
-            _now.clear()  # it played to its end
-            return False
+            if not hasattr(app, "flash_err"):
+                _now.clear()  # it played to its end
+            return False  # (its watch says whether it ended or died)
         length = float(_now.get("duration") or 0)
         if app is None and length and not _now.get("paused") and \
                 _elapsed() > length + 3:
@@ -797,6 +894,9 @@ def now() -> dict:
                 "device": _now.get("device", ""),
                 "paused": bool(_now.get("paused")),
                 "held": bool(_now.get("held")),
+                # Started, but no sound heard yet.
+                "starting": bool(_now.get("waiting")) and
+                not _now.get("paused"),
                 "live": live,
                 "volume": int(_now.get("volume", 70)),
                 "artist": _now.get("artist", ""),
@@ -876,8 +976,13 @@ def _announce(to_device: bool = False) -> None:
     if publish is None:
         return
     shown = now()
+    news: dict[str, Any] = {"type": "now-playing", "now": shown}
+    if not shown:
+        why = failure(time.time() - 3)
+        if why:
+            news["error"] = why
     with contextlib.suppress(Exception):
-        publish({"type": "now-playing", "now": shown})
+        publish(news)
     if to_device or shown.get("out") == "device":
         # Played elsewhere now (or stopped): the robot puts its player away.
         mine = shown if shown.get("out") == "device" else {}

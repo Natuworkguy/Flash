@@ -27,6 +27,7 @@ as one event:
 | `position`, `duration` | seconds in, and its length (0 when unknown or live) |
 | `at` | when `position` was true, in seconds since 1970 |
 | `paused` | true when paused; `held` true while Flash Bot is being spoken to |
+| `starting` | true from the start until the first sound is heard: show it as loading, not playing |
 | `volume` | 0 to 100 |
 | `where` | a name to show: "this computer", the device's name, the speakers |
 | `out`, `device` | `computer`, `device` (`device` is its id) or `airplay` |
@@ -34,6 +35,8 @@ as one event:
 | `can_seek`, `has_next`, `has_previous` | which controls to offer |
 
 An empty `now` means nothing plays: put the player away.
+
+When a song dies before its end, the event's `now` is empty and it carries `error`, why (the player's own words); Flash's page shows it, and the same words go to `~/.flash/player.log`.
 
 While it plays and is not paused, show the time moving yourself:
 `position + (now - at)`, held to `duration`. Flash sends a fresh event at

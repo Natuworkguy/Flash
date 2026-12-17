@@ -25454,7 +25454,7 @@ function showOwnMusic(now) {
   if (n.art) { if (art.dataset.src !== n.art) { art.dataset.src = n.art; art.replaceChildren(Object.assign(document.createElement("img"), { src: n.art, alt: "" })); } }
   else { delete art.dataset.src; art.innerHTML = icon("music"); }
   bar.querySelector(".om-title").textContent = n.title;
-  const doing = n.held ? "Listening" : n.paused ? "Paused" : "Playing";
+  const doing = n.held ? "Listening" : n.paused ? "Paused" : n.starting ? "Starting" : "Playing";
   bar.querySelector(".om-sub").textContent = [n.artist, `${doing} on ${n.where || "this computer"}`].filter(Boolean).join(" · ");
   const play = bar.querySelector(".om-play");
   play.innerHTML = icon(n.paused ? "play" : "pause");
@@ -25513,7 +25513,10 @@ async function ownMusicDo(arg, extra = {}) {
   catch (error) { showFailure(error); refreshOwnMusic(); }
 }
 
-function onNowPlaying(event) { showOwnMusic(event.now || {}); }
+function onNowPlaying(event) {
+  showOwnMusic(event.now || {});
+  if (event.error) toast(event.error);
+}
 
 function watchOwnMusic() {
   // The news keeps it current; a slow look covers a missed one.
