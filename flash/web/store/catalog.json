@@ -57,6 +57,17 @@
       "blurb": "Flash in a little desk robot that wakes to your word and looks at you.",
       "about": "Flash in a little desk robot. It wakes to your wake word, looks at you, talks in Flash's voice, and looks up to show you what Flash is doing and when something needs you. Try it in the simulator before the robot arrives.",
       "screenshots": []
+    },
+    {
+      "name": "isola",
+      "title": "Isola",
+      "source": "github@Natuworkguy/flash-isola",
+      "category": "Devices",
+      "by": "Natuworkguy",
+      "icon": "isola.svg",
+      "blurb": "Flash's work in Isola's island: its plan, a banner when it needs you, and Hey Flash.",
+      "about": "Shows Flash's work in Isola's island: its plan as a live checklist, a banner when it needs you or is done, a ping when a spark mentions you, and a Hey Flash conversation as it is spoken.",
+      "screenshots": []
     }
   ]
 }

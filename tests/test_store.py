@@ -22,7 +22,7 @@ def test_the_official_catalog_ships_and_parses():
         data = json.load(kept)
     parsed = store.parse(data, "/static/store/catalog.json", official=True)
     names = [e["name"] for e in parsed["extensions"]]
-    assert {"claude", "chatgpt", "ghc", "watch", "bot"} <= set(names)
+    assert {"claude", "chatgpt", "ghc", "watch", "bot", "isola"} <= set(names)
     for entry in parsed["extensions"]:
         assert entry["official"] is True
         assert entry["icon"].startswith("/static/store/")
