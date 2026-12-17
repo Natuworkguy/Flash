@@ -89,45 +89,41 @@ def test_an_app_s_music_is_paused_by_the_computer(monkeypatch):
     assert asked == ["pause", "next_track"]
 
 
-def test_spotify_without_a_client_opens_its_search(monkeypatch):
-    opened = []
+def test_spotify_plays_the_song_a_search_finds(monkeypatch):
+    opened, scripts = [], []
     monkeypatch.setattr(music, "_open", opened.append)
+    monkeypatch.setattr(music, "_osascript", scripts.append)
+    monkeypatch.setattr(music.sys, "platform", "darwin")
+    monkeypatch.setattr(music, "find_spotify", lambda q: {
+        "uri": "spotify:track:0123456789abcdefghijkl",
+        "title": "Scenes from a Midnight Movie by Blood Cultures"})
+    said = music.play_spotify("scenes from a midnight movie")
+    assert said == ("Playing Scenes from a Midnight Movie by Blood Cultures "
+                    "in Spotify.")
+    assert "spotify:track:0123456789abcdefghijkl" in scripts[0]
+    monkeypatch.setattr(music, "find_spotify", lambda q: None)
     said = music.play_spotify("blue in green")
     assert opened == ["spotify:search:blue%20in%20green"]
-    assert music.SPOTIFY_ID in said
+    assert said == ("Opened Spotify's search for 'blue in green': pick it "
+                    "there.")
 
 
-def test_spotify_connects_with_keys_it_takes(monkeypatch):
-    from flash import vault
+def test_a_spotify_link_found_by_search_is_the_track(monkeypatch):
+    import sys as real_sys
+    import types
 
-    kept: dict = {}
-    monkeypatch.setattr(vault, "set_secret",
-                        lambda n, v: kept.__setitem__(n, v))
-    monkeypatch.setattr(vault, "delete", lambda n: bool(kept.pop(n, None)))
-    monkeypatch.setattr(vault, "get", kept.get)
+    class Search:
+        def text(self, *_a, **_k):
+            return [{"href": "https://example.com/x", "title": "x"},
+                    {"href": "https://open.spotify.com/intl-de/track/"
+                             "0123456789abcdefghijkl?si=1",
+                     "title": "Lights - song by Someone | Spotify"}]
 
-    class Answer:
-        def __init__(self, code):
-            self.status_code = code
-
-    monkeypatch.setattr(music.httpx, "post", lambda *a, **k: Answer(400))
-    with pytest.raises(music.MusicError, match="didn't take"):
-        music.connect("spotify", "id", "secret")
-    assert not kept
-    with pytest.raises(music.MusicError, match="needs its client ID"):
-        music.connect("spotify", "id", "")
-    with pytest.raises(music.MusicError, match="nothing to connect"):
-        music.connect("pandora")
-    monkeypatch.setattr(music.httpx, "post", lambda *a, **k: Answer(200))
-    found = web.command(None, {"name": "music-services", "arg": "connect",
-                               "service": "spotify", "client": " id ",
-                               "secret": "s"})
-    assert kept == {music.SPOTIFY_ID: "id", music.SPOTIFY_SECRET: "s"}
-    spotify = next(s for s in found["services"] if s["id"] == "spotify")
-    assert spotify["connected"] and spotify["state"] == "Connected"
-    web.command(None, {"name": "music-services", "arg": "disconnect",
-                       "service": "spotify"})
-    assert not kept
+    monkeypatch.setitem(real_sys.modules, "ddgs",
+                        types.SimpleNamespace(DDGS=Search))
+    assert music.find_spotify("lights") == {
+        "uri": "spotify:track:0123456789abcdefghijkl",
+        "title": "Lights by Someone"}
 
 
 def test_every_service_says_what_it_can_do():
@@ -137,3 +133,22 @@ def test_every_service_says_what_it_can_do():
         assert service["said"] and service["state"]
     pandora = next(s for s in found if s["id"] == "pandora")
     assert "no way for Flash to pick a song" in pandora["said"]
+
+
+def test_a_service_the_person_didnt_name_is_their_own(monkeypatch):
+    from flash import extensions, page_prefs
+
+    played = []
+    monkeypatch.setattr(tools, "_play_on",
+                        lambda target, query, service, device:
+                        played.append(service) or "ok")
+    monkeypatch.setattr(tools, "_asked_robot", lambda: "")
+    monkeypatch.setattr(page_prefs, "read",
+                        lambda: {"music-service": "youtube_music"})
+    monkeypatch.setitem(extensions.turn_from, "c1", {
+        "said": "Play scenes from a midnight movie by blood cultures"})
+    with tools.running_as("c1"):
+        tools.play_music("Scenes from a Midnight Movie", "spotify")
+        extensions.turn_from["c1"]["said"] = "play it on spotify"
+        tools.play_music("Scenes from a Midnight Movie", "spotify")
+    assert played == ["youtube_music", "spotify"]

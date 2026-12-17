@@ -2431,9 +2431,6 @@ body.page-projects #dock, body.page-settings #dock, body.page-tool #dock { displ
 .music-box .music-card { margin-bottom: 10px; }
 .music-services { margin-top: 22px; }
 .music-services .music-service-card { margin-bottom: 10px; }
-.music-services .music-connect { margin: 4px 0 18px; padding: 14px; border: 1px solid var(--border); border-radius: 12px; }
-.music-services .music-buttons { justify-content: flex-start; margin: 0 0 18px; }
-.music-services .music-connect .music-buttons { margin: 0; }
 .jingle-row .side { gap: 8px; }
 .jingle-row select { font: 13.5px var(--sans); color: var(--text); background: var(--bg); border: 1px solid var(--border-strong); border-radius: 9px; padding: 7px 10px; outline: 0; }
 .email-card { display: flex; gap: 14px; align-items: flex-start; padding: 16px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
@@ -20848,8 +20845,7 @@ function drawMusicConnector(box) {
 
 // Each music service and what it can do here. None of them lets another
 // program play its songs, so each plays in its own app or player, and
-// Flash Bot plays what a Mac app plays. Spotify connects with a free
-// app's keys so Flash can find any song.
+// Flash Bot plays what a Mac app plays.
 async function drawMusicServices(box) {
   let found;
   try { found = await command("music-services"); } catch (error) { box.textContent = error.message || "Couldn't read the music services."; return; }
@@ -20861,28 +20857,6 @@ async function drawMusicServices(box) {
     card.querySelector(".state").textContent = s.state;
     card.querySelector(".said").textContent = s.said;
     box.append(card);
-    if (!s.connect) continue;
-    if (s.connected) {
-      const buttons = el("div", "buttons email-buttons music-buttons", `<button type="button" class="btn danger">Disconnect</button>`);
-      buttons.querySelector("button").onclick = async () => {
-        if (!confirm(`Disconnect ${s.name}?`)) return;
-        try { await command("music-services", "disconnect", null, { service: s.id }); toast(`${s.name} disconnected`); drawMusicServices(box); } catch (error) { showFailure(error); }
-      };
-      box.append(buttons);
-      continue;
-    }
-    const form = el("form", "music-connect", `<label class="field"><span>Client ID</span><input name="client" autocomplete="off" spellcheck="false" required></label><label class="field"><span>Client secret</span><input name="secret" type="password" autocomplete="off" required></label><div class="buttons email-buttons music-buttons"><button type="submit" class="btn primary">Connect ${s.name}</button></div>`);
-    form.onsubmit = async event => {
-      event.preventDefault();
-      const button = form.querySelector("button");
-      button.disabled = true;
-      try {
-        await command("music-services", "connect", null, { service: s.id, client: form.client.value, secret: form.secret.value });
-        toast(`${s.name} connected`);
-        drawMusicServices(box);
-      } catch (error) { button.disabled = false; showFailure(error); }
-    };
-    box.append(form);
   }
 }
 

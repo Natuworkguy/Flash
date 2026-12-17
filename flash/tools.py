@@ -8364,6 +8364,37 @@ def _asked_robot() -> str:
         else ""
 
 
+# The words that name each music service, to tell one the person named
+# from one the model only guessed.
+_SERVICE_WORDS = {
+    "youtube": ("youtube", "you tube"),
+    "youtube_music": ("youtube music", "yt music", "you tube music"),
+    "apple_music": ("apple music", "itunes", "music app", "my library"),
+    "spotify": ("spotify",),
+    "amazon_music": ("amazon",),
+    "pandora": ("pandora",),
+    "tidal": ("tidal",),
+    "deezer": ("deezer",),
+    "soundcloud": ("soundcloud", "sound cloud"),
+}
+
+
+def _service_named(service: str) -> bool:
+    """Whether this turn's words name SERVICE; True when they aren't known
+    (a spark, a schedule) or SERVICE isn't one a person names."""
+
+    from . import extensions
+
+    chat = getattr(_owner, "name", "") or ""
+    said = (extensions.turn_from.get(chat) or {}).get("said") if chat \
+        else None
+    words = _SERVICE_WORDS.get(service)
+    if said is None or not words:
+        return True
+    said = " ".join(str(said).lower().split())
+    return any(word in said for word in words)
+
+
 def _music_target(text: str) -> Optional[tuple]:
     """Where TEXT says music goes, for Flash's own player: (out, device,
     speakers), or None for a speaker Home Assistant knows (or nothing)."""
@@ -8441,6 +8472,9 @@ def play_music(query: str = "", service: str = "",
                                                               "")))
             if service in ("apple", "music"):
                 service = "apple_music"
+            if service and not _service_named(service):
+                # Not said: the one picked in Settings, not a guess.
+                service = ""
             service = service or music.default_service()
             result = _play_on(target, query, service, device)
         elif action in ("pause", "resume", "stop", "next", "volume") and \
@@ -10968,7 +11002,9 @@ tools: list[dict[str, Any]] = [
                     "query": {"type": "string", "description": (
                         "What to play: a song and artist, a station, a "
                         "file or a link.")},
-                    "service": {"type": "string",
+                    "service": {"type": "string", "description": (
+                        "Only a service the user names. Leave it empty "
+                        "otherwise: Flash plays from the one they picked."),
                                 "enum": ["youtube", "youtube_music",
                                          "apple_music", "apple_music_radio",
                                          "spotify", "amazon_music",

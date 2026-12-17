@@ -3538,8 +3538,8 @@ class Session:
                     **({"deep": True} if deep else {}),
                 }
                 # Where it was asked from, kept beside it (not shown).
-                extensions.turn_from[f"{chat.id}:{item['id']}"] = \
-                    dict(asked_from or {})
+                extensions.turn_from[f"{chat.id}:{item['id']}"] = {
+                    **dict(asked_from or {}), "said": str(text or "")}
                 if mode == "now":
                     chat.pending.insert(0, item)
                 else:
@@ -3552,7 +3552,8 @@ class Session:
                 # Where the person asked from, for extension tools (a robot
                 # may only be used when asked from one, or by voice): none
                 # for a turn nobody typed or said.
-                extensions.turn_from[chat.id] = dict(asked_from or {})
+                extensions.turn_from[chat.id] = {
+                    **dict(asked_from or {}), "said": str(text or "")}
                 chat.voice_ended = False
                 waiting = False
 
@@ -8104,16 +8105,9 @@ def command(session: Session, body: dict, browser: str = "") -> dict:
         return {"said": own_player.control(arg)}
 
     if name == "music-services":
-        # Each music service, what it can do here, and the one to connect.
+        # Each music service and what it can do here.
         from . import music
 
-        if arg in ("connect", "disconnect"):
-            service = str(body.get("service") or "")
-            if arg == "connect":
-                music.connect(service, str(body.get("client") or ""),
-                              str(body.get("secret") or ""))
-            else:
-                music.disconnect(service)
         return {"services": music.services()}
 
     if name == "music-outputs":
