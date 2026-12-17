@@ -913,6 +913,16 @@ class Hub:
         with self._lock:
             return bool(self._queues)
 
+    def listening(self, device: str) -> bool:
+        """Whether the paired device DEVICE (its id) holds the event stream
+        now: awake, so a signal reaches it at once."""
+
+        with self._lock:
+            owners = [o for o in self._queues.values() if o]
+        if not device or self.device_of is None:
+            return False
+        return any(self.device_of(o) == device for o in owners)
+
     # Which paired device a browser key is, by its id ("" for a page, not a
     # device): set by the session, so an event "to" one device reaches only
     # it (and the pages, which show everything).
@@ -13027,6 +13037,10 @@ def _switch_lan(server: "Server", lan: bool) -> None:
         announce(server.replacement)
 
 
+# A paired device seen this long ago is awake, though it holds no stream.
+AWAKE_SEEN = 60
+
+
 def _player_hooks(session: "Session") -> None:
     """Flash's own player signals devices through this session's stream,
     and finds the paired devices that play music: those whose extension
@@ -13046,12 +13060,33 @@ def _player_hooks(session: "Session") -> None:
             device = ext.device if ext is not None else None
             if device is None or not device.plays_music:
                 continue
+            # Awake: it holds the event stream, or asked for something a
+            # moment ago. Otherwise asleep (a robot in deep sleep), and
+            # picking it wakes it.
+            awake = session.hub.listening(b["id"]) or (
+                time.time() - float(b["seen"] or 0) < AWAKE_SEEN)
             out.append({"id": b["id"], "name": b["device"],
                         "label": device.label, "desk": b["desk"],
-                        "seen": b["seen"], "ext": ext.name})
+                        "seen": b["seen"], "ext": ext.name, "awake": awake})
         return out
 
+    def wake(device: str) -> None:
+        """Wake a sleeping device: it takes the wake as it next checks (any
+        device, through Flash's own wake), and one that is awake after all
+        hears it through its extension."""
+
+        from . import wake as waking
+
+        waking.ask(device, "music")
+        for b in devices():
+            if b["id"] == device:
+                session.hub.publish({"type": "extension-signal",
+                                     "name": b["ext"], "signal": "wake",
+                                     "data": {}, "to": device})
+
     player.devices = devices
+    player.wake = wake
+    player.system_controls = True
 
 
 _home_speaking = threading.Lock()

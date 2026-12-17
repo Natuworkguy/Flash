@@ -479,3 +479,76 @@ def test_it_says_starting_until_sound_is_heard(bot):
     player.heard("k", 1)
     assert player.now()["starting"] is False
     player._now.clear()
+
+
+def test_a_sleeping_device_is_listed_woken_and_takes_the_music(
+        bot, monkeypatch):
+    awake = {"r2": False}
+    monkeypatch.setattr(player, "devices", lambda: [
+        {"id": "r2", "name": "Kitchen Bot", "desk": False, "seen": 9,
+         "ext": "bot", "label": "Robot", "awake": awake["r2"]}])
+    woken = []
+    monkeypatch.setattr(player, "wake", woken.append)
+    monkeypatch.setattr(player, "_app_start", lambda: None)
+    monkeypatch.setattr(player, "WAKE_EVERY", 0.01)
+    assert {"id": "device:r2", "label": "Kitchen Bot (Asleep)",
+            "asleep": True} in player.outputs()
+    said = player.play({"title": "Song", "src": "/m/a.mp3"}, "device",
+                       "kitchen")
+    assert "Waking Kitchen Bot" in said and woken == ["r2"]
+    assert player.now()["out"] == "computer"
+    assert player.now()["waking"] == "Kitchen Bot"
+    awake["r2"] = True
+    for _ in range(200):
+        if player._now.get("out") == "device":
+            break
+        player.time.sleep(0.01)
+    assert player.now()["out"] == "device" and not player.now()["waking"]
+    assert ("music", "r2") in signals(bot)
+
+
+def test_a_device_that_never_wakes_is_said(bot, monkeypatch):
+    monkeypatch.setattr(player, "devices", lambda: [
+        {"id": "r2", "name": "Kitchen Bot", "desk": False, "seen": 9,
+         "ext": "bot", "label": "Robot", "awake": False}])
+    monkeypatch.setattr(player, "wake", lambda d: None)
+    monkeypatch.setattr(player, "_app_start", lambda: None)
+    monkeypatch.setattr(player, "WAKE_EVERY", 0.01)
+    monkeypatch.setattr(player, "WAKE_WAIT", 0.05)
+    news = []
+    monkeypatch.setattr(player, "publish", news.append)
+    player.play({"title": "Song", "src": "/m/a.mp3"}, "computer")
+    assert "Waking" in player.move("device", "id:r2")
+    for _ in range(100):
+        if any("didn't wake up" in e.get("error", "") for e in news):
+            break
+        player.time.sleep(0.01)
+    assert any("didn't wake up" in e.get("error", "") for e in news)
+    assert player.now()["out"] == "computer"
+
+
+def test_now_playing_hears_the_media_keys():
+    from flash import nowplaying
+
+    done = []
+    nowplaying.heard('{"do": "pause"}', lambda v, x: done.append((v, x)))
+    nowplaying.heard('{"do": "seek", "value": 61.5}',
+                     lambda v, x: done.append((v, x)))
+    nowplaying.heard('{"do": "rm -rf"}', lambda v, x: done.append((v, x)))
+    nowplaying.heard("not json", lambda v, x: done.append((v, x)))
+    assert done == [("pause", 0), ("seek", 61.5)]
+    assert nowplaying.shown({}) == {}
+    told = nowplaying.shown({"title": "Song", "artist": "A", "where": "x",
+                             "position": 3, "duration": 200,
+                             "paused": False})
+    assert told["title"] == "Song" and "where" not in told
+
+
+def test_a_device_holding_the_stream_is_awake():
+    from flash import web
+
+    hub = web.Hub()
+    hub.device_of = lambda owner: "d1" if owner == "key1" else ""
+    assert not hub.listening("d1")
+    hub.subscribe("key1")
+    assert hub.listening("d1") and not hub.listening("d2")

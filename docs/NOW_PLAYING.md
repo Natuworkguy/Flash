@@ -90,3 +90,24 @@ It drives the player with `music-player` as above, and once its sound is
 heard it sends `{"name": "music", "arg": "heard", "value": seconds}` (how
 long ago it started), so moving the song keeps the very spot. Spoken to
 while it plays, `music` `hold` pauses it and `release` lets it go on.
+
+## A device that sleeps
+
+Every paired device whose extension says it plays music is a place to
+play, awake or not. One that holds no event stream and hasn't asked for
+anything in the last minute is listed as asleep (`"asleep": true` in
+`music-outputs`, its label ending "(Asleep)"). Picking it plays on this
+computer meanwhile (`now.waking` names the device) and asks it to wake:
+the device takes the wake at its next `GET /api/wake` check, and one awake
+after all hears an extension signal `wake`. Once it answers, the music
+moves there. One that doesn't wake within five minutes is said
+(`now-playing` with `error`), and the music stays where it is.
+
+## The Mac's Now Playing
+
+On a Mac, what Flash plays shows in Control Center and on the lock screen
+(title, artist, cover, position), and the keyboard's play/pause, next and
+previous keys work it, wherever it plays. A small helper does this
+(flash/nowplaying.swift), built the first time something plays, with
+Xcode's command line tools. Windows and Linux have no such helper yet.
+

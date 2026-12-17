@@ -58,6 +58,15 @@ SCRIPTED = ("apple_music", "spotify")
 # paired devices that play music ({id, name, label, desk, seen, ext}).
 publish: Optional[Callable[[dict], None]] = None
 devices: Optional[Callable[[], list[dict]]] = None
+# Whether the computer's own media controls follow the player (Now Playing
+# on a Mac): on with Flash's web server.
+system_controls = False
+# Wakes a sleeping device by its id (each entry of devices says "awake").
+wake: Optional[Callable[[str], None]] = None
+# How long a sleeping device is given to wake (one in deep sleep checks in
+# every few minutes), and how often Flash looks.
+WAKE_WAIT = 300
+WAKE_EVERY = 2.0
 
 _lock = threading.RLock()
 _now: dict[str, Any] = {}
@@ -430,8 +439,11 @@ def outputs() -> list[dict]:
     out = [{"id": "", "label": "Where I ask"},
            {"id": "computer", "label": "This computer"}]
     for r in device_list():
+        name = r.get("name") or r.get("label") or "Device"
+        asleep = r.get("awake") is False
         out.append({"id": f"device:{r.get('id', '')}",
-                    "label": r.get("name") or r.get("label") or "Device"})
+                    "label": f"{name} (Asleep)" if asleep else name,
+                    **({"asleep": True} if asleep else {})})
     if sys.platform == "darwin":
         from . import media
 
@@ -816,11 +828,77 @@ def _aim(out: str, device: str = "", speakers: Optional[list] = None) -> None:
         _now["speakers"] = list(speakers or [])
 
 
+def _asleep(out: str, device: str) -> Optional[dict]:
+    """The device OUT and DEVICE name, when it sleeps and can be woken."""
+
+    if out != "device" or wake is None:
+        return None
+    found = (find_device(device=device[3:]) if device.startswith("id:")
+             else find_device(name=device))
+    return found if found.get("awake") is False else None
+
+
+def _wake_then_move(found: dict) -> str:
+    """Wake the sleeping device FOUND, and move what plays there once it
+    answers; meanwhile it plays where it is."""
+
+    name = found.get("name") or found.get("label") or "the device"
+    ident = found.get("id", "")
+    with _lock:
+        _now["waking"] = name
+    try:
+        wake(ident)  # type: ignore[misc]
+    except Exception as exc:  # said, not raised
+        with _lock:
+            _now.pop("waking", None)
+        raise PlayerError(f"{name} couldn't be woken: {exc}") from exc
+
+    def wait() -> None:
+        ends = time.monotonic() + WAKE_WAIT
+        while time.monotonic() < ends:
+            time.sleep(WAKE_EVERY)
+            with _lock:
+                if _now.get("waking") != name:
+                    return  # stopped, or sent somewhere else meanwhile
+            if any(r.get("id") == ident and r.get("awake")
+                   for r in device_list()):
+                with _lock:
+                    _now.pop("waking", None)
+                try:
+                    move("device", f"id:{ident}")
+                except PlayerError as exc:
+                    _tell(f"{name} woke, but the music couldn't move there: "
+                          f"{exc}")
+                return
+        with _lock:
+            if _now.get("waking") != name:
+                return
+            _now.pop("waking", None)
+        _tell(f"{name} didn't wake up, so it keeps playing on {_where()}. "
+              "It may be off, or out of reach of Wi-Fi.")
+
+    threading.Thread(target=wait, daemon=True, name="player-wake").start()
+    _announce()
+    return f"Waking {name}: the music moves there once it answers."
+
+
+def _tell(why: str) -> None:
+    _note(_now.get("title", ""), why)
+    if publish is not None:
+        with contextlib.suppress(Exception):
+            publish({"type": "now-playing", "now": now(), "error": why})
+
+
 def play(found: dict, out: str, device: str = "",
          speakers: Optional[list] = None) -> str:
     """Play FOUND (find()) on OUT: "device" (DEVICE names it, or
-    "id:..."), "computer", or "airplay" (to SPEAKERS)."""
+    "id:..."), "computer", or "airplay" (to SPEAKERS). A device asleep is
+    woken, and it plays here until it answers."""
 
+    sleeping = _asleep(out, device)
+    if sleeping is not None:
+        said = play(found, "computer")
+        return said + " " + _wake_then_move(sleeping)
     why = ready()
     if why and out != "computer":
         raise PlayerError(why)
@@ -894,6 +972,8 @@ def now() -> dict:
                 "device": _now.get("device", ""),
                 "paused": bool(_now.get("paused")),
                 "held": bool(_now.get("held")),
+                # A device asked for, being woken to take it.
+                "waking": _now.get("waking", ""),
                 # Started, but no sound heard yet.
                 "starting": bool(_now.get("waiting")) and
                 not _now.get("paused"),
@@ -939,6 +1019,10 @@ def move(out: str, device: str = "", speakers: Optional[list] = None) -> str:
     with _lock:
         if not playing():
             raise PlayerError("Flash isn't playing anything itself.")
+        _now.pop("waking", None)  # sent here instead
+        sleeping = _asleep(out, device)
+        if sleeping is not None:
+            return _wake_then_move(sleeping)
         offset = _elapsed()
         if _now.get("from_app") and out != "device":
             # Back to the Mac: the app plays there itself again.
@@ -976,6 +1060,11 @@ def _announce(to_device: bool = False) -> None:
     if publish is None:
         return
     shown = now()
+    if system_controls and sys.platform == "darwin":
+        from . import nowplaying
+
+        with contextlib.suppress(Exception):
+            nowplaying.show(shown)  # Control Center, and the media keys
     news: dict[str, Any] = {"type": "now-playing", "now": shown}
     if not shown:
         why = failure(time.time() - 3)
