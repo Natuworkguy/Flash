@@ -6938,3 +6938,20 @@ class TestIncognito:
 
         child = next(c for c in session.chats.values() if c is not chat)
         assert child.incognito
+
+
+def test_an_installed_extension_shows_its_own_icon(server, monkeypatch,
+                                                    tmp_path):
+    import types
+
+    icon = tmp_path / "icon.svg"
+    icon.write_text("<svg xmlns='http://www.w3.org/2000/svg'/>")
+    found = [types.SimpleNamespace(name="pinned", icon=icon),
+             types.SimpleNamespace(name="plain", icon=None)]
+    monkeypatch.setattr(web.extensions, "installed", lambda: found)
+    status, data = request(server, "GET", "/extension-icon/pinned")
+    assert status == 200 and data.startswith(b"<svg")
+    assert request(server, "GET", "/extension-icon/plain")[0] == 404
+    assert request(server, "GET", "/extension-icon/nobody")[0] == 404
+    assert request(server, "GET", "/extension-icon/pinned",
+                   token=False)[0] == 403

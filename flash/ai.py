@@ -53,6 +53,7 @@ from . import (
     showcase,
     skills,
     sparks,
+    store,
     systemone,
     terminal,
     visuals,
@@ -5104,7 +5105,8 @@ EXTENSION_USAGE = (
     "Usage: /extension [list] | install github@owner/repo[#branch] | "
     "install git@<URL>[#branch] | update [name] | remove <name> | "
     "settings <name> | set <name> <setting> <value> | "
-    "press <name> <button>"
+    "press <name> <button> | store [words] | store add <address> | "
+    "store remove <address>"
 )
 
 
@@ -5745,8 +5747,10 @@ def _extension_command(arg: str) -> None:
 
     if action in ("", "list", "ls"):
         _list_extensions()
-    elif action in ("install", "add") and rest:
-        _install_extension(rest)
+    elif action in ("install", "add", "get") and rest:
+        _install_extension(_store_source(rest))
+    elif action == "store":
+        _store_command(rest)
     elif action in ("update", "upgrade", "pull"):
         if "@" in rest:
             _install_extension(rest)
@@ -5762,6 +5766,80 @@ def _extension_command(arg: str) -> None:
         _press_extension_button(rest)
     else:
         warn(EXTENSION_USAGE)
+
+
+def _store_source(spec: str) -> str:
+    """A bare name listed in the store installs from its listed source;
+    anything else is a source already."""
+
+    if "@" in spec or "/" in spec:
+        return spec
+    entry = store.find(spec.strip().lower())
+    if entry is None:
+        return spec
+    console.print(Text(f"{entry['title']} is listed at {entry['source']}.",
+                       style=DIM))
+    return entry["source"]
+
+
+def _store_command(rest: str) -> None:
+    """/extension store [words], store add <address>, store remove <address>."""
+
+    action, _, address = rest.partition(" ")
+    if action.lower() in ("add", "remove", "rm") and address.strip():
+        try:
+            if action.lower() == "add":
+                added = store.add(address.strip())
+                console.print(Text(f"Catalog added: {added}", style=DIM))
+            else:
+                store.remove(address.strip())
+                console.print(Text("Catalog removed.", style=DIM))
+        except store.StoreError as exc:
+            warn(str(exc))
+        return
+    _list_store(rest)
+
+
+def _list_store(words: str) -> None:
+    wanted = words.lower().split()
+    body = Text()
+    body.append("\nExtension store\n", style="bold")
+    shown = 0
+    for catalog in store.catalogs():
+        listed = [e for e in catalog["extensions"] if all(
+            w in " ".join((e["name"], e["title"], e["blurb"], e["category"],
+                           e["by"])).lower() for w in wanted)]
+        if wanted and not listed:
+            continue
+        body.append("\n")
+        body.append("Approved" if catalog["official"] else catalog["name"],
+                    style="bold")
+        if not catalog["official"]:
+            body.append(f"  {catalog['address']}", style=DIM)
+        body.append("\n\n")
+        if not catalog["ok"]:
+            body.append(f"  Couldn't read it: {catalog['problem']}\n",
+                        style=WARN)
+            continue
+        for entry in listed:
+            shown += 1
+            body.append(f"  {entry['name']}", style="bold")
+            if entry["official"]:
+                body.append("  Official", style=ACCENT)
+            elif entry["approved"]:
+                body.append("  community", style=DIM)
+            if entry["installed"]:
+                body.append("  installed", style=DIM)
+            body.append("\n")
+            if entry["blurb"]:
+                body.append(f"    {entry['blurb']}\n")
+            body.append(f"    {entry['source']}\n", style=DIM)
+    if wanted and not shown:
+        body.append("\n  Nothing in the store matches.\n", style=DIM)
+    body.append("\n  /extension get <name> installs one, shown to you first. "
+                "/extension store add <address> adds a catalog.\n",
+                style=DIM)
+    console.print(body)
 
 
 def _handle_extension_flags(args) -> bool:

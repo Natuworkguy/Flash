@@ -72,6 +72,10 @@ flash = [
     "web/jsqr/*.js",
     "web/jsqr/*.txt",
     "web/*.txt",
+    # The extension store's own catalog and its pictures.
+    "web/store/*.json",
+    "web/store/*.svg",
+    "web/store/*.png",
 ]
 
 [tool.ruff]

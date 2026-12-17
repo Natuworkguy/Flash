@@ -69,6 +69,87 @@ built-in, or with another installed extension, the install is refused.
 Extensions run programs on your machine as you. Only install extensions
 you trust.
 
+## The store
+
+The Extensions page has a Store tab: extensions listed by catalogs, drawn
+as cards with an icon, a line on each, and a page of their own with
+pictures, the extension's own words and what it adds (read from its
+`flash-extension.json` before anything is fetched). Get fetches it and
+shows it to you exactly as Install does; nothing goes in until you say
+so. In the terminal, `/extension store [words]` lists the store and
+`/extension get <name>` installs a listed extension by its name.
+
+A catalog only points the way. Every extension still installs from its
+own source, and any `github@` or `git@` address installs whether a
+catalog lists it or not.
+
+### The Approved list
+
+The first shelf in the store is Approved: extensions looked over and
+approved by XN Software. Its catalog is `flash/web/store/catalog.json` in Flash's
+repository, with its icons beside it in `flash/web/store/`. Flash reads it
+from the branch it updates from, so a new listing reaches everyone without
+a release, and falls back to the copy that came with the install when
+GitHub can't be reached.
+
+An entry marked `"official": true` there is made by XN Software and
+carries the Official tag, in the store and in the Installed list. It
+installs from its own branch and updates as that moves.
+
+An entry without it is a community extension that XN Software approved.
+It is shown as Community, and it has to name the `"commit"` that was
+looked over (the full 40 character id). Get installs exactly that commit
+(`github@owner/repo#<commit>`), and updates keep it there, so what you
+run is what was approved. A community entry with no commit isn't listed.
+To approve a newer version, the catalog's commit is changed.
+
+No other catalog can give the Official tag, or approval, by saying so.
+
+### Adding catalogs
+
+Anyone can publish a catalog. Add one in the Store tab (Catalogs, Add a
+catalog), in `/settings` under Extensions, or with
+`/extension store add <address>`. The address is either:
+
+- an `https://` address of a catalog file, or
+- `github@owner/repo[#branch]`, read from `flash-catalog.json` at the top
+  of that repository.
+
+Added catalogs are kept in `FLASH_CATALOGS` (comma separated, up to 12)
+and shown beside the official one.
+
+### The catalog file
+
+```json
+{
+  "name": "My extensions",
+  "about": "A line on what this catalog lists.",
+  "extensions": [
+    {
+      "name": "weather",
+      "title": "Weather",
+      "source": "github@owner/flash-weather",
+      "blurb": "The forecast in a chat.",
+      "about": "A paragraph or two for its page.",
+      "category": "Daily",
+      "by": "owner",
+      "icon": "weather.png",
+      "screenshots": ["chat.png", "settings.png"]
+    }
+  ]
+}
+```
+
+`icon` here is the catalog's picture for the card. An extension can bring
+its own instead with `"icon"` in its `flash-extension.json`, which the
+store uses when it can read it.
+
+`name` and `source` are needed; the source is a `github@` or `git@`
+address (never a folder). Pictures are `https://` addresses or paths
+beside the catalog file (png, jpg, gif, webp or svg), up to 8 screenshots.
+A catalog file is read up to 512 KB, and kept for ten minutes; Refresh
+reads it again.
+
 ## Writing one
 
 An extension is a folder, usually a GitHub repository, with a
@@ -135,6 +216,7 @@ and cannot point outside it.
 | `ui` | What it changes of the web page and the terminal: its own stylesheet and script, panels, buttons, a status line, the greeting, the banner. See below. |
 | `device` | A device it brings (a watch, a robot, a TV), on Flash's Devices page. See Devices. |
 | `jingles` | Sounds an alarm or timer can play, picked in Settings beside Flash's own. See Jingles. |
+| `icon` | A picture of the extension (png, jpg, webp or svg, up to 500 KB, inside the extension), shown in the store and the Installed list. |
 | `network` | `true` opens Flash's web UI to your network whenever Flash starts, as `--lan` does: for an extension that pairs a device, such as a watch, that reaches Flash there. The install preview says so. |
 
 ### Commands

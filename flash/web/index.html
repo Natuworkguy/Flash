@@ -2912,6 +2912,66 @@ button.item-row:hover { background: var(--hover); }
 .chip { font: 11.5px var(--mono); color: var(--text-2); padding: 1px 7px; border-radius: 6px; background: var(--hover); border: 1px solid var(--border); }
 .item-row .src { font: 11.5px var(--mono); color: var(--text-3); overflow-wrap: anywhere; }
 .item-row .chev svg { width: 15px; height: 15px; color: var(--text-3); margin-top: 3px; }
+.made-by.official-tag { display: inline-flex; align-items: center; gap: 4px; }
+.made-by.official-tag svg { width: 11px; height: 11px; }
+/* The extension store: shelves of cards, each with room around it. */
+.store-loading { display: flex; align-items: center; gap: 10px; color: var(--text-3); font-size: 14px; padding: 18px 2px; }
+.store-search { display: flex; align-items: center; gap: 8px; padding: 0 12px; height: 38px; border: 1px solid var(--border); border-radius: 11px; background: var(--surface); margin-bottom: 22px; max-width: 420px; }
+.store-search svg { width: 16px; height: 16px; color: var(--text-3); flex: none; }
+.store-search input { flex: 1; min-width: 0; background: none; border: 0; outline: 0; color: var(--text); font: 14px var(--sans); }
+.store-search:focus-within { border-color: var(--border-strong); }
+.store-shelves { display: flex; flex-direction: column; gap: 30px; }
+.store-shelf { display: flex; flex-direction: column; gap: 12px; }
+.store-shelf > .settings-sub { margin: 0; }
+.store-shelf-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.store-shelf-head .settings-section { margin: 0; }
+.store-shelf-head .btn { margin-left: auto; }
+.store-where { font: 12px var(--mono); color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+.store-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 14px; }
+.store-card { display: flex; align-items: flex-start; gap: 14px; padding: 16px; border: 1px solid var(--border); border-radius: 16px; background: var(--surface); cursor: pointer; text-align: left; animation: rise 0.3s var(--ease) both; animation-delay: calc(var(--i, 0) * 0.04s); transition: border-color 0.12s, box-shadow 0.12s, transform 0.12s; }
+.store-card:hover { border-color: var(--border-strong); box-shadow: var(--composer-shadow); }
+.store-card:active { transform: scale(0.99); }
+.store-card:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.store-card-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 5px; }
+.store-card-main .top, .store-sheet-words .top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.store-card .name { font-weight: 600; font-size: 15px; }
+.store-card .cat, .store-sheet-words .cat { font-size: 12.5px; color: var(--text-3); }
+.store-card .blurb { font-size: 13.5px; color: var(--text-2); line-height: 1.45; }
+.store-card-side { flex: none; align-self: center; }
+.store-icon { flex: none; display: grid; place-items: center; width: 56px; height: 56px; border-radius: 14px; overflow: hidden; background: var(--hover); }
+.store-icon img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.store-icon.letter { background: linear-gradient(135deg, hsl(var(--hue, 20) 55% 52%), hsl(calc(var(--hue, 20) + 30) 55% 36%)); color: #fff; font: 600 24px var(--sans); }
+.store-icon.small { width: 40px; height: 40px; border-radius: 11px; }
+.store-icon.small.letter { font-size: 17px; }
+.ext-row { gap: 14px; }
+.store-approved { font-size: 12.5px; color: var(--text-2); line-height: 1.45; }
+.store-icon.big { width: 84px; height: 84px; border-radius: 20px; }
+.store-icon.big.letter { font-size: 36px; }
+.store-sheet { display: flex; flex-direction: column; gap: 18px; margin-bottom: 18px; }
+.store-sheet-head { display: flex; align-items: center; gap: 16px; }
+.store-sheet-words { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 5px; }
+.store-sheet-words h2 { margin: 0; }
+.store-sheet-words .src { font: 12px var(--mono); color: var(--text-3); overflow-wrap: anywhere; }
+.store-shots { display: flex; gap: 12px; overflow-x: auto; padding-bottom: 6px; scroll-snap-type: x mandatory; }
+.store-shots img { height: 220px; max-width: 88%; border-radius: 12px; border: 1px solid var(--border); object-fit: cover; scroll-snap-align: start; flex: none; }
+.store-about { margin: 0; color: var(--text-2); font-size: 14.5px; line-height: 1.55; }
+.store-adds { display: flex; flex-direction: column; gap: 10px; padding: 14px 16px; border: 1px solid var(--border); border-radius: 14px; }
+.store-adds h3 { margin: 0; font-size: 13px; font-weight: 600; color: var(--text-2); }
+.store-adds-body { display: flex; flex-direction: column; gap: 10px; }
+.store-own-words, .store-version { margin: 0; font-size: 13.5px; color: var(--text-2); line-height: 1.5; }
+.store-version { color: var(--text-3); font-size: 12.5px; }
+.store-adds-row { display: flex; flex-direction: column; gap: 6px; }
+.store-adds-row b { font-size: 12.5px; font-weight: 600; color: var(--text-3); }
+.store-adds-row .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+/* The repository link sits with the sheet's buttons and looks like one. */
+.btn.store-repo { display: inline-flex; align-items: center; gap: 7px; color: var(--text); text-decoration: none; background: var(--surface); }
+.btn.store-repo:hover { background: var(--hover); text-decoration: none; }
+.btn.store-repo:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.btn.store-repo[hidden] { display: none; }
+.btn.store-repo svg { width: 15px; height: 15px; color: var(--text-2); flex: none; }
+.store-catalogs .item-list { border: 1px solid var(--border); border-radius: 14px; overflow: hidden; }
+.store-catalogs .item-list .item-row:first-child { border-top: 0; }
+@media (max-width: 560px) { .store-grid { grid-template-columns: 1fr; } .store-sheet-head { flex-wrap: wrap; } }
 .made-by.builtin-tag { display: inline-flex; align-items: center; gap: 4px; color: var(--text-2); background: color-mix(in srgb, var(--text-2) 10%, transparent); border-color: color-mix(in srgb, var(--text-2) 25%, transparent); }
 .made-by.builtin-tag svg { width: 11px; height: 11px; }
 .made-by { font: 500 11px var(--sans); line-height: 18px; padding: 0 8px; border-radius: 999px; color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent); }
@@ -5767,6 +5827,7 @@ function routeFor() {
   if (view === "project") return viewProject ? `/p/${viewProject}` : "/projects";
   if (view === "settings") return settingsTab && settingsTab !== "general" ? `/settings/${settingsTab}` : "/settings";
   if (view === "skills" && skillsTab === "knowledge") return "/skills/knowledge";
+  if (view === "extensions" && extensionsTab === "store") return "/extensions/store";
   return `/${view}`;
 }
 
@@ -5805,6 +5866,9 @@ function routeTo(path) {
   } else if ((m = path.match(/^\/skills(?:\/(knowledge))?\/?$/))) {
     view = "skills";
     skillsTab = m[1] ? "knowledge" : "mine";
+  } else if ((m = path.match(/^\/extensions(?:\/(store|installed))?\/?$/))) {
+    view = "extensions";
+    extensionsTab = m[1] === "store" ? "store" : "installed";
   } else if ((m = path.match(/^\/(projects|sparks|extensions|devices|made)\/?$/))) {
     view = m[1];
   } else if (/^\/briefing\/?$/.test(path)) {
@@ -13104,7 +13168,249 @@ function toolPage(title, draw) {
   messagesEl.appendChild(page);
   draw(body);
 }
-const drawExtensionsPage = () => toolPage("Extensions", drawExtensions);
+// Extensions: what is installed, and the store to find more in.
+let extensionsTab = "installed";
+function drawExtensionsPage() {
+  $("#title").textContent = "Extensions";
+  document.title = "Extensions · Flash";
+  const page = el("div", "page", `<div class="page-head"><h1>Extensions</h1></div><div class="tabs" role="tablist"><span class="thumb"></span><button type="button" role="tab" data-tab="installed">Installed</button><button type="button" role="tab" data-tab="store">Store</button></div><div class="tab-body"></div>`);
+  messagesEl.appendChild(page);
+  const tabs = page.querySelector(".tabs");
+  const thumb = tabs.querySelector(".thumb");
+  const select = (tab, animate) => {
+    extensionsTab = tab;
+    replaceUrl = true;
+    syncUrl();
+    for (const b of tabs.querySelectorAll("button")) {
+      b.classList.toggle("on", b.dataset.tab === tab);
+      b.setAttribute("aria-selected", b.dataset.tab === tab);
+    }
+    const on = tabs.querySelector("button.on");
+    if (!animate) thumb.style.transition = "none";
+    thumb.style.left = `${on.offsetLeft}px`;
+    thumb.style.width = `${on.offsetWidth}px`;
+    if (!animate) { thumb.offsetWidth; thumb.style.transition = ""; }
+    const body = el("div", "tab-body");
+    page.querySelector(".tab-body").replaceWith(body);
+    (tab === "store" ? drawStore : drawExtensions)(body);
+  };
+  tabs.onclick = (e) => {
+    const b = e.target.closest("button");
+    if (b && b.dataset.tab !== extensionsTab) select(b.dataset.tab, true);
+  };
+  select(extensionsTab, false);
+}
+
+// The Official tag: an extension from the account Flash itself comes from.
+function officialTag() {
+  const tag = el("span", "made-by official-tag", `${icon("check")}<span>Official</span>`);
+  tag.dataset.tip = "Made by XN Software";
+  return tag;
+}
+
+// The store: every catalog's extensions as cards, the official one first.
+// A card opens its page; Get fetches it and shows what it adds before
+// anything is installed, as Install does.
+let storeQuery = "";
+async function drawStore(body, fresh = false) {
+  body.innerHTML = `<div class="mem-head"><p class="sub">Extensions listed by catalogs: the ones XN Software approved, and any catalog you add below. A listing only points the way. Each one installs from its own repository, shown to you first, and anything at a github@ address installs whether it is listed or not.</p></div><div class="store-host"><div class="store-loading"><span class="spin"></span><span>Reading the catalogs…</span></div></div>`;
+  const head = body.querySelector(".mem-head");
+  const buttons = head.appendChild(el("div", "buttons"));
+  const refresh = buttons.appendChild(el("button", "btn small with-icon", `${icon("retry")}<span>Refresh</span>`));
+  refresh.type = "button";
+  refresh.onclick = () => drawStore(body, true);
+  let r;
+  try { r = await command(fresh ? "store-refresh" : "store"); }
+  catch (error) { if (body.isConnected) body.querySelector(".store-host").textContent = ""; showFailure(error); return; }
+  if (!body.isConnected) return;
+  const host = body.querySelector(".store-host");
+  host.textContent = "";
+  const search = host.appendChild(el("label", "store-search", `${icon("search")}<input type="search" placeholder="Search the store" aria-label="Search the store" autocomplete="off" spellcheck="false">`));
+  const box = search.querySelector("input");
+  box.value = storeQuery;
+  const shelves = host.appendChild(el("div", "store-shelves"));
+  const draw = () => {
+    shelves.textContent = "";
+    const words = storeQuery.toLowerCase().split(/\s+/).filter(Boolean);
+    const fits = (x) => words.every((w) => `${x.name} ${x.title} ${x.blurb} ${x.category} ${x.by}`.toLowerCase().includes(w));
+    let shown = 0;
+    for (const catalog of r.catalogs) {
+      const listed = catalog.extensions.filter(fits);
+      if (words.length && !listed.length) continue;
+      const shelf = shelves.appendChild(el("section", "store-shelf"));
+      const title = shelf.appendChild(el("div", "store-shelf-head", `<h2 class="settings-section"></h2>`));
+      title.querySelector("h2").textContent = catalog.official ? "Approved" : catalog.name;
+      if (!catalog.official) title.appendChild(el("span", "store-where")).textContent = catalog.address;
+      shelf.appendChild(el("p", "settings-sub")).textContent = catalog.official
+        ? "Looked over and approved by XN Software. Official ones are made by XN Software; the rest come from the community, each locked to the one version that was approved."
+        : catalog.about || "Listed by this catalog, not looked over by XN Software.";
+      if (!catalog.ok) {
+        shelf.appendChild(el("div", "warn-list")).textContent = `Couldn't read this catalog: ${catalog.problem}`;
+        continue;
+      }
+      if (!listed.length) { shelf.appendChild(el("div", "mem-empty", "<b>Nothing listed yet</b>This catalog lists no extensions.")); continue; }
+      const grid = shelf.appendChild(el("div", "store-grid"));
+      listed.forEach((entry, i) => { grid.appendChild(storeCard(entry, i, () => drawStore(body))); shown++; });
+    }
+    if (words.length && !shown) shelves.appendChild(el("div", "mem-empty", "<b>Nothing matches</b>Try other words, or install it straight from its github@ address on the Installed tab."));
+    drawCatalogs(shelves, r, () => drawStore(body, true));
+  };
+  box.addEventListener("input", () => { storeQuery = box.value; draw(); });
+  draw();
+}
+
+// One extension in the store: its icon, name, tag and a line on it.
+function storeIcon(entry, size = "") {
+  const tile = el("span", `store-icon${size ? ` ${size}` : ""}`);
+  const letter = () => {
+    tile.textContent = (entry.title || entry.name).replace(/^@/, "").slice(0, 1).toUpperCase();
+    let hue = 0;
+    for (const c of entry.name) hue = (hue * 31 + c.charCodeAt(0)) % 360;
+    tile.style.setProperty("--hue", hue);
+    tile.classList.add("letter");
+  };
+  if (entry.icon) {
+    const img = tile.appendChild(document.createElement("img"));
+    img.alt = "";
+    img.loading = "lazy";
+    img.referrerPolicy = "no-referrer";
+    img.onerror = () => { img.remove(); letter(); };
+    img.src = entry.icon;
+  } else letter();
+  return tile;
+}
+
+function storeGetButton(entry, redraw) {
+  const b = el("button", "btn small" + (entry.installed ? "" : " primary"));
+  b.type = "button";
+  b.textContent = entry.installed ? (entry.other_source ? "Replace" : "Installed") : "Get";
+  b.disabled = entry.installed && !entry.other_source;
+  b.onclick = (e) => {
+    e.stopPropagation();
+    // Fetched and shown first, like any install: nothing goes in until Install.
+    extensionForm({ spec: entry.source, auto: true, done: redraw });
+  };
+  return b;
+}
+
+function storeCard(entry, i, redraw) {
+  const card = el("div", "store-card", `<span class="store-card-main"><span class="top"><span class="name"></span></span><span class="cat"></span><span class="blurb"></span></span><span class="store-card-side"></span>`);
+  card.style.setProperty("--i", i);
+  card.tabIndex = 0;
+  card.setAttribute("role", "button");
+  card.prepend(storeIcon(entry));
+  card.querySelector(".name").textContent = entry.title;
+  if (entry.official) card.querySelector(".top").appendChild(officialTag());
+  card.querySelector(".cat").textContent = [entry.category, entry.by, entry.approved && !entry.official ? "Community" : ""].filter(Boolean).join(" · ");
+  card.querySelector(".blurb").textContent = entry.blurb || entry.about;
+  card.querySelector(".store-card-side").appendChild(storeGetButton(entry, redraw));
+  card.onclick = () => openStoreEntry(entry, redraw);
+  card.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openStoreEntry(entry, redraw); } };
+  return card;
+}
+
+// An extension's page in the store: its pictures, its own words, and what
+// it adds, read from its manifest before anything is fetched.
+function openStoreEntry(entry, redraw) {
+  const form = openForm(`
+    <div class="store-sheet">
+      <div class="store-sheet-head"><span class="store-sheet-words"><span class="top"><h2></h2></span><span class="cat"></span><span class="src"></span></span></div>
+      <div class="store-shots" hidden></div>
+      <p class="store-about"></p>
+      <div class="store-adds"><h3>What it adds</h3><div class="store-adds-body"><span class="spin"></span></div></div>
+    </div>
+    <div class="dialog-buttons"><a class="btn with-icon store-repo" target="_blank" rel="noopener noreferrer" hidden>${icon("external")}<span>Its repository</span></a><span class="spacer"></span><button type="button" class="btn" data-cancel>Close</button></div>`, async () => {});
+  const sheet = form.querySelector(".store-sheet");
+  sheet.querySelector(".store-sheet-head").prepend(storeIcon(entry, "big"));
+  sheet.querySelector("h2").textContent = entry.title;
+  if (entry.official) sheet.querySelector(".top").appendChild(officialTag());
+  sheet.querySelector(".cat").textContent = [entry.category, entry.by, entry.installed && entry.installed_version ? `v${entry.installed_version} installed` : ""].filter(Boolean).join(" · ");
+  if (entry.approved) {
+    const note = sheet.querySelector(".store-sheet-words").appendChild(el("span", "store-approved"));
+    note.textContent = entry.official ? "Made by XN Software"
+      : `Community extension, approved by XN Software at version ${entry.commit.slice(0, 7)}. Get installs exactly that.`;
+  }
+  sheet.querySelector(".src").textContent = entry.source;
+  sheet.querySelector(".store-sheet-head").appendChild(storeGetButton(entry, redraw));
+  sheet.querySelector(".store-about").textContent = entry.about || entry.blurb;
+  const shots = sheet.querySelector(".store-shots");
+  if ((entry.screenshots || []).length) {
+    shots.hidden = false;
+    for (const url of entry.screenshots) {
+      const img = shots.appendChild(document.createElement("img"));
+      img.alt = `${entry.title} screenshot`;
+      img.loading = "lazy";
+      img.referrerPolicy = "no-referrer";
+      img.onerror = () => img.remove();
+      img.src = url;
+    }
+  }
+  const repo = form.querySelector(".store-repo");
+  if (entry.page) { repo.href = entry.page; repo.hidden = false; }
+  form.querySelector("[data-cancel]").onclick = closeForm;
+  const adds = sheet.querySelector(".store-adds-body");
+  command("store-preview", entry.source).then((found) => {
+    if (!adds.isConnected) return;
+    adds.textContent = "";
+    if (found.icon && found.icon !== entry.icon) sheet.querySelector(".store-icon.big").replaceWith(storeIcon({ ...entry, icon: found.icon }, "big"));
+    if (found.description) adds.appendChild(el("p", "store-own-words")).textContent = found.description;
+    if (found.version) adds.appendChild(el("p", "store-version")).textContent = `Version ${found.version}`;
+    for (const part of found.adds || []) {
+      const row = adds.appendChild(el("div", "store-adds-row", `<b></b><span class="chips"></span>`));
+      row.querySelector("b").textContent = part.label;
+      for (const item of part.items) row.querySelector(".chips").appendChild(el("span", "chip")).textContent = item;
+    }
+    if (!(found.adds || []).length && !found.description) adds.appendChild(el("p", "store-own-words")).textContent = "Shown in full when you get it.";
+  }).catch((error) => {
+    if (!adds.isConnected) return;
+    adds.textContent = "";
+    adds.appendChild(el("p", "store-own-words")).textContent = `${error.message || error} Get shows everything it adds before it goes in.`;
+  });
+}
+
+// The catalogs the store reads: Flash's own, always there, and the ones
+// added here, by their address.
+function drawCatalogs(host, r, redraw) {
+  const section = host.appendChild(el("section", "store-shelf store-catalogs"));
+  section.innerHTML = `<div class="store-shelf-head"><h2 class="settings-section">Catalogs</h2></div><p class="settings-sub">A catalog is a JSON file listing extensions, at an https address or as flash-catalog.json at the top of a repository (github@owner/repo). Each one you add shows beside the approved list.</p>`;
+  const add = el("button", "btn small with-icon", `${icon("plus")}<span>Add a catalog</span>`);
+  add.type = "button";
+  add.onclick = () => {
+    const form = openForm(`
+      <h2>Add a catalog</h2>
+      <p class="sub">Its extensions show in the store beside the approved list. A catalog can't install anything by itself: each extension is still shown to you first.</p>
+      <label class="field"><span>Address</span><input name="address" class="mono" placeholder="https://example.com/catalog.json or github@owner/repo" autocomplete="off" spellcheck="false"></label>
+      <div class="dialog-buttons"><button type="button" class="btn" data-cancel>Cancel</button><button type="submit" class="btn primary">Add it</button></div>`,
+      async (data) => {
+        await command("store-catalog-add", data.address.trim());
+        toast("Catalog added");
+        redraw();
+      });
+    form.querySelector("[data-cancel]").onclick = closeForm;
+  };
+  section.querySelector(".store-shelf-head").appendChild(add);
+  const list = section.appendChild(el("div", "item-list ext-list"));
+  for (const [i, catalog] of r.catalogs.entries()) {
+    const row = el("div", "item-row", `<span class="main"><span class="top"><span class="name"></span></span><span class="desc"></span><span class="src"></span></span>`);
+    row.style.setProperty("--i", i);
+    row.querySelector(".name").textContent = catalog.official ? "Approved" : catalog.name;
+    const count = catalog.extensions.length;
+    row.querySelector(".desc").textContent = catalog.ok ? `${count} extension${count === 1 ? "" : "s"}` : `Couldn't read it: ${catalog.problem}`;
+    row.querySelector(".src").textContent = catalog.official ? "XN Software's own list, always on" : catalog.id;
+    if (!catalog.official) {
+      const remove = el("button", "btn small remove", "Remove");
+      remove.type = "button";
+      remove.onclick = async () => {
+        if (!remove.classList.contains("sure")) { remove.classList.add("sure"); remove.textContent = "Remove it?"; return; }
+        try { await command("store-catalog-remove", catalog.id); } catch (error) { showFailure(error); return; }
+        toast("Catalog removed");
+        redraw();
+      };
+      row.appendChild(remove);
+    }
+    list.appendChild(row);
+  }
+}
 const drawDevicesPage = () => toolPage("Devices", drawDevices);
 
 // Devices: one page for every extension that brings a device (a watch, a robot, a TV). Each has how to connect a
@@ -18117,10 +18423,12 @@ async function drawExtensions(body) {
   const list = el("div", "item-list ext-list");
   r.extensions.forEach((ext, i) => {
     ext.secrets = r.secrets || [];
-    const row = el("div", "item-row", `<span class="main"><span class="top"><span class="name"></span><span class="ver"></span></span><span class="desc"></span><span class="chips"></span><span class="src"></span></span>`);
+    const row = el("div", "item-row ext-row", `<span class="main"><span class="top"><span class="name"></span><span class="ver"></span></span><span class="desc"></span><span class="chips"></span><span class="src"></span></span>`);
+    row.prepend(storeIcon({ name: ext.name, title: ext.name, icon: ext.icon }, "small"));
     row.style.setProperty("--i", i);
     row.querySelector(".name").textContent = ext.name;
     row.querySelector(".ver").textContent = ext.version ? `v${ext.version}` : "";
+    if (ext.official) row.querySelector(".top").appendChild(officialTag());
     row.querySelector(".desc").textContent = ext.description;
     row.querySelector(".src").textContent = ext.source;
     const chips = row.querySelector(".chips");
@@ -18449,7 +18757,7 @@ function extensionForm(given = {}) {
       const ext = await command("extension-install", staged.id);
       toast(`${staged.update ? "Updated" : "Installed"} ${ext.name}`);
       staged = null;
-      redrawSettingsTab("extensions");
+      if (given.done) given.done(); else redrawSettingsTab("extensions");
     });
   const submit = form.querySelector("[type=submit]");
   const host = form.querySelector(".preview-host");
@@ -18485,6 +18793,8 @@ function extensionForm(given = {}) {
     form.spec.value = given.spec;
     form.spec.dispatchEvent(new Event("input"));
   }
+  // From the store: fetched straight away, and shown before it goes in.
+  if (given.auto && !given.update) form.requestSubmit();
   if (given.update) {
     // Fetched straight away: there is nothing to type.
     submit.disabled = true;

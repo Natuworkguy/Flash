@@ -1863,12 +1863,43 @@ def _extension_setting(name: str, item: dict, values: dict) -> Setting:
                    else str(current or ""), write=write)
 
 
+def _catalog_rows(panel: Panel) -> list[Setting]:
+    rows = []
+    for catalog in panel.read("store").get("catalogs") or []:
+        count = len(catalog.get("extensions") or [])
+        words = (f"{count} extension{'' if count == 1 else 's'}"
+                 if catalog.get("ok")
+                 else f"Couldn't read it: {catalog.get('problem') or ''}")
+        if catalog.get("official"):
+            rows.append(_note("extensions.catalog.official",
+                              "Approved (XN Software's list)", words))
+            continue
+        address = str(catalog.get("id") or "")
+        rows.append(_note(f"extensions.catalog.{_slug(address)}",
+                          str(catalog.get("name") or address),
+                          f"{words}. {address}"))
+        rows.append(Setting(
+            f"extensions.catalog.{_slug(address)}.remove",
+            f"Remove {catalog.get('name') or address}", kind="action",
+            write=lambda p, _v, a=address: p.run("store-catalog-remove", a),
+            confirm=f"Stop showing the catalog at {address}?"))
+    return rows
+
+
 EXTENSIONS = Page("extensions", "Extensions", [
     Section("Extensions", [
         _switch("extensions.updates", "Update extensions by themselves",
                 "Extensions from a link update when there's a new version.",
                 "extension_updates", "extension-updates-setting"),
     ], rows=_extension_rows),
+    Section("Store catalogs", [
+        Setting("extensions.catalog.add", "Add a catalog",
+                "An https address of a catalog file, or github@owner/repo "
+                "with flash-catalog.json at its top. Shown beside Flash's "
+                "own in the store.", kind="text",
+                read=lambda p: "",
+                write=lambda p, v: p.run("store-catalog-add", str(v))),
+    ], rows=_catalog_rows),
 ])
 
 

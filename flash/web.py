@@ -51,7 +51,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from queue import Empty, Queue
 from typing import Any, Optional
-from urllib.parse import parse_qs, unquote, urlparse
+from urllib.parse import parse_qs, quote, unquote, urlparse
 
 import httpx
 import segno
@@ -123,6 +123,7 @@ from . import (
     workspace,
 )
 from . import btw as btw_side
+from . import store
 from .emojis import EMOJIS
 from .models import full_name
 from .presets import asks_yes_or_no
@@ -425,7 +426,7 @@ HTML_SANDBOX = "sandbox allow-scripts allow-forms allow-popups allow-modals"
 # opens whatever the address names: a chat, a project, a settings tab.
 PAGE_PATHS = re.compile(
     r"^/(?:c/[0-9a-f]{8}|p/[0-9a-f]{8}|projects|skills(?:/knowledge)?"
-    r"|sparks|extensions|devices|made"
+    r"|sparks|extensions(?:/(?:store|installed))?|devices|made"
     r"|briefing|x/[a-z0-9][a-z0-9_-]{0,63}/[a-z][a-z0-9_-]{0,31}"
     r"|settings(?:/(?:general|usage|memory|email|connectors|security"
     r"|people|developer))?)?"
@@ -493,6 +494,17 @@ STATIC["jsqr/jsQR.js"] = "text/javascript; charset=utf-8"
 STATIC.update({
     path.relative_to(WEB_DIR).as_posix(): KATEX_TYPES[path.suffix]
     for path in sorted((WEB_DIR / "mermaid").glob("*.js"))
+})
+
+# The extension store's own catalog and its pictures, for when the one
+# in Flash's repository can't be read (store.py).
+STATIC.update({
+    path.relative_to(WEB_DIR).as_posix(): {
+        ".svg": "image/svg+xml", ".png": "image/png",
+        ".jpg": "image/jpeg", ".webp": "image/webp",
+        ".json": "application/json"}[path.suffix]
+    for path in sorted((WEB_DIR / "store").glob("*"))
+    if path.suffix in (".svg", ".png", ".jpg", ".webp", ".json")
 })
 
 # How often an idle event stream says it is still there. Proxies and
@@ -7362,6 +7374,12 @@ def _extension_info(ext: "extensions.Extension") -> dict:
         "description": ext.description,
         "version": ext.version,
         "source": ext.source,
+        # Made by XN Software: marked official in the official catalog.
+        "official": store.is_official(ext.source),
+        # Its own picture, when its manifest names one.
+        "icon": (f"/extension-icon/{quote(ext.name)}?v="
+                 f"{int(ext.icon.stat().st_mtime)}"
+                 if ext.icon and ext.icon.is_file() else ""),
         "contents": ext.contents(),
         "commands": [f"/{c.name}" for c in ext.commands],
         "tools": [t.name for t in ext.tools],
@@ -7375,6 +7393,14 @@ def _extension_info(ext: "extensions.Extension") -> dict:
                         "label": ext.speaker.label,
                         "microphone": ext.speaker.microphone}}
            if ext.speaker else {}),
+    }
+
+
+def _store(session: Session) -> dict:
+    return {
+        "catalogs": store.catalogs(),
+        "added": store.added(),
+        "official_owner": store.OFFICIAL_OWNER,
     }
 
 
@@ -8992,6 +9018,30 @@ def command(session: Session, body: dict, browser: str = "") -> dict:
         if session is not None:
             session.hub.publish({"type": "status"})
         return {"extension_updates": on}
+
+    if name in ("store", "store-refresh"):
+        # The extension store: the official catalog, then each added one.
+        if name == "store-refresh":
+            store.forget()
+        return _store(session)
+
+    if name in ("store-catalog-add", "store-catalog-remove"):
+        try:
+            if name == "store-catalog-add":
+                store.add(arg)
+            else:
+                store.remove(arg)
+        except store.StoreError as exc:
+            raise ValueError(str(exc)) from None
+        return _store(session)
+
+    if name == "store-preview":
+        # What a listed extension adds, from its own manifest, before it
+        # is fetched to install.
+        try:
+            return store.preview(arg)
+        except store.StoreError as exc:
+            raise ValueError(str(exc)) from None
 
     if name == "extension-preview":
         return _stage_extension(session, arg)
@@ -11509,6 +11559,28 @@ class Handler(BaseHTTPRequestHandler):
                 self._refuse_page()
             else:
                 self._refuse()
+            return
+
+        if url.path.startswith("/extension-icon/"):
+            # An installed extension's own picture ("icon" in its
+            # manifest), drawn on the Extensions page. A picture can't
+            # run anything here, whatever it holds.
+            wanted = unquote(url.path.removeprefix("/extension-icon/"))
+            ext = next((e for e in extensions.installed()
+                        if e.name == wanted), None)
+            if ext is None or ext.icon is None or not ext.icon.is_file():
+                self._json({"error": "not found"}, HTTPStatus.NOT_FOUND)
+                return
+            kinds = {".png": "image/png", ".jpg": "image/jpeg",
+                     ".jpeg": "image/jpeg", ".webp": "image/webp",
+                     ".svg": "image/svg+xml"}
+            self._send(HTTPStatus.OK, ext.icon.read_bytes(),
+                       kinds.get(ext.icon.suffix.lower(),
+                                 "application/octet-stream"),
+                       {"Content-Security-Policy":
+                        "default-src 'none'; style-src 'unsafe-inline'; "
+                        "sandbox",
+                        "X-Content-Type-Options": "nosniff"})
             return
 
         if url.path.startswith("/ext/"):
