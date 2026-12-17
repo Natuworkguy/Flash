@@ -968,13 +968,22 @@ class TestPairing:
                            {"name": "server-stop",
                             "force": True}) == {"stopping": True}  # nosec B101
 
-    def test_only_flash_sets_a_timer(self):
-        with pytest.raises(ValueError, match="Ask Flash"):
+    def test_a_timer_and_an_alarm_set_by_hand(self, tmp_path, monkeypatch):
+        from flash import clock
+        monkeypatch.setattr(clock, "_file", lambda: tmp_path / "clock.json")
+        monkeypatch.setattr(clock, "_ensure", lambda: None)
+        out = web.command(web.Session(),
+                          {"name": "clock-act", "arg": "timer",
+                           "length": "5m", "label": "Tea"})
+        kinds = {it["kind"] for it in out["items"]}
+        assert "timer" in kinds  # nosec B101
+        out = web.command(web.Session(),
+                          {"name": "clock-act", "arg": "alarm", "at": "7:00",
+                           "days": "weekdays"})
+        assert {"timer", "alarm"} <= {it["kind"] for it in out["items"]}  # nosec B101
+        with pytest.raises(ValueError):
             web.command(web.Session(),
-                        {"name": "clock-act", "arg": "timer", "length": "5m"})
-        with pytest.raises(ValueError, match="Ask Flash"):
-            web.command(web.Session(),
-                        {"name": "clock-act", "arg": "alarm", "at": "7:00"})
+                        {"name": "clock-act", "arg": "timer", "length": ""})
 
     def test_no_code_no_pairing(self, server):
         assert request(server, "POST", "/api/pair", {"code": "000000"},
