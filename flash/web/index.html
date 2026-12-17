@@ -1750,6 +1750,10 @@ body.spark-calling #on-call:not([hidden]) { display: flex; animation: rise-far 0
 /* What you are saying, as you say it: the newest words, two lines of them. */
 .voice-say .voice-heard { font-size: 14.5px; line-height: 1.4; color: var(--text); white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; animation: word-in 0.25s var(--ease) both; }
 .voice-say .voice-heard[hidden] { display: none; }
+/* The streaming model's words while they talk, a shade lighter; what the
+   listening model heard takes their place in full colour. */
+.voice-say .voice-heard { transition: color 0.2s var(--ease); }
+.voice-say .voice-heard.live { color: var(--text-2); }
 .voice-say:has(.voice-heard:not([hidden])) .voice-hint { display: none; }
 /* Who Flash heard, when it was not you: a guest, someone of the household. */
 .voice-say .voice-who { align-self: flex-start; margin: 4px 0 2px; padding: 2px 9px; border-radius: 999px; font-size: 12px; color: var(--text-2, var(--text)); background: var(--line, rgba(127,127,127,.16)); }
@@ -18995,6 +18999,35 @@ async function drawVoiceModels(box = document.querySelector(".voice-models")) {
     }
     // No Siri voices here: how to get some.
     if (kind === "speaking" && r.siri_note) list.after(el("p", "settings-sub vm-siri", esc(r.siri_note)));
+    if (kind === "listening") drawVoiceStreaming(box, r);
+  }
+}
+
+// What shows the words while you talk: a small, quick model that keeps up
+// word by word, before the listening model's take their place.
+function drawVoiceStreaming(box, r) {
+  if (!(r.streaming || []).length) return;
+  box.insertAdjacentHTML("beforeend", `<div class="vm-head"><b>Live words</b><span>Shown as you talk. What the listening model hears takes their place once you stop.</span></div>`);
+  const row = box.appendChild(el("div", "vm-styles"));
+  row.setAttribute("role", "radiogroup");
+  row.setAttribute("aria-label", "Live words");
+  for (const m of r.streaming) {
+    const [name, what] = m.label.split(": ");
+    const fetching = r.downloading && r.downloading.kind === "streaming" && r.downloading.name === m.name;
+    const chip = row.appendChild(el("button", "vm-style" + (m.current ? " on" : ""), `<b></b><span></span>`));
+    chip.type = "button";
+    chip.setAttribute("role", "radio");
+    chip.setAttribute("aria-checked", m.current);
+    chip.dataset.key = `streaming:${m.name}`;
+    chip.querySelector("b").textContent = name;
+    chip.querySelector("span").textContent = fetching ? "Downloading" : m.needs ? `Needs ${packagesIn(m.needs).join(", ") || "a package"}` : m.installed ? (what || "") : `${what || ""} (${fmtBytes(m.size)} download)`;
+    chip.disabled = !!m.needs || (!!r.downloading && !m.current);
+    chip.onclick = async () => {
+      if (m.current) return;
+      chip.disabled = true;
+      try { await command("voice-streaming", m.name); drawVoiceModels(box); toast(m.name === "none" ? "Your words show once you stop" : m.installed ? `${name} shows your words as you talk` : `Downloading ${name}`); }
+      catch (error) { chip.disabled = false; showFailure(error); }
+    };
   }
 }
 
@@ -19087,6 +19120,9 @@ function voiceModelEvent(event) {
   }
   const slot = box && box.querySelector(`.vm-row[data-key="${CSS.escape(`${event.kind}:${event.name}`)}"] .vm-act`);
   if (slot) downloadingSlot(slot, `${event.label} ${event.percent}%`);
+  // A streaming model, under Live words.
+  const chip = box && box.querySelector(`.vm-style[data-key="${CSS.escape(`${event.kind}:${event.name}`)}"] span`);
+  if (chip) chip.textContent = `Downloading ${event.percent}%`;
 }
 
 // LAN ----------------------------------------------------------------------
@@ -23243,12 +23279,15 @@ function showSpeaker(who) {
   tag.textContent = who === "guest" ? "Guest" : who === "unsure" ? "Not sure who" : who || "";
 }
 
-function showHeard(text) {
+// TEXT: the words so far as they are said (from the streaming model), or,
+// FINAL, what the listening model heard once they stopped, in their place.
+function showHeard(text, final = false) {
   const shown = $("#voice .voice-heard");
   if (!shown) return;
   const words = String(text || "").trim();
-  if (words && words !== voice.toldWords) { voice.toldWords = words; voiceTell("words", { text: words }); }
+  if (words && (words !== voice.toldWords || final)) { voice.toldWords = words; voiceTell("words", { text: words, final }); }
   shown.hidden = !words;
+  shown.classList.toggle("live", !final);
   shown.textContent = words.length > 160 ? `…${words.slice(-160).replace(/^\S*\s/, "")}` : words;
 }
 
@@ -23463,6 +23502,7 @@ function listenOnce(opts = {}) {
       },
     };
     voice.turn = turn;
+    voice.liveId = "";
   });
 }
 
@@ -23535,17 +23575,18 @@ function hearChunk(samples) {
 // few times a second, one piece at a time, so the words keep up.
 const LIVE_EVERY = 0.3;
 function hearLive(turn) {
-  if (turn.sending || turn.elapsed - turn.last < LIVE_EVERY || turn.sent >= turn.parts.length) return;
+  if (turn.liveOff || turn.sending || turn.elapsed - turn.last < LIVE_EVERY || turn.sent >= turn.parts.length) return;
   const parts = turn.parts.slice(turn.sent);
   turn.sent = turn.parts.length;
   turn.last = turn.elapsed;
   turn.sending = true;
-  if (!turn.id) turn.id = Math.random().toString(36).slice(2, 12);
+  if (!turn.id) turn.id = voice.liveId = Math.random().toString(36).slice(2, 12);
   const pcm = new Int16Array(parts.reduce((n, part) => n + part.length, 0));
   let at = 0;
   for (const part of parts) { pcm.set(part, at); at += part.length; }
   api("/api/voice/live", { id: turn.id, data: base64Of(new Uint8Array(pcm.buffer)) })
-    .then((heard) => { if (!turn.done && voice.on) { turn.partial = heard.text || turn.partial; showHeard(heard.text); } })
+    // No streaming model (Settings, Voice models): nothing more is sent.
+    .then((heard) => { if (heard.off) { turn.liveOff = true; return; } if (!turn.done && voice.on) { turn.partial = heard.text || turn.partial; showHeard(heard.text); } })
     .catch(() => {})
     .finally(() => { turn.sending = false; if (turn.done) endLive(turn); });
 }
@@ -23567,8 +23608,11 @@ function base64Of(bytes) {
 async function hear(pcm, speaking = "") {
   // The first words after "Hey Flash": "never mind" and the like end it there, with no chat made.
   const first = !!voice.firstTurn && !speaking;
+  // The turn whose live words these replace, for every screen showing them.
+  const id = voice.liveId || "";
+  voice.liveId = "";
   try {
-    const heard = await api("/api/voice/hear", { data: base64Of(new Uint8Array(pcm.buffer)), speaking, first });
+    const heard = await api("/api/voice/hear", { data: base64Of(new Uint8Array(pcm.buffer)), speaking, first, id });
     if (heard && heard.text && heard.text.trim()) voice.firstTurn = false;
     return heard;
   }
@@ -23619,7 +23663,7 @@ async function voiceLoop() {
       if (!voice.on) return;
     }
     if (!heard || !heard.text || heard.alone) continue;
-    showHeard(heard.text);
+    showHeard(heard.text, true);
     // "Pause the music", "next song", "turn it down": done here, and a
     // wake-word turn goes back to listening for the next "Hey Flash".
     if (heard.music) {

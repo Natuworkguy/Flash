@@ -28,6 +28,7 @@ SETTINGS_DRAWN_BY = (
     "signInSettings", "drawGeneral", "fillSystemOne", "fillNotifyRows",
     "fillRoundsRow", "fillAlwaysRow", "fillCheckinRows", "fillSparkModelRow",
     "drawExtensions", "drawSceneCards", "drawVoiceModels", "drawVoiceStyles",
+    "drawVoiceStreaming",
     "renderLan", "renderTunnel", "drawDeveloper", "renderUpdates",
     "updateBranchRow", "drawCatalogs",
     "drawUsage", "drawRouting", "drawSecurity", "drawRules", "drawSecrets",

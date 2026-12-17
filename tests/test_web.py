@@ -4414,6 +4414,120 @@ class TestVoice:
         assert told[-1]["done"] is True and told[-1]["error"] == ""
         assert saved == {"VOICE_VOSK_MODEL": "vosk-model-en-us-0.22"}
 
+    def test_the_live_words_model_is_picked_in_settings(self, monkeypatch):
+        saved, unset = {}, []
+        monkeypatch.setattr(ai, "set_config_var",
+                            lambda name, value: saved.update({name: value}))
+        monkeypatch.setattr(ai, "unset_config_var",
+                            lambda name: unset.append(name) or True)
+        monkeypatch.setattr(web.voice, "streaming_installed",
+                            lambda n: n != "moonshine-small")
+        monkeypatch.setattr(web.voice, "streaming_needs", lambda n: "")
+        monkeypatch.delenv(web.voice.STREAMING_SETTING, raising=False)
+        session = web.Session()
+
+        shown = web.voice_models(session)["streaming"]
+        assert [m["name"] for m in shown if m["current"]] == ["same"]
+        assert {m["name"] for m in shown} == {
+            c.name for c in web.voice.STREAMING_CHOICES}
+
+        web.command(session, {"name": "voice-streaming",
+                              "arg": web.voice.DEFAULT_VOSK_MODEL})
+        assert saved == {"VOICE_LIVE_MODEL": web.voice.DEFAULT_VOSK_MODEL}
+        web.command(session, {"name": "voice-streaming", "arg": "same"})
+        assert unset == ["VOICE_LIVE_MODEL"]
+        with pytest.raises(ValueError):
+            web.command(session, {"name": "voice-streaming",
+                                  "arg": "parakeet-v2"})
+
+        # One not here yet downloads, and is in use once it is in.
+        fetched = []
+        monkeypatch.setattr(web.voice, "download_listening",
+                            lambda name, progress, stop=None:
+                            fetched.append(name) or "")
+        web.command(session, {"name": "voice-streaming",
+                              "arg": "moonshine-small"})
+        wait_for(lambda: session.voice_job is None)
+        assert fetched == ["moonshine-small"]
+        assert saved["VOICE_LIVE_MODEL"] == "moonshine-small"
+
+    def test_a_streaming_model_that_needs_a_package_says_so(
+            self, monkeypatch):
+        monkeypatch.setattr(web.voice, "moonshine_ready", lambda: False)
+        with pytest.raises(ValueError, match="Moonshine|moonshine"):
+            web.command(web.Session(), {"name": "voice-streaming",
+                                        "arg": "moonshine-tiny"})
+
+    def test_the_model_showing_live_words_is_not_removed(self, monkeypatch):
+        monkeypatch.setenv(web.voice.STREAMING_SETTING,
+                           web.voice.DEFAULT_VOSK_MODEL)
+        monkeypatch.setenv("VOICE_VOSK_MODEL", "moonshine-medium")
+        removed = []
+        monkeypatch.setattr(web.voice, "remove_listening", removed.append)
+
+        with pytest.raises(ValueError, match="as you talk"):
+            web.command(web.Session(), {
+                "name": "voice-model-remove",
+                "arg": web.voice.DEFAULT_VOSK_MODEL, "kind": "listening"})
+        assert removed == []
+
+    def test_live_words_and_the_final_ones_reach_every_screen(
+            self, server, monkeypatch):
+        said = iter(["what", "what is", "what is", "what's the"])
+        monkeypatch.setattr(web.voice, "hear_live",
+                            lambda stream, pcm, end=False:
+                            ("", "") if end else (next(said), ""))
+        monkeypatch.setattr(web.voice, "transcribe",
+                            lambda pcm: ("what's the weather", ""))
+        monkeypatch.delenv(web.voice.STREAMING_SETTING, raising=False)
+        drain = events_of(server.session)
+
+        replies = [json.loads(request(server, "POST", "/api/voice/live", {
+            "id": "turn1", "data": ""})[1]) for _ in range(4)]
+        request(server, "POST", "/api/voice/live",
+                {"id": "turn1", "data": "", "end": True})
+        final = json.loads(request(server, "POST", "/api/voice/hear", {
+            "id": "turn1", "data": ""})[1])
+
+        assert [r["text"] for r in replies] == [
+            "what", "what is", "what is", "what's the"]
+        assert all(r["final"] is False and r["off"] is False
+                   for r in replies)
+        assert final["text"] == "what's the weather" and final["final"]
+        told = [(e["text"], e["final"]) for e in drain()
+                if e["type"] == "voice-words"]
+        # Each change once, then the listening model's words in place.
+        assert told == [("what", False), ("what is", False),
+                        ("what's the", False),
+                        ("what's the weather", True)]
+
+    def test_no_streaming_model_tells_the_page_to_stop_sending(
+            self, server, monkeypatch):
+        monkeypatch.setenv(web.voice.STREAMING_SETTING, "none")
+        monkeypatch.setattr(web.voice, "hear_live",
+                            lambda stream, pcm, end=False: ("", ""))
+        drain = events_of(server.session)
+
+        reply = json.loads(request(server, "POST", "/api/voice/live", {
+            "id": "turn1", "data": ""})[1])
+
+        assert reply == {"text": "", "final": False, "off": True}
+        assert not [e for e in drain() if e["type"] == "voice-words"]
+
+    def test_what_someone_says_reaches_only_their_own_screens(
+            self, monkeypatch):
+        session = web.Session()
+        monkeypatch.setattr(web.people, "enabled", lambda: True)
+        monkeypatch.setattr(session, "person_of",
+                            lambda key: {"a": "ann", "b": "bo"}.get(key))
+        ann, bo = session.hub.subscribe("a"), session.hub.subscribe("b")
+
+        session.hub.publish({"type": "voice-words", "id": "t", "text": "hi",
+                             "final": False, "heard_by": "ann"})
+
+        assert ann.get_nowait()["text"] == "hi"
+        assert bo.empty()
+
     def test_a_download_can_be_cancelled(self, monkeypatch):
         saved = {}
         monkeypatch.setattr(ai, "set_config_var",

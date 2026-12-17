@@ -679,6 +679,16 @@ def _voice_removals(panel: Panel) -> list[Setting]:
     return rows
 
 
+def _streaming_choices(panel: Panel) -> list[tuple[str, str]]:
+    found = []
+    for model in _voice(panel).get("streaming") or []:
+        label = str(model.get("label") or model.get("name"))
+        if not model.get("installed"):
+            label += " (downloads)"
+        found.append((str(model.get("name")), label))
+    return found
+
+
 def _named_choices(key: str) -> Choices:
     def choices(panel: Panel) -> list[tuple[str, str]]:
         return [(str(x.get("name")), str(x.get("label") or x.get("name")))
@@ -1126,6 +1136,12 @@ GENERAL = Page("general", "General", [
                 read=_voice_current("listening"),
                 write=lambda p, v: p.run("voice-model", v,
                                          kind="listening")),
+        Setting("general.voice-streaming", "Live words",
+                "What shows your words as you talk. What the listening "
+                "model hears takes their place once you stop.",
+                kind="choice", choices=_streaming_choices,
+                read=_named_current("streaming"),
+                write=lambda p, v: p.run("voice-streaming", v)),
         Setting("general.voice-speaking", "Voice",
                 "What Flash speaks with. One not here yet downloads.",
                 kind="choice", choices=_voice_choices("speaking"),

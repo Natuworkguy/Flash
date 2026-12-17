@@ -1757,6 +1757,128 @@ def _hearing(live: bool = True):
     return Hearing(vosk.KaldiRecognizer(model, SAMPLE_RATE), live=live), ""
 
 
+# The words shown while someone talks can come from a model of their own:
+# a small, quick one that keeps up word by word and may get a few wrong,
+# while the listening model hears what was said once they stop, and that
+# is what goes in. "same" lets the listening model show its own words as
+# it hears them (what it always did), and "none" shows none at all. Kept
+# light: Vosk Small runs on the processor, so the GPU stays free, and
+# with it in use Parakeet hears each stretch only once, when it is done.
+STREAMING_SETTING = "VOICE_LIVE_MODEL"
+STREAMING_SAME = "same"
+STREAMING_NONE = "none"
+STREAMING_CHOICES = (
+    Choice(STREAMING_SAME, 0,
+           "The listening model: its own words, as it hears you"),
+    Choice(DEFAULT_VOSK_MODEL, 41_205_931,
+           "Vosk Small: instant and the lightest, a little rough"),
+    Choice(f"{MOONSHINE}tiny", _moonshine_size(f"{MOONSHINE}tiny"),
+           "Moonshine Tiny: quick, and closer to right"),
+    Choice(f"{MOONSHINE}small", _moonshine_size(f"{MOONSHINE}small"),
+           "Moonshine Small: smoother still, a little more work"),
+    Choice(STREAMING_NONE, 0, "None: the words show once you stop"),
+)
+# The streaming model loaded, apart from the listening model's own.
+_streamer = None
+
+
+def streaming_model() -> str:
+    """The streaming model picked (VOICE_LIVE_MODEL): a model's name,
+    "same" or "none". Anything else is "same"."""
+
+    picked = _setting(STREAMING_SETTING, STREAMING_SAME).strip()
+    names = {c.name for c in STREAMING_CHOICES}
+    return picked if picked in names else STREAMING_SAME
+
+
+def streaming_installed(name: str) -> bool:
+    """Whether streaming model NAME can be used as it is."""
+
+    if name in (STREAMING_SAME, STREAMING_NONE):
+        return True
+    return listening_installed(name)
+
+
+def streaming_needs(name: str) -> str:
+    """How to install what streaming model NAME runs on, if it is not."""
+
+    if is_moonshine(name) and not moonshine_ready():
+        return MOONSHINE_HINT
+    return ""
+
+
+def streaming_apart() -> str:
+    """The streaming model in use apart from the listening model, or ""
+    when the listening model shows its own words (or none are shown).
+    One picked but not here yet, or the listening model itself, is ""."""
+
+    name = streaming_model()
+    if name in (STREAMING_SAME, STREAMING_NONE) or name == vosk_model():
+        return ""
+    if not streaming_installed(name) or streaming_needs(name):
+        return ""
+    if is_vosk(name):
+        try:
+            import vosk  # noqa: F401
+        except Exception:  # noqa: BLE001
+            return ""
+    return name
+
+
+def _streaming_hearing(name: str):
+    """A hearing with streaming model NAME, which only shows words."""
+
+    global _streamer
+
+    with _models_lock:
+        if _streamer is None or _streamer[0] != name:
+            if is_moonshine(name):
+                from moonshine_voice import ModelArch, Transcriber
+
+                arch = ModelArch[MOONSHINE_MODELS[name][0]]
+                _streamer = (name, Transcriber(str(MODELS_DIR / name), arch))
+            else:
+                import vosk
+
+                vosk.SetLogLevel(-1)
+                _streamer = (name, vosk.Model(str(vosk_model_dir(name))))
+        model = _streamer[1]
+    if is_moonshine(name):
+        return MoonshineHearing(model)
+    import vosk
+
+    return Hearing(vosk.KaldiRecognizer(model, SAMPLE_RATE), live=True)
+
+
+def _streaming_apart_hearing():
+    """A hearing with the streaming model apart, or None when there is
+    none, or it would not load (the listening model's own words show)."""
+
+    name = streaming_apart()
+    if not name:
+        return None
+    try:
+        return _streaming_hearing(name)
+    except Exception as exc:  # noqa: BLE001
+        logging.getLogger(__name__).warning(
+            "The streaming model %s could not load (%s); the listening "
+            "model shows the words instead.", name, exc)
+        return None
+
+
+def live_hearing():
+    """What shows the words while someone talks: the streaming model, or
+    the listening model itself. Returns `(hearing, "")`, `(None, "")`
+    when no words are shown, or `(None, reason)`."""
+
+    if streaming_model() == STREAMING_NONE:
+        return None, ""
+    apart = _streaming_apart_hearing()
+    if apart is not None:
+        return apart, ""
+    return _hearing()
+
+
 # The audio of the last turn listen() recorded, on each thread, for telling
 # who said it (voiceprint). Kept only until the next turn.
 _last_turn = threading.local()
@@ -1792,9 +1914,22 @@ def listen(
     except Exception:  # noqa: BLE001
         return "", INSTALL_HINT
 
-    hearing, why = _hearing(live=on_words is not None or settle)
+    # The words shown come from the streaming model, when one apart is
+    # in use: the listening model then only hears what goes in.
+    showing = on_words is not None and streaming_model() != STREAMING_NONE
+    streamer = _streaming_apart_hearing() if showing or settle else None
+    hearing, why = _hearing(
+        live=streamer is None and (showing or settle))
     if hearing is None:
+        if streamer is not None:
+            streamer.close()
         return "", why
+
+    def close() -> None:
+        hearing.close()
+        if streamer is not None:
+            streamer.close()
+
     shown = ""
     heard = False
     quiet = 0.0
@@ -1829,17 +1964,19 @@ def listen(
                     kept.append(block)
                     room -= len(block)
                 words = hearing.feed(block)
+                if streamer is not None:
+                    words = streamer.feed(block)
                 if words != shown:
                     shown = words
                     changed = elapsed
-                    if on_words is not None:
+                    if showing:
                         on_words(words)
                 elapsed += step
 
                 if stop is not None and elapsed - asked >= 1.0:
                     asked = elapsed
                     if stop():
-                        hearing.close()
+                        close()
                         return "", ""
 
                 if settle and shown and elapsed - changed >= pause:
@@ -1856,19 +1993,21 @@ def listen(
                     break
 
                 if not heard and elapsed >= patience:
-                    hearing.close()
+                    close()
                     return "", ""
     except KeyboardInterrupt:
         # Cancelling a turn is not a microphone fault, and the caller
         # says so differently, so it goes straight up.
-        hearing.close()
+        close()
         raise
     except Exception as exc:  # noqa: BLE001
-        hearing.close()
+        close()
         return "", f"{MIC_HINT} ({exc})"
 
     on_state("transcribing")
     _last_turn.pcm = b"".join(kept)
+    if streamer is not None:
+        streamer.close()
 
     return hearing.final(), ""
 
@@ -2487,8 +2626,9 @@ def transcribe(pcm: bytes) -> tuple[str, str]:
 
 
 # The web page's words as they are spoken: it sends the microphone a
-# piece at a time while the speaker talks, and shows what comes back.
-# What it sends once they stop is still heard whole, by transcribe().
+# piece at a time while the speaker talks, and shows what comes back,
+# heard by the streaming model. What it sends once they stop is heard
+# whole by the listening model, in transcribe(), and takes their place.
 LIVE_IDLE_SECONDS = 60.0
 LIVE_STREAMS = 8
 _live: dict[str, tuple[float, object, threading.Lock]] = {}
@@ -2512,7 +2652,9 @@ def hear_live(stream: str, pcm: bytes, end: bool = False) -> tuple[str, str]:
     if end:
         return "", ""
     if found is None:
-        hearing, why = _hearing()
+        # The streaming model, when one is picked: it keeps up word by
+        # word, and the listening model hears it all once they stop.
+        hearing, why = live_hearing()
         if hearing is None:
             return "", why
         found = (now, hearing, threading.Lock())

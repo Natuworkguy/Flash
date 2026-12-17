@@ -573,7 +573,7 @@ so a slow program never holds the conversation up:
 | --- | --- |
 | `start` | `how`: `wake` or `button` |
 | `state` | `state`: `listening`, `hearing`, `thinking`, `speaking`, `paused` or `asking` |
-| `words` | `text`: what is being said, as it is said |
+| `words` | `text`: what is being said, as it is said; `final`: true once it is what the listening model heard, in place of the live words |
 | `end` | nothing more |
 
 A conversation still going is told its `state` again every 30 seconds,

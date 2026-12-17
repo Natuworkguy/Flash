@@ -972,9 +972,10 @@ class Hub:
                     device = self.device_of(owner)
                     if device and device != to:
                         continue  # meant for another device
-                if event.get("chat") and self.allows is not None \
+                if (event.get("chat") or "heard_by" in event) \
+                        and self.allows is not None \
                         and not self.allows(owner, event):
-                    continue  # someone else's private chat
+                    continue  # someone else's private chat or words
                 queue.put(event)
         return event
 
@@ -2344,6 +2345,10 @@ class Session:
         # use's pair, or one model picked in Settings, (kind, name).
         self.voice_setup = False
         self.voice_job: Optional[tuple[str, str]] = None
+        # The live words last told for each voice turn heard by the
+        # page's microphone, so each change is told once (_voice_words).
+        self.voice_words: dict[str, tuple[str, bool]] = {}
+        self.voice_words_lock = threading.Lock()
         # Set to call off whichever of those is running.
         self.voice_stop = threading.Event()
         # "Hey Flash" heard on this computer's own microphone, with no
@@ -2459,8 +2464,13 @@ class Session:
     def _allows(self, key: Optional[str], event: dict) -> bool:
         """Whether the browser holding KEY may see EVENT (Hub.allows)."""
 
+        if not people.enabled():
+            return True
+        if "heard_by" in event:
+            # What someone said, as they say it: theirs alone.
+            return self.person_of(key) == event["heard_by"]
         chat = self.chats.get(str(event.get("chat") or ""))
-        if chat is None or not people.enabled():
+        if chat is None:
             return True
         return people.can_see(chat.owner, chat.shared, self.person_of(key))
 
@@ -2815,7 +2825,8 @@ class Session:
 
             why = ""
             try:
-                fetch = (voice.download_listening if kind == "listening"
+                fetch = (voice.download_listening
+                         if kind in ("listening", "streaming")
                          else voice.download_voice)
                 why = fetch(name, progress, self.voice_stop)
                 if not why:
@@ -7313,7 +7324,32 @@ VOICE_KINDS = {
 }
 VOICE_SETTINGS = {
     "listening": "VOICE_VOSK_MODEL", "speaking": "VOICE_PIPER_VOICE",
+    # The model that shows the words while you talk (voice-streaming).
+    "streaming": voice.STREAMING_SETTING,
 }
+
+
+def _voice_words(session: "Session", stream: str, text: str,
+                 final: bool) -> None:
+    """Tell the pages and devices of whoever is talking the words heard
+    in STREAM: live ones as they come (final False), then what the
+    listening model heard, which takes their place. Published only when
+    they change, and only to the one who said them."""
+
+    told = session.voice_words
+    with session.voice_words_lock:
+        if told.get(stream) == (text, final):
+            return
+        if final:
+            told.pop(stream, None)
+        else:
+            told[stream] = (text, final)
+            while len(told) > voice.LIVE_STREAMS * 4:
+                told.pop(next(iter(told)))
+    session.hub.publish({
+        "type": "voice-words", "id": stream, "text": text, "final": final,
+        "heard_by": people.current() or people.OWNER,
+    })
 
 
 def voice_models(session: "Session") -> dict:
@@ -7354,9 +7390,19 @@ def voice_models(session: "Session") -> dict:
     parakeet = voice.parakeet_ready()
 
     job = session.voice_job
+    streaming = voice.streaming_model()
     return {
         "listening": listed("listening"),
         "speaking": listed("speaking"),
+        # What shows the words while you talk, apart from what hears
+        # them once you stop.
+        "streaming": [
+            {"name": c.name, "size": c.size, "label": c.label,
+             "installed": voice.streaming_installed(c.name),
+             "current": c.name == streaming,
+             "needs": voice.streaming_needs(c.name)}
+            for c in voice.STREAMING_CHOICES
+        ],
         "downloading": {"kind": job[0], "name": job[1]} if job else None,
         # Why there are no Siri voices to pick, and how to get some.
         "siri_note": voice.siri.note(),
@@ -9442,6 +9488,24 @@ def command(session: Session, body: dict, browser: str = "") -> dict:
         ai.set_config_var(humanvoice.DISFLUENCY_SETTING, arg)
         return voice_models(session)
 
+    if name == "voice-streaming":
+        # The model that shows the words as you talk: one not here yet
+        # downloads, and is in use once it is in.
+        if arg not in {c.name for c in voice.STREAMING_CHOICES}:
+            raise ValueError(f"{arg!r} is not a streaming model Flash "
+                             "offers")
+        needs = voice.streaming_needs(arg)
+        if needs:
+            raise ValueError(needs)
+        if voice.streaming_installed(arg):
+            if arg == voice.STREAMING_SAME:
+                ai.unset_config_var(voice.STREAMING_SETTING)
+            else:
+                ai.set_config_var(voice.STREAMING_SETTING, arg)
+            return voice_models(session)
+        session.fetch_voice_model("streaming", arg)
+        return voice_models(session)
+
     if name == "voice-style":
         if arg not in voice.STYLES:
             raise ValueError(f"{arg!r} is not a voice style")
@@ -9461,6 +9525,9 @@ def command(session: Session, body: dict, browser: str = "") -> dict:
         if name == "voice-model-remove":
             if arg == getattr(voice, setting)():
                 raise ValueError("That one is in use. Pick another first.")
+            if kind == "listening" and arg == voice.streaming_model():
+                raise ValueError("That one shows your words as you talk. "
+                                 "Pick another streaming model first.")
             getattr(voice, remove)(arg)
             return voice_models(session)
         if voice.is_kokoro(arg) and not voice.kokoro_ready():
@@ -12118,9 +12185,14 @@ class Handler(BaseHTTPRequestHandler):
             text, why = voice.transcribe(pcm)
             if why:
                 raise ValueError(why)
+            stream = str(body.get("id") or "")[:32]
+            if stream:
+                # What the live words were, heard right: shown in place.
+                _voice_words(session, stream, text, final=True)
             speaking = str(body.get("speaking") or "")
             return {
                 "text": text,
+                "final": True,
                 **voice.voice_command(text, speaking,
                                       bool(body.get("first"))),
                 # Said over a reply, it is not a turn of its own to read.
@@ -12151,10 +12223,17 @@ class Handler(BaseHTTPRequestHandler):
             stream = str(body.get("id") or "")[:32]
             if not stream:
                 raise ValueError("which recording is that?")
-            words, why = voice.hear_live(stream, pcm, bool(body.get("end")))
+            end = bool(body.get("end"))
+            words, why = voice.hear_live(stream, pcm, end)
             if why:
                 raise ValueError(why)
-            return {"text": words}
+            off = voice.streaming_model() == voice.STREAMING_NONE
+            if not end and not off:
+                _voice_words(session, stream, words, final=False)
+            # Words to show as they come, which the listening model's
+            # (from /api/voice/hear) replace once the speaker stops; none
+            # at all ("off") when the streaming model is set to none.
+            return {"text": words, "final": False, "off": off}
 
         if path == "/api/voice/wake":
             session.always.page_listening()
@@ -12211,6 +12290,9 @@ class Handler(BaseHTTPRequestHandler):
             talk = str(body.get("conversation") or "")
             data = {k: body[k] for k in ("text", "state", "how", "speaker")
                     if k in body}
+            if event == "words":
+                # Live words, or the listening model's in their place.
+                data["final"] = bool(body.get("final"))
             if event == "alive":
                 # The page is still there, its conversation still going.
                 voicehooks.alive(talk)

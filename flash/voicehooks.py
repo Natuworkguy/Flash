@@ -37,7 +37,8 @@ its own, so a slow program never holds the conversation up:
 - start: voice mode began ("how": "wake" or "button").
 - state: what voice mode is doing ("state": listening, hearing,
   thinking, speaking, paused or asking).
-- words: what the user is saying, as they say it ("text").
+- words: what the user is saying, as they say it ("text"), and then,
+  "final" true, what the listening model heard in its place.
 - end: voice mode ended.
 
 A conversation that goes on is told its "state" again every
@@ -137,6 +138,8 @@ def _payload(event: str, conversation: str, data: dict) -> dict:
     if event == "start":
         how = str(data.get("how") or "")
         payload["how"] = how if how in HOWS else "button"
+    if event == "words":
+        payload["final"] = bool(data.get("final"))
     # Who said it, when Flash knows voices: "owner", a name, "guest" or
     # "unsure".
     if event == "heard" and data.get("speaker"):

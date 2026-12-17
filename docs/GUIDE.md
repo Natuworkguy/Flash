@@ -1356,6 +1356,19 @@ you picked yourself stays picked: choose Parakeet there to switch.
 pipx inject flash parakeet-mlx  # or: pip install "flash[parakeet]"
 ```
 
+The words on screen while you talk can come from a model of their own,
+picked under Live words in Settings, Voice models (or `/settings`): a
+small, quick one that keeps up word by word, and may get a few wrong.
+Once you stop, what the listening model heard takes their place, in full
+colour, and that is what Flash is sent. Vosk Small is the lightest: it
+runs on the processor, so with it showing the words, Parakeet hears each
+sentence only once, when you pause, and the GPU stays free. Moonshine
+Tiny and Small are closer to right, at a little more work. "The listening
+model" (the default) shows its own words, as before, and "None" shows
+none until you stop. Pages and devices following along get each change as
+a `voice-words` event on the event stream (`id`, `text`, and `final`,
+true for the listening model's words), sent only to whoever is talking.
+
 In the web UI none of these commands need typing: wherever Flash finds a
 package missing (starting voice mode, a Phonon or Kokoro voice, a
 Moonshine or Parakeet model, a tool that failed for want of one), it shows an Install
