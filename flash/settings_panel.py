@@ -1998,3 +1998,114 @@ def commands() -> set[str]:
 
     source = inspect.getsource(inspect.getmodule(commands))
     return set(re.findall(r'"([a-z][a-z0-9]*(?:-[a-z0-9]+)*)"', source))
+
+
+# ------------------------------------------------------------ for a phone
+
+
+def _plain(value: Any) -> Any:
+    """VALUE as JSON can carry it."""
+
+    if value is None or isinstance(value, (bool, int, float, str)):
+        return value
+    if isinstance(value, (list, tuple)):
+        return [_plain(v) for v in value]
+    if isinstance(value, dict):
+        return {str(k): _plain(v) for k, v in value.items()}
+    return str(value)
+
+
+def describe(panel: Panel, setting: Setting) -> dict:
+    """One setting as a phone draws it: what it is, its value and how it
+    changes. A secret's value is only whether it is set."""
+
+    shown: dict[str, Any] = {
+        "id": setting.id, "label": setting.label, "about": setting.about,
+        "kind": setting.kind, "confirm": setting.confirm,
+        "lines": setting.lines, "low": setting.low, "high": setting.high,
+        "step": setting.step,
+        "fields": [{"name": f.name, "label": f.label, "secret": f.secret,
+                    "required": f.required} for f in setting.fields],
+    }
+    try:
+        shown["locked"] = setting.locked(panel) or ""
+        if setting.kind not in ("action", "form", "browser"):
+            value = setting.value(panel)
+            shown["value"] = bool(value) if setting.kind == "secret" \
+                else _plain(value)
+        shown["shows"] = setting.shows(panel)
+        if setting.kind == "choice":
+            shown["options"] = [[v, label]
+                                for v, label in setting.options(panel)]
+    except (SettingError, ValueError) as exc:
+        shown.update(kind="info", value=str(exc), shows=str(exc),
+                     problem=str(exc))
+    return shown
+
+
+def describe_page(panel: Panel, found: Page) -> dict:
+    sections = []
+    for section in found.sections:
+        if not _safe_shown_section(section, panel):
+            continue
+        rows = [describe(panel, s) for s in section.all(panel)]
+        if rows:
+            sections.append({"title": section.title, "about": section.about,
+                             "settings": rows})
+    return {"id": found.id, "title": found.title, "sections": sections}
+
+
+def contents() -> list[dict]:
+    """The pages there are, for a phone's list of them."""
+
+    return [{"id": p.id, "title": p.title} for p in PAGES]
+
+
+def apply(panel: Panel, page_id: str, setting_id: str, value: Any) -> dict:
+    """Changes one setting from a phone: VALUE as JSON brought it (a
+    switch's true or false, a choice's value, a number, words, a form's
+    fields). What happened in a few words ("said"), and an address to
+    open to finish ("open"), as a sign-in gives."""
+
+    found = page(page_id)
+    rows = [s for section in (found.sections if found else [])
+            if _safe_shown_section(section, panel)
+            for s in section.all(panel)] if found else \
+        [s for _, _, s in everything(panel)]
+    setting = next((s for s in rows if s.id == setting_id), None)
+    if setting is None:
+        raise SettingError("That setting isn't there any more.")
+    if setting.kind in ("info", "browser"):
+        raise SettingError(f"{setting.label} can't be changed from here.")
+    if setting.kind == "action":
+        said = setting.change(panel, None)
+    elif setting.kind == "form":
+        given = value if isinstance(value, dict) else {}
+        form = {f.name: str(given.get(f.name) or "") for f in setting.fields}
+        missing = [f.label for f in setting.fields
+                   if f.required and not form[f.name].strip()]
+        if missing:
+            raise SettingError(f"Fill in {', '.join(missing)}.")
+        said = setting.change(panel, form)
+    elif setting.kind == "switch":
+        said = setting.change(panel, bool(value) if isinstance(value, bool)
+                              else setting.parse(panel, str(value)))
+    elif setting.kind == "secret":
+        said = setting.change(panel, str(value or ""))
+    else:
+        said = setting.change(panel, setting.parse(panel, str(
+            value if value is not None else "")))
+    panel.forget()
+    if isinstance(said, dict):
+        for key in ("url", "link"):
+            if isinstance(said.get(key), str) and said[key].startswith(
+                    "http"):
+                return {"said": "Open this to finish.", "open": said[key]}
+        for key in ("said", "message", "how"):
+            if isinstance(said.get(key), str) and said[key].strip():
+                return {"said": said[key].strip()}
+    if setting.kind == "action":
+        return {"said": f"{setting.label}: done."}
+    if setting.kind == "form":
+        return {"said": f"{setting.label}: saved."}
+    return {"said": f"{setting.label} changed."}

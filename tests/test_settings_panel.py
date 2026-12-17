@@ -436,3 +436,45 @@ def test_the_page_shares_the_keys_flash_keeps():
     for key in keys:
         assert f'pref("{key}"' in page or key == "developer", key
     assert 'savePref("developer"' in page
+
+
+# --- for a phone -------------------------------------------------------------
+
+
+def test_a_phone_reads_every_page_through_one_command():
+    session = web.Session(watch=False)
+    listed = web.command(session, {"name": "settings-panel", "arg": "pages"})
+    assert [p["id"] for p in listed["pages"]] == [p.id for p in sp.PAGES]
+    for each in listed["pages"]:
+        page = web.command(session, {"name": "settings-panel", "arg": "page",
+                                     "page": each["id"]})
+        assert page["title"] == each["title"]
+        json.dumps(page)
+        for section in page["sections"]:
+            for row in section["settings"]:
+                assert row["kind"] in sp.KINDS
+                if row["kind"] == "secret":
+                    assert isinstance(row["value"], bool)
+                if row["kind"] == "choice":
+                    assert isinstance(row["options"], list)
+
+
+def test_a_phone_changes_a_setting_and_gets_the_page_back():
+    session = web.Session(watch=False)
+    done = web.command(session, {
+        "name": "settings-panel", "arg": "set", "page": "general",
+        "id": "general.think-auto", "value": False})
+    assert done["said"]
+    rows = [r for s in done["page"]["sections"] for r in s["settings"]]
+    think = next(r for r in rows if r["id"] == "general.think-auto")
+    assert think["value"] is False
+    again = sp.Panel(sp._Here(session, True))
+    assert sp.find(again, "general.think-auto").value(again) is False
+
+
+def test_a_phone_is_told_what_it_cant_change():
+    session = web.Session(watch=False)
+    with pytest.raises(ValueError):
+        web.command(session, {"name": "settings-panel", "arg": "set",
+                              "page": "general", "id": "no.such.thing",
+                              "value": True})

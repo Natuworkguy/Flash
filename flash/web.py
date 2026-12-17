@@ -8186,6 +8186,34 @@ def command(session: Session, body: dict, browser: str = "") -> dict:
                 "out": read_prefs().get("music-out", ""),
                 "ready": own_player.ready()}
 
+    if name == "settings-panel":
+        # Settings drawn in a phone's own screens: every page and setting
+        # as the terminal's /settings has them (settings_panel), and a
+        # change to one, made through the same commands the page uses.
+        from . import settings_panel as sp
+
+        def panel() -> "sp.Panel":
+            return sp.Panel(sp._Here(session, True))
+
+        try:
+            if arg in ("", "pages"):
+                return {"pages": sp.contents()}
+            found = sp.page(str(body.get("page") or ""))
+            if arg == "page":
+                if found is None:
+                    raise ValueError("There's no settings page by that name.")
+                return sp.describe_page(panel(), found)
+            if arg == "set":
+                done = sp.apply(panel(), str(body.get("page") or ""),
+                                str(body.get("id") or ""), body.get("value"))
+                session.hub.publish({"type": "status"})
+                if found is not None:
+                    done["page"] = sp.describe_page(panel(), found)
+                return done
+        except sp.SettingError as exc:
+            raise ValueError(str(exc)) from None
+        raise ValueError("settings-panel: pages, page or set.")
+
     if name == "tether":
         # Tether from a phone: the arena's state (started if need be), the
         # keys you hold and a line over your head. You are always "you";
