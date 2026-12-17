@@ -43,6 +43,7 @@ def parakeet(mac, monkeypatch, tmp_path):
     monkeypatch.setattr(voice, "parakeet_ready", lambda: True)
     monkeypatch.setattr(voice, "MODELS_DIR", tmp_path)
     monkeypatch.setattr(voice, "_parakeet", None)
+    monkeypatch.setattr(voice, "PARAKEET_IDLE_SECONDS", 3600.0)
     heard = []
 
     def text(model, pcm):
@@ -336,3 +337,60 @@ def test_the_real_parakeet_hears_through_flash(tmp_path, monkeypatch):
 
     assert why == why_final == ""  # nosec B101
     assert isinstance(words, str) and isinstance(text, str)  # nosec B101
+
+
+def test_words_so_far_are_heard_less_often_when_the_gpu_is_busy(
+        parakeet, monkeypatch):
+    clock = [0.0]
+    monkeypatch.setattr(voice.time, "monotonic", lambda: clock[0])
+    heard = []
+
+    def slow(model, pcm):
+        heard.append(len(pcm))
+        clock[0] += 0.5  # each hearing takes half a second
+        return "words"
+
+    monkeypatch.setattr(voice, "_parakeet_text", slow)
+    hearing, _ = voice._hearing()
+    hearing.feed(_pcm(3000, 6.0))
+
+    # Half a second of hearing in each two seconds of speech at most,
+    # rather than one every half second.
+    assert len(heard) <= 3  # nosec B101
+    assert hearing.words() == "words"  # nosec B101
+
+
+def test_parakeet_is_let_go_after_a_while_unused(parakeet, monkeypatch):
+    timers = []
+
+    class Timer:
+        def __init__(self, seconds, run):
+            self.seconds, self.run = seconds, run
+            timers.append(self)
+            self.daemon = False
+
+        def start(self):
+            pass
+
+    clock = [100.0]
+    monkeypatch.setattr(voice.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(voice.threading, "Timer", Timer)
+    monkeypatch.setattr(voice, "_parakeet_timer", None)
+    freed = []
+    monkeypatch.setattr(voice, "_parakeet_free", lambda: freed.append(1))
+
+    voice._hearing()
+    assert voice._parakeet is not None and len(timers) == 1  # nosec
+
+    # Used again partway: it looks again later, and keeps the model.
+    clock[0] += voice.PARAKEET_IDLE_SECONDS / 2
+    voice._parakeet_touch()
+    clock[0] += voice.PARAKEET_IDLE_SECONDS / 2
+    timers[-1].run()
+    assert voice._parakeet is not None and len(timers) == 2  # nosec
+    assert timers[-1].seconds == voice.PARAKEET_IDLE_SECONDS / 2  # nosec
+
+    clock[0] += voice.PARAKEET_IDLE_SECONDS
+    timers[-1].run()
+    assert voice._parakeet is None and freed  # nosec B101
+    assert voice._parakeet_timer is None  # nosec B101

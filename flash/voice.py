@@ -1457,6 +1457,8 @@ class MoonshineHearing:
 
 # Parakeet's model is one, on the GPU: it hears one piece at a time.
 _parakeet = None
+_parakeet_hearing_lock = threading.Lock()
+# Guards the idle timer.
 _parakeet_lock = threading.Lock()
 # While someone talks, what they said so far is heard again after each
 # half second more of it. A stretch of speech is done at a pause, or once
@@ -1466,6 +1468,15 @@ PARAKEET_LIVE_SECONDS = 0.5
 PARAKEET_PAUSE_SECONDS = 0.6
 PARAKEET_STRETCH_SECONDS = 15.0
 PARAKEET_LONGEST_SECONDS = 25.0
+# So listening never slows the rest of the Mac: the words so far are
+# heard again only as often as leaves the GPU free most of the time (a
+# hearing that took a while waits several times as long before the next),
+# what MLX keeps for reuse after each hearing is given back, and the
+# model itself (about 1.2 GB) is let go after a while unused.
+PARAKEET_GPU_SHARE = 0.25
+PARAKEET_IDLE_SECONDS = 300.0
+_parakeet_used = 0.0
+_parakeet_timer: Optional[threading.Timer] = None
 
 
 def _load_parakeet():
@@ -1479,8 +1490,54 @@ def _load_parakeet():
         from parakeet_mlx import from_pretrained
 
         _parakeet = (name, from_pretrained(str(MODELS_DIR / name)))
+    _parakeet_touch()
 
     return _parakeet[1]
+
+
+def _parakeet_touch() -> None:
+    """Parakeet was just used: let it go once it has been idle a while."""
+
+    global _parakeet_used, _parakeet_timer
+
+    _parakeet_used = time.monotonic()
+    with _parakeet_lock:
+        if _parakeet_timer is None:
+            _parakeet_timer = threading.Timer(
+                PARAKEET_IDLE_SECONDS, _parakeet_idle)
+            _parakeet_timer.daemon = True
+            _parakeet_timer.start()
+
+
+def _parakeet_idle() -> None:
+    """Let the model go if nothing has used it for PARAKEET_IDLE_SECONDS,
+    else look again when that much time will have passed. A hearing still
+    under way keeps its own hold on it until it ends."""
+
+    global _parakeet, _parakeet_timer
+
+    left = PARAKEET_IDLE_SECONDS - (time.monotonic() - _parakeet_used)
+    with _parakeet_lock:
+        if left > 0:
+            _parakeet_timer = threading.Timer(left, _parakeet_idle)
+            _parakeet_timer.daemon = True
+            _parakeet_timer.start()
+            return
+        _parakeet_timer = None
+    with _models_lock:
+        _parakeet = None
+    _parakeet_free()
+
+
+def _parakeet_free() -> None:
+    """Give back the memory MLX keeps for reuse."""
+
+    try:
+        import mlx.core as mx
+
+        mx.clear_cache()
+    except Exception:  # noqa: BLE001  (MLX not here, or too old)
+        pass
 
 
 def _parakeet_text(model, pcm: bytes) -> str:
@@ -1495,10 +1552,13 @@ def _parakeet_text(model, pcm: bytes) -> str:
     if len(samples) < max(config.hop_length, config.win_length):
         return ""
     audio = mx.array(samples.astype(numpy.float32) / 32768.0)
-    with _parakeet_lock:
+    with _parakeet_hearing_lock:
         # The spectrum in full precision, then the model's own.
         mel = get_logmel(audio, config).astype(mx.bfloat16)
         result = model.generate(mel)[0]
+        del mel, audio
+        _parakeet_free()
+    _parakeet_touch()
     return " ".join(str(result.text or "").split())
 
 
@@ -1517,6 +1577,8 @@ class ParakeetHearing:
         self._spoke = False
         self._quiet = 0.0
         self._threshold = silence_threshold()
+        # How much more audio before the words so far are heard again.
+        self._every = PARAKEET_LIVE_SECONDS
 
     def _seconds(self, size: int) -> float:
         return size / (SAMPLE_RATE * 2)
@@ -1550,9 +1612,14 @@ class ParakeetHearing:
                 or length >= PARAKEET_LONGEST_SECONDS):
             self._done()
         elif self._live and self._seconds(
-                len(self._pcm) - self._heard_upto) >= PARAKEET_LIVE_SECONDS:
+                len(self._pcm) - self._heard_upto) >= self._every:
             self._heard_upto = len(self._pcm)
+            began = time.monotonic()
             self._partial = _parakeet_text(self._model, bytes(self._pcm))
+            took = time.monotonic() - began
+            # Busy with something else, the GPU is left more of its time.
+            self._every = max(PARAKEET_LIVE_SECONDS,
+                              took / PARAKEET_GPU_SHARE)
 
     def feed(self, pcm: bytes) -> str:
         step = BLOCK_FRAMES * 2

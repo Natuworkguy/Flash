@@ -1340,7 +1340,11 @@ most accurate it offers and the quickest, on the Mac's GPU. It gets about
 6 words in 100 wrong on the public English benchmarks (the small Vosk
 model gets several times that), and hears a sentence in a blink. The
 words on screen while you talk are heard again every half second, and
-each sentence once more when you pause. `parakeet-v2` is English;
+each sentence once more when you pause. So it never slows the rest of
+the Mac, those hearings again keep to a quarter of the GPU's time at
+most, spacing out when the GPU is busy with something else, the memory
+each one used is given back, and the model (about 1.2 GB in memory) is
+let go after five minutes unused. `parakeet-v2` is English;
 `parakeet-v3` is as good in 25 European languages. Its model is about
 2.5 GB and downloads the first time voice mode starts, and it needs the
 `parakeet-mlx` package, which the installer and every update put in on
