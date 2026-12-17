@@ -2691,6 +2691,20 @@ body.page-projects #dock, body.page-settings #dock, body.page-tool #dock { displ
 .update-log pre { margin: 6px 0 0; max-height: 220px; overflow: auto; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--code-bg); font: 11.5px/1.5 var(--mono); color: var(--text-2); white-space: pre-wrap; }
 #settings-btn { position: relative; }
 #settings-btn.has-update::after { content: ""; position: absolute; left: 25px; top: 7px; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px var(--side-bg, var(--bg)); animation: pop 0.3s var(--spring) both; }
+/* What put the dot on Settings: lit where it sits, and an arrow at the bottom left of Settings that floats there and takes you to it. */
+.setting-row.needs-you { border-color: color-mix(in srgb, var(--accent) 60%, var(--border)); background: color-mix(in srgb, var(--accent) 7%, var(--surface)); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 14%, transparent); }
+.setting-row.needs-you.lit { animation: needs-you-lit 1.5s var(--ease) both; }
+@keyframes needs-you-lit { 0%, 100% { box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 14%, transparent); } 25%, 55% { box-shadow: 0 0 0 8px color-mix(in srgb, var(--accent) 32%, transparent); } }
+.settings-alert-dock { position: sticky; bottom: 0; height: 0; z-index: 3; pointer-events: none; }
+.settings-alert-dock[hidden] { display: none; }
+.settings-alert-arrow { position: absolute; left: 0; bottom: 20px; width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; padding: 0; border: 0; background: var(--accent); color: var(--accent-text); box-shadow: var(--shadow), 0 0 0 4px color-mix(in srgb, var(--accent) 18%, transparent); cursor: pointer; pointer-events: auto; animation: alert-float 1.8s ease-in-out infinite; }
+.settings-alert-arrow svg { width: 18px; height: 18px; transition: transform 0.25s var(--ease); }
+.settings-alert-arrow.up svg { transform: rotate(180deg); }
+.settings-alert-arrow:hover { filter: brightness(1.06); }
+.settings-alert-arrow .count { position: absolute; top: -4px; right: -4px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--surface); color: var(--text); border: 1px solid var(--border-strong); font-size: 11px; font-weight: 600; line-height: 16px; text-align: center; }
+.settings-alert-arrow .count[hidden] { display: none; }
+@keyframes alert-float { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-6px); } }
+@media (prefers-reduced-motion: reduce) { .settings-alert-arrow { animation: none; } .setting-row.needs-you.lit { animation: none; } }
 .appearance { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; max-width: 620px; }
 .theme-card { display: flex; flex-direction: column; gap: 9px; text-align: left; color: var(--text-3); font-size: 13.5px; font-weight: 500; animation: rise-far 0.42s var(--ease) both; animation-delay: calc(var(--i, 0) * 0.05s); }
 .theme-card .preview { position: relative; aspect-ratio: 16 / 10; border-radius: 12px; border: 1px solid var(--border-strong); overflow: hidden; transition: box-shadow 0.2s, border-color 0.2s, transform 0.28s var(--spring); }
@@ -11516,6 +11530,7 @@ function drawSettings() {
   };
   search.oninput = () => { clearTimeout(timer); timer = setTimeout(run, 90); };
   search.onkeydown = (e) => { if (e.key === "Escape" && search.value) { e.stopPropagation(); search.value = ""; run(); } };
+  drawAlertArrow(page);
 }
 
 // Shows only the settings that match QUERY (every word, anywhere in a setting's name or help): a whole
@@ -18998,6 +19013,8 @@ function renderUpdates(box = document.querySelector(".updates-box")) {
   box.textContent = "";
   const row = el("div", "setting-row static", `<span class="what"><b></b><span></span></span><span class="side"></span>`);
   row.querySelector("b").textContent = `Flash v${u.current || info.version || ""}`;
+  // What the dot on Settings is for, lit wherever it is seen, arrow or not.
+  row.classList.toggle("needs-you", settingsAlerts().some((a) => a.key === "update"));
   // Tapped seven times: developer mode, as on a phone.
   row.querySelector("b").classList.add("version-tap");
   row.querySelector("b").onclick = tapVersion;
@@ -19060,9 +19077,108 @@ function renderUpdates(box = document.querySelector(".updates-box")) {
   }
 }
 
+// What wants the user in Settings: each puts the dot on the Settings
+// button, is lit where it sits, and is one stop for the arrow at the
+// bottom left of Settings. FIND returns its row once its tab is drawn.
+function settingsAlerts() {
+  const list = [];
+  const u = info.update || {};
+  if (u.available && !["updated", "restarting"].includes(u.state)) {
+    list.push({ key: "update", tab: "general", name: u.switching ? `Switch to ${u.label}` : `Update to ${u.label || `v${u.latest}`}`, find: () => document.querySelector(".page.settings .updates-box > .setting-row") });
+  }
+  return list;
+}
+
+let alertAt = 0;
+
+// The ones this person can reach: a member sees only some tabs.
+function shownAlerts(page = document.querySelector(".page.settings")) {
+  if (!page) return [];
+  return settingsAlerts().filter((a) => page.querySelector(`.tabs button[data-tab="${a.tab}"]`));
+}
+
+function syncSettingsAlerts() {
+  $("#settings-btn").classList.toggle("has-update", settingsAlerts().length > 0);
+  drawAlertArrow();
+}
+
+function drawAlertArrow(page = document.querySelector(".page.settings")) {
+  if (!page) return;
+  let dock = page.querySelector(":scope > .settings-alert-dock");
+  if (!dock) {
+    dock = page.appendChild(el("div", "settings-alert-dock", `<button type="button" class="settings-alert-arrow">${icon("down")}<span class="count" hidden></span></button>`));
+    dock.querySelector("button").onclick = jumpToAlert;
+  }
+  const list = shownAlerts(page);
+  dock.hidden = !list.length;
+  if (!list.length) { alertAt = 0; return; }
+  alertAt %= list.length;
+  const b = dock.querySelector("button");
+  const next = list[alertAt];
+  const tip = list.length > 1 ? `${next.name} (${alertAt + 1} of ${list.length})` : next.name;
+  b.dataset.tip = tip;
+  b.setAttribute("aria-label", `Show what needs you: ${tip}`);
+  const count = b.querySelector(".count");
+  count.hidden = list.length < 2;
+  count.textContent = list.length;
+  aimAlertArrow();
+}
+
+// Down while what it points to is below, or on another tab; up once it is above.
+function aimAlertArrow() {
+  const b = document.querySelector(".page.settings .settings-alert-arrow");
+  if (!b) return;
+  const list = shownAlerts();
+  const a = list[alertAt % (list.length || 1)];
+  const node = a && settingsTab === a.tab && !document.querySelector(".page.settings.searching") ? a.find() : null;
+  b.classList.toggle("up", !!node && node.getBoundingClientRect().bottom < logEl.getBoundingClientRect().top);
+}
+
+let aimQueued = false;
+logEl.addEventListener("scroll", () => {
+  if (view !== "settings" || aimQueued) return;
+  aimQueued = true;
+  requestAnimationFrame(() => { aimQueued = false; aimAlertArrow(); });
+}, { passive: true });
+
+// Scroll the box so NODE sits in its middle, or near its top when it is tall.
+function centerIn(box, node, smooth) {
+  const b = box.getBoundingClientRect();
+  const r = node.getBoundingClientRect();
+  const delta = r.top - b.top - Math.max(24, (b.height - r.height) / 2);
+  if (Math.abs(delta) > 2) box.scrollBy({ top: delta, behavior: smooth && !calm.matches ? "smooth" : "auto" });
+}
+
+// The arrow: to the next thing that wants the user, on its own tab, lit
+// for a moment. Pressed again with more than one, it goes on to the next.
+async function jumpToAlert() {
+  const page = document.querySelector(".page.settings");
+  const list = shownAlerts(page);
+  if (!list.length) return;
+  const a = list[alertAt % list.length];
+  alertAt = (alertAt + 1) % list.length;
+  if (settingsTab !== a.tab || page.classList.contains("searching")) page.querySelector(`.tabs button[data-tab="${a.tab}"]`).click();
+  await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+  const node = a.find();
+  if (!node) { drawAlertArrow(); return; }
+  centerIn(logEl, node, true);
+  node.classList.remove("lit");
+  void node.offsetWidth;
+  node.classList.add("lit");
+  setTimeout(() => node.classList.remove("lit"), 1600);
+  // Rows above it can still be filling in and push it down: once more, if it moved.
+  setTimeout(() => {
+    const now = a.find();
+    if (!now || !now.isConnected) return;
+    const b = logEl.getBoundingClientRect(), r = now.getBoundingClientRect();
+    if (r.top < b.top || r.bottom > b.bottom) centerIn(logEl, now, true);
+  }, 500);
+  drawAlertArrow();
+}
+
 function onUpdate() {
   const u = info.update || {};
-  $("#settings-btn").classList.toggle("has-update", !!u.available && u.state !== "updated" && u.state !== "restarting");
+  syncSettingsAlerts();
   renderUpdates();
   if (u.available && u.state === "idle" && !toldAboutUpdate) {
     toldAboutUpdate = true;
@@ -25582,7 +25698,7 @@ function renderInfo() {
   $("#briefing-btn .new-dot").hidden = !info.briefing_new;
   showPublic();
   syncScene();
-  $("#settings-btn").classList.toggle("has-update", !!(info.update && info.update.available && !["updated", "restarting"].includes(info.update.state)));
+  syncSettingsAlerts();
   renderModelButtons();
   // The open chat's own mode, where it has one, over Flash's.
   const shownMode = modeNow();
