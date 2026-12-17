@@ -1857,6 +1857,37 @@ def _device(session: Any, browser: str, given: str) -> dict:
                      else "Which device?")
 
 
+# Flash for iPhone, which the Devices page lists before its extension is
+# in: the app pairs first, then puts the extension (its timers and
+# reminders) on this Flash itself, so it can't bring its own place there.
+PHONE = "phone"
+PHONE_APP = "https://github.com/Natuworkguy/flash-ios#install"
+PHONE_SAYS = re.compile(r"\b(ios|iphone|ipad|ipados)\b", re.IGNORECASE)
+
+
+def phone_group(listed: list, codes: dict) -> dict:
+    """The Devices page's iPhone place while no extension brings one."""
+
+    return {
+        "extension": PHONE,
+        "label": "iPhone",
+        "about": "Flash for iPhone and iPad: your chats, Today, timers and "
+                 "reminders, in your pocket.",
+        "connect": [
+            "Get Flash on the iPhone, then open it.",
+            "Tap Scan Flash's code and scan the code to scan, here.",
+            "Or tap Use a pairing code and type the one shown here.",
+        ],
+        "app": PHONE_APP,
+        "icon": "phone",
+        "panel": "",
+        "code": codes.get(PHONE),
+        "builtin": True,
+        "devices": [b for b in listed if b["extension"] == PHONE or (
+            not b["extension"] and PHONE_SAYS.search(b["said"]))],
+    }
+
+
 def devices_page(session: Any, browser: str) -> dict:
     """What the Devices page shows (see command "devices")."""
 
@@ -1889,6 +1920,11 @@ def devices_page(session: Any, browser: str) -> dict:
             "code": codes.get(ext.name),
             "devices": mine,
         })
+    if not any(g["extension"] == PHONE for g in groups):
+        phone = phone_group([b for b in listed if b["id"] not in claimed],
+                            codes)
+        claimed |= {b["id"] for b in phone["devices"]}
+        groups.insert(0, phone)
     return {
         "groups": groups,
         "other": [b for b in listed if b["id"] not in claimed],
@@ -6919,8 +6955,12 @@ def status(ai) -> dict:
         # Colour themes from extensions, beside the page's own.
         "themes": [t.summary() for t in themes.extension_themes()],
         # What extensions change of the page, and their status lines.
-        "extension_ui": [e.ui.summary(e.name, extensions.settings_values(e))
-                         for e in ext_ui.with_ui()],
+        # "device": it brings a device, so its pages open from the Devices
+        # page and start hidden in the sidebar.
+        "extension_ui": [
+            {**e.ui.summary(e.name, extensions.settings_values(e)),
+             "device": getattr(e, "device", None) is not None}
+            for e in ext_ui.with_ui()],
         "extension_status": [
             {"name": name, "text": text,
              "when_model": ext_ui.status_model(name)}
@@ -8988,7 +9028,8 @@ def command(session: Session, body: dict, browser: str = "") -> dict:
         if arg == "cancel" or body.get("cancel"):
             session.pairing.cancel("" if arg == "cancel" else arg)
             return {}
-        if arg and extensions.find(arg) is None:
+        # "phone": Flash for iPhone, whose extension comes after it pairs
+        if arg and arg != PHONE and extensions.find(arg) is None:
             raise ValueError(f"No extension called {arg!r}.")
         made = session.pairing.start(arg)
         if session.lan and session.port:

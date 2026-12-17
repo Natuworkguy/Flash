@@ -842,7 +842,10 @@ class TestPairing:
                            {"name": "device-pair", "arg": "tv"})["code"]
 
         page = web.command(server.session, {"name": "devices"})
-        [group] = page["groups"]
+        # Flash for iPhone has its place first, with no extension in yet
+        phone, group = page["groups"]
+        assert phone["extension"] == "phone" and phone["builtin"]  # nosec B101
+        assert phone["devices"] == []  # nosec B101
         assert group["label"] == "TV" and group["connect"] == [
             "Open Flash on the TV.",
             "Type the code.",
@@ -850,6 +853,51 @@ class TestPairing:
         assert group["code"]["code"] == code  # nosec B101
         assert [b["device"] for b in group["devices"]] == ["Den"]  # nosec B101
         assert [b["device"] for b in page["other"]] == ["Wrist"]  # nosec B101
+
+    def test_an_iphone_pairs_before_its_extension_is_in(
+        self, server, monkeypatch
+    ):
+        from flash import extensions
+
+        monkeypatch.setattr(extensions, "installed", lambda: [])
+        code = web.command(server.session,
+                           {"name": "device-pair", "arg": "phone"})["code"]
+        page = web.command(server.session, {"name": "devices"})
+        [phone] = page["groups"]
+        assert phone["code"]["code"] == code  # nosec B101
+        status, _ = request(server, "POST", "/api/pair",
+                            {"code": code, "name": "Pocket"},
+                            headers={"User-Agent": "FlashDevice/1.0 iOS"},
+                            token=False)
+        assert status == 200  # nosec B101
+        # one paired before codes were each one's says it is an iPhone
+        server.session.access.sign_in("10.0.0.9", "FlashDevice/1.0 Old",
+                                      "iOS")
+        # a watch is no iPhone, though "watchOS" ends in "OS"
+        server.session.access.sign_in("10.0.0.8", "FlashDevice/1.0 Wrist",
+                                      "watchOS")
+        page = web.command(server.session, {"name": "devices"})
+        [phone] = page["groups"]
+        assert sorted(b["device"] for b in phone["devices"]) == [
+            "Old", "Pocket"]  # nosec B101
+        assert [b["device"] for b in page["other"]] == ["Wrist"]  # nosec B101
+
+    def test_the_phone_extension_takes_the_iphone_place(
+        self, server, tmp_path, monkeypatch
+    ):
+        from flash import extensions
+
+        folder = tmp_path / "phone"
+        folder.mkdir()
+        (folder / "flash-extension.json").write_text(json.dumps({
+            "name": "phone",
+            "description": "Flash for iPhone",
+            "device": {"label": "iPhone", "matches": ["iPhone"]},
+        }), encoding="utf-8")
+        ext = extensions.load(folder)
+        monkeypatch.setattr(extensions, "installed", lambda: [ext])
+        [phone] = web.command(server.session, {"name": "devices"})["groups"]
+        assert "builtin" not in phone  # nosec B101
 
     def test_a_device_is_checked(self, tmp_path):
         from flash import extensions

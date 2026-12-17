@@ -298,6 +298,10 @@ say. Cut short (talked over, "stop voice"), it signals `hush`.
 An extension that brings a device says so, and Flash's **Devices** page
 (in the sidebar) gives it a section of its own: how to connect a new one,
 a pairing code just for it, and the ones paired, each to rename or remove.
+Its first panel, if it has one, opens from that section ("Open its page"),
+so its panels start hidden in the sidebar; Customize sidebar shows them.
+Flash for iPhone has a section there before its extension (`phone`) is
+in, since the app pairs first and then puts the extension on Flash.
 
 ```json
 "device": {

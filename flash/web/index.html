@@ -2527,7 +2527,10 @@ body.page-projects #dock, body.page-settings #dock, body.page-tool #dock { displ
 .dev-connect h3 { margin: 0 0 6px; font-size: 13px; font-weight: 600; color: var(--text-2); }
 .dev-connect ol { margin: 0; padding-left: 20px; font-size: 14px; color: var(--text-2); line-height: 1.55; }
 .dev-connect ol li + li { margin-top: 3px; }
-.dev-connect .app { display: inline-block; margin-top: 10px; font-size: 13px; color: var(--accent); }
+.dev-connect .app { display: inline-block; font-size: 13px; color: var(--accent); }
+.dev-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; margin-top: 12px; }
+.dev-acts .btn { display: inline-flex; align-items: center; gap: 7px; }
+.dev-acts .btn svg { width: 15px; height: 15px; }
 .dev-code { min-width: 190px; text-align: center; display: flex; flex-direction: column; align-items: center; gap: 8px; }
 .dev-code .digits { font: 600 30px/1 var(--mono, ui-monospace, monospace); letter-spacing: .14em; color: var(--text); padding: 12px 16px; border-radius: 12px; background: var(--bg); border: 1px solid var(--border-strong); }
 .dev-code .left { font-size: 12px; color: var(--text-3); }
@@ -5283,7 +5286,7 @@ html.mac-app:not(.mac-full) :is(#call-elsewhere, #public-banner, .sc-wrap.mini .
     <div id="spark-roster" aria-label="Your sparks"></div>
     <button class="side-row" id="extensions-btn" data-tip="Extensions"></button>
     <div id="ext-side"></div>
-    <button class="side-row" id="devices-btn" data-tip="Devices: connect a watch, a robot, a TV"></button>
+    <button class="side-row" id="devices-btn" data-tip="Devices: connect an iPhone, a watch, a robot, a TV"></button>
     <button class="side-row in-more" id="side-more" data-tip="More" aria-haspopup="menu"></button>
     </div>
     <button class="side-label" id="recents-btn" type="button" aria-expanded="true" aria-controls="chats"><span>Recents</span><span class="count"></span><i></i></button>
@@ -13106,7 +13109,7 @@ async function drawDevices(body) {
   }
   if (!body.isConnected) return;
   body.textContent = "";
-  body.appendChild(el("p", "settings-sub dev-intro", "Things you talk to Flash through, away from this computer: a watch on your wrist, a robot on your desk, the TV. Each comes from an extension, and each has its own place here: how to connect one, a pairing code just for it (a device that pairs with it belongs to it), and the ones you have."));
+  body.appendChild(el("p", "settings-sub dev-intro", "Things you talk to Flash through, away from this computer: your iPhone, a watch on your wrist, a robot on your desk, the TV. Each comes from an extension, and each has its own place here: how to connect one, a pairing code just for it (a device that pairs with it belongs to it), and the ones you have."));
   const paired = said.groups.reduce((n, g) => n + g.devices.length, 0) + said.other.length;
   if (!paired) {
     body.appendChild(el("div", "dev-empty", said.groups.length
@@ -13156,13 +13159,22 @@ function deviceGroup(g, said) {
   }
   const steps = group.querySelector("ol");
   for (const step of g.connect.length ? g.connect : ["Open its app on the device.", "Type in the code shown here."]) steps.appendChild(el("li", "", "")).textContent = step;
+  const acts = el("div", "dev-acts");
+  // The iPhone app pairs by scanning the code the Open on your phone panel shows
+  if (g.extension === "phone") {
+    const scan = el("button", "btn small", `${icon("phone")}<span>Show the code to scan</span>`);
+    scan.type = "button";
+    scan.onclick = () => openPhone();
+    acts.appendChild(scan);
+  }
   if (g.app) {
     const a = el("a", "app", "Get the app");
     a.href = g.app;
     a.target = "_blank";
     a.rel = "noopener";
-    group.querySelector(".how").appendChild(a);
+    acts.appendChild(a);
   }
+  if (acts.childNodes.length) group.querySelector(".how").appendChild(acts);
   const box = group.querySelector(".dev-code");
   const where = (said.addresses || []).find((a) => !/127\.0\.0\.1|localhost|\[::1\]/.test(a)) || (said.addresses || [])[0] || "";
   if (g.code) {
@@ -30426,6 +30438,8 @@ function renderExtUI() {
       row.dataset.panel = `${ext.name}/${p.id}`;
       // "sidebar": false, a panel opened from another: hidden here until Customize sidebar shows it
       if (p.sidebar === false) row.dataset.sideHidden = "1";
+      // A device's page (the watch's, the robot's, the TV's) is opened from Devices, so it starts hidden here too
+      if (ext.device) { row.dataset.sideHidden = "1"; row.dataset.device = "1"; }
       row.onclick = () => openExtPanel(p.url, p.label, { ...p, ext: ext.name });
       side.appendChild(row);
     }
@@ -32177,7 +32191,10 @@ function sideLayout() {
   const known = sideItems().map(([id]) => id);
   const out = [];
   for (const r of Array.isArray(saved) ? saved : []) {
-    if (r && known.includes(r.id) && !out.some((o) => o.id === r.id)) out.push({ id: r.id, more: !!r.more, hidden: !!r.hidden });
+    if (!r || !known.includes(r.id) || out.some((o) => o.id === r.id)) continue;
+    // a device's page stays hidden until Customize sidebar shows it, even in a layout saved before
+    const device = document.getElementById(r.id)?.dataset.device === "1";
+    out.push({ id: r.id, more: !!r.more, hidden: !!r.hidden || (device && !r.shown), shown: !!r.shown });
   }
   // an extension's panel starts in More: the sidebar is not every extension's to fill
   for (const id of known) if (!out.some((r) => r.id === id)) {
@@ -32234,7 +32251,7 @@ function tuckSide(id, more) {
   setSideLayout(sideLayout().map((r) => r.id === id ? { ...r, more } : r));
 }
 function hideSide(id, hidden) {
-  setSideLayout(sideLayout().map((r) => r.id === id ? { ...r, hidden } : r));
+  setSideLayout(sideLayout().map((r) => r.id === id ? { ...r, hidden, shown: !hidden } : r));
 }
 $("#side-more").innerHTML = icon("more") + "<span>More</span>" + `<span class="more-arr" aria-hidden="true">${icon("chevRight")}</span>`;
 $("#side-more").onclick = (e) => {
