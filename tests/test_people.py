@@ -352,3 +352,30 @@ def test_a_member_cannot_answer_for_the_owner(server):
                      {"id": "q1", "answer": "y"}, {"Cookie": jar})
     assert status == 400
     assert session.asks["q1"].answer is None
+
+
+def test_join_asks_for_a_code_when_the_link_has_none():
+    # The invite code alone is enough: /join shows a box for it.
+    assert 'id="code"' in web.TEAM_PAGE
+    assert "Have an invite code?" in web.TEAM_PAGE
+
+
+def test_paired_devices_are_not_listed_as_signed_in_browsers():
+    from pathlib import Path
+
+    page = (Path(web.__file__).parent / "web" / "index.html").read_text(
+        encoding="utf-8")
+    start = page.index("async function renderBrowsers(")
+    body = page[start:page.index("\n}\n", start)]
+    assert "filter((b) => !b.paired)" in body
+
+
+def test_an_invite_stays_on_screen_after_a_redraw():
+    from pathlib import Path
+
+    page = (Path(web.__file__).parent / "web" / "index.html").read_text(
+        encoding="utf-8")
+    start = page.index("function drawInvite(")
+    body = page[start:page.index("\n}\n", start)]
+    # Kept outside the tab, so the redraw a team change brings shows it.
+    assert "lastInvite = {" in body and "got.code" in body

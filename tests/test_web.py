@@ -5662,10 +5662,24 @@ class TestPageAddresses:
         for tab in tabs:
             assert web.PAGE_PATHS.match(f"/settings/{tab}"), tab
 
+    def test_every_tab_button_has_an_address(self):
+        import re
+        from pathlib import Path
+
+        page = (Path(web.__file__).parent / "web" / "index.html").read_text(
+            encoding="utf-8",
+        )
+        settings = page[page.index("<h1>Settings</h1>"):]
+        settings = settings[:settings.index('<div class="tab-body">')]
+        buttons = set(re.findall(r'data-tab="([a-z]+)"', settings))
+        assert "people" in buttons
+        assert buttons <= set(self.page_tabs())
+
     def test_a_refresh_on_a_settings_tab_opens_the_page(self, server):
-        status, body = request(server, "GET", "/settings/email")
-        assert status == 200
-        assert b"<html" in body[:400].lower()
+        for tab in ("email", "people"):
+            status, body = request(server, "GET", f"/settings/{tab}")
+            assert status == 200, tab
+            assert b"<html" in body[:400].lower()
 
 
 class TestHeyFlash:
@@ -6328,6 +6342,8 @@ def test_a_canvas_op_is_answered_by_the_page_showing_it():
             if event.get("type") == "canvas-op":
                 break
         assert event["chat"] == chat.id and event["id"] == "c1"
+        # Kept before answering: the tool returns as soon as it is answered.
+        got.update(event)
         web.command(session, {"name": "canvas-result",
                               "arg": event["nonce"], "result": result})
         # A second answer, from another page, changes nothing.

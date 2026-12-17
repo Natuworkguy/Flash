@@ -428,7 +428,7 @@ PAGE_PATHS = re.compile(
     r"|sparks|extensions|devices|made"
     r"|briefing|x/[a-z0-9][a-z0-9_-]{0,63}/[a-z][a-z0-9_-]{0,31}"
     r"|settings(?:/(?:general|usage|memory|email|connectors|security"
-    r"|developer))?)?"
+    r"|people|developer))?)?"
     r"/?$"
 )
 
@@ -773,21 +773,31 @@ button{font:inherit;font-weight:600;border:0;border-radius:12px;
 padding:10px 18px;background:#d97757;color:#fff;cursor:pointer}
 button:disabled{opacity:.6;cursor:default}
 #said{min-height:1.6em;font-size:13px;opacity:1;color:#e5534b}
+a{color:inherit}[hidden]{display:none!important}
 </style></head><body><form id="f" autocomplete="on">
 <h1 id="head">Sign in to Flash</h1>
 <p id="sub">This Flash is shared by a team. Sign in with your name and
 password.</p>
+<label id="code-field" hidden>Invite code<input id="code"
+autocomplete="off" spellcheck="false" maxlength="64"></label>
 <label>Your name<input id="name" name="username" autocomplete="username"
 required maxlength="40"></label>
 <label>Password<input id="password" name="password" type="password"
 autocomplete="current-password" required minlength="8"></label>
 <div class="row"><button id="go">Sign in</button></div>
+<p id="other"><a id="other-link" href="/join">Have an invite code? Join</a></p>
 <p id="said" role="status"></p>
 </form><script>
 (() => {
-  const code = new URLSearchParams(location.search).get("code") || "";
-  const join = location.pathname === "/join" && code;
+  const given = new URLSearchParams(location.search).get("code") || "";
+  const join = location.pathname === "/join";
   if (join) {
+    const field = document.getElementById("code-field");
+    field.hidden = !!given;
+    document.getElementById("code").value = given;
+    document.getElementById("code").required = !given;
+    document.getElementById("other-link").textContent = "Already joined? Sign in";
+    document.getElementById("other-link").href = "/signin";
     document.getElementById("head").textContent = "Join Flash";
     document.getElementById("sub").textContent = "You were invited to share this Flash with a team. Pick the name they will know you by, and a password of at least 8 characters.";
     document.getElementById("password").autocomplete = "new-password";
@@ -802,7 +812,7 @@ autocomplete="current-password" required minlength="8"></label>
       const r = await fetch(join ? "/api/join" : "/api/signin", {
         method: "POST", credentials: "same-origin",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ code, name: document.getElementById("name").value, password: document.getElementById("password").value }),
+        body: JSON.stringify({ code: document.getElementById("code").value.trim(), name: document.getElementById("name").value, password: document.getElementById("password").value }),
       });
       const out = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(out.error || "That didn't work.");

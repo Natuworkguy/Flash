@@ -1976,7 +1976,9 @@ body.empty:not(.on-page) #project-btn { display: inline-flex; }
 .team-form { display: flex; flex-direction: column; gap: 12px; margin-top: 12px; max-width: 420px; }
 .team-form .field { margin: 0; }
 .team-form .row { display: flex; gap: 8px; justify-content: flex-start; flex-wrap: wrap; }
-.team-link { display: flex; gap: 8px; align-items: center; margin-top: 12px; flex-wrap: wrap; }
+.team-link { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; margin-top: 12px; }
+.team-link .settings-sub { margin: 0; }
+.team-link .row { display: flex; gap: 8px; flex-wrap: wrap; }
 .team-link code { padding: 8px 10px; border-radius: 8px; background: var(--bg-2, rgba(128,128,128,.12)); word-break: break-all; }
 @keyframes think-glow { 50% { filter: drop-shadow(0 0 4px color-mix(in srgb, var(--accent) 70%, transparent)); } }
 #auto-btn.on { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 45%, transparent); background: color-mix(in srgb, var(--accent) 10%, transparent); }
@@ -5791,7 +5793,7 @@ function routeTo(path) {
   } else if ((m = path.match(/^\/p\/([0-9a-f]{8})\/?$/))) {
     if (projectOf(m[1])) { view = "project"; viewProject = m[1]; }
     else { view = "projects"; replaceUrl = true; }
-  } else if ((m = path.match(/^\/settings(?:\/(general|usage|memory|email|connectors|security|developer))?\/?$/))) {
+  } else if ((m = path.match(/^\/settings(?:\/(general|usage|memory|email|connectors|security|people|developer))?\/?$/))) {
     view = "settings";
     settingsTab = m[1] || "general";
   } else if ((m = path.match(/^\/skills(?:\/(knowledge))?\/?$/))) {
@@ -19617,6 +19619,46 @@ async function drawRouting(body, given) {
 const TEAM_MODES = [["ask", "Ask before every command"], ["careful", "Careful: ask before risky ones"], ["auto", "Auto: run without asking"], ["ultra", "UltraAuto"]];
 const ROLE_NAMES = { owner: "Owner", admin: "Admin", member: "Member" };
 
+// The newest invite made here, so a redraw (another change to the team,
+// or coming back to the tab) still shows its link and code.
+let lastInvite = null;
+
+function drawInvite(body, you, r) {
+  body.appendChild(el("h2", "settings-section settings-gap", "Invite someone"));
+  body.appendChild(el("p", "settings-sub", `Make an invite, then send them its link or code. It works once, for 7 days, and they pick their own name and password at the link, or at this Flash's /join page with the code. They need to reach this Flash: on your network, or through a tunnel from Settings, Security.`));
+  const invite = body.appendChild(el("div", "team-form", `<div class="row"><button class="btn primary" type="button" data-role="member">Make a member invite</button>${you.role === "owner" ? '<button class="btn" type="button" data-role="admin">Make an admin invite</button>' : ""}${r.invites ? `<button class="btn" type="button" data-cancel>Cancel ${r.invites} open invite${r.invites === 1 ? "" : "s"}</button>` : ""}</div>`));
+  const shown = invite.appendChild(el("div", "team-link"));
+  const show = () => {
+    shown.innerHTML = "";
+    if (!lastInvite) return;
+    const { link, code, role } = lastInvite;
+    shown.appendChild(el("p", "settings-sub", `New ${role} invite. Send them this link:`));
+    shown.appendChild(el("code")).textContent = link;
+    shown.appendChild(el("p", "settings-sub", "Or the code:"));
+    shown.appendChild(el("code")).textContent = code;
+    const row = shown.appendChild(el("div", "row"));
+    const copy = row.appendChild(el("button", "btn", "Copy link"));
+    copy.type = "button";
+    copy.onclick = () => navigator.clipboard.writeText(link).then(() => toast("Invite link copied"), showFailure);
+    const copyCode = row.appendChild(el("button", "btn", "Copy code"));
+    copyCode.type = "button";
+    copyCode.onclick = () => navigator.clipboard.writeText(code).then(() => toast("Invite code copied"), showFailure);
+  };
+  if (!r.invites) lastInvite = null;
+  show();
+  for (const b of invite.querySelectorAll("button[data-role]")) b.onclick = async () => {
+    try {
+      const got = await command("people-invite", b.dataset.role);
+      const base = (got.addresses || [])[0] || location.origin;
+      lastInvite = { link: `${base.replace(/\/$/, "")}${got.path}`, code: got.code, role: b.dataset.role };
+      // The team changed, so the tab may have been drawn again meanwhile.
+      drawPeople(body.isConnected ? body : document.querySelector(".settings .tab-body:not(.search-body)") || body);
+    } catch (error) { showFailure(error); }
+  };
+  const cancel = invite.querySelector("button[data-cancel]");
+  if (cancel) cancel.onclick = async () => { try { await command("people-invites-cancel"); lastInvite = null; drawPeople(body); } catch (error) { showFailure(error); } };
+}
+
 async function drawPeople(body) {
   let r;
   try { r = await command("people"); } catch (error) { showFailure(error); return; }
@@ -19657,6 +19699,7 @@ async function drawPeople(body) {
     };
   }
 
+  if (admin) drawInvite(body, you, r);
   body.appendChild(el("h2", "settings-section settings-gap", "People"));
   body.appendChild(el("p", "settings-sub", admin ? "Each person signs in at this Flash's address with their own name and password. Taking someone off the team signs them out at once." : "Everyone who shares this Flash."));
   const list = body.appendChild(el("div", "team-list"));
@@ -19684,25 +19727,6 @@ async function drawPeople(body) {
     };
   }
   if (!admin) return;
-
-  body.appendChild(el("h2", "settings-section settings-gap", "Invite someone"));
-  body.appendChild(el("p", "settings-sub", `Send them the link. It works once, for ${7} days, and they pick their own name and password. They need to reach this Flash: on your network, or through a tunnel from Settings, Security.`));
-  const invite = body.appendChild(el("div", "team-form", `<div class="row"><button class="btn primary" type="button" data-role="member">Invite a member</button>${you.role === "owner" ? '<button class="btn" type="button" data-role="admin">Invite an admin</button>' : ""}${r.invites ? `<button class="btn" type="button" data-cancel>Cancel ${r.invites} open invite${r.invites === 1 ? "" : "s"}</button>` : ""}</div>`));
-  const shown = invite.appendChild(el("div", "team-link"));
-  for (const b of invite.querySelectorAll("button[data-role]")) b.onclick = async () => {
-    try {
-      const got = await command("people-invite", b.dataset.role);
-      const base = (got.addresses || [])[0] || location.origin;
-      const link = `${base.replace(/\/$/, "")}${got.path}`;
-      shown.innerHTML = "<code></code>";
-      shown.querySelector("code").textContent = link;
-      const copy = shown.appendChild(el("button", "btn", "Copy link"));
-      copy.type = "button";
-      copy.onclick = () => navigator.clipboard.writeText(link).then(() => toast("Invite link copied"), showFailure);
-    } catch (error) { showFailure(error); }
-  };
-  const cancel = invite.querySelector("button[data-cancel]");
-  if (cancel) cancel.onclick = async () => { try { await command("people-invites-cancel"); drawPeople(body); } catch (error) { showFailure(error); } };
 
   if (you.role !== "owner") return;
   body.appendChild(el("h2", "settings-section settings-gap", "What members may run"));
@@ -19845,7 +19869,8 @@ async function renderBrowsers(list = document.querySelector(".browser-list")) {
   if (!list) return null;
   let said;
   try { said = await command("browsers"); } catch (error) { showFailure(error); return null; }
-  const listed = said.browsers;
+  // Paired devices (a watch, a phone app, a TV) are listed under Devices.
+  const listed = said.browsers.filter((b) => !b.paired);
   if (!list.isConnected) return said;
   const known = new Set([...list.children].map((r) => r.dataset.id));
   list.textContent = "";
