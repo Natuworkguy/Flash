@@ -104,11 +104,13 @@ def test_ratings_come_first_and_the_newest_first(kept, monkeypatch):
     assert [m.kind for m in found] == ["bad", "good", "correction"]  # nosec
 
 
-def test_one_correction_is_not_worth_a_call_but_a_rating_is():
-    one = dreams.Moment("correction", "no", "Done.")
-    assert not dreams.worth([one])  # nosec B101
-    assert dreams.worth([one, one])  # nosec B101
+def test_only_a_like_or_dislike_is_worth_a_dream():
+    fixed = dreams.Moment("correction", "no", "Done.")
+    praised = dreams.Moment("praise", "perfect", "Done.")
+    assert not dreams.worth([])  # nosec B101
+    assert not dreams.worth([fixed] * 10 + [praised] * 10)  # nosec B101
     assert dreams.worth([dreams.Moment("bad", "a", "b")])  # nosec B101
+    assert dreams.worth([fixed, dreams.Moment("good", "a", "b")])  # nosec
 
 
 def test_what_is_sent_stays_inside_its_budget():
@@ -165,15 +167,46 @@ def test_no_change_keeps_the_lessons_as_they_are(kept):
     assert done.summary() == "Dreamt, and nothing needed changing."  # nosec
 
 
-def test_too_little_to_learn_from_waits_for_the_next_night(kept, monkeypatch):
+def test_no_like_or_dislike_means_no_dream(kept, monkeypatch):
     kept[dreams.SETTING] = "1"
     monkeypatch.setattr(dreams, "_conversations", lambda since: [
-        (at(3, 12), convo("x", "Done.", "no, the other file"))])
+        (at(3, 12), convo("x", "Done.", "no, the other file",
+                          "Fixed.", "too long", "Shorter.", "perfect"))])
     model = Client("- unused")
     done = dreams.dream(now=at(4, 3), client=model, model="m")
     assert not done.called and not model.calls  # nosec B101
+    assert "liked or disliked" in done.summary()  # nosec B101
     assert "last" not in dreams.state()  # nosec B101
-    assert len(dreams.gather(now=at(4, 4))) == 1  # nosec B101
+    assert dreams.gather(now=at(4, 4)) == []  # nosec B101
+    assert "rated" in dreams.status()  # nosec B101
+
+
+def test_a_day_with_no_rating_is_left_out_of_a_later_dream(kept,
+                                                         monkeypatch):
+    kept[dreams.SETTING] = "1"
+    monkeypatch.setattr(dreams, "_conversations", lambda since: [
+        (at(3, 12), convo("x", "Done.", "no, the other file")),
+        (at(4, 12), convo("y", "Done.", "too long"))])
+    dreams.noted_rating(convo("notes"), "Five long sections.", False,
+                        now=at(4, 13))
+    found = dreams.gather(now=at(4, 20))
+    assert [(m.kind, m.said) for m in found] == [  # nosec B101
+        ("bad", "notes"), ("correction", "too long")]
+
+
+def test_a_rating_brings_the_corrections_beside_it(kept, monkeypatch):
+    kept[dreams.SETTING] = "1"
+    monkeypatch.setattr(dreams, "_conversations", lambda since: [
+        (at(3, 12), convo("x", "Done.", "no, the other file"))])
+    dreams.noted_rating(convo("notes"), "Five long sections.", False,
+                        "too long", now=at(3, 13))
+    waiting = dreams.gather(now=at(3, 20))
+    assert [m.kind for m in waiting] == ["bad", "correction"]  # nosec B101
+    model = Client("- Check which file is meant first.")
+    done = dreams.dream(now=at(4, 3), client=model, model="m")
+    assert done.called and not done.error  # nosec B101
+    sent = model.calls[0]["messages"][1]["content"]
+    assert "Rated bad" in sent and "They corrected you" in sent  # nosec
 
 
 def test_an_answer_with_no_lessons_changes_nothing(kept):

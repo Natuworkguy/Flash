@@ -15,7 +15,11 @@ Off until the user turns it on (DREAMS, kept in ~/.flash.env like
 Flash's other settings). Made to cost little:
 
 - What to dream about is picked out by plain code, not by the model.
-- A night with nothing new to learn from makes no call at all.
+- Dreams go by the day: Flash dreams about a day only when the user
+  liked or disliked a reply that day. A day with no like or dislike is
+  never dreamt about, so a night after one makes no call at all.
+  Corrections and praise from a day with a rating ride along with it,
+  but never start a dream by themselves.
 - A dream is one call with no tools, shown at most INPUT_CHARS of the
   day (around 1,500 tokens) and allowed OUTPUT_TOKENS of answer.
 - The lessons are kept short (MOST_LESSONS lines, PROMPT_CHARS in the
@@ -73,9 +77,10 @@ CORRECTION_CHARS = 400
 TAIL_MESSAGES = 60
 # How long a dream stopped for the user's own turn waits to try again.
 PAUSE_AFTER_CANCEL = 30 * 60
-# Moments needed for a dream to be worth a call: a rating counts two,
-# a correction or a word of praise one.
-WORTH = 2
+# The moments that can start a dream: a like or a dislike. A day without
+# one is not dreamt about, however many corrections or words of praise
+# it held.
+RATED = ("good", "bad")
 
 NO_CHANGE = "No change."
 
@@ -393,8 +398,8 @@ class Moment:
         return _key(self.kind, self.said, self.reply, self.why)
 
     @property
-    def weight(self) -> int:
-        return 2 if self.kind in ("good", "bad") else 1
+    def rated(self) -> bool:
+        return self.kind in RATED
 
 
 def _text(message: dict) -> str:
@@ -458,10 +463,19 @@ def corrections(messages: list, at: float = 0.0) -> list[Moment]:
     return found
 
 
+def day_of(at: float) -> str:
+    """The user's own calendar day AT fell on, as 'YYYY-MM-DD'."""
+
+    return datetime.fromtimestamp(at, tz=timezone.utc).astimezone() \
+        .strftime("%Y-%m-%d")
+
+
 def gather(now: Optional[float] = None,
            since: Optional[float] = None) -> list[Moment]:
     """What the next dream is about: ratings first, then corrections and
-    praise, newest first, less what was dreamt about before."""
+    praise, newest first, less what was dreamt about before. Only days
+    with a like or dislike count: what else happened on a day with none
+    is left out."""
 
     now = time.time() if now is None else now
     data = state()
@@ -474,8 +488,10 @@ def gather(now: Optional[float] = None,
                     str(e.get("why") or ""), float(e.get("at") or 0))
              for e in _ratings() if float(e.get("at") or 0) > since]
     told: list[Moment] = []
+    rated_days = {day_of(m.at) for m in rated}
     for at, messages in _conversations(since):
-        told.extend(corrections(messages, at))
+        if day_of(at) in rated_days:
+            told.extend(corrections(messages, at))
     out: list[Moment] = []
     keys: set[str] = set()
     for moment in sorted(rated, key=lambda m: -m.at) + sorted(
@@ -488,7 +504,10 @@ def gather(now: Optional[float] = None,
 
 
 def worth(moments: list[Moment]) -> bool:
-    return sum(m.weight for m in moments) >= WORTH
+    """Whether MOMENTS are worth a dream: only when the user liked or
+    disliked at least one reply among them."""
+
+    return any(m.rated for m in moments)
 
 
 LABELS = {"good": "Rated good", "bad": "Rated bad",
@@ -570,7 +589,8 @@ class Dream:
         if self.error:
             return f"The dream failed: {self.error}"
         if not self.called:
-            return "Nothing new to learn from, so no dream was needed."
+            return ("No reply was liked or disliked that day, so Flash "
+                    "didn't dream.")
         if not self.learned and not self.dropped:
             return "Dreamt, and nothing needed changing."
         said = []
@@ -671,8 +691,8 @@ def dream(
                 done.after = save_lessons(fresh)
             seen = list(data.get("seen") or []) + [m.key for m in shown]
             data["seen"] = seen[-MOST_SEEN:]
-            # Only a dream that ran moves on from the day: what was too
-            # little to dream about waits for the next night, with more.
+            # Only a dream that ran moves on. A day with no rating is
+            # never dreamt about, so nothing of it waits.
             data["last"] = now
     except InterruptedError:
         done.error = "cancelled"
@@ -745,6 +765,7 @@ def status() -> dict:
     """What Settings shows."""
 
     data = state()
+    waiting = gather() if enabled() else []
     return {
         "on": enabled(),
         "at": dream_at(),
@@ -753,6 +774,7 @@ def status() -> dict:
         "said": str(data.get("said") or ""),
         "learned": list(data.get("learned") or []),
         "running": running(),
-        "waiting": len(gather()) if enabled() else 0,
+        "waiting": len(waiting) if waiting else 0,
+        "rated": sum(1 for m in waiting if m.rated),
         "path": str(lessons_path()),
     }

@@ -20784,21 +20784,22 @@ function drawProfile(host, p) {
   host.appendChild(auto);
 }
 
-// Dreams: each night Flash looks back over the day's ratings and
-// corrections and keeps what they teach as a few short lessons, which
-// every chat starts with. Nothing is retrained. Off until turned on.
+// Dreams: Flash dreams about a day only when a reply was liked or
+// disliked that day. It keeps what that day's ratings (and the
+// corrections beside them) teach as a few short lessons, which every chat
+// starts with. Nothing is retrained. Off until turned on.
 function drawDreams(host, d) {
   clearTimeout(host._poll);
   const when = d.last ? `Last dream ${ago(d.last)}. ${d.said}` : "No dream yet.";
   const under = d.running ? "Dreaming now…" : d.on ? when : "Off: Flash learns nothing overnight, and chats leave out what it learned before.";
-  host.innerHTML = `<div class="mem-head"><div><h2 class="settings-section">Dreams</h2><p class="sub">Each night Flash looks back over the day: the replies you rated and the times you put it right. What they teach it keeps as a few short lessons that every chat starts with. Nothing is retrained, and a quiet day costs nothing. <span class="dream-said"></span></p></div><div class="buttons"></div></div><div class="dream-list"></div>`;
+  host.innerHTML = `<div class="mem-head"><div><h2 class="settings-section">Dreams</h2><p class="sub">Flash dreams about a day only when you liked or disliked a reply that day. That night it looks back over those replies and the times you put it right that day, and keeps what they teach as a few short lessons that every chat starts with. A day with no like or dislike has no dream and costs nothing. Nothing is retrained. <span class="dream-said"></span></p></div><div class="buttons"></div></div><div class="dream-list"></div>`;
   host.querySelector(".dream-said").textContent = under;
   const buttons = host.querySelector(".buttons");
   if (d.on) {
     const now = el("button", "btn with-icon", `${icon("moon")}<span>Dream now</span>`);
     now.type = "button";
     now.disabled = !!d.running;
-    now.dataset.tip = d.waiting ? `${d.waiting} moment${d.waiting === 1 ? "" : "s"} to learn from since the last dream` : "Nothing new to learn from yet";
+    now.dataset.tip = d.rated ? `${d.rated} liked or disliked repl${d.rated === 1 ? "y" : "ies"} to learn from since the last dream` : "Like or dislike a reply first: Flash only dreams about those";
     now.onclick = async () => {
       now.disabled = true;
       try { drawDreams(host, await command("dreams-now")); } catch (error) { now.disabled = false; showFailure(error); }
@@ -20817,7 +20818,7 @@ function drawDreams(host, d) {
   }
   const list = host.querySelector(".dream-list");
   if (!d.lessons.length) {
-    list.innerHTML = `<div class="mem-empty"><b>Nothing learned yet</b>${d.on ? "Rate a reply with the thumbs under it, or tell Flash when it gets something wrong. The next dream learns from it." : "Turn dreams on below, then rate replies or tell Flash when it gets something wrong."}</div>`;
+    list.innerHTML = `<div class="mem-empty"><b>Nothing learned yet</b>${d.on ? "Like or dislike a reply with the thumbs under it. The next dream learns from it, and from the times you put Flash right beside it." : "Turn dreams on below, then like or dislike replies with the thumbs under them."}</div>`;
   } else {
     const ul = el("ul", "memories dream-lessons");
     const fresh = new Set(d.learned || []);
