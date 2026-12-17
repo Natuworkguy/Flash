@@ -5026,6 +5026,13 @@ select:not([multiple]) { -webkit-appearance: none; appearance: none; background-
 /* Timers and alarms Flash set, over the message box: each counting, with its own few buttons. Only agents set them. */
 #timer-bar { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 auto 8px; max-width: var(--col, 760px); }
 #timer-bar[hidden] { display: none; }
+#board-bar { display: flex; margin: 0 auto 8px; max-width: var(--col, 760px); }
+#board-bar[hidden] { display: none; }
+#board-bar .bb-open { display: flex; align-items: center; gap: 10px; padding: 7px 14px 7px 10px; border: 1px solid var(--border); border-radius: 14px; background: var(--surface); color: var(--text); font: inherit; cursor: pointer; animation: rise 0.25s var(--ease) both; }
+#board-bar .bb-open:hover { border-color: var(--border-strong); }
+#board-bar .bb-open svg { width: 16px; height: 16px; color: var(--accent); flex: none; }
+#board-bar .bb-open span { font-family: var(--serif); font-size: 15px; }
+#board-bar .bb-open small { color: var(--text-3); font-size: 12px; }
 #timer-bar .tb { display: flex; align-items: center; gap: 8px; padding: 5px 6px 5px 6px; border: 1px solid var(--border); border-radius: 14px; background: var(--surface); animation: rise 0.25s var(--ease) both; min-width: 0; }
 #timer-bar .tb.ringing { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent); }
 #timer-bar .tb .ck-ring { width: 26px; height: 26px; flex: none; }
@@ -5532,6 +5539,7 @@ html.mac-app:not(.mac-full) #board .board-top { min-height: calc(var(--title-bar
         <div id="timer-bar" hidden aria-label="Timers and alarms" aria-live="polite"></div>
         <div id="music-bar" hidden aria-label="Music"><span class="music-art"><span id="music-frame"></span></span><span class="music-what"><b class="music-title"></b><small class="music-said">Flash's player</small></span><button type="button" class="icon-btn music-toggle" aria-label="Pause"></button><input type="range" class="music-volume" min="0" max="100" value="70" aria-label="Volume"><button type="button" class="icon-btn music-close" aria-label="Stop"></button></div>
         <div id="own-music" hidden role="region" aria-label="Now playing"><span class="om-art"></span><span class="om-words"><b class="om-title"></b><small class="om-sub"></small></span><span class="om-keys"><button type="button" class="icon-btn om-prev" aria-label="Previous" data-tip="Previous"></button><button type="button" class="icon-btn om-play" aria-label="Pause"></button><button type="button" class="icon-btn om-next" aria-label="Next" data-tip="Next"></button><button type="button" class="icon-btn om-fold" aria-label="Make it small" data-tip="Make it small"></button><button type="button" class="icon-btn om-close" aria-label="Stop" data-tip="Stop"></button></span><span class="om-row"><span class="om-seek"><span class="om-at">0:00</span><input type="range" class="om-bar" min="0" max="100" step="1" value="0" aria-label="Where in the song"><span class="om-len">0:00</span></span><span class="om-live" hidden>Live</span><span class="om-vol"><span class="om-vol-icon"></span><input type="range" min="0" max="100" value="70" aria-label="Volume"></span><span class="om-out"><button type="button" aria-haspopup="menu" aria-label="Play on"></button><span class="om-menu" role="menu" hidden></span></span></span></div>
+        <div id="board-bar" hidden aria-label="Whiteboard"></div>
         <form id="composer" autocomplete="off">
           <div id="tray" hidden aria-label="Attached"></div>
           <textarea id="input" rows="1" placeholder="Message Flash" aria-label="Message Flash"></textarea>
@@ -11351,6 +11359,7 @@ let drawCtx = {};
 function drawChat() {
   leftReading();
   drawForksBtn();
+  boardBar();
   if (view !== "chat") { closeViewer(); drawPage(); return; }
   // A file belongs to its chat: the panel does not follow to another.
   const chatNow = chats.get(current);
@@ -25363,7 +25372,7 @@ $("#voice .voice-orb").onclick = () => {
 };
 $("#voice .voice-end").innerHTML = icon("x");
 $("#voice .voice-board").innerHTML = icon("edit");
-$("#voice .voice-board").onclick = boardOpen;
+$("#voice .voice-board").onclick = () => boardOpen(current || "");
 $("#voice .voice-end").onclick = endVoice;
 
 // ---------------------------------------------------------------------------
@@ -28989,6 +28998,7 @@ function openPlus() {
   }
   if (canRecord) rows.push({ html: `${icon("users")}<span class="label">Record a meeting</span><span class="desc">Flash works along live, writes it up after</span>`, act: startMeeting });
   if (navigator.clipboard && navigator.clipboard.read) rows.push({ html: `${icon("copy")}<span class="label">Paste an image</span>`, act: pasteImage });
+  rows.push({ html: `${icon("edit")}<span class="label">Whiteboard</span><span class="desc">${current && board.chats.has(current) ? "open this chat's board" : "a board for this chat"}</span>`, act: () => boardOpen() });
   rows.push({ html: `${icon("branch")}<span class="label">Work in a worktree</span><span class="desc">a branch of its own, local only</span>`, act: () => openWorktrees($("#plus-btn")) });
   rows.push({ header: true, rule: true, html: "" });
   const thinking = thinkBtn.getAttribute("aria-pressed") === "true";
@@ -33419,7 +33429,7 @@ input.focus();
 // or on letter-size paper. Strokes come as points and are drawn at pen
 // speed, so notes look written, not typed. Drag to move, scroll to zoom,
 // Draw to use the pen.
-const board = { el: null, canvas: null, rev: 0, items: [], open: false, paper: false, pages: 1, page: { w: 612, h: 792, gap: 40 }, cam: { x: 380, y: 300, zoom: 1 }, goal: null, pen: false, color: "ink", stroke: null, raf: 0, last: 0, title: "", drag: null };
+const board = { chat: "", chats: new Set(), listed: false, el: null, canvas: null, rev: 0, items: [], open: false, paper: false, pages: 1, page: { w: 612, h: 792, gap: 40 }, cam: { x: 380, y: 300, zoom: 1 }, goal: null, pen: false, color: "ink", stroke: null, raf: 0, last: 0, title: "", drag: null };
 const BOARD_INK = { ink: "--text", clay: "--accent", gray: "--text-3", blue: "#2f5d9e", green: "#3a7a4d", red: "#b8382e" };
 const BOARD_SPEED = 520; // points of stroke a second, at actual size
 
@@ -33454,7 +33464,7 @@ function boardBuild() {
   box.querySelector("[data-b-close]").onclick = () => boardClose(true);
   box.querySelector("[data-b-pdf]").onclick = boardPdf;
   box.querySelector("[data-b-print]").onclick = async () => {
-    try { const r = await command("whiteboard", "print"); toast(`Sent to ${r.printed}`); } catch (error) { showFailure(error); }
+    try { const r = await command("whiteboard", "print", board.chat); toast(`Sent to ${r.printed}`); } catch (error) { showFailure(error); }
   };
   const c = board.canvas;
   c.addEventListener("pointerdown", (e) => {
@@ -33503,13 +33513,13 @@ function boardAt(e) {
 }
 
 async function boardAct(action, extra = {}) {
-  try { boardTake(await command("whiteboard", action, null, { since: board.rev, ...extra })); }
+  try { boardTake(await command("whiteboard", action, board.chat, { since: board.rev, ...extra })); }
   catch (error) { showFailure(error); throw error; }
 }
 
 async function boardPdf() {
   try {
-    const r = await command("whiteboard", "pdf");
+    const r = await command("whiteboard", "pdf", board.chat);
     const bytes = Uint8Array.from(atob(r.pdf), (ch) => ch.charCodeAt(0));
     const a = document.createElement("a");
     a.href = URL.createObjectURL(new Blob([bytes], { type: "application/pdf" }));
@@ -33533,6 +33543,9 @@ function boardTake(r, fresh = false) {
     item.shown = fresh || item.by === "you" || (item.at || 0) < old ? Infinity : 0;
     board.items.push(item);
   }
+  // In the server's order: a highlight sits under the writing it marks.
+  const at = new Map((r.ids || []).map((id, n) => [id, n]));
+  board.items.sort((a, b) => (at.get(a.id) ?? 1e9) - (at.get(b.id) ?? 1e9));
   board.rev = r.rev;
   board.paper = !!r.paper;
   board.pages = r.pages || 1;
@@ -33611,6 +33624,7 @@ function boardDraw() {
   const each = (item, budget) => {
     g.strokeStyle = boardColor(item.color);
     g.lineWidth = item.w || 1.6;
+    g.globalAlpha = item.a ?? 1;
     for (const s of item.strokes) {
       if (budget <= 0) return;
       g.beginPath();
@@ -33630,39 +33644,101 @@ function boardDraw() {
     }
   };
   for (const item of board.items) each(item, item.shown);
+  g.globalAlpha = 1;
   if (board.stroke) each({ color: board.color, w: 2, strokes: [board.stroke] }, Infinity);
 }
 
-async function boardShow() {
+// Each chat has its own board: BOARD.chat is the one showing, and
+// BOARD.chats the chats known to have one, for the bar over the box.
+function boardReset(chat) {
+  if (board.chat === chat) return;
+  board.chat = chat;
+  board.items = [];
+  board.rev = 0;
+  board.open = false;
+  board.title = "";
+}
+
+async function boardShow(chat) {
+  if (chat !== undefined) boardReset(chat);
   const box = boardBuild();
   if (!box.hidden) return;
   box.hidden = false;
-  try { boardTake(await command("whiteboard", "", null, { since: 0 }), true); } catch (error) { showFailure(error); }
+  boardBar();
+  try { boardTake(await command("whiteboard", "", board.chat, { since: 0 }), true); } catch (error) { showFailure(error); }
   box.querySelector("[data-b-close]").focus({ preventScroll: true });
   boardDraw();
 }
 
-async function boardOpen() {
+// The chat a board is for: the one open, or one made now when the box
+// is still empty, so a new chat starts with a board of its own.
+async function boardChat() {
+  if (current && chats.has(current)) return current;
+  try {
+    const made = await command("new", "", "", { project: viewProject || "", incognito: takeIncognito() });
+    await loadState();
+    switchTo(made.chat);
+    return made.chat;
+  } catch (error) { toast(error.message); return null; }
+}
+
+async function boardOpen(chat) {
+  if (typeof chat !== "string") chat = await boardChat();
+  if (chat === null) return;
+  if (board.el && !board.el.hidden && board.chat !== chat) boardClose(false);
+  boardReset(chat);
   await boardShow();
-  try { if (!board.open) boardTake(await command("whiteboard", "open", null, { since: board.rev })); } catch (_) { /* the board shows anyway */ }
+  try { if (!board.open) boardTake(await command("whiteboard", "open", board.chat, { since: board.rev })); } catch (_) { /* the board shows anyway */ }
   board.open = true;
+  if (chat) board.chats.add(chat);
+  boardBar();
 }
 
 async function boardClose(mine) {
   if (!board.el || board.el.hidden) return;
   board.el.hidden = true;
   board.open = false;
-  if (mine) { try { await command("whiteboard", "close"); } catch (_) { /* already hidden */ } }
+  boardBar();
+  if (mine) { try { await command("whiteboard", "close", board.chat); } catch (_) { /* already hidden */ } }
 }
 
-// Flash or another screen changed the board: open it when Flash opened it,
-// and fetch what is new.
+// Flash or another screen changed a board: open it when Flash opened the
+// one for the chat on screen, and fetch what is new for the one showing.
 async function boardEvent(event) {
-  if (event.open && event.opened_by !== "you" && (!board.el || board.el.hidden)) { board.open = true; await boardShow(); return; }
+  const chat = event.chat || "";
+  if (chat) board.chats.add(chat);
+  boardBar();
+  const showing = board.el && !board.el.hidden;
+  if (event.opened_by !== "you" && event.open && !showing && chat === (current || "")) {
+    boardReset(chat);
+    board.open = true;
+    await boardShow();
+    return;
+  }
+  if (chat !== board.chat) return;
   if (!event.open && event.opened_by !== "you") { board.open = false; boardClose(false); return; }
   board.open = !!event.open;
-  if (!board.el || board.el.hidden || event.rev <= board.rev) return;
-  try { boardTake(await command("whiteboard", "", null, { since: board.rev })); } catch (_) { /* next event */ }
+  if (!showing || event.rev <= board.rev) return;
+  try { boardTake(await command("whiteboard", "", board.chat, { since: board.rev })); } catch (_) { /* next event */ }
+}
+
+// The bar over the message box, while the chat on screen has a board.
+function boardBar() {
+  const bar = $("#board-bar");
+  if (!bar) return;
+  if (!board.listed) {
+    board.listed = true;
+    command("whiteboard", "boards").then((r) => {
+      for (const b of r.boards || []) board.chats.add(b.chat);
+      boardBar();
+    }).catch(() => { board.listed = false; });
+  }
+  const on = !!current && board.chats.has(current) && (!board.el || board.el.hidden);
+  if (on && !bar.firstChild) {
+    bar.innerHTML = `<button type="button" class="bb-open">${icon("edit")}<span>Open board</span><small>This chat's whiteboard</small></button>`;
+    bar.firstChild.onclick = () => boardOpen(current);
+  }
+  bar.hidden = !on;
 }
 </script>
 </body>

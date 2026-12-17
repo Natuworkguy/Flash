@@ -7718,6 +7718,47 @@ def _last_reply(log: list) -> Optional[int]:
     return None
 
 
+def _whiteboard_act(whiteboard, printers, base64, arg: str, body: dict,
+                    since: int) -> dict:
+    """One whiteboard command, on the board using() has set."""
+
+    if arg in ("", "state"):
+        return whiteboard.state(since)
+    if arg == "open":
+        paper = body.get("paper")
+        whiteboard.open_board(None if paper is None else bool(paper),
+                              by="you")
+    elif arg == "close":
+        whiteboard.close_board(by="you")
+    elif arg == "clear":
+        whiteboard.clear(by="you")
+    elif arg == "paper":
+        whiteboard.paper(bool(body.get("on", True)))
+    elif arg == "pen":
+        whiteboard.pen(body.get("strokes"),
+                       str(body.get("color") or "ink"),
+                       body.get("width") or 2.0)
+    elif arg == "erase":
+        whiteboard.erase(str(body.get("id") or ""),
+                         last=not body.get("id"))
+    elif arg == "camera":
+        whiteboard.camera(body.get("x"), body.get("y"),
+                          body.get("zoom"), str(body.get("to") or ""))
+    elif arg == "pdf":
+        title = whiteboard.state().get("title") or "Notes"
+        return {"name": f"{title}.pdf",
+                "pdf": base64.b64encode(whiteboard.pdf()).decode()}
+    elif arg == "print":
+        # Pressed Print on the page: the user's own ask, so no
+        # second question.
+        used = printers.print_file(str(whiteboard.save_pdf()),
+                                   str(body.get("printer") or ""))
+        return {"printed": used}
+    else:
+        raise ValueError(f"No whiteboard action {arg!r}.")
+    return whiteboard.state(since)
+
+
 def command(session: Session, body: dict, browser: str = "") -> dict:
     """The page's commands: models, modes, chats, undo.
 
@@ -7967,52 +8008,24 @@ def command(session: Session, body: dict, browser: str = "") -> dict:
         return {"jingles": jingles.choices(), "chosen": jingles.chosen()}
 
     if name == "whiteboard":
-        # arg: "" for the board (body "since": a rev, for only what is
-        # new), or open, close, clear, paper, pen, erase, camera, pdf,
-        # print. The user's own acts, from the page or the phone.
+        # The board of body "chat" (none: the shared one). arg: "" for
+        # the board (body "since": a rev, for only what is new), or open,
+        # close, clear, paper, pen, erase, camera, pdf, print; "boards"
+        # lists the chats that have one. The user's own acts, from the
+        # page or the phone.
         import base64
 
         from . import printers, whiteboard
 
         since = int(body.get("since") or 0)
+        if arg == "boards":
+            return {"boards": whiteboard.boards()}
         try:
-            if arg in ("", "state"):
-                return whiteboard.state(since)
-            if arg == "open":
-                paper = body.get("paper")
-                whiteboard.open_board(None if paper is None else bool(paper),
-                                      by="you")
-            elif arg == "close":
-                whiteboard.close_board(by="you")
-            elif arg == "clear":
-                whiteboard.clear(by="you")
-            elif arg == "paper":
-                whiteboard.paper(bool(body.get("on", True)))
-            elif arg == "pen":
-                whiteboard.pen(body.get("strokes"),
-                               str(body.get("color") or "ink"),
-                               body.get("width") or 2.0)
-            elif arg == "erase":
-                whiteboard.erase(str(body.get("id") or ""),
-                                 last=not body.get("id"))
-            elif arg == "camera":
-                whiteboard.camera(body.get("x"), body.get("y"),
-                                  body.get("zoom"), str(body.get("to") or ""))
-            elif arg == "pdf":
-                title = whiteboard.state().get("title") or "Notes"
-                return {"name": f"{title}.pdf",
-                        "pdf": base64.b64encode(whiteboard.pdf()).decode()}
-            elif arg == "print":
-                # Pressed Print on the page: the user's own ask, so no
-                # second question.
-                used = printers.print_file(str(whiteboard.save_pdf()),
-                                           str(body.get("printer") or ""))
-                return {"printed": used}
-            else:
-                raise ValueError(f"No whiteboard action {arg!r}.")
+            with whiteboard.using(chat_id):
+                return _whiteboard_act(whiteboard, printers, base64, arg,
+                                       body, since)
         except (whiteboard.BoardError, printers.PrinterError) as exc:
             raise ValueError(str(exc)) from None
-        return whiteboard.state(since)
 
     if name == "printers":
         from . import printers

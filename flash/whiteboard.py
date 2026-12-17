@@ -6,14 +6,17 @@ and circles, and moves the view (the camera) to what it is working on. The
 user draws on it with a finger or a mouse. In paper mode the board is a stack
 of letter-size sheets, so what is written can be printed or saved as a PDF.
 
-One board, kept in FLASH_DIR/whiteboard.json. Each change bumps "rev" and
-tells every listener (the web page, the phone), which ask for what is new
-and draw each new item's strokes at pen speed.
+Each chat has its own board, kept in FLASH_DIR/whiteboards/<chat>.json;
+work outside any chat uses one shared board, FLASH_DIR/whiteboard.json.
+Which board a call means is set with using(chat). Each change bumps "rev"
+and tells every listener (the web page, the phone), with the chat, and they
+ask for what is new and draw each new item's strokes at pen speed.
 """
 
 from __future__ import annotations
 
 import contextlib
+import contextvars
 import json
 import threading
 import time
@@ -36,15 +39,48 @@ COLORS = ("ink", "clay", "gray", "blue", "green", "red")
 
 _lock = threading.RLock()
 _listeners: list[Callable[[dict], None]] = []
-_board: Optional[dict] = None
+_boards: dict[str, dict] = {}
+# The chat whose board calls on this thread mean; "" for the shared one.
+_chat: contextvars.ContextVar[str] = contextvars.ContextVar("board_chat", default="")
 
 
 class BoardError(ValueError):
     """Something asked of the board that it cannot do."""
 
 
-def _file() -> Path:
-    return paths.FLASH_DIR / "whiteboard.json"
+def _clean(chat: Any) -> str:
+    """A chat id safe as a file name; anything else means the shared board."""
+
+    text = str(chat or "").strip()
+    return text if text and len(text) <= 80 and all(
+        ch.isalnum() or ch in "-_" for ch in text) else ""
+
+
+@contextlib.contextmanager
+def using(chat: Any):
+    """Calls on this thread meanwhile mean CHAT's board ("" for the shared
+    one)."""
+
+    token = _chat.set(_clean(chat))
+    try:
+        yield
+    finally:
+        _chat.reset(token)
+
+
+def current() -> str:
+    """The chat whose board calls mean now, or "" for the shared one."""
+
+    return _chat.get()
+
+
+def _folder() -> Path:
+    return paths.FLASH_DIR / "whiteboards"
+
+
+def _file(chat: Optional[str] = None) -> Path:
+    key = _chat.get() if chat is None else chat
+    return _folder() / f"{key}.json" if key else paths.FLASH_DIR / "whiteboard.json"
 
 
 def _empty() -> dict:
@@ -55,16 +91,49 @@ def _empty() -> dict:
 
 
 def _load() -> dict:
-    global _board
-    if _board is None:
+    key = _chat.get()
+    board = _boards.get(key)
+    if board is None:
         try:
-            _board = json.loads(_file().read_text(encoding="utf-8"))
-            if not isinstance(_board, dict) or "items" not in _board:
+            board = json.loads(_file().read_text(encoding="utf-8"))
+            if not isinstance(board, dict) or "items" not in board:
                 raise ValueError
         except (OSError, ValueError):
-            _board = _empty()
-        _board.setdefault("cursor", {"x": 0.0, "y": 0.0})
-    return _board
+            board = _empty()
+        board.setdefault("cursor", {"x": 0.0, "y": 0.0})
+        _boards[key] = board
+    return board
+
+
+def exists(chat: Any = None) -> bool:
+    """Whether CHAT (or the board in use) has a board yet."""
+
+    key = _chat.get() if chat is None else _clean(chat)
+    return key in _boards or _file(key).is_file()
+
+
+def boards() -> list[dict]:
+    """The chats that have a board: each {"chat", "title", "rev"}."""
+
+    found: dict[str, dict] = {}
+    with contextlib.suppress(OSError):
+        for path in _folder().glob("*.json"):
+            found[path.stem] = {}
+    for key, board in _boards.items():
+        if key:
+            found[key] = board
+    listed = []
+    for key in sorted(found):
+        board = found[key]
+        if not board:
+            try:
+                board = json.loads(_file(key).read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+        if isinstance(board, dict):
+            listed.append({"chat": key, "title": str(board.get("title") or ""),
+                           "rev": int(board.get("rev") or 0)})
+    return listed
 
 
 def _save() -> None:
@@ -78,7 +147,7 @@ def _save() -> None:
                         encoding="utf-8")
         part.replace(target)
     news = {"type": "whiteboard", "rev": board["rev"],
-            "open": bool(board.get("open")),
+            "chat": _chat.get(), "open": bool(board.get("open")),
             "opened_by": board.get("opened_by", "")}
     for fn in list(_listeners):
         with contextlib.suppress(Exception):
@@ -86,8 +155,8 @@ def _save() -> None:
 
 
 def on_change(fn: Callable[[dict], None]) -> None:
-    """FN(news) each time the board changes: {"type": "whiteboard", "rev",
-    "open", "opened_by"}."""
+    """FN(news) each time a board changes: {"type": "whiteboard", "rev",
+    "chat", "open", "opened_by"}."""
 
     if fn not in _listeners:
         _listeners.append(fn)
@@ -105,7 +174,7 @@ def state(since: int = 0) -> dict:
         items = board["items"]
         newer = [i for i in items if int(i.get("rev", 0)) > since] \
             if since else items
-        return {"rev": board["rev"], "open": board["open"],
+        return {"rev": board["rev"], "chat": _chat.get(), "open": board["open"],
                 "paper": board["paper"], "title": board.get("title", ""),
                 "camera": dict(board["camera"]),
                 "page": {"w": PAGE_W, "h": PAGE_H, "gap": PAGE_GAP},
@@ -131,34 +200,59 @@ def notes_list() -> list[dict]:
 
 
 def read() -> str:
-    """The board as words, for Flash to see what is on it."""
+    """The board for Flash: what is on it and where. Each line has its id
+    and its measured box [left,top to right,bottom] in board points (x
+    right, y down), and each group of notes (g1) and its parts (g1.2) have
+    theirs, so a shape can be drawn around, under or between them."""
 
     board = _load()
-    if not board["items"]:
+    items = board["items"]
+    if not items:
         return "The board is empty."
-    lines = []
     shown = notes_list()
-    for item in board["items"]:
+    lines = []
+    seen_groups: set = set()
+    seen_parts: set = set()
+    for item in items:
         if item.get("cont"):
             continue
+        group = item.get("group")
+        if group and group not in seen_groups:
+            seen_groups.add(group)
+            members = [i for i in items if i.get("group") == group]
+            what = ("notes" if any(i.get("part") or i.get("kind") == "title"
+                                   for i in members) else "writing")
+            lines.append(f"{group} ({what}) {_where(members)}:")
+        part = item.get("part")
+        if group and part and (group, part) not in seen_parts:
+            seen_parts.add((group, part))
+            members = [i for i in items if i.get("group") == group
+                       and i.get("part") == part]
+            lines.append(f"  {group}.{part} (a heading and its points) {_where(members)}")
         text = item.get("text", "")
         if text and shown and shown[0]["text"].startswith(text.rstrip("-")):
             text = shown.pop(0)["text"]
         kind = item.get("kind", "")
-        if kind == "title":
-            lines.append(f"# {text}")
-        elif kind == "heading":
-            lines.append(f"## {text}")
-        elif kind == "point":
-            lines.append(f"- {text}")
-        elif text:
-            lines.append(text)
+        whole = [item]
+        for later in items[items.index(item) + 1:]:
+            if not later.get("cont"):
+                break
+            whole.append(later)
+        where = _where(whole if text else [item])
+        indent = "    " if group else ""
+        if text:
+            lines.append(f"{indent}{item['id']} {kind} {where} {text!r}")
         elif item.get("by") == "you":
-            lines.append(f"[the user drew something, item {item['id']}]")
+            lines.append(f"{indent}{item['id']} drawn by the user {where}")
         else:
-            lines.append(f"[{kind} {item['id']}]")
+            lines.append(f"{indent}{item['id']} {kind} {where}")
     where = "paper" if board["paper"] else "the board"
-    return f"On {where} ({len(board['items'])} items):\n" + "\n".join(lines)
+    room = (f"Paper sheets are {PAGE_W:.0f} wide and {PAGE_H:.0f} tall, "
+            f"{PAGE_GAP:.0f} apart." if board["paper"] else
+            f"Notes run from x 0 to {BOARD_W:.0f}.")
+    return (f"On {where} ({len(items)} items). Boxes are [left,top to "
+            f"right,bottom] in points, x right and y down. {room}\n"
+            + "\n".join(lines))
 
 
 def pages() -> int:
@@ -333,9 +427,11 @@ def write(text: str, color: str = "ink", kind: str = "text") -> str:
             if para.strip():
                 made += _write_lines(para.strip(), kind if kind in SIZES else "text",
                                      color)
+        group = _group(made)
         _follow(0, board["cursor"]["y"])
         _save()
-        return f"Wrote {len(made)} line{'s' if len(made) != 1 else ''}."
+        return (f"Wrote {len(made)} line{'s' if len(made) != 1 else ''} as "
+                f"{group} {_where(made)}.")
 
 
 def notes(title: str = "", sections: Any = None, points: Any = None) -> str:
@@ -362,24 +458,146 @@ def notes(title: str = "", sections: Any = None, points: Any = None) -> str:
         board["open"] = True
         if board["items"]:
             _gap(26)
-        lines = 0
+        made: list[dict] = []
         if title:
             board["title"] = board.get("title") or handwriting.plain(title)[:80]
-            lines += len(_write_lines(str(title).strip(), "title", "ink"))
+            made += _write_lines(str(title).strip(), "title", "ink")
             _gap(16)
+        parts: list[list[dict]] = []
         for heading, items in groups:
+            part: list[dict] = []
             if heading:
-                lines += len(_write_lines(heading, "heading", "clay"))
+                part += _write_lines(heading, "heading", "clay")
                 _gap(4)
             for point in items:
-                lines += len(_write_lines(point, "point", "ink", indent=6,
-                                          bullet=True))
+                part += _write_lines(point, "point", "ink", indent=6,
+                                     bullet=True)
                 _gap(3)
             _gap(14)
+            parts.append(part)
+            made += part
+        group = _group(made)
+        for n, part in enumerate(parts, 1):
+            for item in part:
+                item["part"] = n
         _follow(0, board["cursor"]["y"])
         _save()
-        return (f"Wrote the notes: {len(groups)} part"
-                f"{'s' if len(groups) != 1 else ''}, {lines} lines.")
+        said = [f"Wrote the notes as {group} {_where(made)}"]
+        for n, part in enumerate(parts, 1):
+            if part:
+                said.append(f"{group}.{n} {_where(part)}")
+        return "; ".join(said) + "."
+
+
+def _group(made: list[dict]) -> str:
+    """Mark MADE as one group (one call's notes or writing) and name it."""
+
+    board = _load()
+    name = f"g{int(board.get('groups', 0)) + 1}"
+    board["groups"] = int(board.get("groups", 0)) + 1
+    for item in made:
+        item["group"] = name
+    return name
+
+
+def bounds(items: list[dict]) -> tuple[float, float, float, float]:
+    """The box that holds every stroke of ITEMS: left, top, right, bottom."""
+
+    xs = [p[0] for i in items for s in i.get("strokes", []) for p in s]
+    ys = [p[1] for i in items for s in i.get("strokes", []) for p in s]
+    if not xs:
+        raise BoardError("Those items have nothing drawn.")
+    return min(xs), min(ys), max(xs), max(ys)
+
+
+def _where(items: list[dict]) -> str:
+    if not items:
+        return "[empty]"
+    x0, y0, x1, y1 = bounds(items)
+    return f"[{x0:.0f},{y0:.0f} to {x1:.0f},{y1:.0f}]"
+
+
+def _targets(what: Any) -> list[dict]:
+    """The items WHAT names: item ids (i4), groups (g1), parts of a group's
+    notes (g1.2, its second heading and points), "all", "last" (the last
+    group or item), or words written on the board (a heading names its
+    part)."""
+
+    items = _load()["items"]
+    names = [what] if isinstance(what, str) else list(what or [])
+    found: list[dict] = []
+    for raw in names:
+        name = str(raw or "").strip()
+        low = name.lower()
+        if not name:
+            continue
+        if low in ("all", "everything", "board"):
+            hit = [i for i in items if i.get("kind") not in ("highlight",)]
+        elif low == "last":
+            last = items[-1] if items else None
+            hit = [i for i in items if last and last.get("group")
+                   and i.get("group") == last["group"]] or ([last] if last else [])
+        elif low.startswith("g") and "." in low:
+            group, _, part = low.partition(".")
+            hit = [i for i in items if i.get("group") == group
+                   and str(i.get("part", "")) == part]
+        elif low.startswith("g") and low[1:].isdigit():
+            hit = [i for i in items if i.get("group") == low]
+        elif low.startswith("i") and low[1:].isdigit():
+            hit = [i for i in items if i["id"] == low]
+        else:
+            # Words on the board: the line, or the whole part for a heading,
+            # or the whole notes for their title.
+            line = next((i for i in items if i.get("text")
+                         and low in str(i["text"]).lower()), None)
+            hit = []
+            if line is not None:
+                if line.get("kind") == "heading" and line.get("group"):
+                    hit = [i for i in items if i.get("group") == line["group"]
+                           and i.get("part") == line.get("part")]
+                elif line.get("kind") == "title" and line.get("group"):
+                    hit = [i for i in items if i.get("group") == line["group"]]
+                else:
+                    hit = [line]
+        if not hit:
+            raise BoardError(f"Nothing on the board is {name!r}. Read the "
+                             "board for its ids (like i4), groups (g1) and "
+                             "parts (g1.2).")
+        found += [i for i in hit if i not in found]
+    if not found:
+        raise BoardError("Say what to draw around: ids, groups or words on "
+                         "the board.")
+    return found
+
+
+def _ellipse(cx: float, cy: float, rx: float, ry: float,
+             seed: int) -> list[list[float]]:
+    import math
+    import random
+
+    rnd = random.Random(seed)
+    start = rnd.uniform(0, 6.3)
+    points = []
+    for k in range(57):
+        t = start + 2 * math.pi * k / 54
+        wob = 1 + 0.015 * math.sin(t * 3 + start)
+        points.append([round(cx + rx * wob * math.cos(t), 1),
+                       round(cy + ry * wob * math.sin(t), 1)])
+    return points
+
+
+def _edge(box: tuple, toward: tuple, gap: float) -> list[float]:
+    """Where a line from BOX's middle toward TOWARD leaves BOX, GAP beyond."""
+
+    x0, y0, x1, y1 = box
+    cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+    dx, dy = toward[0] - cx, toward[1] - cy
+    if dx == 0 and dy == 0:
+        return [cx, cy]
+    hw, hh = (x1 - x0) / 2 + gap, (y1 - y0) / 2 + gap
+    t = min(hw / abs(dx) if dx else float("inf"),
+            hh / abs(dy) if dy else float("inf"))
+    return [round(cx + dx * t, 1), round(cy + dy * t, 1)]
 
 
 def _box(x: float, y: float, w: float, h: float) -> list[list[float]]:
@@ -404,28 +622,60 @@ def _circle(x: float, y: float, r: float, seed: int) -> list[list[float]]:
 
 def draw(shape: str, points: Any = None, x: Any = None, y: Any = None,
          w: Any = None, h: Any = None, r: Any = None, color: str = "ink",
-         label: str = "", by: str = "flash") -> str:
-    """A hand-drawn shape: line, arrow, box, circle, path or underline."""
+         label: str = "", by: str = "flash", around: Any = None,
+         between: Any = None, padding: Any = None) -> str:
+    """A hand-drawn shape: line, arrow, box, circle, path, underline or
+    highlight. AROUND names what is on the board (ids, groups, parts or
+    words) and the shape is fitted to its measured bounds: a box or circle
+    enclosing it with PADDING, an underline under it, a highlight behind
+    it. BETWEEN names two things for a line or arrow from one to the other.
+    Without them, coordinates (points, or x, y, w, h, r) place it."""
 
     shape = str(shape or "").strip().lower()
+    if shape in ("rect", "rectangle", "square"):
+        shape = "box"
+    if shape in ("ellipse", "oval", "ring"):
+        shape = "circle"
     num = lambda v, d: float(v) if v not in (None, "") else d  # noqa: E731
+    pad = max(0.0, min(80.0, num(padding, 12.0)))
     with _lock:
         board = _load()
         board["open"] = True
         left, room = _room()
         cx, cy = left, board["cursor"]["y"] + 24
-        seed = _seed(shape + str(points))
+        seed = _seed(shape + str(points) + str(around) + str(between))
         strokes: list = []
+        width, alpha, before = 1.6, None, None
+        target = _targets(around) if around not in (None, "", []) else None
+        box = bounds(target) if target else None
+
+        ends = None
+        if between not in (None, "", []):
+            pair = [between] if isinstance(between, str) else list(between)
+            if len(pair) != 2:
+                raise BoardError("between takes two things: from and to.")
+            a_box, b_box = bounds(_targets(pair[0])), bounds(_targets(pair[1]))
+            a_mid = ((a_box[0] + a_box[2]) / 2, (a_box[1] + a_box[3]) / 2)
+            b_mid = ((b_box[0] + b_box[2]) / 2, (b_box[1] + b_box[3]) / 2)
+            ends = [_edge(a_box, b_mid, 8), _edge(b_box, a_mid, 8)]
+
         if shape in ("line", "arrow", "path", "underline"):
             given = [[float(p[0]), float(p[1])] for p in (points or [])
                      if isinstance(p, (list, tuple)) and len(p) >= 2]
-            if shape == "underline" and len(given) < 2:
+            if ends:
+                given = ends
+            elif shape == "underline" and box:
+                x0, _, x1, y1 = box
+                given = [[x0 - 2, y1 + 5], [x1 + 2, y1 + 6]]
+            elif shape == "underline" and len(given) < 2:
                 last = next((i for i in reversed(board["items"]) if i.get("text")), None)
                 if last is None:
                     raise BoardError("Nothing written to underline.")
-                xs = [p[0] for s in last["strokes"] for p in s]
-                ys = [p[1] for s in last["strokes"] for p in s]
-                given = [[min(xs), max(ys) + 4], [max(xs), max(ys) + 5]]
+                x0, _, x1, y1 = bounds([last])
+                given = [[x0, y1 + 4], [x1, y1 + 5]]
+            elif box and shape in ("line", "arrow") and len(given) < 2:
+                raise BoardError(f"A {shape} next to something needs between "
+                                 "(from and to) or points.")
             if len(given) < 2:
                 raise BoardError(f"A {shape} needs at least two points.")
             strokes.append(handwriting.line(given, seed))
@@ -438,30 +688,67 @@ def draw(shape: str, points: Any = None, x: Any = None, y: Any = None,
                     strokes.append(handwriting.line(
                         [[x1, y1], [x1 + 12 * math.cos(a), y1 + 12 * math.sin(a)]],
                         seed + side, 0.5))
-        elif shape in ("box", "rect", "rectangle"):
-            bx, by_, bw, bh = num(x, cx), num(y, cy), num(w, 200.0), num(h, 90.0)
+        elif shape == "box":
+            if box:
+                x0, y0, x1, y1 = box
+                bx, by_, bw, bh = x0 - pad, y0 - pad, x1 - x0 + 2 * pad, y1 - y0 + 2 * pad
+            else:
+                bx, by_, bw, bh = num(x, cx), num(y, cy), num(w, 200.0), num(h, 90.0)
             strokes.append(handwriting.line(_box(bx, by_, bw, bh), seed))
         elif shape == "circle":
-            rr = num(r, 50.0)
-            strokes.append(_circle(num(x, cx + rr), num(y, cy + rr), rr, seed))
+            if box:
+                # An ellipse through the box's corners holds all of it:
+                # its half-widths are the box's times the square root of 2.
+                x0, y0, x1, y1 = box
+                rx = ((x1 - x0) / 2 + pad) * 1.415
+                ry = ((y1 - y0) / 2 + pad) * 1.415
+                strokes.append(_ellipse((x0 + x1) / 2, (y0 + y1) / 2, rx, ry, seed))
+            else:
+                rr = num(r, 50.0)
+                strokes.append(_circle(num(x, cx + rr), num(y, cy + rr), rr, seed))
+        elif shape == "highlight":
+            if not box:
+                raise BoardError("Say what to highlight with around.")
+            x0, y0, x1, y1 = box
+            # Broad soft strokes, one per line of writing, under the ink.
+            rows = sorted({(round(bounds([i])[1]), round(bounds([i])[3]))
+                           for i in target if i.get("text")}) or [(y0, y1)]
+            width = max(8.0, min(30.0, min(b - a for a, b in rows) + 4))
+            for a_, b_ in rows:
+                mid = (a_ + b_) / 2
+                strokes.append(handwriting.line([[x0 - 4, mid], [x1 + 4, mid]],
+                                                seed + int(mid), 0.3))
+            alpha = 0.28
+            color = color if color != "ink" else "clay"
+            before = min(board["items"].index(i) for i in target)
         else:
             raise BoardError(f"No shape {shape!r}: line, arrow, box, circle, "
-                             "path or underline.")
-        _add(shape, strokes, by=by, color=color, pen=1.6)
+                             "path, underline or highlight.")
+        item = _add(shape, strokes, by=by, color=color, pen=width)
+        if alpha is not None:
+            item["a"] = alpha
+        if before is not None:
+            board["items"].remove(item)
+            board["items"].insert(before, item)
         if label:
-            xs = [p[0] for s in strokes for p in s]
-            ys = [p[1] for s in strokes for p in s]
+            xs = [p[0] for st in strokes for p in st]
+            ys = [p[1] for st in strokes for p in st]
             size = SIZES["text"]
-            text_strokes, _ = handwriting.write(
-                label, min(xs) + 10, (min(ys) + max(ys)) / 2 + size / 2,
-                size, _seed(label))
+            if box and shape in ("box", "circle"):
+                # Beside what it marks, not over it.
+                lx, ly = max(xs) + 12, min(ys) + size + 4
+            else:
+                lx, ly = min(xs) + 10, (min(ys) + max(ys)) / 2 + size / 2
+            text_strokes, _ = handwriting.write(label, lx, ly, size, _seed(label))
             _add("label", text_strokes, by=by, text=handwriting.plain(label),
                  color=color, pen=1.4)
-        bottom = max(p[1] for s in strokes for p in s)
+        bottom = max(p[1] for st in strokes for p in st)
         if bottom > board["cursor"]["y"]:
             board["cursor"] = {"x": 0.0, "y": bottom + 10}
         _save()
-        return f"Drew the {shape}" + (f" with {label!r} in it." if label else ".")
+        place = f" around {_where(target)}" if target and shape != "underline" else ""
+        return (f"Drew the {shape} {item['id']}{place} "
+                f"{_where([item])}" + (f" with {label!r} by it." if label else "."))
 
 
 def pen(strokes: Any, color: str = "ink", width: Any = 2.0) -> dict:
@@ -501,11 +788,9 @@ def camera(x: Any = None, y: Any = None, zoom: Any = None,
         elif to == "top":
             left, room = _room()
             cam.update({"x": left + room / 2, "y": 300.0})
-        elif to.startswith("i") and any(i["id"] == to for i in items):
-            item = next(i for i in items if i["id"] == to)
-            xs = [p[0] for s in item["strokes"] for p in s]
-            ys = [p[1] for s in item["strokes"] for p in s]
-            cam.update({"x": (min(xs) + max(xs)) / 2, "y": (min(ys) + max(ys)) / 2})
+        elif to and to != "top" and items:
+            x0, y0, x1, y1 = bounds(_targets(to))
+            cam.update({"x": (x0 + x1) / 2, "y": (y0 + y1) / 2})
         if x not in (None, ""):
             cam["x"] = float(x)
         if y not in (None, ""):
@@ -525,13 +810,17 @@ def erase(item_id: str = "", last: bool = False) -> str:
         if last:
             if not items:
                 raise BoardError("The board is empty.")
-            gone = items.pop()
-        else:
-            found = [i for i in items if i["id"] == str(item_id)]
-            if not found:
-                raise BoardError(f"No item {item_id!r} on the board.")
-            gone = found[0]
+            # The newest, wherever it sits (a highlight goes under its ink).
+            gone = max(items, key=lambda i: int(str(i["id"])[1:] or 0))
             items.remove(gone)
+        else:
+            found = _targets(str(item_id))
+            for item in found:
+                items.remove(item)
+            if len(found) > 1:
+                _save()
+                return f"Erased {len(found)} items."
+            gone = found[0]
         _save()
         return f"Erased {gone.get('text') or gone['kind']}."
 
@@ -548,6 +837,115 @@ def clear(by: str = "flash") -> str:
             _set_paper(True)
         _save()
         return "Cleared the board."
+
+
+# --- Boards in other chats ---------------------------------------------------------
+
+
+def _read_board(chat: str) -> Optional[dict]:
+    key = _clean(chat)
+    if not key:
+        return None
+    if key in _boards:
+        return _boards[key]
+    try:
+        board = json.loads(_file(key).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return board if isinstance(board, dict) and "items" in board else None
+
+
+def find_boards(query: str, titles: dict, exclude: str = "",
+                limit: int = 5) -> list[dict]:
+    """Other chats' boards that fit QUERY, best first, by the chat's title
+    (TITLES: chat id to title), the board's title and what is written on it.
+    Each {"chat", "chat_title", "title", "lines", "score"}."""
+
+    from .pastchats import stem, terms
+
+    words = terms(query)
+    found = []
+    for entry in boards():
+        chat = entry["chat"]
+        if chat == exclude:
+            continue
+        board = _read_board(chat)
+        if not board or not board.get("items"):
+            continue
+        texts = [str(i.get("text") or "") for i in board["items"]]
+        name = str(titles.get(chat) or "")
+        title = str(board.get("title") or "")
+        heads = [stem(w) for w in re_words(" ".join([name, title]))]
+        body = [stem(w) for w in re_words(" ".join(texts))]
+        score = sum(3 * heads.count(w) + min(body.count(w), 3) for w in words)
+        if words and not score:
+            continue
+        found.append({"chat": chat, "chat_title": name, "title": title,
+                      "lines": sum(1 for t in texts if t), "score": score,
+                      "rev": int(board.get("rev") or 0)})
+    found.sort(key=lambda f: (-f["score"], -f["rev"]))
+    return found[:limit]
+
+
+def re_words(text: str) -> list[str]:
+    import re
+
+    return re.findall(r"[\w'-]+", text.lower())
+
+
+def bring(chat: str) -> str:
+    """A copy of CHAT's board put on the board in use, below what is
+    there, as new groups: changing one never changes the other."""
+
+    source = _read_board(chat)
+    if source is None or not source.get("items"):
+        raise BoardError("That chat has no board, or it is empty.")
+    if _clean(chat) == _chat.get():
+        raise BoardError("That is this chat's own board.")
+    import copy as _copy
+
+    with _lock:
+        board = _load()
+        board["open"] = True
+        theirs = _copy.deepcopy(source["items"])
+        top = min((p[1] for i in theirs for st in i["strokes"] for p in st),
+                  default=0.0)
+        shift = 0.0
+        if board["items"]:
+            _, _, _, bottom = bounds(board["items"])
+            shift = bottom + 60 - top
+            if board["paper"]:
+                shift = _top_of_page(bottom + 60) - top
+        names: dict = {}
+        made = []
+        for item in theirs:
+            item["id"] = f"i{board['next']}"
+            board["next"] = int(board["next"]) + 1
+            item["rev"] = int(board.get("rev", 0)) + 1
+            item["at"] = round(time.time(), 2)
+            item["strokes"] = [[[p[0], round(p[1] + shift, 1)] for p in st]
+                               for st in item["strokes"]]
+            old = item.get("group")
+            if old:
+                if old not in names:
+                    board["groups"] = int(board.get("groups", 0)) + 1
+                    names[old] = f"g{board['groups']}"
+                item["group"] = names[old]
+            board["items"].append(item)
+            made.append(item)
+        if not board.get("title") and source.get("title"):
+            board["title"] = source["title"]
+        _, _, _, bottom = bounds(board["items"])
+        board["cursor"] = {"x": 0.0, "y": bottom + 10}
+        x0, y0, x1, y1 = bounds(made)
+        board["camera"] = {"x": round((x0 + x1) / 2, 1),
+                           "y": round((y0 + y1) / 2, 1),
+                           "zoom": board["camera"].get("zoom", 1.0)}
+        _save()
+        groups = ", ".join(sorted(set(names.values()))) or "loose items"
+        return (f"Brought over {len(made)} items as {groups} {_where(made)}. "
+                "They are a copy: changing them leaves the other chat's "
+                "board as it was.")
 
 
 # --- PDF ------------------------------------------------------------------------
@@ -603,6 +1001,10 @@ def pdf() -> bytes:
 
 def _path(item: dict, stroke: list, dx: float, dy: float, scale: float) -> str:
     r, g, b = _INK.get(item.get("color", "ink"), _INK["ink"])
+    if item.get("a") is not None:
+        # See-through ink on white paper: the colour mixed with the paper.
+        a = float(item["a"])
+        r, g, b = (1 - a + a * r, 1 - a + a * g, 1 - a + a * b)
     pts = [((p[0] - dx) * scale, PAGE_H - (p[1] - dy) * scale) for p in stroke]
     move = f"{pts[0][0]:.1f} {pts[0][1]:.1f} m"
     lines = " ".join(f"{x:.1f} {y:.1f} l" for x, y in pts[1:])
@@ -671,7 +1073,8 @@ SCHEMA = {
         "name": "whiteboard",
         "description": (
             "A whiteboard you and the user share, shown on their phone and "
-            "computer (in voice mode too) and listed on CarPlay. You write "
+            "computer (in voice mode too) and listed on CarPlay. Each chat "
+            "has its own board; this one is this chat's. You write "
             "on it in handwriting, draw, and move the view like a camera "
             "over an endless sheet; the user draws on it too. Use it when "
             "they say 'write this down', 'take notes', 'sketch it', 'put it "
@@ -679,9 +1082,27 @@ SCHEMA = {
             "however messy, into clean notes: a short title, a few headings, "
             "and short points under each (action 'notes'), not their words "
             "as said. Paper mode is a letter-size sheet for printing or a "
-            "PDF. Board coordinates are points, x right, y down; notes run "
-            "760 wide on the board, 504 on paper. Read it to see what is "
-            "there, including what the user drew."
+            "PDF.\n\nDrawing on what is there: never guess coordinates for "
+            "it. Name it with 'around' (and 'between' for an arrow or line "
+            "from one thing to another) and the shape is fitted to where it "
+            "really is. Names: an item's id (i4), a group (g1: one call's "
+            "notes or writing, title included), a part of notes (g1.2: one "
+            "heading and its points), 'last' (what you just wrote), 'all', "
+            "or words written on the board (a heading means its part, the "
+            "title the whole notes). 'Draw a box around it' after notes is "
+            "a box around 'last'; 'circle the second point' is a circle "
+            "around that point's id. Every change says the ids and boxes it "
+            "made, and 'read' lists every item, group and part with its box "
+            "[left,top to right,bottom] in points (x right, y down); read "
+            "first when you are unsure what 'it' is. Use x, y, w, h, r or "
+            "points only for something new in an empty place, such as a "
+            "diagram beside the notes (to the right of their box).\n\n"
+            "Other chats' boards: when the user says 'bring over the board "
+            "from our chat about X', use 'find' with X, then 'bring' with the "
+            "chat id. If more than one fits and it is not clear which they "
+            "mean, ask them which (by chat title) before bringing one. "
+            "Bringing copies it below what is on this board; the other "
+            "chat's board stays as it was."
         ),
         "parameters": {
             "type": "object",
@@ -689,7 +1110,14 @@ SCHEMA = {
                 "action": {"type": "string",
                            "enum": ["open", "close", "notes", "write", "draw",
                                     "camera", "erase", "clear", "paper",
-                                    "read", "pdf", "print"]},
+                                    "read", "pdf", "print", "find",
+                                    "bring"]},
+                "query": {"type": "string",
+                          "description": "find: what the other chat or its "
+                                         "board was about."},
+                "chat": {"type": "string",
+                         "description": "bring: the chat id that find gave, "
+                                        "whose board to copy onto this one."},
                 "title": {"type": "string",
                           "description": "notes: the title; open: the board's name."},
                 "sections": {
@@ -707,7 +1135,24 @@ SCHEMA = {
                 "text": {"type": "string", "description": "write: the words."},
                 "shape": {"type": "string",
                           "enum": ["line", "arrow", "box", "circle", "path",
-                                   "underline"]},
+                                   "underline", "highlight"]},
+                "around": {"type": "array", "items": {"type": "string"},
+                           "description": "draw: what the box, circle, "
+                                          "underline or highlight is for: "
+                                          "ids (i4), groups (g1), parts "
+                                          "(g1.2), 'last', 'all' or words "
+                                          "on the board. Fitted to their "
+                                          "real bounds."},
+                "between": {"type": "array", "items": {"type": "string"},
+                            "minItems": 2, "maxItems": 2,
+                            "description": "draw: an arrow or line from the "
+                                           "first thing to the second, named "
+                                           "as for around; it runs edge to "
+                                           "edge."},
+                "padding": {"type": "number",
+                            "description": "draw: room left between a box or "
+                                           "circle and what it is around; 12 "
+                                           "if left out."},
                 "x": {"type": "number"}, "y": {"type": "number"},
                 "w": {"type": "number"}, "h": {"type": "number"},
                 "r": {"type": "number", "description": "circle: radius."},
@@ -717,8 +1162,11 @@ SCHEMA = {
                 "zoom": {"type": "number",
                          "description": "camera: 1 is actual size."},
                 "to": {"type": "string",
-                       "description": "camera: 'fit', 'top' or an item id."},
-                "id": {"type": "string", "description": "erase: which item."},
+                       "description": "camera: 'fit', 'top', or an item, "
+                                      "group or part (i4, g1, g1.2)."},
+                "id": {"type": "string",
+                       "description": "erase: which item, group or part "
+                                      "(i4, g1, g1.2)."},
                 "on": {"type": "boolean",
                        "description": "paper: on for a sheet, off for the board; "
                                       "open: start on paper."},
@@ -757,7 +1205,10 @@ def tool(**args: Any) -> str:
                         args.get("x"), args.get("y"), args.get("w"),
                         args.get("h"), args.get("r"),
                         str(args.get("color") or "ink"),
-                        str(args.get("label") or ""))
+                        str(args.get("label") or ""),
+                        around=args.get("around"),
+                        between=args.get("between"),
+                        padding=args.get("padding"))
         if action == "camera":
             return camera(args.get("x"), args.get("y"), args.get("zoom"),
                           str(args.get("to") or ""))

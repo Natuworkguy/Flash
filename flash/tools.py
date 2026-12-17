@@ -4792,17 +4792,62 @@ def whiteboard_tool(**args: Any) -> str:
 
     action = str(args.get("action") or "read")
     tool_line(f"Whiteboard({action})")
+    # The board of the chat this turn runs in; a spark's or none, the
+    # shared one.
+    owner = current_owner()
+    chat = "" if owner.startswith("spark:") else owner
     if action == "print":
         try:
-            saved = whiteboard.save_pdf()
+            with whiteboard.using(chat):
+                saved = whiteboard.save_pdf()
         except OSError as exc:
             result = f"Error: could not save the board to print: {exc}"
             tool_result(result, style=ERROR)
             return result
         return print_tool(path=str(saved), printer=str(args.get("printer") or ""))
-    result = whiteboard.tool(**args)
+    if action in ("find", "bring"):
+        result = _whiteboard_elsewhere(whiteboard, action, chat, args)
+    else:
+        with whiteboard.using(chat):
+            result = whiteboard.tool(**args)
     tool_result(result, style=ERROR if result.startswith("Error") else DIM)
     return result
+
+
+def _whiteboard_elsewhere(whiteboard, action: str, chat: str, args: dict) -> str:
+    """find: other chats' boards that fit; bring: one copied onto this
+    chat's board."""
+
+    from . import pastchats
+
+    titles = {}
+    try:
+        for cid, _, title, *_ in pastchats._chats():
+            titles[cid] = title
+    except Exception:  # nosec B110 - titles only help the search
+        pass
+    if action == "find":
+        query = str(args.get("query") or args.get("text") or "")
+        found = whiteboard.find_boards(query, titles, exclude=chat)
+        if not found:
+            return ("No other chat has a board that fits."
+                    if query else "No other chat has a board.")
+        lines = [f"{n}. chat {f['chat']}: {f['chat_title'] or 'untitled chat'}"
+                 + (f", board {f['title']!r}" if f["title"] else "")
+                 + f" ({f['lines']} lines)" for n, f in enumerate(found, 1)]
+        return ("Boards in other chats, best fit first. Bring one with "
+                "action 'bring' and its chat id; ask which if it is not "
+                "clear:\n" + "\n".join(lines))
+    source = str(args.get("chat") or "").strip()
+    if not source:
+        return "Error: say which chat's board to bring (its id, from find)."
+    if not chat:
+        return "Error: this is not a chat, so there is no board here to bring it to."
+    try:
+        with whiteboard.using(chat):
+            return whiteboard.bring(source)
+    except whiteboard.BoardError as exc:
+        return f"Error: {exc}"
 
 
 def clock_tool(**args: Any) -> str:
