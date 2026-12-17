@@ -8140,6 +8140,29 @@ GAMES = {
 }
 
 
+
+def _for_phones(film: str) -> str:
+    """A playthrough as an MP4 beside its WebM when ffmpeg is here: an
+    iPhone plays no WebM, and every browser plays both. The WebM when
+    there is no ffmpeg or it fails."""
+
+    import shutil
+
+    found = shutil.which("ffmpeg")
+    if not found or not film.endswith(".webm"):
+        return film
+    out = film[: -len(".webm")] + ".mp4"
+    try:
+        subprocess.run(  # nosec B603 -- ffmpeg, with arguments
+            [found, "-hide_banner", "-nostdin", "-y", "-loglevel", "error",
+             "-i", film, "-c:v", "libx264", "-pix_fmt", "yuv420p",
+             "-movflags", "+faststart", "-an", out],
+            check=True, timeout=180, capture_output=True)
+    except (OSError, subprocess.SubprocessError):
+        return film
+    return out if Path(out).is_file() and Path(out).stat().st_size else film
+
+
 def play_realtime(policy: str = "", seconds: Any = 20, until: str = "",
                   canvas: str = "", start_keys: Any = None,
                   attempts: Any = 1, died: str = "",
@@ -8183,7 +8206,7 @@ def play_realtime(policy: str = "", seconds: Any = 20, until: str = "",
     # The user gets the playthrough to watch, beside the chat.
     for line in said.splitlines():
         if line.startswith("Recording: "):
-            film = line[len("Recording: "):]
+            film = _for_phones(line[len("Recording: "):])
             if tool_file(film):
                 said += "\nThe recording was sent to the user's screen."
             else:
@@ -8231,7 +8254,7 @@ def _play_live(policy: str, seconds: Any, until: str, canvas: str,
 
             tool_say(line[len("Said in the chat: "):])
         if line.startswith("Recording: "):
-            film = line[len("Recording: "):]
+            film = _for_phones(line[len("Recording: "):])
             if tool_file(film):
                 said += "\nThe recording was sent to the user's screen."
     return _page_report(said)
