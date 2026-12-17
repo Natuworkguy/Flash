@@ -265,7 +265,7 @@ Every program the extension runs is handed them: all of them as a JSON
 object in `FLASH_SETTINGS`, and each one in `FLASH_SETTING_<ID>` (the id
 in capitals), `1` or `0` for a switch. They are kept in
 `~/.flash/extension-settings`, so updating the extension keeps them;
-removing it drops them. Up to 24 settings.
+removing it drops them. As many settings as it needs.
 
 A changed setting is said at once to everything listening on the event
 stream, as `{"type": "extension-setting", "name", "id", "value"}`, so a

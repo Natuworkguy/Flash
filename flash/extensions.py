@@ -152,7 +152,6 @@ SETTING_TYPES = ("switch", "text", "number", "select", "button")
 BUTTON_TIMEOUT = 600
 BUTTON_OUTPUT = 20000
 SETTING_ID_RE = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
-MAX_SETTINGS = 24
 MAX_OPTIONS = 24
 SETTING_CHARS = 500
 # A text setting can ask for more room ("max" on a text setting: an
@@ -1308,9 +1307,6 @@ def load(root: Path) -> Extension:
         _setting(entry, index, root)
         for index, entry in enumerate(_entries(manifest, "settings"))
     ]
-    if len(settings) > MAX_SETTINGS:
-        raise ExtensionError(
-            f"{len(settings)} settings; the most is {MAX_SETTINGS}")
     _unique([s.id for s in settings], "setting")
 
     speaker = None

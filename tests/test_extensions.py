@@ -1510,3 +1510,10 @@ def test_a_button_needs_its_program(tmp_path):
     }, {"p.md": "hi"})
     with pytest.raises(ExtensionError):
         extensions.load(folder)
+
+
+def test_an_extension_can_have_as_many_settings_as_it_needs(tmp_path):
+    settings = [{"id": f"s{i}", "label": f"Setting {i}"} for i in range(40)]
+    folder = make(tmp_path / "many", {"name": "many", "prompt": "p.md",
+                                      "settings": settings}, {"p.md": "hi"})
+    assert len(extensions.load(folder).settings) == 40
