@@ -8095,6 +8095,15 @@ def command(session: Session, body: dict, browser: str = "") -> dict:
         session.hub.publish({"type": "chats", "chat": chat.id})
         return {"model": model}
 
+    if name == "music" and arg == "heard":
+        # The robot started playing what it was sent, VALUE seconds ago:
+        # the player's clock runs from that very moment.
+        from . import player as own_player
+
+        with contextlib.suppress(TypeError, ValueError):
+            own_player.heard("", float(body.get("value") or 0))
+        return {"said": ""}
+
     if name == "music" and arg in ("hold", "release"):
         # A robot spoken to while it plays music holds it, and lets it go
         # when the talk is over (a pause asked for meanwhile stays).
@@ -8138,8 +8147,9 @@ def command(session: Session, body: dict, browser: str = "") -> dict:
                 if target is None:
                     raise ValueError("Pick where it plays.")
                 said = own_player.move(*target)
-            elif arg in ("pause", "resume", "stop", "previous", "volume"):
-                said = own_player.control(arg, int(body.get("value") or 0))
+            elif arg in ("pause", "resume", "stop", "previous", "next",
+                         "volume", "seek"):
+                said = own_player.control(arg, float(body.get("value") or 0))
             else:
                 raise ValueError(f"Unknown music control {arg!r}.")
         except own_player.PlayerError as exc:
@@ -11457,6 +11467,7 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.close_connection = True
         ran_out = False
+        first = True
         try:
             while True:
                 piece = process.stdout.read(8192)
@@ -11464,6 +11475,10 @@ class Handler(BaseHTTPRequestHandler):
                     ran_out = process.wait(timeout=5) == 0
                     break
                 self.wfile.write(piece)
+                if first:
+                    # Sound is on its way: the player's clock starts.
+                    first = False
+                    player.flowing(key)
         except (OSError, subprocess.SubprocessError):
             pass
         finally:

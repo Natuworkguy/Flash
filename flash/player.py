@@ -184,15 +184,45 @@ def _youtube(query: str) -> Optional[dict]:
     from . import music
 
     found = music.find_youtube(query)
+    # Its sound's address, then what the player shows: the song's name, who
+    # made it, how long it is and its cover.
     done = subprocess.run(  # nosec B603 -- yt-dlp, with a link it was given
-        [*tool, "-f", "bestaudio", "-g", "--no-playlist", found["url"]],
+        [*tool, "-f", "bestaudio", "--no-playlist", "--print", "urls",
+         "--print", "%(track,title)s", "--print",
+         "%(artist,creator,uploader)s", "--print", "duration", "--print",
+         "thumbnail", found["url"]],
         capture_output=True, text=True, encoding="utf-8", errors="replace",
         timeout=TIMEOUT * 2, check=False)
-    link = (done.stdout or "").strip().splitlines()
-    if done.returncode or not link:
+    lines = (done.stdout or "").strip().splitlines()
+    if done.returncode or not lines or not lines[0].startswith("http"):
         raise PlayerError(f"YouTube's sound for {found['title']} could not "
                           "be read.")
-    return {"title": found["title"], "src": link[0], "live": False}
+    said = [line if line not in ("NA", "None") else "" for line in lines[1:5]]
+    said += [""] * (4 - len(said))
+    title, artist, length, art = said
+    try:
+        duration = float(length)
+    except ValueError:
+        duration = 0.0
+    return {"title": title or found["title"], "src": lines[0], "live": False,
+            "id": found.get("id", ""), "artist": artist,
+            "duration": duration, "art": art if art.startswith("https://")
+            else ""}
+
+
+def _mix(video: str) -> list[str]:
+    """The songs YouTube plays after VIDEO (its mix), by id."""
+
+    tool = ytdlp()
+    if not tool or not video:
+        return []
+    done = subprocess.run(  # nosec B603 -- yt-dlp, with the song's own mix
+        [*tool, "--flat-playlist", "--print", "id", "--playlist-end", "25",
+         f"https://www.youtube.com/watch?v={video}&list=RD{video}"],
+        capture_output=True, text=True, encoding="utf-8", errors="replace",
+        timeout=TIMEOUT * 2, check=False)
+    return [line.strip() for line in (done.stdout or "").splitlines()
+            if re.fullmatch(r"[\w-]{11}", line.strip())]
 
 
 def find(query: str, service: str = "") -> dict:
@@ -432,10 +462,42 @@ def _elapsed() -> float:
     with _lock:
         if not _now or _now.get("live"):
             return 0.0
-        if _now.get("paused"):
+        if _now.get("paused") or _now.get("waiting"):
+            # Paused, or not heard yet: it is where it will start.
             return _now.get("offset", 0.0)
         return _now.get("offset", 0.0) + time.monotonic() - _now.get(
             "started", time.monotonic())
+
+
+def heard(key: str = "", seconds: float = 0.0) -> None:
+    """The sound is being heard now, SECONDS into what started at the
+    offset (ffmpeg's own count, or the robot's): the clock runs from there,
+    so moving it elsewhere carries on from the very spot."""
+
+    with _lock:
+        if not _now or (key and key != _now.get("key")) or _now.get("paused"):
+            return
+        if not key and _now.get("out") != "bot":
+            return  # only the robot says so without the key
+        _now["waiting"] = False
+        _now["started"] = time.monotonic() - max(0.0, float(seconds))
+
+
+def _follow(process: subprocess.Popen, key: str) -> None:
+    """ffmpeg's progress as it plays to the speakers: how far it is."""
+
+    def read() -> None:
+        with contextlib.suppress(Exception):
+            for line in process.stdout:  # type: ignore[union-attr]
+                name, _, value = line.decode(errors="ignore").partition("=")
+                if name.strip() != "out_time_us":
+                    continue
+                with contextlib.suppress(ValueError):
+                    played = int(value.strip()) / 1e6
+                    if played > 0:
+                        heard(key, played)
+
+    threading.Thread(target=read, daemon=True, name="player-clock").start()
 
 
 def stream(key: str, form: str) -> Optional[subprocess.Popen]:
@@ -446,9 +508,14 @@ def stream(key: str, form: str) -> Optional[subprocess.Popen]:
         if not _now or not key or _now.get("paused") or not secrets.\
                 compare_digest(key, _now.get("key", "")):
             return None
-        # The robot starts from where it was told to: time runs from now.
+        # The robot starts from where it was told to (a robot coming back
+        # for more carries on from where it got to). The clock waits for
+        # the sound to reach it.
+        if _now.get("streamed"):
+            _now["offset"] = _elapsed()
+        _now["streamed"] = True
+        _now["waiting"] = True
         src, offset = _now["src"], _now.get("offset", 0.0)
-        _now["started"] = time.monotonic()
         live = _now.get("live")
     if src.startswith("app:"):
         process = _app_stream(src[4:]) if form == "pcm" else None
@@ -477,13 +544,26 @@ def stream(key: str, form: str) -> Optional[subprocess.Popen]:
     return process
 
 
+def flowing(key: str) -> None:
+    """The first sound left for the robot: it plays once it has a second
+    of it, so the clock starts then (the robot says exactly when, if its
+    firmware knows how)."""
+
+    with _lock:
+        if _now and key == _now.get("key") and _now.get("waiting"):
+            _now["waiting"] = False
+            _now["started"] = time.monotonic() + 0.15
+
+
 def finished(key: str, ran_out: bool) -> None:
     """A stream to Flash Bot ended: RAN_OUT (the song is over), it is done."""
 
     with _lock:
-        if ran_out and _now and _now.get("key") == key and \
-                not _now.get("paused") and _now.get("out") == "bot":
-            _now.clear()
+        if not (ran_out and _now and _now.get("key") == key and
+                not _now.get("paused") and _now.get("out") == "bot"):
+            return
+        _now.clear()
+    _announce(True)  # over: every player puts itself away
 
 
 def _app_start() -> None:
@@ -526,14 +606,18 @@ def _app_start() -> None:
         argv += ["-i", src, "-vn"]
         if volume is not None:
             argv += ["-af", f"volume={max(0, int(volume)) / 100:.2f}"]
-        argv += ["-f", "audiotoolbox", "-"]
+        # Its progress says how far it has played, so the spot is exact.
+        argv += ["-progress", "pipe:1", "-nostats", "-f", "audiotoolbox", "-"]
         process = subprocess.Popen(  # nosec B603 -- ffmpeg, a found source
-            argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+            argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL, start_new_session=True)
+        _now["waiting"] = True
+        _follow(process, _now.get("key", ""))
         time.sleep(0.4)
         if process.poll() is None:
             _now["app"] = process
             return
+        _now["waiting"] = False
         # This ffmpeg can't play to the speakers: the Music app does.
     if sys.platform == "darwin":
         from . import media
@@ -564,12 +648,21 @@ def _start() -> None:
     _now["started"] = time.monotonic()
     _now["paused"] = False
     _now["held"] = False
+    _now["waiting"] = False
+    _now.pop("streamed", None)
     out = _now["out"]
     if _now.get("from_app"):
         _app_say(_now["from_app"], "play")
     if out == "bot":
+        _now["waiting"] = True  # until the robot has the sound
         data: dict[str, Any] = {"path": stream_path("pcm"), "rate": RATE,
-                                "title": _now["title"]}
+                                "title": _now["title"],
+                                "artist": _now.get("artist", ""),
+                                "position": round(_now.get("offset", 0.0), 1),
+                                "duration": float(_now.get("duration") or 0),
+                                "next": bool(_now.get("id")),
+                                "seek": not _now.get("live") and bool(
+                                    _now.get("duration"))}
         if _now.get("volume") is not None:
             data["volume"] = _now["volume"]
         _signal("music", **data)
@@ -645,6 +738,7 @@ def play(found: dict, out: str, device: str = "",
         _now.clear()
         _now.update(title=found["title"], src=found["src"],
                     live=bool(found.get("live")), offset=0.0)
+        _now.update({k: found[k] for k in SHOWN if found.get(k)})
         if found.get("app"):
             _now["from_app"] = found["app"]
         if volume is not None:
@@ -655,7 +749,9 @@ def play(found: dict, out: str, device: str = "",
         except Exception:
             _now.clear()
             raise
-        return f"Playing {found['title']} on {_where()}."
+        said = f"Playing {found['title']} on {_where()}."
+    _announce()
+    return said
 
 
 def playing() -> bool:
@@ -667,23 +763,41 @@ def playing() -> bool:
                 app.poll() is not None:
             _now.clear()  # it played to its end
             return False
+        length = float(_now.get("duration") or 0)
+        if app is None and length and not _now.get("paused") and \
+                _elapsed() > length + 3:
+            _halt()
+            _now.clear()  # played to its end elsewhere (on Flash Bot)
+            return False
         return True
 
 
 def now() -> dict:
-    """What Flash plays itself now: {title, where, out, device, paused,
-    held, live, volume}, or {}."""
+    """What Flash plays itself now, or {} (fields in docs/NOW_PLAYING.md)."""
 
     if not playing():
         return {}
     with _lock:
+        length = float(_now.get("duration") or 0)
+        live = bool(_now.get("live"))
         return {"title": _now.get("title", ""), "where": _where(),
                 "out": _now.get("out", ""),
                 "device": _now.get("device", ""),
                 "paused": bool(_now.get("paused")),
                 "held": bool(_now.get("held")),
-                "live": bool(_now.get("live")),
-                "volume": int(_now.get("volume", 70))}
+                "live": live,
+                "volume": int(_now.get("volume", 70)),
+                "artist": _now.get("artist", ""),
+                "art": _now.get("art", ""),
+                "position": round(min(_elapsed(), length) if length
+                                  else _elapsed(), 1),
+                "duration": length,
+                "can_seek": not live and length > 0 and
+                not _now.get("from_app"),
+                "has_next": bool(_now.get("id")) and not live,
+                "has_previous": not live,
+                # When POSITION was true (seconds since 1970), to count on.
+                "at": round(time.time(), 2)}
 
 
 def can_play_here() -> str:
@@ -725,13 +839,53 @@ def move(out: str, device: str = "", speakers: Optional[list] = None) -> str:
         _aim(out, device, speakers)
         if not _now.get("paused"):
             _start()
-        return f"{_now['title']} is playing on {_where()} now."
+        said = f"{_now['title']} is playing on {_where()} now."
+    _announce(True)
+    return said
 
 
 def control(action: str, value: Any = 0) -> str:
-    """pause, resume, stop or volume (VALUE, 0-100) for what Flash plays
-    itself; "hold" and "release" for a robot that was spoken to."""
+    """pause, resume, stop, previous, next, seek (VALUE, seconds) or volume
+    (VALUE, 0-100) for what Flash plays itself; "hold" and "release" for a
+    robot that was spoken to. Everyone showing it hears what changed."""
 
+    if action == "next":
+        return next_song()
+    was_bot = _now.get("out") == "bot"
+    said = _control(action, value)
+    _announce(was_bot)
+    return said
+
+
+def _announce(to_bot: bool = False) -> None:
+    """What plays now, to every page and paired app ("now-playing"), and to
+    the robot it plays on, for its screen ("music-state")."""
+
+    if publish is None:
+        return
+    shown = now()
+    with contextlib.suppress(Exception):
+        publish({"type": "now-playing", "now": shown})
+    if to_bot or shown.get("out") == "bot":
+        # Played elsewhere now (or stopped): the robot puts its player away.
+        mine = shown if shown.get("out") == "bot" else {}
+        with contextlib.suppress(PlayerError):
+            _signal("music-state", **_for_bot(mine))
+
+
+def _for_bot(shown: dict) -> dict:
+    """What the robot's screen shows of SHOWN: short names, no addresses."""
+
+    return {"title": shown.get("title", ""), "artist": shown.get("artist", ""),
+            "position": shown.get("position", 0),
+            "duration": shown.get("duration", 0),
+            "paused": shown.get("paused", False),
+            "volume": shown.get("volume", 70),
+            "next": shown.get("has_next", False),
+            "seek": shown.get("can_seek", False)}
+
+
+def _control(action: str, value: Any = 0) -> str:
     with _lock:
         if not playing():
             raise PlayerError("Flash isn't playing anything itself.")
@@ -785,12 +939,72 @@ def control(action: str, value: Any = 0) -> str:
                 _halt()
                 _start()
             return f"Volume {level}."
-        if action == "previous":
+        if action in ("previous", "seek"):
             if _now.get("live"):
                 return "A station plays live: there is no start to go to."
+            if action == "previous" and _elapsed() < 4 and _history:
+                return _switch(_history.pop(), remember=False)
+            length = float(_now.get("duration") or 0)
+            to = 0.0 if action == "previous" else max(0.0, float(value or 0))
+            if length:
+                to = min(to, max(0.0, length - 1))
             _halt()
-            _now["offset"] = 0.0
+            _now["offset"] = to
             if not _now.get("paused"):
                 _start()
-            return f"{_now['title']} from the start."
+            if action == "previous":
+                return f"{_now['title']} from the start."
+            return f"{_now['title']} from {int(to) // 60}:{int(to) % 60:02d}."
         raise PlayerError("One song plays at a time: play another.")
+
+
+# What a song brings that the player shows, kept while it plays.
+SHOWN = ("id", "artist", "duration", "art", "mix")
+# The songs played before this one (by previous and next), newest last.
+_history: list[dict] = []
+# Kept about where it plays, from one song to the next.
+_PLACE = ("out", "device", "ext", "robot_name", "speakers", "volume")
+
+
+def next_song() -> str:
+    """The song YouTube plays after this one (its mix), in the same place.
+    Looked up without holding the player, so it answers meanwhile."""
+
+    with _lock:
+        if not playing():
+            raise PlayerError("Flash isn't playing anything itself.")
+        video, mix = _now.get("id", ""), list(_now.get("mix") or [])
+        if not video or _now.get("live"):
+            raise PlayerError("One song plays at a time: play another.")
+        heard = {f.get("id") for f in _history} | {video}
+    mix = mix or _mix(video)
+    after = [v for v in mix if v not in heard]
+    if not after:
+        raise PlayerError("YouTube has nothing more after this one.")
+    found = _youtube(f"https://www.youtube.com/watch?v={after[0]}")
+    found["mix"] = mix
+    with _lock:
+        if not playing() or _now.get("id") != video:
+            return "Something else is playing now."
+        said = _switch(found)
+    _announce()
+    return said
+
+
+def _switch(found: dict, remember: bool = True) -> str:
+    """Another song in place of this one, in the same place."""
+
+    with _lock:
+        if remember:
+            _history.append({k: _now.get(k) for k in (
+                "title", "src", "live", *SHOWN) if _now.get(k) is not None})
+            del _history[:-20]
+        place = {k: _now[k] for k in _PLACE if k in _now}
+        _halt()
+        _now.clear()
+        _now.update(place)
+        _now.update(title=found["title"], src=found["src"],
+                    live=bool(found.get("live")), offset=0.0)
+        _now.update({k: found[k] for k in SHOWN if found.get(k)})
+        _start()
+        return f"Playing {found['title']} on {_where()}."

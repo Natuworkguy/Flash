@@ -2471,16 +2471,45 @@ body.page-projects #dock, body.page-settings #dock, body.page-tool #dock { displ
 #music-bar.playing .music-said { color: var(--accent); }
 #music-bar .music-volume { width: 90px; accent-color: var(--accent); }
 @media (max-width: 520px) { #music-bar .music-volume { display: none; } }
-#own-music { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 0 auto 8px; max-width: var(--col, 760px); padding: 8px 10px; border: 1px solid var(--border); border-radius: 14px; background: var(--surface); animation: rise 0.25s var(--ease) both; }
+/* What Flash plays itself, floating at the top like a call with a spark:
+   wherever it plays (this computer, Flash Bot, AirPlay). */
+#own-music { position: fixed; top: 12px; left: 0; right: 0; margin: 0 auto; z-index: 58; width: min(620px, calc(100vw - 32px)); display: grid; grid-template-columns: auto 1fr auto; align-items: center; column-gap: 12px; row-gap: 8px; padding: 10px 12px 10px 10px; border-radius: 20px; border: 1px solid var(--border-strong, var(--border)); background: color-mix(in srgb, var(--surface) 92%, transparent); backdrop-filter: blur(18px) saturate(1.4); -webkit-backdrop-filter: blur(18px) saturate(1.4); box-shadow: var(--shadow-lg, 0 8px 30px rgba(0,0,0,.18)); animation: rise-far 0.45s var(--ease) both; }
 #own-music[hidden] { display: none; }
-#own-music .music-what { flex: 1 1 160px; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-#own-music .music-title { font-size: 13.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#own-music .music-said { font-size: 12px; color: var(--text-3); }
-#own-music.playing .music-said { color: var(--accent); }
-#own-music .music-keys { display: flex; align-items: center; gap: 6px; }
-#own-music .music-volume { width: 90px; accent-color: var(--accent); }
-#own-music .music-out { max-width: 160px; }
-@media (max-width: 520px) { #own-music .music-volume { display: none; } }
+body:has(#call-elsewhere:not([hidden])) #own-music { top: 64px; }
+#own-music .om-art { grid-row: span 2; width: 52px; height: 52px; border-radius: 12px; overflow: hidden; background: color-mix(in srgb, var(--accent) 14%, var(--bg)); color: var(--accent); display: grid; place-items: center; flex: none; }
+#own-music .om-art img { width: 100%; height: 100%; object-fit: cover; display: block; }
+#own-music .om-art svg { width: 22px; height: 22px; }
+#own-music .om-words { min-width: 0; display: flex; flex-direction: column; gap: 2px; line-height: 1.25; }
+#own-music .om-title { font-size: 14px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#own-music .om-sub { font-size: 12px; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#own-music .om-keys { display: flex; align-items: center; gap: 4px; }
+#own-music .om-keys .icon-btn { width: 32px; height: 32px; border-radius: 50%; }
+#own-music .om-keys .icon-btn[hidden] { display: none; }
+#own-music .om-play { width: 38px !important; height: 38px !important; background: var(--text); color: var(--bg); }
+#own-music .om-play:hover { background: color-mix(in srgb, var(--text) 85%, var(--bg)); }
+#own-music .om-row { grid-column: 2 / 4; display: flex; align-items: center; gap: 10px; min-width: 0; }
+#own-music .om-seek { flex: 1; display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 11.5px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+#own-music .om-seek[hidden] { display: none; }
+#own-music .om-live { flex: 1; font-size: 12px; color: var(--text-3); }
+#own-music input[type=range] { -webkit-appearance: none; appearance: none; height: 4px; border-radius: 999px; background: linear-gradient(to right, var(--accent) var(--fill, 0%), var(--border) var(--fill, 0%)); cursor: pointer; margin: 0; }
+#own-music input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 12px; height: 12px; border-radius: 50%; background: var(--text); border: none; box-shadow: 0 1px 3px rgba(0,0,0,.3); }
+#own-music input[type=range]::-moz-range-thumb { width: 12px; height: 12px; border-radius: 50%; background: var(--text); border: none; }
+#own-music .om-bar { flex: 1; min-width: 60px; }
+#own-music .om-vol { display: flex; align-items: center; gap: 6px; color: var(--text-3); }
+#own-music .om-vol svg { width: 16px; height: 16px; flex: none; }
+#own-music .om-vol input { width: 72px; }
+#own-music .om-out { position: relative; flex: none; }
+#own-music .om-out > button { display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border-radius: 999px; border: 1px solid var(--border); background: var(--surface-2, var(--bg)); color: var(--text-2); font: inherit; font-size: 12px; cursor: pointer; max-width: 170px; }
+#own-music .om-out > button:hover { color: var(--text); border-color: var(--border-strong, var(--border)); }
+#own-music .om-out > button span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#own-music .om-out > button svg { width: 13px; height: 13px; flex: none; }
+#own-music .om-menu { position: absolute; top: calc(100% + 8px); right: 0; min-width: 200px; display: flex; flex-direction: column; gap: 2px; padding: 6px; border-radius: 14px; border: 1px solid var(--border-strong, var(--border)); background: var(--surface); box-shadow: var(--shadow-lg, 0 8px 30px rgba(0,0,0,.18)); z-index: 2; }
+#own-music .om-menu[hidden] { display: none; }
+#own-music .om-menu button { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border: 0; border-radius: 9px; background: none; color: var(--text); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+#own-music .om-menu button:hover { background: var(--surface-2, var(--bg)); }
+#own-music .om-menu button svg { width: 14px; height: 14px; color: var(--accent); flex: none; }
+#own-music .om-menu button .om-tick { width: 14px; flex: none; }
+@media (max-width: 560px) { #own-music .om-vol { display: none; } #own-music .om-keys .om-prev { display: none; } }
 .other-keeper .auto-takeover { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--text-3); cursor: pointer; }
 .email-form .field > span i { font-style: normal; color: var(--text-3); font-weight: 400; }
 .email-form-title { font-size: 14px; font-weight: 600; margin: 0 0 12px; }
@@ -5473,7 +5502,7 @@ html.mac-app:not(.mac-full) :is(#call-elsewhere, #public-banner, .sc-wrap.mini .
         <div class="shell"><div class="glow" aria-hidden="true"></div>
         <div id="timer-bar" hidden aria-label="Timers and alarms" aria-live="polite"></div>
         <div id="music-bar" hidden aria-label="Music"><span class="music-art"><span id="music-frame"></span></span><span class="music-what"><b class="music-title"></b><small class="music-said">Flash's player</small></span><button type="button" class="icon-btn music-toggle" aria-label="Pause"></button><input type="range" class="music-volume" min="0" max="100" value="70" aria-label="Volume"><button type="button" class="icon-btn music-close" aria-label="Stop"></button></div>
-        <div id="own-music" hidden aria-label="Music Flash plays"><span class="music-what"><b class="music-title"></b><small class="music-said"></small></span><span class="music-keys"><button type="button" class="icon-btn music-previous" aria-label="From the start"></button><button type="button" class="icon-btn music-toggle" aria-label="Pause"></button><input type="range" class="music-volume" min="0" max="100" value="70" aria-label="Volume"><select class="music-out" aria-label="Play on"></select><button type="button" class="icon-btn music-close" aria-label="Stop"></button></span></div>
+        <div id="own-music" hidden role="region" aria-label="Now playing"><span class="om-art"></span><span class="om-words"><b class="om-title"></b><small class="om-sub"></small></span><span class="om-keys"><button type="button" class="icon-btn om-prev" aria-label="Previous" data-tip="Previous"></button><button type="button" class="icon-btn om-play" aria-label="Pause"></button><button type="button" class="icon-btn om-next" aria-label="Next" data-tip="Next"></button><button type="button" class="icon-btn om-close" aria-label="Stop" data-tip="Stop"></button></span><span class="om-row"><span class="om-seek"><span class="om-at">0:00</span><input type="range" class="om-bar" min="0" max="100" step="1" value="0" aria-label="Where in the song"><span class="om-len">0:00</span></span><span class="om-live" hidden>Live</span><span class="om-vol"><span class="om-vol-icon"></span><input type="range" min="0" max="100" value="70" aria-label="Volume"></span><span class="om-out"><button type="button" aria-haspopup="menu" aria-label="Play on"></button><span class="om-menu" role="menu" hidden></span></span></span></div>
         <form id="composer" autocomplete="off">
           <div id="tray" hidden aria-label="Attached"></div>
           <textarea id="input" rows="1" placeholder="Message Flash" aria-label="Message Flash"></textarea>
@@ -25319,8 +25348,9 @@ async function musicIntent(said) {
   const step = 15;
   const mine = { pause: "pause", resume: "resume", next: "next", louder: "volume", quieter: "volume" }[said];
   const level = said === "louder" ? music.volume + step : music.volume - step;
-  if (music.title && musicDo(mine, level)) { toast(said === "pause" ? "Paused" : said === "resume" ? "Playing" : `Volume ${music.volume}`); return; }
-  try { const r = await command("music", said, null); toast(r.said); } catch (error) { showFailure(error); }
+  // The player shows what changed: no note, unless it couldn't.
+  if (music.title && musicDo(mine, level)) return;
+  try { await command("music", said, null); refreshOwnMusic(); } catch (error) { showFailure(error); }
 }
 
 function onMusic(event) {
@@ -25334,58 +25364,134 @@ $("#music-bar .music-close").innerHTML = icon("x");
 $("#music-bar .music-volume").oninput = (e) => musicDo("volume", e.target.value);
 
 // What Flash plays itself (on this computer with no window, on Flash Bot
-// or AirPlay): shown with its own controls, and moved from here.
-const ownMusic = { now: {}, outputs: [], timer: 0 };
+// or AirPlay): floating at the top with its controls, kept current by the
+// "now-playing" news every page hears, and moved from here.
+const ownMusic = { now: {}, at: 0, outputs: [], timer: 0, tick: 0, seeking: false, volumeTimer: 0 };
 
-async function drawOwnMusic() {
-  const bar = $("#own-music");
-  let now = {};
-  try { now = (await command("music-now", "", null)).now || {}; } catch { now = {}; }
-  ownMusic.now = now;
-  bar.hidden = !now.title;
-  if (!now.title) return;
-  bar.querySelector(".music-title").textContent = now.title;
-  bar.querySelector(".music-said").textContent = now.held ? "Listening…" : `${now.paused ? "Paused" : "Playing"} on ${now.where || "this computer"}`;
-  const toggle = bar.querySelector(".music-toggle");
-  toggle.innerHTML = icon(now.paused ? "play" : "pause");
-  toggle.setAttribute("aria-label", now.paused ? "Play" : "Pause");
-  bar.querySelector(".music-previous").hidden = !!now.live;
-  bar.classList.toggle("playing", !now.paused);
-  const volume = bar.querySelector(".music-volume");
-  if (document.activeElement !== volume && Number.isFinite(now.volume)) volume.value = now.volume;
-  const select = bar.querySelector(".music-out");
-  if (!ownMusic.outputs.length) {
-    try { ownMusic.outputs = ((await command("music-outputs", "", null)).outputs || []).filter((o) => o.id); } catch { ownMusic.outputs = []; }
-  }
-  const here = now.out === "bot" ? ownMusic.outputs.find((o) => o.id.startsWith("bot:"))?.id : now.out === "airplay" ? ownMusic.outputs.find((o) => o.id === `airplay:${(now.device || "").split(",")[0]}`)?.id : "computer";
-  if (document.activeElement !== select) {
-    select.replaceChildren(...ownMusic.outputs.map((o) => { const opt = el("option", "", ""); opt.value = o.id; opt.textContent = o.label; return opt; }));
-    select.value = here || "computer";
-  }
+const songClock = (s) => { s = Math.max(0, Math.floor(Number(s) || 0)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
+const rangeFill = (input) => input.style.setProperty("--fill", `${(Number(input.value) - Number(input.min || 0)) * 100 / ((Number(input.max) - Number(input.min || 0)) || 1)}%`);
+
+function ownMusicPosition() {
+  const n = ownMusic.now;
+  if (!n.title) return 0;
+  const p = (n.position || 0) + (n.paused ? 0 : (performance.now() - ownMusic.at) / 1000);
+  return n.duration ? Math.min(p, n.duration) : p;
+}
+
+function drawOwnMusicTime() {
+  const bar = $("#own-music"), n = ownMusic.now;
+  if (bar.hidden || !n.title || ownMusic.seeking) return;
+  const p = ownMusicPosition(), range = bar.querySelector(".om-bar");
+  bar.querySelector(".om-at").textContent = songClock(p);
+  range.value = n.duration ? Math.round(p) : 0;
+  rangeFill(range);
+}
+
+function showOwnMusic(now) {
+  ownMusic.now = now || {};
+  ownMusic.at = performance.now();
+  const bar = $("#own-music"), n = ownMusic.now;
+  bar.hidden = !n.title;
+  clearInterval(ownMusic.tick);
+  if (!n.title) { bar.querySelector(".om-menu").hidden = true; return; }
+  const art = bar.querySelector(".om-art");
+  if (n.art) { if (art.dataset.src !== n.art) { art.dataset.src = n.art; art.replaceChildren(Object.assign(document.createElement("img"), { src: n.art, alt: "" })); } }
+  else { delete art.dataset.src; art.innerHTML = icon("music"); }
+  bar.querySelector(".om-title").textContent = n.title;
+  const doing = n.held ? "Listening" : n.paused ? "Paused" : "Playing";
+  bar.querySelector(".om-sub").textContent = [n.artist, `${doing} on ${n.where || "this computer"}`].filter(Boolean).join(" · ");
+  const play = bar.querySelector(".om-play");
+  play.innerHTML = icon(n.paused ? "play" : "pause");
+  play.setAttribute("aria-label", n.paused ? "Play" : "Pause");
+  bar.querySelector(".om-prev").hidden = !n.has_previous;
+  bar.querySelector(".om-next").hidden = !n.has_next;
+  bar.querySelector(".om-seek").hidden = !n.can_seek;
+  bar.querySelector(".om-live").hidden = !!n.can_seek;
+  bar.querySelector(".om-live").textContent = n.live ? "Live" : "";
+  const range = bar.querySelector(".om-bar");
+  range.max = Math.max(1, Math.round(n.duration || 0));
+  bar.querySelector(".om-len").textContent = songClock(n.duration);
+  const volume = bar.querySelector(".om-vol input");
+  if (document.activeElement !== volume && Number.isFinite(n.volume)) { volume.value = n.volume; rangeFill(volume); }
+  drawOwnMusicOut();
+  drawOwnMusicTime();
+  if (!n.paused && n.can_seek) ownMusic.tick = setInterval(drawOwnMusicTime, 500);
+}
+
+function ownMusicHere() {
+  const n = ownMusic.now;
+  if (n.out === "bot") return ownMusic.outputs.find((o) => o.id === `bot:${n.device}`)?.id || ownMusic.outputs.find((o) => o.id.startsWith("bot:"))?.id || "";
+  if (n.out === "airplay") return ownMusic.outputs.find((o) => o.id === `airplay:${(n.device || "").split(",")[0]}`)?.id || "";
+  return "computer";
+}
+
+function drawOwnMusicOut() {
+  const out = $("#own-music .om-out > button"), here = ownMusicHere();
+  const label = ownMusic.outputs.find((o) => o.id === here)?.label || ownMusic.now.where || "This computer";
+  out.innerHTML = `${icon("speaker")}<span></span>${icon("chevron-down")}`;
+  out.querySelector("span").textContent = label;
+}
+
+async function ownMusicMenu() {
+  const menu = $("#own-music .om-menu");
+  if (!menu.hidden) { menu.hidden = true; return; }
+  try { ownMusic.outputs = ((await command("music-outputs", "", null)).outputs || []).filter((o) => o.id); } catch { /* the ones known */ }
+  const here = ownMusicHere();
+  menu.replaceChildren(...ownMusic.outputs.map((o) => {
+    const b = el("button", "", `<span class="om-tick">${o.id === here ? icon("check") : ""}</span><span></span>`);
+    b.type = "button";
+    b.setAttribute("role", "menuitem");
+    b.querySelector("span:last-child").textContent = o.label;
+    b.onclick = () => { menu.hidden = true; if (o.id !== here) ownMusicDo("move", { output: o.id }); };
+    return b;
+  }));
+  menu.hidden = !ownMusic.outputs.length;
+}
+
+async function refreshOwnMusic() {
+  try { showOwnMusic((await command("music-now", "", null)).now || {}); } catch { /* not this person's player */ }
 }
 
 async function ownMusicDo(arg, extra = {}) {
-  try { const r = await command("music-player", arg, null, extra); if (r.said) toast(r.said); }
-  catch (error) { showFailure(error); }
-  drawOwnMusic();
+  try { const r = await command("music-player", arg, null, extra); if (r.now) showOwnMusic(r.now); }
+  catch (error) { showFailure(error); refreshOwnMusic(); }
 }
+
+function onNowPlaying(event) { showOwnMusic(event.now || {}); }
 
 function watchOwnMusic() {
+  // The news keeps it current; a slow look covers a missed one.
   clearInterval(ownMusic.timer);
   if (document.hidden) return;
-  drawOwnMusic();
-  ownMusic.timer = setInterval(drawOwnMusic, 4000);
+  refreshOwnMusic();
+  ownMusic.timer = setInterval(refreshOwnMusic, 15000);
 }
 
-$("#own-music .music-previous").innerHTML = icon("previous");
-$("#own-music .music-close").innerHTML = icon("x");
-$("#own-music .music-previous").onclick = () => ownMusicDo("previous");
-$("#own-music .music-toggle").onclick = () => ownMusicDo(ownMusic.now.paused ? "resume" : "pause");
-$("#own-music .music-close").onclick = () => ownMusicDo("stop");
-$("#own-music .music-volume").onchange = (e) => ownMusicDo("volume", { value: Number(e.target.value) });
-$("#own-music .music-out").onchange = (e) => ownMusicDo("move", { output: e.target.value });
-document.addEventListener("visibilitychange", watchOwnMusic);
-watchOwnMusic();
+{
+  const bar = $("#own-music");
+  bar.querySelector(".om-prev").innerHTML = icon("previous");
+  bar.querySelector(".om-next").innerHTML = icon("next");
+  bar.querySelector(".om-close").innerHTML = icon("x");
+  bar.querySelector(".om-vol-icon").innerHTML = icon("speaker");
+  bar.querySelector(".om-prev").onclick = () => ownMusicDo("previous");
+  bar.querySelector(".om-next").onclick = () => ownMusicDo("next");
+  bar.querySelector(".om-play").onclick = () => ownMusicDo(ownMusic.now.paused ? "resume" : "pause");
+  bar.querySelector(".om-close").onclick = () => ownMusicDo("stop");
+  const seek = bar.querySelector(".om-bar");
+  seek.oninput = () => { ownMusic.seeking = true; rangeFill(seek); bar.querySelector(".om-at").textContent = songClock(seek.value); };
+  seek.onchange = () => { ownMusic.seeking = false; ownMusicDo("seek", { value: Number(seek.value) }); };
+  // Volume: sent as it settles, with no note each time.
+  const volume = bar.querySelector(".om-vol input");
+  volume.oninput = () => {
+    rangeFill(volume);
+    clearTimeout(ownMusic.volumeTimer);
+    ownMusic.volumeTimer = setTimeout(() => ownMusicDo("volume", { value: Number(volume.value) }), 250);
+  };
+  bar.querySelector(".om-out > button").onclick = ownMusicMenu;
+  document.addEventListener("click", (e) => { if (!e.target.closest("#own-music .om-out")) bar.querySelector(".om-menu").hidden = true; });
+  document.addEventListener("visibilitychange", watchOwnMusic);
+  watchOwnMusic();
+}
 
 function stopWake() {
   if (!wake.on) return;
@@ -25559,6 +25665,7 @@ function apply(event) {
   if (event.type === "people") { refreshLite(); if (view === "settings" && settingsTab === "people") { const b = document.querySelector(".settings .tab-body"); if (b && !b.contains(document.activeElement)) drawPeople(b); } return; }
   if (event.type === "chats" || event.type === "status" || event.type === "projects") { if (event.type === "status") refreshSetup(true); refreshLite(); return; }
   if (event.type === "music") { onMusic(event); return; }
+  if (event.type === "now-playing") { onNowPlaying(event); return; }
   if (event.type === "clock") { clockRefresh(); return; }
   if (event.type === "server-stopping") { setTimeout(serverStopped, 500); return; }
   if (event.type === "calendar") { const box = document.querySelector(".cal-box"); if (box) drawCalendarSettings(box); toast("Google Calendar is connected"); return; }

@@ -7,9 +7,18 @@ import pytest
 from flash import extensions, music, page_prefs, player, tools
 
 
+class Sent(list):
+    """What the player sent to robots: its own signals, without the
+    now-playing news every page hears, and its "music-state" updates."""
+
+    def append(self, event):
+        if event.get("signal") not in (None, "music-state"):
+            super().append(event)
+
+
 @pytest.fixture
 def bot(monkeypatch):
-    sent: list[dict] = []
+    sent = Sent()
     monkeypatch.setattr(player, "publish", sent.append)
     monkeypatch.setattr(player, "robots", lambda: [
         {"id": "r1", "name": "Desk Bot", "desk": True, "seen": 5,
@@ -120,7 +129,7 @@ def test_moving_carries_on_from_the_same_place(bot, monkeypatch):
                         lambda name: "/bin/mpv" if name == "mpv" else None)
     monkeypatch.setattr(player.subprocess, "Popen", Proc)
     player.play({"title": "Song", "src": "/m/song.mp3"}, "bot")
-    player._now["started"] -= 30
+    player.heard(player._now["key"], 30)
     said = player.move("computer")
     assert said == "Song is playing on this computer now."
     assert signals(bot)[-1] == ("music-stop", "r1")
@@ -262,3 +271,107 @@ def test_youtube_music_plays_with_no_window_when_flash_can(monkeypatch):
     monkeypatch.setattr(player, "can_play_here", lambda: "no yt-dlp")
     tools._play_on(None, "midnight", "youtube_music", "")
     assert opened and tools._last_web["query"] == "midnight"
+
+
+def test_the_clock_waits_for_the_sound_so_moving_keeps_the_spot(
+        bot, monkeypatch):
+    class Fake:
+        stdout = None
+
+        def __init__(self, argv, **_):
+            self.argv = argv
+
+        def kill(self):
+            pass
+
+    monkeypatch.setattr(player.shutil, "which", lambda name: "/bin/" + name)
+    monkeypatch.setattr(player.subprocess, "Popen", Fake)
+    player.play({"title": "Song", "src": "/m/song.mp3", "duration": 200},
+                "bot")
+    key = player._now["key"]
+    player._now["offset"] = 50.0
+    player._now["started"] -= 5  # Flash took a while to send it
+    assert player._elapsed() == 50.0  # nothing heard yet: still there
+    player.stream(key, "pcm")
+    player.flowing(key)
+    assert 49.5 < player._elapsed() < 50.5
+    # The robot says it has played 12 s of what it was sent.
+    player.heard("", 12)
+    assert 61.5 < player._elapsed() < 62.5
+    # It came back for more: on from where it got to, not the start.
+    process = player.stream(key, "pcm")
+    assert process.argv[process.argv.index("-ss") + 1].startswith("6")
+    assert player._elapsed() == pytest.approx(player._now["offset"])
+    # Another key's news changes nothing.
+    player.heard("someone-else", 999)
+    assert player._elapsed() < 100
+
+
+def test_seek_and_next_play_in_the_same_place(bot, monkeypatch):
+    player.play({"title": "One", "src": "/m/1.mp3", "id": "aaa",
+                 "duration": 180}, "bot", "kitchen")
+    player.heard(player._now["key"], 0)
+    assert player.control("seek", 95) == "One from 1:35."
+    assert player._now["offset"] == 95.0
+    assert player.control("seek", 999).startswith("One from 2:59")
+    monkeypatch.setattr(player, "_mix", lambda v: ["aaa", "bbb", "ccc"])
+    looked = []
+
+    def youtube(link):
+        looked.append(link)
+        return {"title": "Two", "src": "/m/2.mp3", "id": "bbb"}
+
+    monkeypatch.setattr(player, "_youtube", youtube)
+    assert player.control("next") == "Playing Two on Kitchen Bot."
+    assert looked == ["https://www.youtube.com/watch?v=bbb"]
+    assert player._now["device"] == "r2"
+    # Previous, right at its start, goes back to One.
+    assert player.now()["has_previous"]
+    player.control("previous")
+    assert player._now["title"] == "One"
+
+
+def test_every_page_and_the_robot_hear_what_plays(monkeypatch):
+    heard = []
+    monkeypatch.setattr(player, "publish", heard.append)
+    monkeypatch.setattr(player, "robots", lambda: [
+        {"id": "r1", "name": "Desk Bot", "desk": True, "seen": 5,
+         "ext": "bot"}])
+    monkeypatch.setattr(player, "ready", lambda: "")
+    player._now.clear()
+    try:
+        player.play({"title": "Song", "src": "/m/song.mp3", "artist": "Band",
+                     "duration": 120, "art": "https://i/x.jpg"}, "bot")
+        news = [e for e in heard if e.get("type") == "now-playing"]
+        assert news and news[-1]["now"]["title"] == "Song"
+        assert news[-1]["now"]["artist"] == "Band"
+        assert news[-1]["now"]["where"] == "Desk Bot"
+        heard.clear()
+        player.control("pause")
+        state = [e for e in heard if e.get("signal") == "music-state"]
+        assert state and state[-1]["data"]["paused"] is True
+        assert state[-1]["data"]["title"] == "Song"
+        assert any(e.get("type") == "now-playing" and e["now"]["paused"]
+                   for e in heard)
+    finally:
+        player._now.clear()
+
+
+def test_the_page_and_the_robot_drive_the_player(bot, tmp_path, monkeypatch):
+    from flash import web
+
+    monkeypatch.setenv("FLASH_HOME", str(tmp_path))
+    player.play({"title": "One", "src": "/m/1.mp3", "duration": 180}, "bot")
+    session = web.Session()
+    key = player._now["key"]
+    player.flowing(key)
+    got = web.command(session, {"name": "music-player", "arg": "seek",
+                                "value": 61})
+    assert got["now"]["position"] == pytest.approx(61, abs=1)
+    assert got["now"]["can_seek"] is True
+    # The robot says when it really started, and the clock follows it.
+    web.command(session, {"name": "music", "arg": "heard", "value": 3})
+    assert 2.5 < player._elapsed() - 61 < 3.5
+    with pytest.raises(ValueError, match="Unknown"):
+        web.command(session, {"name": "music-player", "arg": "louder"})
+    assert web.command(session, {"name": "music-now"})["now"]["title"] == "One"
