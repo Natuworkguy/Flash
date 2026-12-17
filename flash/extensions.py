@@ -472,6 +472,10 @@ class Device:
     connect: list[str] = field(default_factory=list)
     # Where to get its app, if it has one.
     app: str = ""
+    # A link its app opens to pair itself with one tap, with {address}
+    # and {code} filled in ("myapp://pair?address={address}&code={code}"):
+    # Flash makes a code and opens it on this computer.
+    pair_link: str = ""
     icon: str = ""
     # What the model is told with each message said or typed on one of
     # its devices ("this TV is the one they are talking to...").
@@ -485,6 +489,11 @@ class Device:
 
 
 MAX_DEVICE_STEPS = 8
+# An app's own link with the code in it: its own scheme, never one a
+# browser or the system runs (http, file, javascript and the like).
+_PAIR_LINK = re.compile(
+    r"^(?!(?:https?|file|javascript|data|vbscript|about|ftp|smb|ms-[a-z-]*)"
+    r":)[a-z][a-z0-9+.-]{1,30}://[^\s<>\"']*\{code\}[^\s<>\"']*$")
 DEVICE_STEP_CHARS = 300
 MAX_DEVICE_PROMPT_CHARS = 2000
 
@@ -515,6 +524,13 @@ def _device(entry: Any, name: str) -> Device:
     app = _text(entry.get("app"), "device.app")
     if app and not app.startswith(("https://", "http://")):
         raise ExtensionError('"device": "app" has to be a web address')
+    pair_link = _text(entry.get("pair_link"), "device.pair_link")
+    if pair_link and not _PAIR_LINK.match(pair_link):
+        raise ExtensionError('"device": "pair_link" has to be an app\'s own '
+                             'link, like myapp://pair?code={code}')
+    if len(pair_link) > 300:
+        raise ExtensionError('"device": "pair_link" is at most 300 '
+                             'characters')
     usb_setup = entry.get("usb_setup", False)
     if not isinstance(usb_setup, bool):
         raise ExtensionError('"device": "usb_setup" has to be true or false')
@@ -531,7 +547,7 @@ def _device(entry: Any, name: str) -> Device:
                   connect=[t.strip() for t in steps if t.strip()], app=app,
                   icon=_text(entry.get("icon"), "device.icon")[:24],
                   prompt=prompt, usb_setup=usb_setup,
-                  plays_music=plays_music)
+                  plays_music=plays_music, pair_link=pair_link)
 
 
 @dataclass
@@ -1978,7 +1994,7 @@ def environment(extension: Extension, chat: str = "") -> dict[str, str]:
     env = dict(os.environ)
     env["FLASH_EXTENSION_DIR"] = str(extension.path)
     # Flash's own process, for what an extension starts that should end
-    # with it (an activity in Isola, say).
+    # with it (a live activity in another app, say).
     env["FLASH_PID"] = str(os.getpid())
     token = current_web_token()
     if token:

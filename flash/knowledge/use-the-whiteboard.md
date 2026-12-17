@@ -43,7 +43,7 @@ Good diagrams:
 
 Map of projects beside the notes:
 ```
-whiteboard {"action": "diagram", "kind": "mind", "near": "g1", "nodes": ["Flash: AI brain", "Flash Bot: voice", "Isola: live view", "Ember: watch ideas", "Riptide: studio"], "edges": [["Flash: AI brain", "Flash Bot: voice"], ["Flash: AI brain", "Isola: live view"], ["Flash: AI brain", "Ember: watch ideas"], ["Flash: AI brain", "Riptide: studio", "MCP"]]}
+whiteboard {"action": "diagram", "kind": "mind", "near": "g1", "nodes": ["Trip: Japan", "Flights", "Hotels", "Food", "Budget"], "edges": [["Trip: Japan", "Flights"], ["Trip: Japan", "Hotels"], ["Trip: Japan", "Food"], ["Trip: Japan", "Budget", "caps"]]}
 ```
 
 A new title:
@@ -53,5 +53,5 @@ whiteboard {"action": "change", "id": "title", "text": "XN Ecosystem"}
 
 A bar chart:
 ```
-whiteboard {"action": "graph", "kind": "bar", "title": "Hours a week", "labels": ["Flash", "Isola", "Riptide"], "values": [20, 6, 9]}
+whiteboard {"action": "graph", "kind": "bar", "title": "Hours a week", "labels": ["Work", "Study", "Rest"], "values": [20, 6, 9]}
 ```

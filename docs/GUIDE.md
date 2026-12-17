@@ -1014,7 +1014,7 @@ have looked them over.
   add. A spark that needs you writes `@user`, there or in a report: the
   web UI plays a ping and says who it was (click it to go there), the
   terminal rings its bell and shows a desktop notification, and
-  extensions hear of it (flash-isola shows a banner in Isola). Pings
+  extensions hear of it (one can show a banner in its app). Pings
   share the notification limit (`/notify`). A spark can edit a message of its own to fix it or bring it up to
   date; it is marked Edited, and its arrows step back through every
   version it has had. A spark hears of a reaction to what it said, a message or a

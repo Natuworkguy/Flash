@@ -277,10 +277,10 @@ same on every platform and needs no quoting.
 - Programs run in your current working directory, with
   `FLASH_EXTENSION_DIR` set to the extension's folder, and its
   [settings](#settings) in `FLASH_SETTINGS`, and Flash's own process id
-  in `FLASH_PID`, for something that should end with Flash (an activity
-  in Isola, say). A tool called in a web
+  in `FLASH_PID`, for something that should end with Flash (a live activity
+  in another app, say). A tool called in a web
   chat, and a button pressed in one, also get `FLASH_CHAT`, that chat's
-  id, to keep something of their own per chat (Riptide gives each chat
+  id, to keep something of their own per chat (an editor can give each chat
   a window of its own and sends that chat's work to it).
 - A tool also gets how its turn was asked for: `FLASH_TURN_FROM` is
   `robot`, `voice`, `typed`, or empty for a turn nobody asked for (a
@@ -403,6 +403,7 @@ so its panels start hidden in the sidebar; Customize sidebar shows them.
 | `matches` | Words in what its devices say they are (the end of their `FlashDevice/1.0 ...` User-Agent), to know ones paired before codes were each extension's own. |
 | `connect` | Up to 8 steps, each up to 300 characters. |
 | `app` | Where to get the device's app, a web address. |
+| `pair_link` | For an app on this computer that pairs itself: its own link, with `{address}` and `{code}` filled in, like `myapp://pair?address={address}&code={code}`. Flash opens it, in the background, when it starts and when the extension is installed, while none of its devices is paired; the app trades the code at `/api/pair` as any device does. Such a device has no section on the Devices page, nothing to set up there; once paired it is listed with the others. Its own scheme only, never http, https, file or javascript. |
 | `prompt` | What the model is told with each message said or typed on one of its devices, up to 2000 characters: "this TV is the one they are talking to; turn it down with tv_remote". |
 | `usb_setup` | `true` when one plugged into this computer can be given the Wi-Fi and signed in from the Devices page (Set up over USB). The extension hears signal `usb-setup` with `{"key": ...}`; its helper, with Flash's own token, runs command `device-setup` `take` (key) once for `wifi`, `password`, `server` and `code`, writes them to the device, and says how it went with `device-setup` `report` (key, `state` working, done or failed, `line`). The password is never in an event. |
 | `plays_music` | `true` when its devices play music: each paired one is a place Flash's own player can send songs, beside this computer and AirPlay speakers, and it hears the signals in [Now playing](NOW_PLAYING.md#a-device-that-plays). |
@@ -593,8 +594,8 @@ so a slow program never holds the conversation up:
 | `end` | nothing more |
 
 A conversation still going is told its `state` again every 30 seconds,
-the same state as before, so a program showing it (an activity in
-Isola) can tell it from one left behind. A page closed mid-conversation
+the same state as before, so a program showing it (a live activity in
+another app) can tell it from one left behind. A page closed mid-conversation
 ends it on the way out, and one that goes quiet for 90 seconds is ended
 for it, so `end` always comes. `start` and `end` are never dropped,
 however slow the program is.
@@ -1268,7 +1269,7 @@ you select in a reply, given that text), `palette` (a row in the
 command palette), `model` (an icon in the bar of a 3D model being
 looked at, named when pointed at, and given the model's file), or
 `image` (the same in the bar of a picture being looked at, given the
-picture's file: Riptide's Send to Riptide makes it a layer there).
+picture's file: an editor's Send button can make it a layer there).
 
 On the web any button can have a `shortcut`: modifiers and a key, such
 as `"alt+shift+w"` or `"mod+shift+k"` (`mod` is Cmd on a Mac and Ctrl
@@ -1288,12 +1289,12 @@ A button does one of three things:
   Printing `{"choose": {"title", "text", "label", "button", "options":
   [{"value", "label"}]}}` asks the user to pick one in a dialog first;
   the program then runs again with `"choice"`, the value picked, in its
-  JSON. Riptide's Send to Riptide uses it to ask which window to send to.
+  JSON. An editor's Send button can use it to ask which window to send to.
   `{"dock": "<id>", "query": "a=1&b=2"}` opens one of the extension's
   docks beside the chat, the query added to its page's address (and
   kept for when it opens again); `{"open": "https://..."}` opens a web
-  address in a new tab. Riptide's Riptide button starts its server, then
-  docks its editor beside the chat this way.
+  address in a new tab. An editor's button can start its server, then
+  dock the editor beside the chat this way.
 
 **The page's API.** A `script`, and a panel as `parent.Flash`, gets:
 

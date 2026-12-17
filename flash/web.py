@@ -1981,7 +1981,9 @@ def devices_page(session: Any, browser: str) -> dict:
     groups = []
     for ext in extensions.installed():
         device = getattr(ext, "device", None)
-        if device is None:
+        # An app that pairs itself through its link has no place to set
+        # up here; once paired it is listed with the others.
+        if device is None or getattr(device, "pair_link", ""):
             continue
         words = [w.lower() for w in device.matches]
         mine = [
@@ -2011,6 +2013,59 @@ def devices_page(session: Any, browser: str) -> dict:
         "lan": bool(getattr(session, "lan", False)),
         "port": getattr(session, "port", 0),
     }
+
+
+def pair_itself(session: Any, ext: Any) -> dict:
+    """A fresh code for EXT's device, handed to its app on this computer
+    through the link the extension declared, so the app pairs itself."""
+
+    made = session.pairing.start(ext.name)
+    address = f"http://127.0.0.1:{session.port or DEFAULT_PORT}"
+    link = ext.device.pair_link
+    open_app_link(link.replace("{address}", quote(address, safe=""))
+                  .replace("{code}", quote(made["code"], safe="")))
+    return made
+
+
+def auto_pair(session: Any, only: str = "") -> None:
+    """Each installed app that pairs itself through its link and has no
+    device paired yet is handed a code (ONLY: that extension alone). An
+    app that isn't on this computer just doesn't answer."""
+
+    listed = session.access.listing("", set())
+    have = {b.get("extension") for b in listed if b.get("paired")}
+    for ext in extensions.installed():
+        device = getattr(ext, "device", None)
+        if device is None or not getattr(device, "pair_link", ""):
+            continue
+        if (only and ext.name != only) or ext.name in have:
+            continue
+        try:
+            pair_itself(session, ext)
+        except OSError:
+            continue
+
+
+def _auto_pair_quietly(session: Any, only: str = "") -> None:
+    try:
+        auto_pair(session, only)
+    except Exception:  # noqa: BLE001 -- pairing by link is a nicety
+        pass
+
+
+def open_app_link(link: str) -> None:
+    """Opens an app's own link on this computer, in the background where
+    the system allows (so Flash's window stays in front)."""
+
+    if sys.platform == "darwin":
+        argv = ["open", "-g", link]
+    elif os.name == "nt":
+        os.startfile(link)  # type: ignore[attr-defined]  # nosec B606
+        return
+    else:
+        argv = ["xdg-open", link]
+    subprocess.Popen(argv, stdout=subprocess.DEVNULL,  # nosec B603
+                     stderr=subprocess.DEVNULL)
 
 
 def device_kind(product: str) -> str:
@@ -7655,6 +7710,9 @@ def _install_staged(session: Session, staged_id: str) -> dict:
         _discard_staged(session)
 
     session.hub.publish({"type": "status"})
+    # An app that pairs itself through its link is handed a code at once.
+    threading.Thread(target=_auto_pair_quietly, args=(session, ext.name),
+                     daemon=True).start()
     return _extension_info(ext)
 
 
@@ -9483,8 +9541,20 @@ def command(session: Session, body: dict, browser: str = "") -> dict:
         if arg == "cancel" or body.get("cancel"):
             session.pairing.cancel("" if arg == "cancel" else arg)
             return {}
-        if arg and extensions.find(arg) is None:
+        ext = extensions.find(arg) if arg else None
+        if arg and ext is None:
             raise ValueError(f"No extension called {arg!r}.")
+        if body.get("open"):
+            # The extension's app pairs itself again, on this computer,
+            # through the link it declared.
+            if ext is None or not getattr(ext.device, "pair_link", ""):
+                raise ValueError("That device's app can't pair itself.")
+            try:
+                made = pair_itself(session, ext)
+            except OSError as exc:
+                raise ValueError("Couldn't open the app on this computer: "
+                                 f"{exc}") from None
+            return {**made, "opened": True}
         made = session.pairing.start(arg)
         if session.lan and session.port:
             session.pairing.announce(session.port)
@@ -13187,6 +13257,9 @@ def _listen(
         from . import services
 
         services.start()
+        # Apps that pair themselves through their own link get a code now.
+        if serving is not None:
+            threading.Timer(2.0, _auto_pair_quietly, (serving,)).start()
         return server
     except OSError as exc:
         raise OSError(

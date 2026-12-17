@@ -8356,7 +8356,7 @@ function openViewer(entry) {
     holder.appendChild(img);
     holder.onclick = () => holder.classList.toggle("actual");
     body.appendChild(holder);    // Extensions' buttons for a picture, in the bar: the picture's file
-    // goes to them (Send to Riptide makes it a layer there).
+    // goes to them (an editor's Send button makes it a layer there).
     for (const b of extButtonsAt("image")) {
       const node = el("button", "icon-btn viewer-ext", icon(ICON[b.icon] ? b.icon : "puzzle"));
       node.type = "button";

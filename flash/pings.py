@@ -4,7 +4,7 @@ A spark writes @user in its report, or in a message in its team's chat,
 when it needs the user: a sign-off, a question only they can answer,
 news that cannot wait. The words stay where they were written; besides,
 the user is pinged: the open page plays a ping and says who it was, and
-extensions that follow "mention" hear of it (progress.py), so Isola can
+extensions that follow "mention" hear of it (progress.py), so another app can
 show a banner. Pings share the agent's notification limit (notify.py),
 so a spark that writes @user over and over cannot bury the user in
 them; past it, the words are still there to read.
