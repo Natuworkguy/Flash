@@ -65,10 +65,38 @@ class PlayerError(Exception):
     """Music Flash couldn't find or play itself, in words."""
 
 
+def ffmpeg() -> str:
+    """ffmpeg: the computer's own, else the one Flash's packages bring."""
+
+    found = shutil.which("ffmpeg")
+    if found:
+        return found
+    try:
+        import imageio_ffmpeg
+
+        return str(imageio_ffmpeg.get_ffmpeg_exe())
+    except Exception:  # noqa: BLE001 -- not installed, or no binary for it
+        return ""
+
+
+def ytdlp() -> list[str]:
+    """How to run yt-dlp: the computer's own, else Flash's package; [] when
+    neither is there."""
+
+    found = shutil.which("yt-dlp")
+    if found:
+        return [found]
+    import importlib.util
+
+    if importlib.util.find_spec("yt_dlp") is not None:
+        return [sys.executable, "-m", "yt_dlp"]
+    return []
+
+
 def ready() -> str:
     """"" when Flash can play music itself, else why not."""
 
-    if shutil.which("ffmpeg"):
+    if ffmpeg():
         return ""
     return ("Flash plays music itself with ffmpeg: install it (brew install "
             "ffmpeg, winget install ffmpeg, or apt install ffmpeg).")
@@ -150,14 +178,14 @@ def _youtube(query: str) -> Optional[dict]:
     """A song on YouTube, its sound's own address through yt-dlp, when
     yt-dlp is installed (as for Flash's terminal player)."""
 
-    tool = shutil.which("yt-dlp")
+    tool = ytdlp()
     if not tool:
         return None
     from . import music
 
     found = music.find_youtube(query)
     done = subprocess.run(  # nosec B603 -- yt-dlp, with a link it was given
-        [tool, "-f", "bestaudio", "-g", "--no-playlist", found["url"]],
+        [*tool, "-f", "bestaudio", "-g", "--no-playlist", found["url"]],
         capture_output=True, text=True, encoding="utf-8", errors="replace",
         timeout=TIMEOUT * 2, check=False)
     link = (done.stdout or "").strip().splitlines()
@@ -185,7 +213,7 @@ def find(query: str, service: str = "") -> dict:
 
     if re.match(r"https?://", query) and not music.youtube_id(query):
         return {"title": query, "src": query, "live": True}
-    if not music.youtube_id(query):
+    if not music.youtube_id(query) and service != "youtube":
         for look in (_mac_library, _folder):
             hit = look(query)
             if hit:
@@ -196,8 +224,8 @@ def find(query: str, service: str = "") -> dict:
     raise PlayerError(
         f"Flash found {query!r} in none of your own music ({music_folder()}"
         + (" or the Music app's library" if sys.platform == "darwin" else "")
-        + "). Songs from YouTube need yt-dlp installed; or ask for a radio "
-        "station.")
+        + "). Songs from YouTube need yt-dlp, which updating Flash puts in; "
+        "or ask for a radio station.")
 
 
 # A music app's sound ------------------------------------------------------
@@ -428,7 +456,7 @@ def stream(key: str, form: str) -> Optional[subprocess.Popen]:
             with _lock:
                 _now.setdefault("procs", []).append(process)
         return process
-    tool = shutil.which("ffmpeg")
+    tool = ffmpeg()
     if not tool:
         return None
     argv = [tool, "-nostdin", "-loglevel", "error"]
@@ -477,12 +505,6 @@ def _app_start() -> None:
             start_new_session=True)
         _now["sock"] = sock
         return
-    if sys.platform == "darwin":
-        from . import media
-
-        media.set_airplay(["Computer"])
-        _music_app()
-        return
     if shutil.which("ffplay"):
         argv = ["ffplay", "-nodisp", "-autoexit", "-loglevel", "quiet"]
         if offset > 1:
@@ -493,6 +515,31 @@ def _app_start() -> None:
             [*argv, src], stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             start_new_session=True)
+        return
+    if sys.platform == "darwin" and ffmpeg():
+        # No window and no app: ffmpeg plays to the Mac's own speakers.
+        argv = [ffmpeg(), "-nostdin", "-loglevel", "quiet"]
+        if re.match(r"https?://", src):
+            argv += ["-reconnect", "1", "-reconnect_streamed", "1"]
+        if offset > 1:
+            argv += ["-ss", f"{offset:.1f}"]
+        argv += ["-i", src, "-vn"]
+        if volume is not None:
+            argv += ["-af", f"volume={max(0, int(volume)) / 100:.2f}"]
+        argv += ["-f", "audiotoolbox", "-"]
+        process = subprocess.Popen(  # nosec B603 -- ffmpeg, a found source
+            argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL, start_new_session=True)
+        time.sleep(0.4)
+        if process.poll() is None:
+            _now["app"] = process
+            return
+        # This ffmpeg can't play to the speakers: the Music app does.
+    if sys.platform == "darwin":
+        from . import media
+
+        media.set_airplay(["Computer"])
+        _music_app()
         return
     raise PlayerError("This computer plays it through mpv or ffplay: "
                       "install mpv (brew install mpv, winget install mpv, "
@@ -518,8 +565,8 @@ def _start() -> None:
     _now["paused"] = False
     _now["held"] = False
     out = _now["out"]
-    if _now.get("app"):
-        _app_say(_now["app"], "play")
+    if _now.get("from_app"):
+        _app_say(_now["from_app"], "play")
     if out == "bot":
         data: dict[str, Any] = {"path": stream_path("pcm"), "rate": RATE,
                                 "title": _now["title"]}
@@ -567,7 +614,7 @@ def _aim(out: str, device: str = "", speakers: Optional[list] = None) -> None:
     if out not in OUTPUTS:
         raise PlayerError("It plays on Flash Bot, this computer, or AirPlay "
                           "speakers.")
-    if _now.get("app") and out != "bot":
+    if _now.get("from_app") and out != "bot":
         raise PlayerError("A music app plays on this Mac and its speakers "
                           "itself: Flash sends it on only to Flash Bot.")
     _now["out"] = out
@@ -599,7 +646,7 @@ def play(found: dict, out: str, device: str = "",
         _now.update(title=found["title"], src=found["src"],
                     live=bool(found.get("live")), offset=0.0)
         if found.get("app"):
-            _now["app"] = found["app"]
+            _now["from_app"] = found["app"]
         if volume is not None:
             _now["volume"] = volume
         try:
@@ -624,14 +671,33 @@ def playing() -> bool:
 
 
 def now() -> dict:
-    """What Flash plays itself now: {title, where, paused}, or {}."""
+    """What Flash plays itself now: {title, where, out, device, paused,
+    held, live, volume}, or {}."""
 
     if not playing():
         return {}
     with _lock:
         return {"title": _now.get("title", ""), "where": _where(),
-                "out": _now.get("out", ""), "paused": bool(
-                    _now.get("paused")), "held": bool(_now.get("held"))}
+                "out": _now.get("out", ""),
+                "device": _now.get("device", ""),
+                "paused": bool(_now.get("paused")),
+                "held": bool(_now.get("held")),
+                "live": bool(_now.get("live")),
+                "volume": int(_now.get("volume", 70))}
+
+
+def can_play_here() -> str:
+    """"" when Flash can play a YouTube song itself on this computer, with
+    no window, else why not."""
+
+    if not ytdlp():
+        return "yt-dlp isn't installed: updating Flash puts it in."
+    if not ffmpeg():
+        return ready()
+    if shutil.which("mpv") or shutil.which("ffplay") or \
+            sys.platform == "darwin":
+        return ""
+    return "This computer plays it through mpv or ffplay."
 
 
 def volume() -> int:
@@ -648,7 +714,7 @@ def move(out: str, device: str = "", speakers: Optional[list] = None) -> str:
         if not playing():
             raise PlayerError("Flash isn't playing anything itself.")
         offset = _elapsed()
-        if _now.get("app") and out != "bot":
+        if _now.get("from_app") and out != "bot":
             # Back to the Mac: the app plays there itself again.
             title = _now["title"]
             _halt()
@@ -676,8 +742,8 @@ def control(action: str, value: Any = 0) -> str:
                 return "Paused."
             _now["offset"] = _elapsed()
             _halt()
-            if _now.get("app"):
-                _app_say(_now["app"], "pause")
+            if _now.get("from_app"):
+                _app_say(_now["from_app"], "pause")
             _now["paused"] = True
             _now["held"] = action == "hold"
             return "Paused."
@@ -690,8 +756,8 @@ def control(action: str, value: Any = 0) -> str:
             return f"Playing {_now['title']} on {_where()} again."
         if action == "stop":
             _halt()
-            if _now.get("app"):
-                _app_say(_now["app"], "pause")
+            if _now.get("from_app"):
+                _app_say(_now["from_app"], "pause")
             _now.clear()
             return "Stopped."
         if action == "volume":
@@ -713,5 +779,18 @@ def control(action: str, value: Any = 0) -> str:
                     music._mpv_say(["set_property", "volume", level])
                 finally:
                     music._mpv.update(saved)
+            elif _now.get("out") == "computer" and not _now.get("live"):
+                # ffplay and ffmpeg take it from the start: again, from here.
+                _now["offset"] = _elapsed()
+                _halt()
+                _start()
             return f"Volume {level}."
+        if action == "previous":
+            if _now.get("live"):
+                return "A station plays live: there is no start to go to."
+            _halt()
+            _now["offset"] = 0.0
+            if not _now.get("paused"):
+                _start()
+            return f"{_now['title']} from the start."
         raise PlayerError("One song plays at a time: play another.")

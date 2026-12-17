@@ -167,6 +167,7 @@ ICONS: dict[str, tuple[str, str, list[str]]] = {
     # media
     "play": ("media", "nudge-right", ["M8 5.5v13l10.5-6.5z"]),
     "pause": ("media", "pop", ["M9 5.5v13", "M15 5.5v13"]),
+    "previous": ("media", "nudge-left", ["M7 5.5v13", "M18 5.5v13L9 12z"]),
     "music": ("media", "bounce",
               ["M9 18V5.5l11-2V16", _circle(6.5, 18, 2.5),
                _circle(17.5, 16, 2.5)]),

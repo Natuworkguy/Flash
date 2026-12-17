@@ -2471,6 +2471,16 @@ body.page-projects #dock, body.page-settings #dock, body.page-tool #dock { displ
 #music-bar.playing .music-said { color: var(--accent); }
 #music-bar .music-volume { width: 90px; accent-color: var(--accent); }
 @media (max-width: 520px) { #music-bar .music-volume { display: none; } }
+#own-music { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 0 auto 8px; max-width: var(--col, 760px); padding: 8px 10px; border: 1px solid var(--border); border-radius: 14px; background: var(--surface); animation: rise 0.25s var(--ease) both; }
+#own-music[hidden] { display: none; }
+#own-music .music-what { flex: 1 1 160px; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+#own-music .music-title { font-size: 13.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#own-music .music-said { font-size: 12px; color: var(--text-3); }
+#own-music.playing .music-said { color: var(--accent); }
+#own-music .music-keys { display: flex; align-items: center; gap: 6px; }
+#own-music .music-volume { width: 90px; accent-color: var(--accent); }
+#own-music .music-out { max-width: 160px; }
+@media (max-width: 520px) { #own-music .music-volume { display: none; } }
 .other-keeper .auto-takeover { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--text-3); cursor: pointer; }
 .email-form .field > span i { font-style: normal; color: var(--text-3); font-weight: 400; }
 .email-form-title { font-size: 14px; font-weight: 600; margin: 0 0 12px; }
@@ -5463,6 +5473,7 @@ html.mac-app:not(.mac-full) :is(#call-elsewhere, #public-banner, .sc-wrap.mini .
         <div class="shell"><div class="glow" aria-hidden="true"></div>
         <div id="timer-bar" hidden aria-label="Timers and alarms" aria-live="polite"></div>
         <div id="music-bar" hidden aria-label="Music"><span class="music-art"><span id="music-frame"></span></span><span class="music-what"><b class="music-title"></b><small class="music-said">Flash's player</small></span><button type="button" class="icon-btn music-toggle" aria-label="Pause"></button><input type="range" class="music-volume" min="0" max="100" value="70" aria-label="Volume"><button type="button" class="icon-btn music-close" aria-label="Stop"></button></div>
+        <div id="own-music" hidden aria-label="Music Flash plays"><span class="music-what"><b class="music-title"></b><small class="music-said"></small></span><span class="music-keys"><button type="button" class="icon-btn music-previous" aria-label="From the start"></button><button type="button" class="icon-btn music-toggle" aria-label="Pause"></button><input type="range" class="music-volume" min="0" max="100" value="70" aria-label="Volume"><select class="music-out" aria-label="Play on"></select><button type="button" class="icon-btn music-close" aria-label="Stop"></button></span></div>
         <form id="composer" autocomplete="off">
           <div id="tray" hidden aria-label="Attached"></div>
           <textarea id="input" rows="1" placeholder="Message Flash" aria-label="Message Flash"></textarea>
@@ -25321,6 +25332,60 @@ $("#music-bar .music-toggle").onclick = () => musicDo(music.playing ? "pause" : 
 $("#music-bar .music-close").onclick = () => { musicDo("stop"); command("music", "stop", null).catch(() => {}); };
 $("#music-bar .music-close").innerHTML = icon("x");
 $("#music-bar .music-volume").oninput = (e) => musicDo("volume", e.target.value);
+
+// What Flash plays itself (on this computer with no window, on Flash Bot
+// or AirPlay): shown with its own controls, and moved from here.
+const ownMusic = { now: {}, outputs: [], timer: 0 };
+
+async function drawOwnMusic() {
+  const bar = $("#own-music");
+  let now = {};
+  try { now = (await command("music-now", "", null)).now || {}; } catch { now = {}; }
+  ownMusic.now = now;
+  bar.hidden = !now.title;
+  if (!now.title) return;
+  bar.querySelector(".music-title").textContent = now.title;
+  bar.querySelector(".music-said").textContent = now.held ? "Listening…" : `${now.paused ? "Paused" : "Playing"} on ${now.where || "this computer"}`;
+  const toggle = bar.querySelector(".music-toggle");
+  toggle.innerHTML = icon(now.paused ? "play" : "pause");
+  toggle.setAttribute("aria-label", now.paused ? "Play" : "Pause");
+  bar.querySelector(".music-previous").hidden = !!now.live;
+  bar.classList.toggle("playing", !now.paused);
+  const volume = bar.querySelector(".music-volume");
+  if (document.activeElement !== volume && Number.isFinite(now.volume)) volume.value = now.volume;
+  const select = bar.querySelector(".music-out");
+  if (!ownMusic.outputs.length) {
+    try { ownMusic.outputs = ((await command("music-outputs", "", null)).outputs || []).filter((o) => o.id); } catch { ownMusic.outputs = []; }
+  }
+  const here = now.out === "bot" ? ownMusic.outputs.find((o) => o.id.startsWith("bot:"))?.id : now.out === "airplay" ? ownMusic.outputs.find((o) => o.id === `airplay:${(now.device || "").split(",")[0]}`)?.id : "computer";
+  if (document.activeElement !== select) {
+    select.replaceChildren(...ownMusic.outputs.map((o) => { const opt = el("option", "", ""); opt.value = o.id; opt.textContent = o.label; return opt; }));
+    select.value = here || "computer";
+  }
+}
+
+async function ownMusicDo(arg, extra = {}) {
+  try { const r = await command("music-player", arg, null, extra); if (r.said) toast(r.said); }
+  catch (error) { showFailure(error); }
+  drawOwnMusic();
+}
+
+function watchOwnMusic() {
+  clearInterval(ownMusic.timer);
+  if (document.hidden) return;
+  drawOwnMusic();
+  ownMusic.timer = setInterval(drawOwnMusic, 4000);
+}
+
+$("#own-music .music-previous").innerHTML = icon("previous");
+$("#own-music .music-close").innerHTML = icon("x");
+$("#own-music .music-previous").onclick = () => ownMusicDo("previous");
+$("#own-music .music-toggle").onclick = () => ownMusicDo(ownMusic.now.paused ? "resume" : "pause");
+$("#own-music .music-close").onclick = () => ownMusicDo("stop");
+$("#own-music .music-volume").onchange = (e) => ownMusicDo("volume", { value: Number(e.target.value) });
+$("#own-music .music-out").onchange = (e) => ownMusicDo("move", { output: e.target.value });
+document.addEventListener("visibilitychange", watchOwnMusic);
+watchOwnMusic();
 
 function stopWake() {
   if (!wake.on) return;

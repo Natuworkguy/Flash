@@ -36,7 +36,7 @@ def test_own_music_is_found_in_the_music_folder(tmp_path, monkeypatch):
     found = player.find("bowie life on mars")
     assert found["src"].endswith("Life On Mars.mp3")
     assert found["live"] is False
-    monkeypatch.setattr(player.shutil, "which", lambda name: None)
+    monkeypatch.setattr(player, "ytdlp", lambda: [])
     with pytest.raises(player.PlayerError, match="yt-dlp"):
         player.find("nothing like it")
 
@@ -136,7 +136,7 @@ def test_said_to_a_robot_it_plays_there(bot, monkeypatch):
         "title": q, "src": "/m/a.mp3"})
     said = tools.play_music("a song", "youtube_music")
     assert said.startswith("Playing a song on Kitchen Bot.")
-    assert "only in its own app" in said
+    assert "only in its own app" not in said  # YouTube plays there itself
     assert tools.play_music(action="pause") == "Paused."
     assert tools.play_music(action="stop") == "Stopped."
 
@@ -213,3 +213,52 @@ def test_an_app_that_isnt_open_says_so(monkeypatch):
     monkeypatch.setattr(player, "apps_ready", lambda: "needs a Mac")
     with pytest.raises(player.PlayerError, match="needs a Mac"):
         player.from_app("spotify")
+
+
+def test_yt_dlp_comes_from_flashs_own_packages_when_the_computer_has_none(
+        monkeypatch):
+    monkeypatch.setattr(player.shutil, "which", lambda name: None)
+    import importlib.util
+
+    monkeypatch.setattr(importlib.util, "find_spec", lambda name: object())
+    assert player.ytdlp() == [player.sys.executable, "-m", "yt_dlp"]
+    monkeypatch.setattr(importlib.util, "find_spec", lambda name: None)
+    assert player.ytdlp() == []
+    assert "yt-dlp" in player.can_play_here()
+
+
+def test_a_youtube_song_skips_your_own_library(monkeypatch):
+    monkeypatch.setattr(player, "_mac_library", lambda q: pytest.fail(
+        "looked in the library"))
+    monkeypatch.setattr(player, "_youtube", lambda q: {
+        "title": "Song", "src": "https://x", "live": False})
+    assert player.find("blood cultures", "youtube")["title"] == "Song"
+
+
+def test_previous_starts_the_song_again(bot):
+    player.play({"title": "Song", "src": "/m/song.mp3"}, "bot", "desk")
+    player._now["offset"] = 80.0
+    first = player._now["key"]
+    player.control("previous")
+    assert player._now["key"] != first
+    assert player._elapsed() < 5
+    player._now["live"] = True
+    assert "start" in player.control("previous")
+
+
+def test_youtube_music_plays_with_no_window_when_flash_can(monkeypatch):
+    played, opened = [], []
+    monkeypatch.setattr(player, "can_play_here", lambda: "")
+    monkeypatch.setattr(player, "playing", lambda: False)
+    monkeypatch.setattr(player, "find", lambda q, kind="": {
+        "title": q, "src": "https://x", "kind": kind})
+    monkeypatch.setattr(player, "play", lambda found, out, *a: played.append(
+        (found["kind"], out)) or "Playing it.")
+    monkeypatch.setattr(music, "play_web", lambda *a: opened.append(a))
+    assert tools._play_on(None, "midnight", "youtube_music", "") == \
+        "Playing it."
+    assert played == [("youtube", "computer")] and not opened
+    # Moved to Flash Bot after the browser played it: played there.
+    monkeypatch.setattr(player, "can_play_here", lambda: "no yt-dlp")
+    tools._play_on(None, "midnight", "youtube_music", "")
+    assert opened and tools._last_web["query"] == "midnight"

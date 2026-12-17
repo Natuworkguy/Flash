@@ -8118,6 +8118,35 @@ def command(session: Session, body: dict, browser: str = "") -> dict:
                 "out": read_prefs().get("music-out", ""),
                 "ready": own_player.ready()}
 
+    if name == "music-now":
+        # What Flash plays itself, for the page's controls.
+        from . import player as own_player
+
+        return {"now": own_player.now() if own_player.playing() else {}}
+
+    if name == "music-player":
+        # The page's controls for what Flash plays itself: pause, resume,
+        # stop, previous, volume (body value) and move (body output).
+        from . import player as own_player
+        from .tools import _music_target
+
+        if not own_player.playing():
+            raise ValueError("Flash isn't playing anything itself.")
+        try:
+            if arg == "move":
+                target = _music_target(str(body.get("output") or ""))
+                if target is None:
+                    raise ValueError("Pick where it plays.")
+                said = own_player.move(*target)
+            elif arg in ("pause", "resume", "stop", "previous", "volume"):
+                said = own_player.control(arg, int(body.get("value") or 0))
+            else:
+                raise ValueError(f"Unknown music control {arg!r}.")
+        except own_player.PlayerError as exc:
+            raise ValueError(str(exc)) from None
+        return {"said": said, "now": own_player.now()
+                if own_player.playing() else {}}
+
     if name == "music":
         from . import player as own_player
 

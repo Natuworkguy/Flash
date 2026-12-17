@@ -8455,10 +8455,19 @@ def play_music(query: str = "", service: str = "",
             elif app:
                 # A music app's sound, sent on to the robot.
                 result = player.play(player.from_app(app), *target)
+            elif target is not None and target[0] == "bot" and \
+                    _last_web.get("query"):
+                # Playing in the browser: Flash plays the same song on the
+                # robot itself.
+                result = player.play(player.find(
+                    _last_web["query"], "youtube"), *target) + (
+                    " Pause the browser's player.")
+                _last_web.clear()
             elif target is not None and target[0] == "bot":
                 raise music.MusicError(
-                    "Flash Bot plays what Flash plays itself: play the song "
-                    "again with device Flash Bot.")
+                    "What plays in a browser can't be moved: play the song "
+                    "again with device Flash Bot, and Flash plays it there "
+                    "itself.")
             else:
                 result = media.move(device or str(query or ""))
         elif action == "play":
@@ -8477,8 +8486,8 @@ def play_music(query: str = "", service: str = "",
                 service = ""
             service = service or music.default_service()
             result = _play_on(target, query, service, device)
-        elif action in ("pause", "resume", "stop", "next", "volume") and \
-                player.playing() and not (device and media.ha_ready() and
+        elif action in ("pause", "resume", "stop", "next", "previous",
+                        "volume") and player.playing() and not (device and media.ha_ready() and
                                           _music_target(device) is None):
             result = player.control(action, int(_clamp(value, 0, 100, 50)))
         elif (action in ("pause", "resume", "stop", "next", "volume")
@@ -8520,6 +8529,11 @@ def play_music(query: str = "", service: str = "",
     return result
 
 
+# The last song sent to a service's web player, so "move it to Flash Bot"
+# can play it there: {service, query}.
+_last_web: dict = {}
+
+
 def _play_on(target: Optional[tuple], query: str, service: str,
              device: str) -> str:
     """Play QUERY from SERVICE: on TARGET (Flash Bot, this computer or
@@ -8556,10 +8570,10 @@ def _play_on(target: Optional[tuple], query: str, service: str,
             if player.playing():
                 player.control("stop")
             music.terminal_stop()
-            said = player.play(player.find(
-                query, "radio" if service in ("radio",) else ""),
-                out, dev, speakers)
-            if app:
+            kind = "radio" if service == "radio" else (
+                "youtube" if service in ("youtube", "youtube_music") else "")
+            said = player.play(player.find(query, kind), out, dev, speakers)
+            if app and kind != "youtube":
                 said += (f" (from your own music or YouTube: "
                          f"{music.NAMES.get(service, service)} plays only "
                          "in its own app.)")
@@ -8578,7 +8592,15 @@ def _play_on(target: Optional[tuple], query: str, service: str,
         return music.play_spotify(query)
     if service == "apple_music":
         return music.play_apple_music(query)
+    if service == "youtube_music" and not player.can_play_here():
+        # Flash plays it itself: no window, its own controls, and it can
+        # move to Flash Bot.
+        try:
+            return player.play(player.find(query, "youtube"), "computer")
+        except player.PlayerError:
+            pass  # the signed-in player in the browser, as before
     if service in music.WEB:
+        _last_web.update(service=service, query=query)
         return music.play_web(service, query)
     found = music.find_youtube(query)
     said = tool_music({"action": "play", **found})
@@ -10979,7 +11001,8 @@ tools: list[dict[str, Any]] = [
             "description": (
                 "Play a song, an album or a video's sound by name, a radio "
                 "station, or a file or link; then pause, resume, stop, "
-                "volume (0-100), move or list speakers. With no service, the "
+                "previous (from the start), volume (0-100), move or list "
+                "speakers. With no service, the "
                 "user's own (Settings, Music: Apple Music on a Mac, YouTube "
                 "Music elsewhere). Web services (youtube_music, amazon_music, "
                 "pandora, tidal, deezer, soundcloud) open in the user's "
@@ -11012,7 +11035,7 @@ tools: list[dict[str, Any]] = [
                                          "soundcloud", "radio"]},
                     "action": {"type": "string",
                                "enum": ["play", "pause", "resume", "stop",
-                                        "next", "volume", "move",
+                                        "next", "previous", "volume", "move",
                                         "speakers"]},
                     "device": {"type": "string", "description": (
                         "Where: Flash Bot, computer, an AirPlay speaker or "
