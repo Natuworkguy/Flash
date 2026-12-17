@@ -1008,7 +1008,8 @@ pre code { display: block; padding: 2px 16px 14px; overflow-x: auto; font-size: 
    slides between --- lines, each a 16:9 page in the deck's theme. */
 .doc.deck { display: flex; flex-direction: column; gap: 18px; }
 .deck-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 13px; color: var(--text-3); }
-.deck-bar [data-present] svg { width: 12px; height: 12px; margin-right: 6px; vertical-align: -1px; }
+.deck-bar [data-present] { display: inline-flex; align-items: center; gap: 6px; }
+.deck-bar [data-present] svg { width: 12px; height: 12px; }
 .deck-slides { display: flex; flex-direction: column; gap: 18px; }
 /* Each theme: its background, ink, softer ink, accent, and a glow. */
 .deck-default { --t-inverse: var(--bg); --t-bg: var(--surface); --t-ink: var(--text); --t-muted: var(--text-2); --t-accent: var(--accent); --t-glow: transparent; }
@@ -4346,7 +4347,8 @@ body.resizing-viewer iframe { pointer-events: none; }
 .design { display: flex; flex-direction: column; height: 100%; }
 .design-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 8px 10px; border-bottom: 1px solid var(--border); background: var(--bg); }
 .design-bar .grow { flex: 1; }
-.design-bar .btn svg { width: 14px; height: 14px; margin-right: 5px; vertical-align: -2px; }
+.design-bar .btn { display: inline-flex; align-items: center; gap: 6px; }
+.design-bar .btn svg { width: 14px; height: 14px; }
 .design-bar .btn.on { background: var(--hover); box-shadow: inset 0 0 0 1px var(--border-strong); }
 .design-export { position: relative; }
 .design-menu { position: absolute; right: 0; top: calc(100% + 6px); z-index: 5; min-width: 150px; padding: 5px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); box-shadow: var(--shadow); display: grid; }
@@ -4383,7 +4385,8 @@ body.resizing-viewer iframe { pointer-events: none; }
 .design-comment .what b { font-size: 12px; color: var(--text-3); font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .design-comment .icon-btn { width: 24px; height: 24px; }
 .design-send { justify-self: end; }
-.design-send svg { width: 13px; height: 13px; margin-right: 5px; vertical-align: -2px; }
+.design-send { display: inline-flex; align-items: center; gap: 6px; }
+.design-send svg { width: 13px; height: 13px; }
 #viewer-body .image { position: absolute; inset: 0; overflow: auto; display: grid; place-items: center; padding: 20px; cursor: zoom-in; }
 #viewer-body .image img { max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 8px; box-shadow: var(--shadow); animation: rise-far 0.45s var(--apple) both; }
 #viewer-body .image.actual { place-items: start; cursor: zoom-out; }
@@ -4716,7 +4719,7 @@ body.resizing-viewer iframe { pointer-events: none; }
 .routing-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 .routing-none { color: var(--text-3); margin: 8px 0 0; }
 .routing-card { overflow-x: auto; margin-top: 14px; }
-.preset-list > .btn { display: inline-flex; align-items: center; gap: 6px; }
+.preset-list > .btn { display: inline-flex; align-items: center; gap: 7px; }
 .routing-trace input { min-width: 220px; font: 13px var(--mono); color: var(--text); background: var(--bg); border: 1px solid var(--border-strong); border-radius: 10px; padding: 7px 10px; }
 .preset-list { display: flex; flex-direction: column; gap: 6px; align-items: stretch; }
 .preset-list > .btn { align-self: flex-start; margin-top: 4px; }
@@ -13169,7 +13172,7 @@ function deviceGroup(g, said) {
   for (const step of g.connect.length ? g.connect : ["Open its app on the device.", "Type in the code shown here."]) steps.appendChild(el("li", "", "")).textContent = step;
   const acts = el("div", "dev-acts");
   if (g.usb_setup) {
-    const usb = el("button", "btn small", `${icon("plug")}<span>Set up over USB</span>`);
+    const usb = el("button", "btn small with-icon", `${icon("plug")}<span>Set up over USB</span>`);
     usb.type = "button";
     usb.onclick = () => usbSetup(group.querySelector(".how"), g);
     acts.appendChild(usb);
@@ -21535,7 +21538,7 @@ function drawVoicePrint(box, vp) {
   teach.onclick = () => voiceTrainer({ ask: !!me, done: redraw });
   row.append(teach);
   if (me) {
-    const test = el("button", "btn", `${icon("voice")}Who am I?`);
+    const test = el("button", "btn with-icon", `${icon("voice")}<span>Who am I?</span>`);
     test.type = "button";
     test.onclick = () => voiceTrainer({ test: true, done: redraw });
     row.append(test);
