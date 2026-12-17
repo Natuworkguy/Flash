@@ -1570,6 +1570,46 @@ def _connectors(panel: Panel) -> list[Setting]:
     return rows
 
 
+def _printer_choices(panel: Panel) -> list[tuple[str, str]]:
+    known = panel.read("printers")
+    system = str(known.get("system_default") or "")
+    out = [("", f"The computer's own ({system})" if system
+            else "The computer's own")]
+    for p in (known.get("printers") or []) + (known.get("found") or []):
+        out.append((str(p["name"]), str(p["name"]).replace("_", " ")))
+    return out
+
+
+def _printer_rows(panel: Panel) -> list[Setting]:
+    known = panel.read("printers")
+    rows = []
+    if known.get("error"):
+        rows.append(Setting("connectors.printers-note", "Printing",
+                            kind="info", read=lambda _p, e=known["error"]: e))
+    where = {"usb": "Plugged in", "network": "On the network",
+             "other": "Set up"}
+    for p in known.get("printers") or []:
+        name = str(p["name"])
+        said = (f"{where.get(p.get('where'), 'Set up')}, "
+                f"{p.get('state', 'ready')}"
+                + (". Flash prints here." if p.get("default") else "."))
+        rows.append(Setting(f"connectors.printer-{_slug(name)}",
+                            name.replace("_", " "), kind="info",
+                            read=lambda _p, s=said: s))
+        rows.append(Setting(
+            f"connectors.printer-{_slug(name)}.remove",
+            f"Remove {name.replace('_', ' ')}", kind="action",
+            write=lambda p_, _v, n=name: p_.run("printer-remove", n),
+            confirm=f"Remove the printer {name} from this computer?"))
+    for p in known.get("found") or []:
+        name = str(p["name"])
+        rows.append(Setting(f"connectors.printer-found-{_slug(name)}",
+                            name.replace("_", " "), kind="info",
+                            read=lambda _p: "Found on the network. Flash "
+                            "can print to it as it is."))
+    return rows
+
+
 def _music_rows(panel: Panel) -> list[Setting]:
     rows = []
     for service in panel.read("music-services").get("services") or []:
@@ -1617,6 +1657,24 @@ CONNECTORS = Page("connectors", "Connectors", [
         Setting("connectors.reload", "Restart every connector",
                 kind="action", write=lambda p, _v: p.run("connector-reload")),
     ], rows=_connectors),
+    Section("Printers", [
+        Setting("connectors.printer", "Print to",
+                "Where Flash prints notes, the whiteboard's paper and files "
+                "when you don't name a printer.", kind="choice",
+                choices=_printer_choices,
+                read=lambda p: (lambda k: "" if k.get("default") ==
+                                k.get("system_default") else
+                                k.get("default") or "")(p.read("printers")),
+                write=lambda p, v: p.run("printer-default", v)),
+        Setting("connectors.printer-add", "Add a network printer",
+                "Its address: a host name, an IP, or ipp://. Most printers "
+                "made since 2015 work with no driver.", kind="form",
+                fields=(Field("address", "Address"),
+                        Field("name", "Name", required=False)),
+                write=lambda p, f: p.run("printer-add",
+                                         address=f["address"],
+                                         name=f.get("name", ""))),
+    ], rows=_printer_rows),
     Section("Calendar", [
         Setting("connectors.calendar-add", "Add a calendar feed",
                 "A name and its address (an .ics link).", kind="form",

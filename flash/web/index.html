@@ -5397,6 +5397,16 @@ html.mac-app:not(.mac-full) :is(#call-elsewhere, #public-banner, .sc-wrap.mini .
   .field small.bad, .page-empty { animation: none; }
   .switch::after { transition: none; }
 }
+/* The whiteboard */
+#board { position: fixed; inset: 0; z-index: 80; display: flex; flex-direction: column; background: var(--bg); animation: pop 0.2s var(--ease); }
+#board[hidden] { display: none; }
+#board .board-top { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px; padding: 16px 24px; border-bottom: 1px solid var(--border); }
+#board .board-name { display: flex; flex-direction: column; gap: 2px; }
+#board .board-title { font-family: var(--serif); font-weight: 400; font-size: 22px; color: var(--text); }
+#board .board-said { color: var(--text-3); font-size: 12px; }
+#board .board-tools { display: flex; flex-wrap: wrap; gap: 8px; }
+#board .board-canvas { flex: 1; width: 100%; min-height: 0; touch-action: none; cursor: grab; }
+#board.drawing .board-canvas { cursor: crosshair; }
 </style>
 </head>
 <body class="empty">
@@ -5512,6 +5522,7 @@ html.mac-app:not(.mac-full) :is(#call-elsewhere, #public-banner, .sc-wrap.mini .
           <div class="voice-say"><b class="voice-state">Listening</b><span class="voice-who" hidden></span><span class="voice-hint"></span><span class="voice-heard" hidden></span></div>
           <button type="button" class="icon-btn voice-flip" hidden data-tip="Flip the camera" aria-label="Flip the camera"></button>
           <button type="button" class="icon-btn voice-cam" aria-pressed="false" data-tip="Show Flash something" aria-label="Camera"></button>
+          <button type="button" class="icon-btn voice-board" data-tip="Whiteboard" aria-label="Whiteboard"></button>
           <button type="button" class="icon-btn voice-end" data-tip="End voice mode" data-keys="Esc" aria-label="End voice mode"></button>
         </div>
         <div class="shell"><div class="glow" aria-hidden="true"></div>
@@ -5628,6 +5639,7 @@ window.flashAppZoom = (z) => {
 // Icons: stroked, 24-unit paths, drawn in the text colour.
 
 const ICON = {
+  printer: '<path d="M6 9V3h12v6"/><rect x="3" y="9" width="18" height="8" rx="2"/><path d="M7 14h10v7H7z"/>',
   plug: '<path d="M12 22v-5"/><path d="M9 8V2"/><path d="M15 8V2"/><path d="M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z"/>',
   steer: '<path d="m15 10 5 5-5 5"/><path d="M4 4v7a4 4 0 0 0 4 4h12"/>',
   clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
@@ -20869,10 +20881,11 @@ async function drawConnectors(body, given = null) {
     try { c = await command("connectors"); } catch (error) { showFailure(error); return; }
   }
   if (!body.isConnected) return;
-  body.innerHTML = `<h2 class="settings-section">Connectors</h2><p class="settings-sub">Other programs' tools, through the Model Context Protocol: GitHub, Notion, a database, your files, anything with an MCP server. Each one's tools join Flash's own. A tool its server marks read-only runs straight away; any other asks you first, unless autonomous mode is on. The usual <code>mcpServers</code> config works pasted into <code></code> as it is.</p><div class="email-list conn-list"></div><div class="buttons email-buttons"></div><div class="conn-form-host"></div><div class="cal-box"></div><div class="home-box"></div><div class="music-box"></div><div class="headphone-box"></div>`;
+  body.innerHTML = `<h2 class="settings-section">Connectors</h2><p class="settings-sub">Other programs' tools, through the Model Context Protocol: GitHub, Notion, a database, your files, anything with an MCP server. Each one's tools join Flash's own. A tool its server marks read-only runs straight away; any other asks you first, unless autonomous mode is on. The usual <code>mcpServers</code> config works pasted into <code></code> as it is.</p><div class="email-list conn-list"></div><div class="buttons email-buttons"></div><div class="conn-form-host"></div><div class="cal-box"></div><div class="home-box"></div><div class="printer-box"></div><div class="music-box"></div><div class="headphone-box"></div>`;
   body.querySelectorAll(".settings-sub code")[1].textContent = shortPath(c.path);
   drawCalendarSettings(body.querySelector(".cal-box"));
   drawSmartHome(body.querySelector(".home-box"));
+  drawPrinters(body.querySelector(".printer-box"));
   drawMusicConnector(body.querySelector(".music-box"));
   drawHeadphones(body.querySelector(".headphone-box"));
   const list = body.querySelector(".conn-list");
@@ -20893,6 +20906,55 @@ async function drawConnectors(body, given = null) {
   if (c.connectors.some((s) => s.state === "starting")) {
     setTimeout(() => { if (body.isConnected && settingsTab === "connectors") drawConnectors(body); }, 1000);
   }
+}
+
+// Printers: the ones this computer has and the ones on the network, which
+// one Flash prints notes and the whiteboard's paper to, and adding one by
+// its address.
+async function drawPrinters(box, given = null) {
+  let r = given;
+  if (!r) { try { r = await command("printers"); } catch (_) { return; } }
+  if (!box.isConnected) return;
+  const where = { usb: "Plugged in", network: "On the network", other: "Set up" };
+  box.innerHTML = `<h2 class="settings-section settings-gap">Printers</h2><p class="settings-sub">Where Flash prints the whiteboard's paper, notes and files. Flash asks before it prints anything you didn't send yourself.</p><div class="email-list printer-list"></div><div class="printer-pick"></div><form class="cal-feed-form printer-form"><input name="address" class="mono" placeholder="A printer's address: a host name, an IP, or ipp://" aria-label="Printer address"><input name="pname" placeholder="Name (optional)" aria-label="Printer name" maxlength="60"><button type="submit" class="btn">Add printer</button></form>`;
+  const list = box.querySelector(".printer-list");
+  const all = [...(r.printers || []), ...(r.found || []).map((p) => ({ ...p, found: true }))];
+  if (r.error) list.append(el("p", "settings-sub", esc(r.error)));
+  if (!all.length && !r.error) list.append(el("p", "settings-sub", "No printers yet. Add one by its address below, or in the computer's own printer settings."));
+  for (const p of all) {
+    const said = p.found ? "Found on the network. Flash can print to it as it is." : `${where[p.where] || "Set up"}, ${p.state || "ready"}`;
+    const card = el("div", "email-card", `<span class="email-icon">${icon("printer")}</span><span class="what"><span class="name-row"><b></b><span class="state"></span></span><span class="said"></span></span><span class="email-actions"></span>`);
+    card.querySelector("b").textContent = p.name.replaceAll("_", " ");
+    card.querySelector(".state").textContent = p.name === r.default ? "Flash prints here" : "";
+    card.querySelector(".said").textContent = said;
+    const acts = card.querySelector(".email-actions");
+    if (p.name !== r.default) {
+      const use = el("button", "btn small", "Print here");
+      use.type = "button";
+      use.onclick = async () => { try { drawPrinters(box, await command("printer-default", p.name)); toast(`Flash prints to ${p.name.replaceAll("_", " ")}`); } catch (error) { showFailure(error); } };
+      acts.append(use);
+    }
+    if (!p.found) {
+      const rm = el("button", "btn small", "Remove");
+      rm.type = "button";
+      rm.onclick = async () => {
+        if (!(await confirmPop(rm, { title: `Remove ${p.name.replaceAll("_", " ")}?`, text: "It comes off this computer, not just Flash.", yes: "Remove" }))) return;
+        try { drawPrinters(box, await command("printer-remove", p.name)); } catch (error) { showFailure(error); }
+      };
+      acts.append(rm);
+    }
+    list.append(card);
+  }
+  const form = box.querySelector(".printer-form");
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    const address = form.address.value.trim();
+    if (!address) return;
+    const button = form.querySelector("button");
+    button.disabled = true;
+    try { drawPrinters(box, await command("printer-add", "", null, { address, name: form.pname.value.trim() })); toast("Printer added"); }
+    catch (error) { showFailure(error); button.disabled = false; }
+  };
 }
 
 // Music: Flash's own player, where songs come from and where they play
@@ -25297,6 +25359,8 @@ $("#voice .voice-orb").onclick = () => {
   else if (voice.state === "listening" && voice.turn && voice.turn.heard) voice.turn.quiet = VOICE_PAUSE;
 };
 $("#voice .voice-end").innerHTML = icon("x");
+$("#voice .voice-board").innerHTML = icon("edit");
+$("#voice .voice-board").onclick = boardOpen;
 $("#voice .voice-end").onclick = endVoice;
 
 // ---------------------------------------------------------------------------
@@ -25811,6 +25875,7 @@ function apply(event) {
   if (event.type === "music") { onMusic(event); return; }
   if (event.type === "now-playing") { onNowPlaying(event); return; }
   if (event.type === "clock") { clockRefresh(); return; }
+  if (event.type === "whiteboard") { boardEvent(event); return; }
   if (event.type === "server-stopping") { setTimeout(serverStopped, 500); return; }
   if (event.type === "calendar") { const box = document.querySelector(".cal-box"); if (box) drawCalendarSettings(box); toast("Google Calendar is connected"); return; }
   // Flash ended the spoken conversation: voice mode goes off once its
@@ -33346,6 +33411,256 @@ connect();
 // The extensions first (quick), so a reply's device cues are hidden from its first drawing.
 loadDeviceCues().finally(() => loadState().then(promptFromLink).catch((error) => { routeShown(); showFailure(error); }));
 input.focus();
+
+// The whiteboard: Flash's handwriting and your drawing, on an endless sheet
+// or on letter-size paper. Strokes come as points and are drawn at pen
+// speed, so notes look written, not typed. Drag to move, scroll to zoom,
+// Draw to use the pen.
+const board = { el: null, canvas: null, rev: 0, items: [], open: false, paper: false, pages: 1, page: { w: 612, h: 792, gap: 40 }, cam: { x: 380, y: 300, zoom: 1 }, goal: null, pen: false, color: "ink", stroke: null, raf: 0, last: 0, title: "", drag: null };
+const BOARD_INK = { ink: "--text", clay: "--accent", gray: "--text-3", blue: "#2f5d9e", green: "#3a7a4d", red: "#b8382e" };
+const BOARD_SPEED = 520; // points of stroke a second, at actual size
+
+function boardColor(name) {
+  const v = BOARD_INK[name] || BOARD_INK.ink;
+  return v.startsWith("--") ? getComputedStyle(document.documentElement).getPropertyValue(v).trim() : v;
+}
+
+function boardLength(item) {
+  let total = 0;
+  for (const s of item.strokes) for (let i = 1; i < s.length; i++) total += Math.hypot(s[i][0] - s[i - 1][0], s[i][1] - s[i - 1][1]);
+  return Math.max(total, 1);
+}
+
+function boardBuild() {
+  if (board.el) return board.el;
+  const box = el("div", "", `<div class="board-top"><span class="board-name"><b class="board-title">Board</b><small class="board-said">Flash writes here as you talk</small></span><span class="board-tools"><button type="button" class="btn small" data-b-pen aria-pressed="false">Draw</button><button type="button" class="btn small" data-b-undo>Undo</button><button type="button" class="btn small" data-b-paper aria-pressed="false">Paper</button><button type="button" class="btn small" data-b-fit>Fit</button><button type="button" class="btn small" data-b-pdf>Save PDF</button><button type="button" class="btn small" data-b-print>Print</button><button type="button" class="btn small" data-b-clear>Clear</button><button type="button" class="btn small primary" data-b-close>Close</button></span></div><canvas class="board-canvas" aria-label="The whiteboard"></canvas>`);
+  box.id = "board";
+  box.hidden = true;
+  box.setAttribute("role", "dialog");
+  box.setAttribute("aria-label", "Whiteboard");
+  document.body.append(box);
+  board.el = box;
+  board.canvas = box.querySelector("canvas");
+  const pen = box.querySelector("[data-b-pen]");
+  pen.onclick = () => { board.pen = !board.pen; pen.setAttribute("aria-pressed", String(board.pen)); box.classList.toggle("drawing", board.pen); };
+  box.querySelector("[data-b-undo]").onclick = () => boardAct("erase").catch(() => {});
+  box.querySelector("[data-b-paper]").onclick = () => boardAct("paper", { on: !board.paper }).catch(() => {});
+  box.querySelector("[data-b-fit]").onclick = () => boardAct("camera", { to: "fit" }).catch(() => {});
+  const clear = box.querySelector("[data-b-clear]");
+  clear.onclick = async () => { if (await confirmPop(clear, { title: "Clear the board?", text: "Everything on it goes, Flash's and yours.", yes: "Clear" })) boardAct("clear").catch(() => {}); };
+  box.querySelector("[data-b-close]").onclick = () => boardClose(true);
+  box.querySelector("[data-b-pdf]").onclick = boardPdf;
+  box.querySelector("[data-b-print]").onclick = async () => {
+    try { const r = await command("whiteboard", "print"); toast(`Sent to ${r.printed}`); } catch (error) { showFailure(error); }
+  };
+  const c = board.canvas;
+  c.addEventListener("pointerdown", (e) => {
+    c.setPointerCapture(e.pointerId);
+    if (board.pen) board.stroke = [boardAt(e)];
+    else board.drag = { x: e.clientX, y: e.clientY, cam: { ...board.cam } };
+  });
+  c.addEventListener("pointermove", (e) => {
+    if (board.stroke) { board.stroke.push(boardAt(e)); boardDraw(); }
+    else if (board.drag) {
+      const z = board.cam.zoom;
+      board.cam = { ...board.drag.cam, x: board.drag.cam.x - (e.clientX - board.drag.x) / z, y: board.drag.cam.y - (e.clientY - board.drag.y) / z };
+      board.goal = null;
+      boardDraw();
+    }
+  });
+  const up = async () => {
+    board.drag = null;
+    const s = board.stroke;
+    board.stroke = null;
+    if (!s || s.length < 2) return;
+    const mine = { id: "mine", by: "you", kind: "pen", color: board.color, w: 2, strokes: [s], shown: Infinity };
+    board.items.push(mine);
+    boardDraw();
+    try { await boardAct("pen", { strokes: [s.map((p) => [Math.round(p[0] * 10) / 10, Math.round(p[1] * 10) / 10])], color: board.color, width: 2 }); }
+    catch (_) { /* shown by boardAct */ }
+  };
+  c.addEventListener("pointerup", up);
+  c.addEventListener("pointercancel", up);
+  c.addEventListener("wheel", (e) => {
+    e.preventDefault();
+    const z = Math.min(4, Math.max(0.15, board.cam.zoom * Math.exp(-e.deltaY / 400)));
+    board.cam = { ...board.cam, zoom: z };
+    board.goal = null;
+    boardDraw();
+  }, { passive: false });
+  box.addEventListener("keydown", (e) => { if (e.key === "Escape") boardClose(true); });
+  new ResizeObserver(() => boardDraw()).observe(c);
+  return box;
+}
+
+function boardAt(e) {
+  const r = board.canvas.getBoundingClientRect();
+  const z = board.cam.zoom;
+  return [board.cam.x + (e.clientX - r.left - r.width / 2) / z, board.cam.y + (e.clientY - r.top - r.height / 2) / z];
+}
+
+async function boardAct(action, extra = {}) {
+  try { boardTake(await command("whiteboard", action, null, { since: board.rev, ...extra })); }
+  catch (error) { showFailure(error); throw error; }
+}
+
+async function boardPdf() {
+  try {
+    const r = await command("whiteboard", "pdf");
+    const bytes = Uint8Array.from(atob(r.pdf), (ch) => ch.charCodeAt(0));
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([bytes], { type: "application/pdf" }));
+    a.download = r.name || "Notes.pdf";
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+  } catch (error) { showFailure(error); }
+}
+
+// What the server sent: everything (since 0) or only what is new, which is
+// then written out stroke by stroke.
+function boardTake(r, fresh = false) {
+  if (!r || r.rev === undefined) return;
+  const keep = new Set(r.ids || []);
+  board.items = board.items.filter((i) => keep.has(i.id));
+  const have = new Set(board.items.map((i) => i.id));
+  const old = Date.now() / 1000 - 8;
+  for (const item of r.items || []) {
+    if (have.has(item.id)) continue;
+    item.total = boardLength(item);
+    item.shown = fresh || item.by === "you" || (item.at || 0) < old ? Infinity : 0;
+    board.items.push(item);
+  }
+  board.rev = r.rev;
+  board.paper = !!r.paper;
+  board.pages = r.pages || 1;
+  if (r.page) board.page = r.page;
+  board.title = r.title || "";
+  board.goal = fresh ? null : { ...r.camera };
+  if (fresh && r.camera) board.cam = { ...r.camera };
+  if (board.el) {
+    board.el.querySelector(".board-title").textContent = board.title || (board.paper ? "Paper" : "Board");
+    board.el.querySelector("[data-b-paper]").setAttribute("aria-pressed", String(board.paper));
+  }
+  boardRun();
+}
+
+function boardRun() {
+  if (board.raf || !board.el || board.el.hidden) return;
+  board.last = performance.now();
+  const step = (now) => {
+    const dt = Math.min(0.05, (now - board.last) / 1000);
+    board.last = now;
+    let busy = false;
+    const writing = board.items.find((i) => i.shown < i.total);
+    if (writing) { writing.shown += dt * BOARD_SPEED * (matchMedia("(prefers-reduced-motion: reduce)").matches ? 50 : 1); busy = true; }
+    if (board.goal) {
+      const k = 1 - Math.exp(-dt * 3.2);
+      const c = board.cam, g = board.goal;
+      board.cam = { x: c.x + (g.x - c.x) * k, y: c.y + (g.y - c.y) * k, zoom: c.zoom + ((g.zoom || 1) - c.zoom) * k };
+      if (Math.abs(g.x - c.x) + Math.abs(g.y - c.y) < 0.5 && Math.abs((g.zoom || 1) - c.zoom) < 0.002) board.goal = null;
+      busy = true;
+    }
+    boardDraw();
+    board.raf = busy && !board.el.hidden ? requestAnimationFrame(step) : 0;
+  };
+  board.raf = requestAnimationFrame(step);
+}
+
+function boardDraw() {
+  const c = board.canvas;
+  if (!c || !board.el || board.el.hidden) return;
+  const dpr = window.devicePixelRatio || 1;
+  const w = c.clientWidth, h = c.clientHeight;
+  if (c.width !== Math.round(w * dpr) || c.height !== Math.round(h * dpr)) { c.width = Math.round(w * dpr); c.height = Math.round(h * dpr); }
+  const g = c.getContext("2d");
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.clearRect(0, 0, w, h);
+  const z = board.cam.zoom;
+  g.translate(w / 2, h / 2);
+  g.scale(z, z);
+  g.translate(-board.cam.x, -board.cam.y);
+  if (board.paper) {
+    const p = board.page;
+    for (let i = 0; i < board.pages; i++) {
+      const top = i * (p.h + p.gap);
+      g.fillStyle = getComputedStyle(document.documentElement).getPropertyValue("--surface").trim() || "#fff";
+      g.strokeStyle = getComputedStyle(document.documentElement).getPropertyValue("--border-strong").trim() || "#ccc";
+      g.lineWidth = 1 / z;
+      g.fillRect(0, top, p.w, p.h);
+      g.strokeRect(0, top, p.w, p.h);
+    }
+  } else {
+    const step = 24;
+    const x0 = board.cam.x - w / 2 / z, y0 = board.cam.y - h / 2 / z, x1 = board.cam.x + w / 2 / z, y1 = board.cam.y + h / 2 / z;
+    if (z > 0.35) {
+      g.strokeStyle = getComputedStyle(document.documentElement).getPropertyValue("--border").trim() || "#ddd";
+      g.globalAlpha = 0.55;
+      g.lineWidth = 1 / z;
+      g.beginPath();
+      for (let x = Math.floor(x0 / step) * step; x < x1; x += step) { g.moveTo(x, y0); g.lineTo(x, y1); }
+      for (let y = Math.floor(y0 / step) * step; y < y1; y += step) { g.moveTo(x0, y); g.lineTo(x1, y); }
+      g.stroke();
+      g.globalAlpha = 1;
+    }
+  }
+  g.lineCap = "round";
+  g.lineJoin = "round";
+  const each = (item, budget) => {
+    g.strokeStyle = boardColor(item.color);
+    g.lineWidth = item.w || 1.6;
+    for (const s of item.strokes) {
+      if (budget <= 0) return;
+      g.beginPath();
+      g.moveTo(s[0][0], s[0][1]);
+      for (let i = 1; i < s.length; i++) {
+        const d = Math.hypot(s[i][0] - s[i - 1][0], s[i][1] - s[i - 1][1]);
+        if (budget < d) {
+          const t = budget / d;
+          g.lineTo(s[i - 1][0] + (s[i][0] - s[i - 1][0]) * t, s[i - 1][1] + (s[i][1] - s[i - 1][1]) * t);
+          budget = 0;
+          break;
+        }
+        budget -= d;
+        g.lineTo(s[i][0], s[i][1]);
+      }
+      g.stroke();
+    }
+  };
+  for (const item of board.items) each(item, item.shown);
+  if (board.stroke) each({ color: board.color, w: 2, strokes: [board.stroke] }, Infinity);
+}
+
+async function boardShow() {
+  const box = boardBuild();
+  if (!box.hidden) return;
+  box.hidden = false;
+  try { boardTake(await command("whiteboard", "", null, { since: 0 }), true); } catch (error) { showFailure(error); }
+  box.querySelector("[data-b-close]").focus({ preventScroll: true });
+  boardDraw();
+}
+
+async function boardOpen() {
+  await boardShow();
+  try { if (!board.open) boardTake(await command("whiteboard", "open", null, { since: board.rev })); } catch (_) { /* the board shows anyway */ }
+  board.open = true;
+}
+
+async function boardClose(mine) {
+  if (!board.el || board.el.hidden) return;
+  board.el.hidden = true;
+  board.open = false;
+  if (mine) { try { await command("whiteboard", "close"); } catch (_) { /* already hidden */ } }
+}
+
+// Flash or another screen changed the board: open it when Flash opened it,
+// and fetch what is new.
+async function boardEvent(event) {
+  if (event.open && event.opened_by !== "you" && (!board.el || board.el.hidden)) { board.open = true; await boardShow(); return; }
+  if (!event.open && event.opened_by !== "you") { board.open = false; boardClose(false); return; }
+  board.open = !!event.open;
+  if (!board.el || board.el.hidden || event.rev <= board.rev) return;
+  try { boardTake(await command("whiteboard", "", null, { since: board.rev })); } catch (_) { /* next event */ }
+}
 </script>
 </body>
 </html>

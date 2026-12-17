@@ -3156,7 +3156,8 @@ def available_tools() -> list[dict[str, Any]]:
         + (computer_use_tools() if computeruse.enabled() else [])
         + ([PHONE_TOOL if ultra_auto() else HANG_UP_TOOL]
            if computer.system() == "mac" else [])
-        + (PRINT_TOOLS + REMINDERS_TOOLS if computer.system() == "mac"
+        + (REMINDERS_TOOLS if computer.system() == "mac" else [])
+        + (PRINT_TOOLS if computer.system() == "mac" or _can_print()
            else [])
         + (LOCATION_TOOLS if location.current() else [])
         + (VIDEO_CALL_TOOLS if extensions.video_call_engines() else [])
@@ -3168,6 +3169,14 @@ def available_tools() -> list[dict[str, Any]]:
 
 
 _XCODE_SEEN: dict[str, bool] = {}
+
+
+def _can_print() -> bool:
+    """Whether this computer prints through CUPS (Linux, too)."""
+
+    from . import printers
+
+    return printers.cups()
 
 
 def _has_xcode() -> bool:
@@ -4585,6 +4594,10 @@ def print_tool(path: str = "", document: str = "", printer: str = "",
     if not names:
         return fail("no printer is set up on this computer. Add one in the "
                     "operating system's printer settings.")
+    chosen = os.environ.get("FLASH_PRINTER", "").strip()
+    if not printer and chosen in names:
+        # The printer picked in Settings, Connectors, Printers.
+        printer = chosen
     if printer and printer not in names:
         return fail(f"there is no printer called {printer!r}. Set up: "
                     + ", ".join(names) + ".")
@@ -4760,6 +4773,36 @@ def _clock_schema() -> dict[str, Any]:
 
 
 TIMER_TOOLS.append(_clock_schema())
+
+
+def _whiteboard_schema() -> dict[str, Any]:
+    from .whiteboard import SCHEMA
+
+    return SCHEMA
+
+
+TIMER_TOOLS.append(_whiteboard_schema())
+
+
+def whiteboard_tool(**args: Any) -> str:
+    """The shared whiteboard: notes in handwriting, drawing, the view,
+    paper, a PDF, and printing it (asked first, as any print is)."""
+
+    from . import whiteboard
+
+    action = str(args.get("action") or "read")
+    tool_line(f"Whiteboard({action})")
+    if action == "print":
+        try:
+            saved = whiteboard.save_pdf()
+        except OSError as exc:
+            result = f"Error: could not save the board to print: {exc}"
+            tool_result(result, style=ERROR)
+            return result
+        return print_tool(path=str(saved), printer=str(args.get("printer") or ""))
+    result = whiteboard.tool(**args)
+    tool_result(result, style=ERROR if result.startswith("Error") else DIM)
+    return result
 
 
 def clock_tool(**args: Any) -> str:
@@ -13119,6 +13162,7 @@ FUNCTIONS = {
     "user_location": user_location_tool,
     "remind_me": remind_me_tool,
     "clock": clock_tool,
+    "whiteboard": whiteboard_tool,
     "devices": devices_tool,
     "read_imessages": read_imessages,
     "debate": debate_tool,

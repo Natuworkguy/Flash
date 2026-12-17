@@ -7966,6 +7966,76 @@ def command(session: Session, body: dict, browser: str = "") -> dict:
             session.hub.publish({"type": "status"})
         return {"jingles": jingles.choices(), "chosen": jingles.chosen()}
 
+    if name == "whiteboard":
+        # arg: "" for the board (body "since": a rev, for only what is
+        # new), or open, close, clear, paper, pen, erase, camera, pdf,
+        # print. The user's own acts, from the page or the phone.
+        import base64
+
+        from . import printers, whiteboard
+
+        since = int(body.get("since") or 0)
+        try:
+            if arg in ("", "state"):
+                return whiteboard.state(since)
+            if arg == "open":
+                paper = body.get("paper")
+                whiteboard.open_board(None if paper is None else bool(paper),
+                                      by="you")
+            elif arg == "close":
+                whiteboard.close_board(by="you")
+            elif arg == "clear":
+                whiteboard.clear(by="you")
+            elif arg == "paper":
+                whiteboard.paper(bool(body.get("on", True)))
+            elif arg == "pen":
+                whiteboard.pen(body.get("strokes"),
+                               str(body.get("color") or "ink"),
+                               body.get("width") or 2.0)
+            elif arg == "erase":
+                whiteboard.erase(str(body.get("id") or ""),
+                                 last=not body.get("id"))
+            elif arg == "camera":
+                whiteboard.camera(body.get("x"), body.get("y"),
+                                  body.get("zoom"), str(body.get("to") or ""))
+            elif arg == "pdf":
+                title = whiteboard.state().get("title") or "Notes"
+                return {"name": f"{title}.pdf",
+                        "pdf": base64.b64encode(whiteboard.pdf()).decode()}
+            elif arg == "print":
+                # Pressed Print on the page: the user's own ask, so no
+                # second question.
+                used = printers.print_file(str(whiteboard.save_pdf()),
+                                           str(body.get("printer") or ""))
+                return {"printed": used}
+            else:
+                raise ValueError(f"No whiteboard action {arg!r}.")
+        except (whiteboard.BoardError, printers.PrinterError) as exc:
+            raise ValueError(str(exc)) from None
+        return whiteboard.state(since)
+
+    if name == "printers":
+        from . import printers
+
+        return printers.listing()
+
+    if name in ("printer-default", "printer-add", "printer-remove"):
+        from . import printers
+
+        try:
+            if name == "printer-default":
+                printers.set_default(str(arg or ""))
+            elif name == "printer-add":
+                added = printers.add(str(body.get("address") or arg or ""),
+                                     str(body.get("name") or ""))
+                if not printers.listing()["default"]:
+                    printers.set_default(added)
+            else:
+                printers.remove(str(arg or ""))
+        except printers.PrinterError as exc:
+            raise ValueError(str(exc)) from None
+        return printers.listing()
+
     if name == "clock-act":
         # arg: timer, alarm, cancel, stop, snooze, pause, resume, add_time,
         # on, off; the rest from the body ("length", "at", "days",
@@ -13235,6 +13305,11 @@ def _attach(server: "Server", standalone: bool) -> None:
 
     clock.on_change(lambda st: session.hub.publish(clock_news(st)))
     clock.state()
+    # The whiteboard: every screen hears the moment Flash or the user
+    # writes on it, and asks for what is new.
+    from . import whiteboard
+
+    whiteboard.on_change(session.hub.publish)
     # The home, heard as it changes: alerts said everywhere, and the
     # routines set to run when someone comes home or leaves.
     session.home = _home_watcher(session)
