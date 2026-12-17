@@ -52,7 +52,24 @@ def outside_vscode(monkeypatch):
 
 
 _SHELL_SETTINGS = ("MODEL_TITLES", "ULTRA_AUTO", "ULTRA_AUTO_ALLOWED",
-                   "SPARK_DEFAULT_MODEL")
+                   "SPARK_DEFAULT_MODEL", "FLASH_UPDATE_BRANCH",
+                   "FLASH_DEV_BUILDS", "FLASH_CATALOGS")
+
+
+@pytest.fixture(autouse=True)
+def no_store_or_branch_reads(monkeypatch):
+    """Tests never reach GitHub for the store's catalogs or the list of
+    Flash's branches: catalogs come from the copy that ships, and the
+    branches are main and dev. Their own tests put the real ones back."""
+
+    from flash import store, updater  # pylint: disable=import-outside-toplevel
+
+    def offline(url):
+        raise store.StoreError("offline in tests")
+
+    monkeypatch.setattr(store, "_fetch", offline)
+    monkeypatch.setattr(updater, "remote_branches", lambda: ["main", "dev"])
+    store.forget()
 
 
 @pytest.fixture(autouse=True)

@@ -134,19 +134,118 @@ def set_dev_builds(on: bool) -> None:
     """Follow the dev branch from now on, or releases."""
 
     from . import paths
-    from .envfile import set_env_var
+    from .envfile import set_env_var, unset_env_var
 
     os.environ[DEV_SETTING] = "1" if on else "0"
+    # Dev builds switched is dev or releases again, not a picked branch.
+    os.environ.pop(BRANCH_SETTING, None)
     try:
         set_env_var(paths.ENV_PATH, DEV_SETTING, os.environ[DEV_SETTING])
+        unset_env_var(paths.ENV_PATH, BRANCH_SETTING)
     except OSError:
         pass
 
 
-def channel() -> str:
-    """The branch updates come from: dev with Dev builds on, else main."""
+# Any branch of Flash's repository to follow instead: picked from the
+# ones that exist (Settings, General, Updates, or `/update <branch>`).
+# Unset, updates follow dev or releases as Dev builds says.
+BRANCH_SETTING = "FLASH_UPDATE_BRANCH"
+_BRANCH_RE = re.compile(r"[A-Za-z0-9._/-]{1,60}")
 
-    return DEV if dev_builds() else RELEASES
+
+def valid_branch(name: str) -> bool:
+    """Whether NAME can be a branch to follow: no spaces, no `..`, and
+    nothing git would read as an option."""
+
+    return bool(_BRANCH_RE.fullmatch(name or "")) and ".." not in name \
+        and not name.startswith(("-", "/", ".")) and not name.endswith(
+            ("/", ".", ".lock"))
+
+
+def picked_branch() -> str:
+    """The branch picked to follow, or "" when Dev builds decides."""
+
+    said = os.environ.get(BRANCH_SETTING, "").strip()
+    return said if valid_branch(said) else ""
+
+
+def channel() -> str:
+    """The branch updates come from: the one picked, else dev with Dev
+    builds on, else main."""
+
+    return picked_branch() or (DEV if dev_builds() else RELEASES)
+
+
+def set_branch(name: str) -> None:
+    """Follow NAME from now on. dev and main also set Dev builds, so the
+    switch and the picker always agree."""
+
+    from . import paths
+    from .envfile import set_env_var
+
+    name = (name or "").strip()
+    if name in ("releases", "release"):
+        name = RELEASES
+    if not valid_branch(name):
+        raise ValueError(f"{name!r} is not a branch name.")
+    if name in (DEV, RELEASES):
+        set_dev_builds(name == DEV)
+        return
+    os.environ[BRANCH_SETTING] = name
+    try:
+        set_env_var(paths.ENV_PATH, BRANCH_SETTING, name)
+    except OSError:
+        pass
+
+
+def _api_branches() -> Optional[list[str]]:
+    request = urllib.request.Request(  # nosec B310 -- a fixed https URL
+        f"https://api.github.com/repos/{REPO}/branches?per_page=100",
+        headers={"Accept": "application/vnd.github+json",
+                 "User-Agent": "flash-updater"},
+    )
+    try:
+        with urllib.request.urlopen(  # nosec B310
+            request, timeout=_TIMEOUT_SECONDS * 2
+        ) as response:
+            found = json.loads(response.read(400_000) or b"[]")
+    except (OSError, ValueError):
+        return None
+    if not isinstance(found, list):
+        return None
+    return [str(b.get("name")) for b in found
+            if isinstance(b, dict) and b.get("name")]
+
+
+def order_branches(names: "list[str]") -> list[str]:
+    """Releases first, then dev, then the rest by name."""
+
+    kept = sorted({n for n in names if valid_branch(n)},
+                  key=lambda n: (n != RELEASES, n != DEV, n.lower()))
+    return kept
+
+
+def remote_branches() -> Optional[list[str]]:
+    """Every branch Flash's repository has now, releases and dev first,
+    or None when neither git nor GitHub answers."""
+
+    if _which("git"):
+        try:
+            done = subprocess.run(  # nosec B603 B607
+                ["git", "ls-remote", "--heads", REPO_URL],
+                capture_output=True, text=True, timeout=15, check=False,
+                env=_child_env(),
+            )
+        except (OSError, subprocess.SubprocessError):
+            done = None
+        if done is not None and done.returncode == 0:
+            names = [line.split("refs/heads/", 1)[1].strip()
+                     for line in done.stdout.splitlines()
+                     if "refs/heads/" in line]
+            if names:
+                return order_branches(names)
+    found = _api_branches()
+    return order_branches(found) if found else None
 
 
 def _api_commit(branch: str) -> Optional[str]:
@@ -436,12 +535,13 @@ def check_for_update() -> Optional[str]:
         return latest if latest and is_newer(latest) else None
     # Asked of GitHub's API, with the same short wait as a release
     # check: this runs as Flash starts.
-    commit = _api_commit(DEV)
+    branch = channel()
+    commit = _api_commit(branch)
     have = installed()
-    if commit is None or (have["branch"] == DEV
+    if commit is None or (have["branch"] == branch
                           and commit == have["commit"]):
         return None
-    return label(DEV, commit=commit)
+    return label(branch, commit=commit)
 
 
 def _tail(*outputs: str) -> str:

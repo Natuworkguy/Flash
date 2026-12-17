@@ -444,15 +444,19 @@ python run.py
   (see [EXTENSIONS.md](EXTENSIONS.md#mail-providers)): you sign in with
   its password, and any code it asks for, and the password is not kept.
 - `/image <path> [prompt]`: Send a local image to the model.
-- `/extension [install <source>|remove <name>]`: List, install, or
-  remove extensions.
+- `/extension [install <source>|remove <name>|store]`: List, install, or
+  remove extensions; `store` lists what the extension store offers (see
+  [EXTENSIONS.md](EXTENSIONS.md#the-store)).
 - `/version`: Show the current version and check GitHub for updates.
 - `/update`: Update the `flash` command everywhere on this computer to the
   newest of its channel: releases, or with Dev builds on, the dev branch
   (requires pipx). `/update dev` and `/update releases` switch Dev builds on
-  or off first. In the web UI, Settings, General, Updates has the same
-  Update button and a Dev builds switch, which starts on for a Flash
-  installed from dev.
+  or off first. `/update <branch>` follows any other branch of Flash's
+  repository from then on, and `/update branches` lists the ones there
+  are (`flash --update --branch <branch>` from the shell). In the web UI,
+  Settings, General, Updates has the same Update button and a Branch
+  dropdown listing the branches the repository has now, beside the Dev
+  builds switch, which starts on for a Flash installed from dev.
 - `/bye`: Exit the application.
 
 ### Keys

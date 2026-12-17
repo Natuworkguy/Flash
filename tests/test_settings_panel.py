@@ -29,6 +29,7 @@ SETTINGS_DRAWN_BY = (
     "fillRoundsRow", "fillAlwaysRow", "fillCheckinRows", "fillSparkModelRow",
     "drawExtensions", "drawSceneCards", "drawVoiceModels", "drawVoiceStyles",
     "renderLan", "renderTunnel", "drawDeveloper", "renderUpdates",
+    "updateBranchRow", "drawCatalogs",
     "drawUsage", "drawRouting", "drawSecurity", "drawRules", "drawSecrets",
     "renderBrowsers", "drawEmail", "drawOpenMail", "drawProgressEmail",
     "drawEmailAccounts", "drawEmailForm", "drawConnectors", "drawSmartHome",

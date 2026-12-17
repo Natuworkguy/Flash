@@ -53,6 +53,7 @@ from . import (
     showcase,
     skills,
     sparks,
+    store,
     systemone,
     terminal,
     visuals,
@@ -5104,7 +5105,8 @@ EXTENSION_USAGE = (
     "Usage: /extension [list] | install github@owner/repo[#branch] | "
     "install git@<URL>[#branch] | update [name] | remove <name> | "
     "settings <name> | set <name> <setting> <value> | "
-    "press <name> <button>"
+    "press <name> <button> | store [words] | store add <address> | "
+    "store remove <address>"
 )
 
 
@@ -5745,8 +5747,10 @@ def _extension_command(arg: str) -> None:
 
     if action in ("", "list", "ls"):
         _list_extensions()
-    elif action in ("install", "add") and rest:
-        _install_extension(rest)
+    elif action in ("install", "add", "get") and rest:
+        _install_extension(_store_source(rest))
+    elif action == "store":
+        _store_command(rest)
     elif action in ("update", "upgrade", "pull"):
         if "@" in rest:
             _install_extension(rest)
@@ -5762,6 +5766,78 @@ def _extension_command(arg: str) -> None:
         _press_extension_button(rest)
     else:
         warn(EXTENSION_USAGE)
+
+
+def _store_source(spec: str) -> str:
+    """A bare name listed in the store installs from its listed source;
+    anything else is a source already."""
+
+    if "@" in spec or "/" in spec:
+        return spec
+    entry = store.find(spec.strip().lower())
+    if entry is None:
+        return spec
+    console.print(Text(f"{entry['title']} is listed at {entry['source']}.",
+                       style=DIM))
+    return entry["source"]
+
+
+def _store_command(rest: str) -> None:
+    """/extension store [words], store add <address>, store remove <address>."""
+
+    action, _, address = rest.partition(" ")
+    if action.lower() in ("add", "remove", "rm") and address.strip():
+        try:
+            if action.lower() == "add":
+                added = store.add(address.strip())
+                console.print(Text(f"Catalog added: {added}", style=DIM))
+            else:
+                store.remove(address.strip())
+                console.print(Text("Catalog removed.", style=DIM))
+        except store.StoreError as exc:
+            warn(str(exc))
+        return
+    _list_store(rest)
+
+
+def _list_store(words: str) -> None:
+    wanted = words.lower().split()
+    body = Text()
+    body.append("\nExtension store\n", style="bold")
+    shown = 0
+    for catalog in store.catalogs():
+        listed = [e for e in catalog["extensions"] if all(
+            w in " ".join((e["name"], e["title"], e["blurb"], e["category"],
+                           e["by"])).lower() for w in wanted)]
+        if wanted and not listed:
+            continue
+        body.append("\n")
+        body.append("From Flash" if catalog["official"] else catalog["name"],
+                    style="bold")
+        if not catalog["official"]:
+            body.append(f"  {catalog['address']}", style=DIM)
+        body.append("\n\n")
+        if not catalog["ok"]:
+            body.append(f"  Couldn't read it: {catalog['problem']}\n",
+                        style=WARN)
+            continue
+        for entry in listed:
+            shown += 1
+            body.append(f"  {entry['name']}", style="bold")
+            if entry["official"]:
+                body.append("  Official", style=ACCENT)
+            if entry["installed"]:
+                body.append("  installed", style=DIM)
+            body.append("\n")
+            if entry["blurb"]:
+                body.append(f"    {entry['blurb']}\n")
+            body.append(f"    {entry['source']}\n", style=DIM)
+    if wanted and not shown:
+        body.append("\n  Nothing in the store matches.\n", style=DIM)
+    body.append("\n  /extension get <name> installs one, shown to you first. "
+                "/extension store add <address> adds a catalog.\n",
+                style=DIM)
+    console.print(body)
 
 
 def _handle_extension_flags(args) -> bool:
@@ -7521,7 +7597,8 @@ def _handle_scheme_flags(args) -> None:
         sys.exit(1)
 
 
-def _run_update(*, force: bool = False, dev: Optional[bool] = None) -> bool:
+def _run_update(*, force: bool = False, dev: Optional[bool] = None,
+                branch: Optional[str] = None) -> bool:
     """Check the update channel for something newer and, if there is
     (or FORCE), install it as the global Flash, the one `flash` runs
     everywhere on this computer. Returns False only on an actual failure.
@@ -7529,10 +7606,28 @@ def _run_update(*, force: bool = False, dev: Optional[bool] = None) -> bool:
     The channel is releases, or with Dev builds on, the dev branch, whose
     version number doesn't change with every change, so there it is the
     newest commit that's newer. DEV switches Dev builds on (True) or off
-    (False) first, and it stays that way."""
+    (False) first, and it stays that way. BRANCH follows any branch the
+    repository has from now on, as the branch picker in Settings does."""
 
     from . import updater
 
+    if branch:
+        if branch in ("releases", "release"):
+            branch = updater.RELEASES
+        known = updater.remote_branches()
+        if known and branch not in known:
+            warn(f"Flash's repository has no branch {branch!r}. It has: "
+                 + ", ".join(known) + ".")
+            return False
+        try:
+            updater.set_branch(branch)
+        except ValueError as exc:
+            warn(str(exc))
+            return False
+        console.print(Text(
+            "Updates follow releases." if branch == updater.RELEASES
+            else f"Updates follow the {branch} branch.", style=DIM))
+        dev = None
     if dev is not None and dev != updater.dev_builds():
         updater.set_dev_builds(dev)
         console.print(Text(
@@ -7578,6 +7673,27 @@ def _run_update(*, force: bool = False, dev: Optional[bool] = None) -> bool:
             return True
 
     return _install_update(branch)
+
+
+def _list_update_branches() -> None:
+    """Every branch Flash's repository has, the followed one marked."""
+
+    from . import updater
+
+    with console.status(f"[bold {ACCENT}]Looking{ELLIPSIS}",
+                        spinner="bouncingBall", spinner_style=ACCENT):
+        found = updater.remote_branches()
+    if not found:
+        warn("Could not list branches (no network or GitHub unreachable).")
+        return
+    now = updater.channel()
+    for name in found:
+        line = Text(f"  {'>' if name == now else ' '} ", style=ACCENT)
+        line.append(name, style="bold" if name == now else "")
+        if name == updater.RELEASES:
+            line.append("  releases", style=DIM)
+        console.print(line)
+    console.print(Text("  /update <branch> follows one.", style=DIM))
 
 
 def _install_update(branch: str) -> bool:
@@ -7683,7 +7799,9 @@ def _main() -> None:
     if args.update:
         sys.exit(0 if _run_update(force=args.force,
                                   dev=(True if getattr(args, "dev", False)
-                                       else None)) else 1)
+                                       else None),
+                                  branch=getattr(args, "branch", None))
+                 else 1)
 
     if args.command == "completion":
         from .cli import completion_script
@@ -8615,12 +8733,19 @@ def _main() -> None:
 
             if uin == "/update" or uin.startswith("/update "):
                 # /update dev and /update releases switch Dev builds on
-                # or off, then update from that channel.
-                wanted = uin[len("/update"):].strip().lower()
-                if wanted in ("", "dev", "releases", "main"):
-                    _run_update(dev=None if not wanted else wanted == "dev")
+                # or off; /update <branch> follows any branch there is;
+                # /update branches lists them. Then it updates from it.
+                wanted = uin[len("/update"):].strip()
+                if wanted.lower() == "branches":
+                    _list_update_branches()
+                elif wanted.lower() in ("", "dev", "releases", "main"):
+                    _run_update(dev=None if not wanted
+                                else wanted.lower() == "dev")
+                elif " " not in wanted:
+                    _run_update(branch=wanted)
                 else:
-                    warn("Use /update, /update dev or /update releases.")
+                    warn("Use /update, /update dev, /update releases, "
+                         "/update <branch> or /update branches.")
                 continue
 
             if uin in ("/extension", "/extensions") or uin.startswith(
