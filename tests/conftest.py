@@ -52,7 +52,18 @@ def outside_vscode(monkeypatch):
 
 
 _SHELL_SETTINGS = ("MODEL_TITLES", "ULTRA_AUTO", "ULTRA_AUTO_ALLOWED",
-                   "SPARK_DEFAULT_MODEL")
+                   "SPARK_DEFAULT_MODEL", "FLASH_UPDATE_BRANCH",
+                   "FLASH_DEV_BUILDS")
+
+
+@pytest.fixture(autouse=True)
+def no_branch_reads(monkeypatch):
+    """Tests never reach GitHub for the list of Flash's branches: they are
+    main and dev. Their own tests put the real list back."""
+
+    from flash import updater  # pylint: disable=import-outside-toplevel
+
+    monkeypatch.setattr(updater, "remote_branches", lambda: ["main", "dev"])
 
 
 @pytest.fixture(autouse=True)

@@ -2700,6 +2700,8 @@ body.page-projects #dock, body.page-settings #dock, body.page-tool #dock { displ
 .updates-box .setting-row .side { gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
 .setting-row .what small.update-installed { display: block; margin-top: 6px; font: 12px/1.45 var(--mono); color: var(--text-3); }
 .updates-box .setting-row + .setting-row { margin-top: 12px; }
+.update-branch-row .side select { font: 13.5px var(--sans); color: var(--text); background: var(--bg); border: 1px solid var(--border-strong); border-radius: 9px; padding: 7px 10px; max-width: 240px; outline: 0; }
+.update-branch-row .side select:focus-visible { border-color: var(--accent); }
 .update-extra .note { font: 12.5px/1.55 var(--mono); color: var(--del); white-space: pre-wrap; margin: 0 0 8px; }
 .update-log summary { cursor: pointer; font-size: 12.5px; color: var(--text-3); padding: 4px 2px; }
 .update-log pre { margin: 6px 0 0; max-height: 220px; overflow: auto; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--code-bg); font: 11.5px/1.5 var(--mono); color: var(--text-2); white-space: pre-wrap; }
@@ -11471,6 +11473,8 @@ function showSettings(tab) {
 }
 
 function drawSettings() {
+  // The branch picker asks again which branches there are.
+  branchesAsked = false;
   if (settingsTab === "developer" && !devOn()) settingsTab = "general";
   // A member of a team keeps their own memory, and sees the team; the rest is for those who run Flash.
   if (isMember() && !["memory", "people"].includes(settingsTab)) settingsTab = "memory";
@@ -19094,7 +19098,7 @@ function renderUpdates(box = document.querySelector(".updates-box")) {
     } else if (u.can_restart) action = ["Restart now", restartFlash, true];
   } else if (state === "failed") { line = "The update did not finish."; action = ["Try again", startUpdate, true]; }
   else if (u.available && u.switching) {
-    line = u.dev_builds ? `Dev builds is on. ${u.label} is ready to install.` : `Dev builds is off. ${u.label} is the latest release.`;
+    line = u.picked ? `Following the ${u.picked} branch. ${u.label} is ready to install.` : u.dev_builds ? `Dev builds is on. ${u.label} is ready to install.` : `Dev builds is off. ${u.label} is the latest release.`;
     action = [`Switch to ${u.label}`, startUpdate, true];
   }
   else if (u.available) { line = `${u.label || `Version ${u.latest}`} is available.`; action = [`Update to ${u.label || `v${u.latest}`}`, startUpdate, true]; }
@@ -19150,6 +19154,9 @@ function renderUpdates(box = document.querySelector(".updates-box")) {
   };
   box.appendChild(dev);
 
+  // Any branch of Flash's repository, picked from the ones it has now.
+  box.appendChild(updateBranchRow(u, busy && state !== "checking"));
+
   if (state === "failed" || ((state === "updating" || state === "updated") && (u.log || []).length)) {
     const extra = el("div", "update-extra");
     if (state === "failed" && u.message) {
@@ -19167,6 +19174,34 @@ function renderUpdates(box = document.querySelector(".updates-box")) {
     }
     box.appendChild(extra);
   }
+}
+
+// The branch picker: the branches the repository has, asked for once each
+// time Settings opens, and the one updates follow.
+let branchesAsked = false;
+function updateBranchRow(u, locked) {
+  const row = el("div", "setting-row static update-branch-row", `<span class="what"><b>Branch</b><span>Follow any branch of Flash's repository. Releases is main, the dev switch above is dev, and the rest are the other branches it has right now.</span></span><span class="side"><select aria-label="Branch to update from"></select></span>`);
+  const pick = row.querySelector("select");
+  const now = u.branch || u.channel || "main";
+  for (const name of (u.branches && u.branches.length ? u.branches : ["main", "dev"])) {
+    const o = pick.appendChild(document.createElement("option"));
+    o.value = name;
+    o.textContent = name === "main" ? "main (releases)" : name;
+  }
+  pick.value = now;
+  pick.disabled = locked;
+  pick.onchange = async () => {
+    const wanted = pick.value;
+    pick.disabled = true;
+    try { info.update = await command("update-branch", wanted); onUpdate(); toast(wanted === "main" ? "Updates follow releases." : `Updates follow ${wanted}.`); }
+    catch (error) { pick.value = now; pick.disabled = false; showFailure(error); }
+  };
+  if (!branchesAsked) {
+    branchesAsked = true;
+    // Looked up as the row is drawn; the row is drawn again with them.
+    command("update-branches").then((found) => { info.update = found; renderUpdates(); }).catch(() => { branchesAsked = false; });
+  }
+  return row;
 }
 
 // What wants the user in Settings: each puts the dot on the Settings

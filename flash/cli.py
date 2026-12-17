@@ -163,6 +163,14 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument(
+        "--branch",
+        metavar="BRANCH",
+        help=(
+            "with --update, update to any branch Flash's repository has, "
+            "and keep updating from it"
+        ),
+    )
+    parser.add_argument(
         "--force",
         action="store_true",
         help=(

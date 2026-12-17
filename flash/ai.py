@@ -7521,7 +7521,8 @@ def _handle_scheme_flags(args) -> None:
         sys.exit(1)
 
 
-def _run_update(*, force: bool = False, dev: Optional[bool] = None) -> bool:
+def _run_update(*, force: bool = False, dev: Optional[bool] = None,
+                branch: Optional[str] = None) -> bool:
     """Check the update channel for something newer and, if there is
     (or FORCE), install it as the global Flash, the one `flash` runs
     everywhere on this computer. Returns False only on an actual failure.
@@ -7529,10 +7530,28 @@ def _run_update(*, force: bool = False, dev: Optional[bool] = None) -> bool:
     The channel is releases, or with Dev builds on, the dev branch, whose
     version number doesn't change with every change, so there it is the
     newest commit that's newer. DEV switches Dev builds on (True) or off
-    (False) first, and it stays that way."""
+    (False) first, and it stays that way. BRANCH follows any branch the
+    repository has from now on, as the branch picker in Settings does."""
 
     from . import updater
 
+    if branch:
+        if branch in ("releases", "release"):
+            branch = updater.RELEASES
+        known = updater.remote_branches()
+        if known and branch not in known:
+            warn(f"Flash's repository has no branch {branch!r}. It has: "
+                 + ", ".join(known) + ".")
+            return False
+        try:
+            updater.set_branch(branch)
+        except ValueError as exc:
+            warn(str(exc))
+            return False
+        console.print(Text(
+            "Updates follow releases." if branch == updater.RELEASES
+            else f"Updates follow the {branch} branch.", style=DIM))
+        dev = None
     if dev is not None and dev != updater.dev_builds():
         updater.set_dev_builds(dev)
         console.print(Text(
@@ -7578,6 +7597,27 @@ def _run_update(*, force: bool = False, dev: Optional[bool] = None) -> bool:
             return True
 
     return _install_update(branch)
+
+
+def _list_update_branches() -> None:
+    """Every branch Flash's repository has, the followed one marked."""
+
+    from . import updater
+
+    with console.status(f"[bold {ACCENT}]Looking{ELLIPSIS}",
+                        spinner="bouncingBall", spinner_style=ACCENT):
+        found = updater.remote_branches()
+    if not found:
+        warn("Could not list branches (no network or GitHub unreachable).")
+        return
+    now = updater.channel()
+    for name in found:
+        line = Text(f"  {'>' if name == now else ' '} ", style=ACCENT)
+        line.append(name, style="bold" if name == now else "")
+        if name == updater.RELEASES:
+            line.append("  releases", style=DIM)
+        console.print(line)
+    console.print(Text("  /update <branch> follows one.", style=DIM))
 
 
 def _install_update(branch: str) -> bool:
@@ -7683,7 +7723,9 @@ def _main() -> None:
     if args.update:
         sys.exit(0 if _run_update(force=args.force,
                                   dev=(True if getattr(args, "dev", False)
-                                       else None)) else 1)
+                                       else None),
+                                  branch=getattr(args, "branch", None))
+                 else 1)
 
     if args.command == "completion":
         from .cli import completion_script
@@ -8615,12 +8657,19 @@ def _main() -> None:
 
             if uin == "/update" or uin.startswith("/update "):
                 # /update dev and /update releases switch Dev builds on
-                # or off, then update from that channel.
-                wanted = uin[len("/update"):].strip().lower()
-                if wanted in ("", "dev", "releases", "main"):
-                    _run_update(dev=None if not wanted else wanted == "dev")
+                # or off; /update <branch> follows any branch there is;
+                # /update branches lists them. Then it updates from it.
+                wanted = uin[len("/update"):].strip()
+                if wanted.lower() == "branches":
+                    _list_update_branches()
+                elif wanted.lower() in ("", "dev", "releases", "main"):
+                    _run_update(dev=None if not wanted
+                                else wanted.lower() == "dev")
+                elif " " not in wanted:
+                    _run_update(branch=wanted)
                 else:
-                    warn("Use /update, /update dev or /update releases.")
+                    warn("Use /update, /update dev, /update releases, "
+                         "/update <branch> or /update branches.")
                 continue
 
             if uin in ("/extension", "/extensions") or uin.startswith(

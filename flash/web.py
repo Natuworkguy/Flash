@@ -2066,6 +2066,9 @@ class Updates:
         self.after: Optional[Callable[[], None]] = None
         # Restart by itself once nothing is running, as the user asked.
         self.when_done = False
+        # The branches Flash's repository has, as the last look found
+        # them, for the branch picker: releases and dev until then.
+        self.branches: list[str] = []
 
     def snapshot(self) -> dict:
         have = updater.installed()
@@ -2080,6 +2083,10 @@ class Updates:
             "checked": self.checked and bool(found),
             "channel": wanted,
             "dev_builds": wanted == updater.DEV,
+            # The branch picker: what is followed, and what there is.
+            "branch": wanted,
+            "picked": updater.picked_branch(),
+            "branches": self._branch_list(wanted),
             "installed_branch": have["branch"],
             "installed_commit": updater.short(have["commit"]),
             "global": updater.running_globally(),
@@ -2093,6 +2100,38 @@ class Updates:
                         and self.can_restart else []),
             "when_done": self.when_done,
         }
+
+    def _branch_list(self, wanted: str) -> list[str]:
+        found = list(self.branches) or [updater.RELEASES, updater.DEV]
+        # The one followed is always there to show, found or not.
+        if wanted not in found:
+            found.append(wanted)
+        return updater.order_branches(found)
+
+    def look_for_branches(self) -> list[str]:
+        """Ask the repository which branches it has now."""
+
+        found = updater.remote_branches()
+        if found:
+            with self.lock:
+                self.branches = found
+        return self._branch_list(updater.channel())
+
+    def set_branch(self, name: str) -> None:
+        """Follow NAME, a branch the repository has, then look at it."""
+
+        name = (name or "").strip()
+        if name in ("releases", "release"):
+            name = updater.RELEASES
+        known = self.branches or updater.remote_branches() or []
+        if known and name not in known:
+            raise ValueError(f"Flash's repository has no branch {name!r}.")
+        updater.set_branch(name)
+        with self.lock:
+            if known:
+                self.branches = updater.order_branches(known)
+            self.message = ""
+        self.check_in_background()
 
     def _running(self) -> list[str]:
         try:
@@ -2116,8 +2155,12 @@ class Updates:
         self._publish()
 
         found = updater.status()
+        # The branch picker's list, looked at with every check.
+        branches = updater.remote_branches()
 
         with self.lock:
+            if branches:
+                self.branches = branches
             if mine != self.checks:
                 return
             if found["ok"]:
@@ -8393,6 +8436,16 @@ def command(session: Session, body: dict, browser: str = "") -> dict:
         # Dev builds: updates follow the dev branch, or releases.
         on = str(arg or body.get("on") or "").lower() in ("1", "on", "true")
         session.updates.set_dev(on)
+        return session.updates.snapshot()
+
+    if name == "update-branches":
+        # The branch picker opening: which branches there are now.
+        session.updates.look_for_branches()
+        return session.updates.snapshot()
+
+    if name == "update-branch":
+        # Follow any branch the repository has.
+        session.updates.set_branch(str(arg or body.get("branch") or ""))
         return session.updates.snapshot()
 
     if name == "update-restart":

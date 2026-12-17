@@ -450,9 +450,12 @@ python run.py
 - `/update`: Update the `flash` command everywhere on this computer to the
   newest of its channel: releases, or with Dev builds on, the dev branch
   (requires pipx). `/update dev` and `/update releases` switch Dev builds on
-  or off first. In the web UI, Settings, General, Updates has the same
-  Update button and a Dev builds switch, which starts on for a Flash
-  installed from dev.
+  or off first. `/update <branch>` follows any other branch of Flash's
+  repository from then on, and `/update branches` lists the ones there
+  are (`flash --update --branch <branch>` from the shell). In the web UI,
+  Settings, General, Updates has the same Update button and a Branch
+  dropdown listing the branches the repository has now, beside the Dev
+  builds switch, which starts on for a Flash installed from dev.
 - `/bye`: Exit the application.
 
 ### Keys

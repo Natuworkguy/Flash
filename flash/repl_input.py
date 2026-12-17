@@ -150,7 +150,8 @@ COMMANDS = [
              "tunnel for anywhere: /web lan; port 1234)"),
     ("/extension", "list, install, remove, or set up extensions"),
     ("/version", "show the current version and check for updates"),
-    ("/update", "update the flash command everywhere (dev or releases)"),
+    ("/update", "update the flash command everywhere (dev, releases, any "
+                "branch, or branches to list them)"),
     ("/settings", "every setting of the web page's Settings, here (a page, "
                   "words to search, get ID, set ID VALUE, list)"),
     ("/help", "show this help (alias: /?)"),

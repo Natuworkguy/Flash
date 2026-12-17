@@ -723,7 +723,9 @@ def _update(panel: Panel) -> dict:
 def _update_words(panel: Panel) -> str:
     said = _update(panel)
     words = f"This is {said.get('current') or 'unknown'}"
-    if said.get("dev_builds"):
+    if said.get("picked"):
+        words += f", following {said['picked']}"
+    elif said.get("dev_builds"):
         words += f", following dev ({said.get('installed_branch') or 'dev'})"
     if said.get("available"):
         words += f". {said.get('label') or said.get('latest')} is ready"
@@ -732,6 +734,16 @@ def _update_words(panel: Panel) -> str:
     if said.get("message"):
         words += f". {said['message']}"
     return words + "."
+
+
+def _branches(panel: Panel) -> list[tuple[str, str]]:
+    """The branches Flash's repository has now, as the page's picker
+    asks for them when Settings opens."""
+
+    said = panel.read("update-branches").get("branches") \
+        or _update(panel).get("branches") or ["main", "dev"]
+    return [(str(b), "main (releases)" if b == "main" else str(b))
+            for b in said]
 
 
 def _health(panel: Panel) -> list[Setting]:
@@ -1186,6 +1198,13 @@ GENERAL = Page("general", "General", [
                 "Follow the dev branch instead of releases.",
                 read=lambda p: bool(_update(p).get("dev_builds")),
                 write=lambda p, on: p.run("update-dev", _onoff(on))),
+        Setting("general.update-branch", "Branch",
+                "Follow any branch of Flash's repository: the ones it "
+                "has right now.",
+                kind="choice", choices=_branches,
+                read=lambda p: str(_update(p).get("branch")
+                                   or _update(p).get("channel") or "main"),
+                write=lambda p, v: p.run("update-branch", str(v))),
     ]),
     Section("Health check", rows=_health),
     Section("Flash's server", [
