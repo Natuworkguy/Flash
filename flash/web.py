@@ -1828,6 +1828,35 @@ def device_product(user_agent: str) -> str:
         if DEVICE_AGENT in user_agent else ""
 
 
+def _device_id(session: Any, browser: str, given: str) -> str:
+    """A paired device's id, from its id or its name."""
+
+    return _device(session, browser, given)["id"]
+
+
+def _device(session: Any, browser: str, given: str) -> dict:
+    """A paired device as the Devices page lists it, by its id or name."""
+
+    given = str(given or "").strip()
+    paired = [b for b in session.access.listing(browser, session.hub.owners())
+              if b.get("paired")]
+    for b in paired:
+        if b["id"] == given:
+            return b
+    wanted = given.lower()
+    named = [b for b in paired if str(b.get("device", "")).lower() == wanted] \
+        or [b for b in paired if wanted and wanted in
+            str(b.get("device", "")).lower()]
+    if len(named) == 1:
+        return named[0]
+    if not named and not wanted:
+        robots = [b for b in paired if b.get("product") == "robot"]
+        if len(robots) == 1:
+            return robots[0]
+    raise ValueError(f"No one paired device called {given!r}." if given
+                     else "Which device?")
+
+
 def devices_page(session: Any, browser: str) -> dict:
     """What the Devices page shows (see command "devices")."""
 
@@ -7603,6 +7632,50 @@ def command(session: Session, body: dict, browser: str = "") -> dict:
             out["jingle"] = jingles.tag()
         return out
 
+    if name == "device-wake":
+        # Wake a paired device that sleeps (Flash Bot in deep sleep): ARG
+        # its id or name; it wakes at its next check. Said to it as well,
+        # in case it is awake already.
+        from . import wake
+
+        found = _device(session, browser, arg)
+        said = wake.ask(found["id"], str(body.get("why") or ""))
+        if found.get("extension"):
+            session.hub.publish({"type": "extension-signal",
+                                 "name": found["extension"],
+                                 "signal": "wake", "data": {},
+                                 "to": found["id"]})
+        return said
+
+    if name == "device-wake-check":
+        # Asked by a sleeping device as it checks: whether it is wanted.
+        from . import wake
+
+        return wake.take(str(session.access.about(browser).get("id") or ""))
+
+    if name == "device-file":
+        # A file one device fetches from Flash itself (new firmware):
+        # offer (body path, device), status (key), report (key, ok, why),
+        # done (key).
+        from . import device_files
+
+        key = str(body.get("key") or "")
+        if arg == "offer":
+            device = str(body.get("device") or "")
+            return device_files.offer(
+                str(body.get("path") or ""),
+                _device_id(session, browser, device) if device else "")
+        if arg == "status":
+            return device_files.status(key)
+        if arg == "report":
+            device_files.report(key, bool(body.get("ok")),
+                                str(body.get("why") or ""))
+            return {"ok": True}
+        if arg == "done":
+            device_files.done(key)
+            return {"ok": True}
+        raise ValueError("device-file: offer, status, report or done.")
+
     if name == "jingles":
         # The jingles a timer can play, and the one that does.
         from . import jingles
@@ -11149,6 +11222,35 @@ class Handler(BaseHTTPRequestHandler):
                 process.kill()
             player.finished(key, ran_out)
 
+    def _device_file(self, query: dict) -> None:
+        """A file offered to the device asking, with its own key."""
+
+        from . import device_files
+
+        key = (query.get("k") or [""])[0]
+        about = self.server.session.access.about(self.browser)
+        found = device_files.opened(key, str(about.get("id") or ""))
+        if found is None:
+            self._json({"error": "not found"}, HTTPStatus.NOT_FOUND)
+            return
+        path, size = found
+        self.send_response(HTTPStatus.OK)
+        self.send_header("Content-Type", "application/octet-stream")
+        self.send_header("Content-Length", str(size))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Connection", "close")
+        self.end_headers()
+        self.close_connection = True
+        count = 0
+        try:
+            with path.open("rb") as f:
+                while piece := f.read(16384):
+                    self.wfile.write(piece)
+                    count += len(piece)
+                    device_files.sent(key, count)
+        except OSError:
+            pass
+
     def _refuse(self) -> None:
         host = self._unknown_host()
         if host:
@@ -11291,6 +11393,14 @@ class Handler(BaseHTTPRequestHandler):
                 HTTPStatus.OK, PAGE.read_bytes(), "text/html; charset=utf-8",
                 headers,
             )
+        elif url.path == "/api/wake":
+            # A sleeping device, as it checks: whether it is wanted.
+            from . import wake
+
+            about = self.server.session.access.about(self.browser)
+            self._json(wake.take(str(about.get("id") or "")))
+        elif url.path == "/api/device-file":
+            self._device_file(query)
         elif url.path == "/api/state":
             self._json(self.server.session.state(
                 lite=query.get("lite", [""])[0] == "1"
@@ -11525,6 +11635,13 @@ class Handler(BaseHTTPRequestHandler):
             session.hub.publish({"type": "paired", "name": name,
                                  "extension": extension})
             return {"key": key}
+
+        if path == "/api/wake":
+            # Wake a sleeping device: {"device": its id or name, "why"}.
+            return command(session, {"name": "device-wake",
+                                     "arg": str(body.get("device") or ""),
+                                     "why": str(body.get("why") or "")},
+                           self.browser)
 
         if path == "/api/send":
             chat_id = str(body.get("chat") or "")

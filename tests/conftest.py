@@ -195,8 +195,10 @@ def isolated_home(tmp_path_factory, monkeypatch):
     # Every turn's tool list reads the installed extensions, so without
     # this the suite would pick up whatever the developer has installed.
     monkeypatch.setattr(extensions, "FLASH_DIR", home / ".flash")
-    from flash import jingles
+    from flash import device_files, jingles, wake
     monkeypatch.setattr(jingles, "FLASH_DIR", home / ".flash")
+    monkeypatch.setattr(wake, "FLASH_DIR", home / ".flash")
+    monkeypatch.setattr(device_files, "FLASH_DIR", home / ".flash")
     # The briefing's dot looks for new cards on a thread of its own, and
     # says so with an event: not in tests, which ask has_new themselves.
     monkeypatch.setattr(briefing, "new_waiting", lambda *a, **kw: False)
