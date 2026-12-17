@@ -485,6 +485,22 @@ out, every non-ASCII character becomes `*`. A name a built-in loader
 already has is skipped. `"loaders"` can also name a JSON file holding
 the list.
 
+#### Timers and alarms on a device
+
+A paired device's event stream has `{"type": "clock", "ringing": [...]}`
+each time Flash's timers or alarms change: what rings now, soonest first,
+each `{"id", "title", "kind"}` (`kind` is `timer` or `alarm`). A device
+rings while the list has something, and goes quiet when it is empty, so
+stopping it on any device, the phone, the watch or the computer stops it
+on all of them. To stop or snooze one from the device:
+
+```json
+POST /api/command {"name": "clock-act", "arg": "stop", "id": "t1a2b3c"}
+POST /api/command {"name": "clock-act", "arg": "snooze", "id": "t1a2b3c", "minutes": 9}
+```
+
+`{"name": "clock"}` gives the whole list, with how long each has left.
+
 ### Events
 
 An extension can follow the turn you are waiting on, to tell you about

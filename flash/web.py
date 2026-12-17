@@ -13105,6 +13105,17 @@ def _switch_lan(server: "Server", lan: bool) -> None:
 # A paired device seen this long ago is awake, though it holds no stream.
 AWAKE_SEEN = 60
 
+def clock_news(st: dict) -> dict:
+    """The "clock" event: timers and alarms changed, with what rings now
+    (id, title, kind), so a paired device rings with no second ask and goes
+    quiet when it is stopped anywhere."""
+
+    return {"type": "clock", "ringing": [
+        {"id": d.get("id", ""), "title": str(d.get("title", ""))[:60],
+         "kind": d.get("kind", "timer")}
+        for d in (st or {}).get("ringing", [])[:4]]}
+
+
 # Where voice mode can be, as "voice-state" tells paired devices.
 VOICE_STATES = ("setup", "listening", "hearing", "thinking", "speaking",
                 "paused", "asking", "off")
@@ -13222,7 +13233,7 @@ def _attach(server: "Server", standalone: bool) -> None:
     # rings or stops.
     from . import clock
 
-    clock.on_change(lambda st: session.hub.publish({"type": "clock"}))
+    clock.on_change(lambda st: session.hub.publish(clock_news(st)))
     clock.state()
     # The home, heard as it changes: alerts said everywhere, and the
     # routines set to run when someone comes home or leaves.

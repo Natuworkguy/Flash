@@ -336,3 +336,11 @@ def test_devices_hear_where_voice_mode_is(server):  # noqa: F811
         if isinstance(e, dict)]
     assert request(server, "POST", "/api/voice/state",
                    {"state": "dancing"})[0] == 400  # nosec B101
+
+
+def test_the_clock_event_says_what_rings():
+    news = web.clock_news({"ringing": [
+        {"id": "t1", "title": "Pasta", "kind": "timer", "ends": 5}]})
+    assert news == {"type": "clock", "ringing": [  # nosec B101
+        {"id": "t1", "title": "Pasta", "kind": "timer"}]}
+    assert web.clock_news({"ringing": []})["ringing"] == []  # nosec B101
