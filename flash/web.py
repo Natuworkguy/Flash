@@ -51,7 +51,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from queue import Empty, Queue
 from typing import Any, Optional
-from urllib.parse import parse_qs, unquote, urlparse
+from urllib.parse import parse_qs, quote, unquote, urlparse
 
 import httpx
 import segno
@@ -7349,8 +7349,12 @@ def _extension_info(ext: "extensions.Extension") -> dict:
         "description": ext.description,
         "version": ext.version,
         "source": ext.source,
-        # Installed from the official owner's own account.
+        # Made by XN Software: marked official in the official catalog.
         "official": store.is_official(ext.source),
+        # Its own picture, when its manifest names one.
+        "icon": (f"/extension-icon/{quote(ext.name)}?v="
+                 f"{int(ext.icon.stat().st_mtime)}"
+                 if ext.icon and ext.icon.is_file() else ""),
         "contents": ext.contents(),
         "commands": [f"/{c.name}" for c in ext.commands],
         "tools": [t.name for t in ext.tools],
@@ -11530,6 +11534,28 @@ class Handler(BaseHTTPRequestHandler):
                 self._refuse_page()
             else:
                 self._refuse()
+            return
+
+        if url.path.startswith("/extension-icon/"):
+            # An installed extension's own picture ("icon" in its
+            # manifest), drawn on the Extensions page. A picture can't
+            # run anything here, whatever it holds.
+            wanted = unquote(url.path.removeprefix("/extension-icon/"))
+            ext = next((e for e in extensions.installed()
+                        if e.name == wanted), None)
+            if ext is None or ext.icon is None or not ext.icon.is_file():
+                self._json({"error": "not found"}, HTTPStatus.NOT_FOUND)
+                return
+            kinds = {".png": "image/png", ".jpg": "image/jpeg",
+                     ".jpeg": "image/jpeg", ".webp": "image/webp",
+                     ".svg": "image/svg+xml"}
+            self._send(HTTPStatus.OK, ext.icon.read_bytes(),
+                       kinds.get(ext.icon.suffix.lower(),
+                                 "application/octet-stream"),
+                       {"Content-Security-Policy":
+                        "default-src 'none'; style-src 'unsafe-inline'; "
+                        "sandbox",
+                        "X-Content-Type-Options": "nosniff"})
             return
 
         if url.path.startswith("/ext/"):

@@ -2938,6 +2938,10 @@ button.item-row:hover { background: var(--hover); }
 .store-icon { flex: none; display: grid; place-items: center; width: 56px; height: 56px; border-radius: 14px; overflow: hidden; background: var(--hover); }
 .store-icon img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .store-icon.letter { background: linear-gradient(135deg, hsl(var(--hue, 20) 55% 52%), hsl(calc(var(--hue, 20) + 30) 55% 36%)); color: #fff; font: 600 24px var(--sans); }
+.store-icon.small { width: 40px; height: 40px; border-radius: 11px; }
+.store-icon.small.letter { font-size: 17px; }
+.ext-row { gap: 14px; }
+.store-approved { font-size: 12.5px; color: var(--text-2); line-height: 1.45; }
 .store-icon.big { width: 84px; height: 84px; border-radius: 20px; }
 .store-icon.big.letter { font-size: 36px; }
 .store-sheet { display: flex; flex-direction: column; gap: 18px; margin-bottom: 18px; }
@@ -13197,7 +13201,7 @@ function drawExtensionsPage() {
 // The Official tag: an extension from the account Flash itself comes from.
 function officialTag() {
   const tag = el("span", "made-by official-tag", `${icon("check")}<span>Official</span>`);
-  tag.dataset.tip = "Made by Flash's own author";
+  tag.dataset.tip = "Made by XN Software";
   return tag;
 }
 
@@ -13206,7 +13210,7 @@ function officialTag() {
 // anything is installed, as Install does.
 let storeQuery = "";
 async function drawStore(body, fresh = false) {
-  body.innerHTML = `<div class="mem-head"><p class="sub">Extensions listed by catalogs: Flash's own, and any you add below. A listing only points the way. Each one installs from its own repository, shown to you first, and anything at a github@ address installs whether it is listed or not.</p></div><div class="store-host"><div class="store-loading"><span class="spin"></span><span>Reading the catalogs…</span></div></div>`;
+  body.innerHTML = `<div class="mem-head"><p class="sub">Extensions listed by catalogs: the ones XN Software approved, and any catalog you add below. A listing only points the way. Each one installs from its own repository, shown to you first, and anything at a github@ address installs whether it is listed or not.</p></div><div class="store-host"><div class="store-loading"><span class="spin"></span><span>Reading the catalogs…</span></div></div>`;
   const head = body.querySelector(".mem-head");
   const buttons = head.appendChild(el("div", "buttons"));
   const refresh = buttons.appendChild(el("button", "btn small with-icon", `${icon("retry")}<span>Refresh</span>`));
@@ -13232,10 +13236,11 @@ async function drawStore(body, fresh = false) {
       if (words.length && !listed.length) continue;
       const shelf = shelves.appendChild(el("section", "store-shelf"));
       const title = shelf.appendChild(el("div", "store-shelf-head", `<h2 class="settings-section"></h2>`));
-      title.querySelector("h2").textContent = catalog.official ? "From Flash" : catalog.name;
-      if (catalog.official) title.appendChild(officialTag());
-      else title.appendChild(el("span", "store-where")).textContent = catalog.address;
-      if (catalog.about) shelf.appendChild(el("p", "settings-sub")).textContent = catalog.about;
+      title.querySelector("h2").textContent = catalog.official ? "Approved" : catalog.name;
+      if (!catalog.official) title.appendChild(el("span", "store-where")).textContent = catalog.address;
+      shelf.appendChild(el("p", "settings-sub")).textContent = catalog.official
+        ? "Looked over and approved by XN Software. Official ones are made by XN Software; the rest come from the community, each locked to the one version that was approved."
+        : catalog.about || "Listed by this catalog, not looked over by XN Software.";
       if (!catalog.ok) {
         shelf.appendChild(el("div", "warn-list")).textContent = `Couldn't read this catalog: ${catalog.problem}`;
         continue;
@@ -13293,7 +13298,7 @@ function storeCard(entry, i, redraw) {
   card.prepend(storeIcon(entry));
   card.querySelector(".name").textContent = entry.title;
   if (entry.official) card.querySelector(".top").appendChild(officialTag());
-  card.querySelector(".cat").textContent = [entry.category, entry.by].filter(Boolean).join(" · ");
+  card.querySelector(".cat").textContent = [entry.category, entry.by, entry.approved && !entry.official ? "Community" : ""].filter(Boolean).join(" · ");
   card.querySelector(".blurb").textContent = entry.blurb || entry.about;
   card.querySelector(".store-card-side").appendChild(storeGetButton(entry, redraw));
   card.onclick = () => openStoreEntry(entry, redraw);
@@ -13317,6 +13322,11 @@ function openStoreEntry(entry, redraw) {
   sheet.querySelector("h2").textContent = entry.title;
   if (entry.official) sheet.querySelector(".top").appendChild(officialTag());
   sheet.querySelector(".cat").textContent = [entry.category, entry.by, entry.installed && entry.installed_version ? `v${entry.installed_version} installed` : ""].filter(Boolean).join(" · ");
+  if (entry.approved) {
+    const note = sheet.querySelector(".store-sheet-words").appendChild(el("span", "store-approved"));
+    note.textContent = entry.official ? "Made by XN Software"
+      : `Community extension, approved by XN Software at version ${entry.commit.slice(0, 7)}. Get installs exactly that.`;
+  }
   sheet.querySelector(".src").textContent = entry.source;
   sheet.querySelector(".store-sheet-head").appendChild(storeGetButton(entry, redraw));
   sheet.querySelector(".store-about").textContent = entry.about || entry.blurb;
@@ -13339,6 +13349,7 @@ function openStoreEntry(entry, redraw) {
   command("store-preview", entry.source).then((found) => {
     if (!adds.isConnected) return;
     adds.textContent = "";
+    if (found.icon && found.icon !== entry.icon) sheet.querySelector(".store-icon.big").replaceWith(storeIcon({ ...entry, icon: found.icon }, "big"));
     if (found.description) adds.appendChild(el("p", "store-own-words")).textContent = found.description;
     if (found.version) adds.appendChild(el("p", "store-version")).textContent = `Version ${found.version}`;
     for (const part of found.adds || []) {
@@ -13358,13 +13369,13 @@ function openStoreEntry(entry, redraw) {
 // added here, by their address.
 function drawCatalogs(host, r, redraw) {
   const section = host.appendChild(el("section", "store-shelf store-catalogs"));
-  section.innerHTML = `<div class="store-shelf-head"><h2 class="settings-section">Catalogs</h2></div><p class="settings-sub">A catalog is a JSON file listing extensions, at an https address or as flash-catalog.json at the top of a repository (github@owner/repo). Each one you add shows beside Flash's own.</p>`;
+  section.innerHTML = `<div class="store-shelf-head"><h2 class="settings-section">Catalogs</h2></div><p class="settings-sub">A catalog is a JSON file listing extensions, at an https address or as flash-catalog.json at the top of a repository (github@owner/repo). Each one you add shows beside the approved list.</p>`;
   const add = el("button", "btn small with-icon", `${icon("plus")}<span>Add a catalog</span>`);
   add.type = "button";
   add.onclick = () => {
     const form = openForm(`
       <h2>Add a catalog</h2>
-      <p class="sub">Its extensions show in the store beside Flash's own. A catalog can't install anything by itself: each extension is still shown to you first.</p>
+      <p class="sub">Its extensions show in the store beside the approved list. A catalog can't install anything by itself: each extension is still shown to you first.</p>
       <label class="field"><span>Address</span><input name="address" class="mono" placeholder="https://example.com/catalog.json or github@owner/repo" autocomplete="off" spellcheck="false"></label>
       <div class="dialog-buttons"><button type="button" class="btn" data-cancel>Cancel</button><button type="submit" class="btn primary">Add it</button></div>`,
       async (data) => {
@@ -13379,11 +13390,10 @@ function drawCatalogs(host, r, redraw) {
   for (const [i, catalog] of r.catalogs.entries()) {
     const row = el("div", "item-row", `<span class="main"><span class="top"><span class="name"></span></span><span class="desc"></span><span class="src"></span></span>`);
     row.style.setProperty("--i", i);
-    row.querySelector(".name").textContent = catalog.official ? "Flash" : catalog.name;
-    if (catalog.official) row.querySelector(".top").appendChild(officialTag());
+    row.querySelector(".name").textContent = catalog.official ? "Approved" : catalog.name;
     const count = catalog.extensions.length;
     row.querySelector(".desc").textContent = catalog.ok ? `${count} extension${count === 1 ? "" : "s"}` : `Couldn't read it: ${catalog.problem}`;
-    row.querySelector(".src").textContent = catalog.official ? "Always on, read from the branch Flash updates from" : catalog.id;
+    row.querySelector(".src").textContent = catalog.official ? "XN Software's own list, always on" : catalog.id;
     if (!catalog.official) {
       const remove = el("button", "btn small remove", "Remove");
       remove.type = "button";
@@ -18400,7 +18410,8 @@ async function drawExtensions(body) {
   const list = el("div", "item-list ext-list");
   r.extensions.forEach((ext, i) => {
     ext.secrets = r.secrets || [];
-    const row = el("div", "item-row", `<span class="main"><span class="top"><span class="name"></span><span class="ver"></span></span><span class="desc"></span><span class="chips"></span><span class="src"></span></span>`);
+    const row = el("div", "item-row ext-row", `<span class="main"><span class="top"><span class="name"></span><span class="ver"></span></span><span class="desc"></span><span class="chips"></span><span class="src"></span></span>`);
+    row.prepend(storeIcon({ name: ext.name, title: ext.name, icon: ext.icon }, "small"));
     row.style.setProperty("--i", i);
     row.querySelector(".name").textContent = ext.name;
     row.querySelector(".ver").textContent = ext.version ? `v${ext.version}` : "";

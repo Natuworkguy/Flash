@@ -58,16 +58,65 @@ def test_pictures_never_come_from_a_plain_http_or_odd_address():
     assert entry["icon"] == "" and entry["screenshots"] == []
 
 
-def test_only_the_official_owner_is_official():
+def test_official_means_marked_so_in_the_official_catalog():
     owner = store.OFFICIAL_OWNER
     assert store.is_official(f"github@{owner}/flash-claude")
-    assert store.is_official(f"github@{owner.lower()}/x#dev")
+    assert store.is_official(f"github@{owner.lower()}/flash-claude#dev")
+    assert not store.is_official(f"github@{owner}/not-listed")
     assert not store.is_official("github@someone/flash-claude")
     assert not store.is_official(f"path@/home/{owner}")
-    # A catalog can't make itself official by saying so.
+    # Another catalog can't make anything official by saying so.
     said = store.parse(_catalog(dict(ENTRY, official=True)),
                        "https://example.com/c.json")
     assert said["extensions"][0]["official"] is False
+    assert said["extensions"][0]["approved"] is False
+
+
+COMMIT = "0123456789abcdef0123456789abcdef01234567"
+
+
+def test_a_community_extension_is_approved_at_one_commit():
+    parsed = store.parse(_catalog(
+        dict(ENTRY, commit=COMMIT),
+        dict(ENTRY, name="loose", source="github@pal/loose"),
+        dict(ENTRY, name="made", source="github@xn/made", official=True)),
+        "/static/store/catalog.json", official=True)
+    by = {e["name"]: e for e in parsed["extensions"]}
+    assert parsed["name"] == "Approved"
+    # Not marked official: a community one, locked to its commit.
+    assert by["weather"]["official"] is False
+    assert by["weather"]["approved"] is True
+    assert by["weather"]["source"] == f"github@pal/weather#{COMMIT}"
+    assert by["weather"]["commit"] == COMMIT
+    # One with no commit to lock to isn't listed at all.
+    assert "loose" not in by
+    # Made by XN Software: official, and follows its own branch.
+    assert by["made"]["official"] is True and by["made"]["commit"] == ""
+    assert by["made"]["source"] == "github@xn/made"
+
+
+def test_an_extension_brings_its_own_icon(monkeypatch):
+    def fetched(url):
+        if url.endswith("flash-extension.json"):
+            return {"name": "weather", "icon": "art/logo.png"}
+        raise store.StoreError("nothing else")
+
+    monkeypatch.setattr(store, "_fetch", fetched)
+    monkeypatch.setenv(store.SETTING, "https://example.com/c.json")
+    store.forget()
+    monkeypatch.setattr(store, "_fetch", lambda url: (
+        _catalog(ENTRY) if url == "https://example.com/c.json"
+        else fetched(url)))
+    entry = store.catalogs()[1]["extensions"][0]
+    assert entry["icon"] == ("https://raw.githubusercontent.com/pal/weather/"
+                             "HEAD/art/logo.png")
+    assert store.preview("github@pal/weather")["icon"] == entry["icon"]
+
+
+def test_an_icon_outside_the_repository_is_not_taken():
+    assert store.own_icon("github@pal/weather", {"icon": "../x.png"}) == ""
+    assert store.own_icon("github@pal/weather", {"icon": "/etc/x.png"}) == ""
+    assert store.own_icon("github@pal/weather", {"icon": "notes.txt"}) == ""
 
 
 def test_catalog_addresses_are_kept_and_taken_away(monkeypatch):
@@ -98,7 +147,7 @@ def test_an_added_catalog_shows_beside_the_official_one(monkeypatch):
     monkeypatch.setenv(store.SETTING, "https://example.com/c.json")
     monkeypatch.setattr(store, "_fetch", lambda url: _catalog(ENTRY))
     listed = store.catalogs()
-    assert listed[0]["official"] is True
+    assert listed[0]["official"] is True and listed[0]["name"] == "Approved"
     assert listed[1]["name"] == "Friends"
     assert listed[1]["extensions"][0]["title"] == "Weather"
 
@@ -212,3 +261,61 @@ def test_the_page_lists_branches_and_picks_one(monkeypatch):
     assert got["branch"] == "catalog" and got["picked"] == "catalog"
     with pytest.raises(ValueError):
         web.command(session, {"name": "update-branch", "arg": "nowhere"})
+
+
+# ------------------------------------------------- the extension's side
+
+
+def _manifest(folder, **more):
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "prompt.md").write_text("Hello.")
+    (folder / "flash-extension.json").write_text(json.dumps({
+        "name": "pinned", "version": "1.0.0", "prompt": "prompt.md", **more}))
+
+
+def test_a_manifest_names_its_own_icon(tmp_path):
+    root = tmp_path / "pinned"
+    _manifest(root, icon="art/icon.svg")
+    (root / "art").mkdir()
+    (root / "art" / "icon.svg").write_text("<svg/>")
+    ext = extensions.load(root)
+    assert ext.icon == (root / "art" / "icon.svg").resolve()
+
+
+@pytest.mark.parametrize("icon", ["../outside.png", "art/notes.txt",
+                                  "art/missing.png", 7])
+def test_a_bad_icon_is_refused(tmp_path, icon):
+    root = tmp_path / "pinned"
+    _manifest(root, icon=icon)
+    (root / "art").mkdir()
+    (root / "art" / "notes.txt").write_text("x")
+    with pytest.raises(extensions.ExtensionError, match="icon"):
+        extensions.load(root)
+
+
+def test_a_source_at_a_commit_fetches_that_commit(tmp_path):
+    import subprocess
+
+    repo = tmp_path / "repo"
+    _manifest(repo)
+    git = ["git", "-C", str(repo), "-c", "user.name=t", "-c",
+           "user.email=t@example.com", "-c", "commit.gpgsign=false"]
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    subprocess.run(git + ["add", "."], check=True)
+    subprocess.run(git + ["commit", "-qm", "one"], check=True)
+    first = subprocess.run(git + ["rev-parse", "HEAD"], check=True,
+                           capture_output=True, text=True).stdout.strip()
+    _manifest(repo, version="2.0.0")
+    subprocess.run(git + ["commit", "-qam", "two"], check=True)
+    subprocess.run(git + ["config", "uploadpack.allowReachableSHA1InWant",
+                          "true"], check=True)
+
+    assert extensions.is_commit(first) and not extensions.is_commit("main")
+    checkout = extensions.fetch(f"git@file://{repo}#{first}")
+    try:
+        found = json.loads((checkout / "flash-extension.json").read_text())
+        assert found["version"] == "1.0.0"
+        assert not (checkout / ".git").exists()
+    finally:
+        import shutil
+        shutil.rmtree(checkout.parent, ignore_errors=True)

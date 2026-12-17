@@ -13,8 +13,12 @@ so a new listing reaches everyone without a release, and falls back to
 the copy that came with this install. Other catalogs are added by their
 address in Settings (FLASH_CATALOGS) and shown beside it.
 
-An extension whose source is in the official owner's GitHub account
-carries the Official tag, whichever catalog lists it.
+Every extension in the official catalog is approved by XN Software.
+Those XN Software makes itself are marked "official": true there and
+carry the Official tag; the rest are community extensions, each locked
+to the one commit that was approved ("commit"), so what installs is what
+was looked at. An extension can bring its own icon ("icon" in its
+manifest), shown in place of the catalog's.
 
 Network failures never raise here: a catalog that can't be read comes
 back with its problem in words.
@@ -61,6 +65,7 @@ _GITHUB_RE = re.compile(
     r"^github@([A-Za-z0-9-]{1,39})/([A-Za-z0-9._-]{1,100})"
     r"(?:#([A-Za-z0-9._/-]{1,100}))?$")
 _IMAGE_TYPES = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg")
+_COMMIT_RE = re.compile(r"^[0-9a-f]{40}$")
 MAX_SCREENSHOTS = 8
 MAX_ENTRIES = 200
 
@@ -224,11 +229,23 @@ def _image(value: Any, base: str) -> str:
     return ""
 
 
-def is_official(source: str) -> bool:
-    """Whether SOURCE installs from the official owner's own account."""
+def _repo_of(source: str) -> str:
+    """owner/repo of a github@ SOURCE, in lower case, without its #."""
 
     found = _GITHUB_RE.match((source or "").strip())
-    return bool(found) and found.group(1).lower() == OFFICIAL_OWNER.lower()
+    return f"{found.group(1)}/{found.group(2)}".lower() if found else ""
+
+
+def is_official(source: str) -> bool:
+    """Whether SOURCE is an extension XN Software makes: one the official
+    catalog marks official."""
+
+    repo = _repo_of(source)
+    if not repo:
+        return False
+    listed = read(OFFICIAL_ID).get("extensions") or []
+    return any(e.get("official") and _repo_of(e["source"]) == repo
+               for e in listed)
 
 
 def repo_page(source: str) -> str:
@@ -260,6 +277,14 @@ def parse(data: Any, base: str, official: bool = False) -> dict:
                 _GITHUB_RE.match(source) or source.startswith(
                     ("git@https://", "git@ssh://"))):
             continue
+        mark = official and item.get("official") is True
+        if official and not mark:
+            # A community extension is approved as one commit, and
+            # installs as exactly that.
+            commit = str(item.get("commit") or "").strip().lower()
+            if not _COMMIT_RE.match(commit) or not _GITHUB_RE.match(source):
+                continue
+            source = source.partition("#")[0] + "#" + commit
         seen.add(name)
         shots = [_image(s, base) for s in
                  (item.get("screenshots") or [])[:MAX_SCREENSHOTS]
@@ -275,12 +300,16 @@ def parse(data: Any, base: str, official: bool = False) -> dict:
             "version": _text(item.get("version"), 20),
             "icon": _image(item.get("icon"), base),
             "screenshots": [s for s in shots if s],
-            "official": is_official(source),
+            "official": mark,
+            # In the official catalog: approved by XN Software.
+            "approved": official,
+            "commit": source.partition("#")[2] if official and not mark
+            else "",
             "page": repo_page(source),
         })
     return {
-        "name": _text(data.get("name"), 60)
-        or ("Flash" if official else "Catalog"),
+        "name": "Approved" if official
+        else _text(data.get("name"), 60) or "Catalog",
         "about": _text(data.get("about"), 300),
         "extensions": entries,
     }
@@ -343,6 +372,7 @@ def catalogs(*, fresh: bool = False) -> list[dict]:
         shown = dict(listed)
         shown["extensions"] = [_mark(e, have.get(e["name"]))
                                for e in listed.get("extensions") or []]
+        _with_own_icons(shown["extensions"])
         found.append(shown)
     return found
 
@@ -376,22 +406,85 @@ def find(name: str) -> Optional[dict]:
 # ------------------------------------------------------------- the preview
 
 
-def preview(source: str) -> dict:
-    """What an extension adds, read from its manifest in its repository
-    without fetching it: its own words, its commands, tools and models.
-    Only for github@ sources; others are shown once fetched to install."""
+_manifests: dict[str, tuple[float, Any]] = {}
+
+
+def _raw_base(source: str) -> str:
+    """Where SOURCE's files are read from, at its branch or commit."""
 
     found = _GITHUB_RE.match((source or "").strip())
     if not found:
         raise StoreError("Shown when it's fetched to install.")
     owner, repo, branch = found.groups()
-    url = (f"https://raw.githubusercontent.com/{owner}/{repo}/"
-           f"{urllib.parse.quote(branch or 'HEAD', safe='/')}/"
-           "flash-extension.json")
-    data = _fetch(url)
-    if not isinstance(data, dict):
-        raise StoreError("Its manifest isn't a JSON object.")
-    return summarize(data)
+    return (f"https://raw.githubusercontent.com/{owner}/{repo}/"
+            f"{urllib.parse.quote(branch or 'HEAD', safe='/')}/")
+
+
+def manifest(source: str) -> dict:
+    """SOURCE's flash-extension.json, read from its repository without
+    fetching it, kept for a while like a catalog."""
+
+    base = _raw_base(source)
+    now = time.monotonic()
+    with _lock:
+        kept = _manifests.get(base)
+    if kept and now < kept[0]:
+        if isinstance(kept[1], StoreError):
+            raise kept[1]
+        return kept[1]
+    try:
+        data = _fetch(base + "flash-extension.json")
+        if not isinstance(data, dict):
+            raise StoreError("Its manifest isn't a JSON object.")
+        found, wait = data, _FRESH_SECONDS
+    except StoreError as exc:
+        found, wait = exc, _RETRY_SECONDS
+    with _lock:
+        _manifests[base] = (now + wait, found)
+    if isinstance(found, StoreError):
+        raise found
+    return found
+
+
+def own_icon(source: str, data: dict) -> str:
+    """The picture an extension names as its own in its manifest, as an
+    address, or ""."""
+
+    icon = data.get("icon")
+    if not isinstance(icon, str) or ".." in icon or icon.startswith("/"):
+        return ""
+    return _image(icon, _raw_base(source))
+
+
+def preview(source: str) -> dict:
+    """What an extension adds, read from its manifest in its repository
+    without fetching it: its own words, its commands, tools and models.
+    Only for github@ sources; others are shown once fetched to install."""
+
+    data = manifest(source)
+    found = summarize(data)
+    found["icon"] = own_icon(source, data)
+    return found
+
+
+def _with_own_icons(entries: list[dict]) -> None:
+    """Each listing's icon, the extension's own where its manifest names
+    one: read side by side, and kept, so the store opens quickly."""
+
+    from concurrent.futures import ThreadPoolExecutor
+
+    def look(entry: dict) -> None:
+        try:
+            icon = own_icon(entry["source"], manifest(entry["source"]))
+        except StoreError:
+            return
+        if icon:
+            entry["icon"] = icon
+
+    github = [e for e in entries if _GITHUB_RE.match(e["source"])]
+    if github:
+        with ThreadPoolExecutor(max_workers=min(8, len(github))) as pool:
+            list(pool.map(look, github))
 
 
 def _names(items: Any, key: str = "name") -> list[str]:
@@ -456,3 +549,4 @@ def forget() -> None:
 
     with _lock:
         _cache.clear()
+        _manifests.clear()

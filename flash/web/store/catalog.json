@@ -1,73 +1,79 @@
 {
   "catalog": 1,
-  "name": "Flash",
-  "about": "Extensions made by Flash's own author. Each installs from its own repository, shown and confirmed first.",
+  "name": "Approved",
+  "about": "Extensions looked over and approved by XN Software.",
   "extensions": [
     {
       "name": "claude",
       "title": "@claude models",
       "source": "github@Natuworkguy/flash-claude",
       "category": "Models",
-      "by": "Natuworkguy",
+      "by": "XN Software",
       "icon": "claude.svg",
       "blurb": "Hosted chat models in the model picker, as @claude/<model>.",
       "about": "Adds a provider's hosted models to Flash's model picker under @claude. Sign in with your own account from the extension's settings, and see what is left of your balance there too.",
-      "screenshots": []
+      "screenshots": [],
+      "official": true
     },
     {
       "name": "chatgpt",
       "title": "@chatgpt models",
       "source": "github@Natuworkguy/flash-chatgpt",
       "category": "Models",
-      "by": "Natuworkguy",
+      "by": "XN Software",
       "icon": "chatgpt.svg",
       "blurb": "Hosted models as @chatgpt/<model>, with your account or an API key.",
       "about": "Adds a provider's hosted models to the model picker under @chatgpt. Sign in with your own account, or paste an API key, from the extension's settings. The models stay listed even when your usage runs out.",
-      "screenshots": []
+      "screenshots": [],
+      "official": true
     },
     {
       "name": "ghc",
       "title": "@ghc models",
       "source": "github@Natuworkguy/flash-ghc",
       "category": "Models",
-      "by": "Natuworkguy",
+      "by": "XN Software",
       "icon": "ghc.svg",
       "blurb": "The models of your coding assistant subscription, as @ghc/<model>.",
       "about": "Adds the models your coding assistant subscription includes to the model picker under @ghc, signed in from the extension's settings.",
-      "screenshots": []
+      "screenshots": [],
+      "official": true
     },
     {
       "name": "watch",
       "title": "Flash Watch",
       "source": "github@Natuworkguy/flash-watch",
       "category": "Devices",
-      "by": "Natuworkguy",
+      "by": "XN Software",
       "icon": "watch.svg",
       "blurb": "Talk to your chats, your sparks and their team chats from your wrist.",
       "about": "Pairs a watch with Flash: it shows up under Devices with its own pairing code, and from then on you can talk to your chats, your sparks and their team chats from your wrist.",
-      "screenshots": []
+      "screenshots": [],
+      "official": true
     },
     {
       "name": "bot",
       "title": "Flash Bot",
       "source": "github@Natuworkguy/flash-bot",
       "category": "Devices",
-      "by": "Natuworkguy",
+      "by": "XN Software",
       "icon": "bot.svg",
       "blurb": "Flash in a little desk robot that wakes to your word and looks at you.",
       "about": "Flash in a little desk robot. It wakes to your wake word, looks at you, talks in Flash's voice, and looks up to show you what Flash is doing and when something needs you. Try it in the simulator before the robot arrives.",
-      "screenshots": []
+      "screenshots": [],
+      "official": true
     },
     {
       "name": "isola",
       "title": "Isola",
       "source": "github@Natuworkguy/flash-isola",
       "category": "Devices",
-      "by": "Natuworkguy",
+      "by": "XN Software",
       "icon": "isola.svg",
       "blurb": "Flash's work in Isola's island: its plan, a banner when it needs you, and Hey Flash.",
       "about": "Shows Flash's work in Isola's island: its plan as a live checklist, a banner when it needs you or is done, a ping when a spark mentions you, and a Hey Flash conversation as it is spoken.",
-      "screenshots": []
+      "screenshots": [],
+      "official": true
     }
   ]
 }

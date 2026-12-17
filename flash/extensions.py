@@ -555,6 +555,9 @@ class Extension:
     network: bool = False
     # A device it brings, for the Devices page.
     device: Optional[Device] = None
+    # Its own picture, a file in it: the store and the Extensions page
+    # show it in place of a default.
+    icon: Optional[Path] = None
 
     def contents(self) -> list[str]:
         """What installing this adds, one line per kind of thing."""
@@ -653,6 +656,30 @@ class Extension:
 
 def extensions_dir() -> Path:
     return FLASH_DIR / "extensions"
+
+
+# An extension's own picture: a small image file in it.
+ICON_TYPES = (".png", ".jpg", ".jpeg", ".webp", ".svg")
+ICON_MAX_BYTES = 512_000
+
+
+def _icon(root: Path, value: Any) -> Optional[Path]:
+    """The picture the manifest names as "icon", a file in the extension,
+    or None when it names none."""
+
+    if value is None:
+        return None
+    if not isinstance(value, str) or not value.strip():
+        raise ExtensionError('"icon" has to be the path of an image file')
+    path = _inside(root, value.strip(), '"icon"')
+    if path.suffix.lower() not in ICON_TYPES:
+        raise ExtensionError(
+            '"icon" has to be a png, jpg, webp or svg file')
+    if not path.is_file():
+        raise ExtensionError(f'"icon": {value} is not a file')
+    if path.stat().st_size > ICON_MAX_BYTES:
+        raise ExtensionError('"icon" is bigger than 500 KB')
+    return path
 
 
 def _inside(root: Path, relative: str, where: str) -> Path:
@@ -1256,6 +1283,8 @@ def load(root: Path) -> Extension:
         if not backgrounds.is_dir():
             raise ExtensionError(f'"backgrounds": {folder} is not a folder')
 
+    icon = _icon(root, manifest.get("icon"))
+
     knowledge = None
     if manifest.get("knowledge") is not None:
         knowledge = _knowledge(root, manifest["knowledge"])
@@ -1399,6 +1428,7 @@ def load(root: Path) -> Extension:
         description=_text(manifest.get("description"), '"description"'),
         version=_text(manifest.get("version"), '"version"'),
         source=source,
+        icon=icon,
         prompt=prompt,
         commands=commands,
         tools=tools,
@@ -2380,6 +2410,17 @@ def call_video_engine(extension: Extension, engine: VideoCallEngine,
     return found
 
 
+COMMIT_RE = re.compile(r"^[0-9a-f]{40}$")
+
+
+def is_commit(ref: str) -> bool:
+    """Whether REF, after a source's #, is one commit (its full hash)
+    rather than a branch: such a source stays on that commit, updates
+    included."""
+
+    return bool(COMMIT_RE.match(ref or ""))
+
+
 def split_branch(target: str) -> tuple[str, str]:
     """TARGET without the branch after its #, and that branch ("" for
     the repository's default)."""
@@ -2584,6 +2625,8 @@ def fetch(spec: str) -> Path:
         url = f"https://github.com/{where}.git" if kind == "github" \
             else where
         shown = f"github.com/{where}" if kind == "github" else where
+        if is_commit(branch):
+            return _fetch_commit(url, branch, shown, checkout)
         result = _git([
             "clone", "--depth", "1", "--quiet",
             *(["--branch", branch] if branch else []),
@@ -2602,6 +2645,26 @@ def fetch(spec: str) -> Path:
     except BaseException:
         _remove_tree(staging)
         raise
+
+
+def _fetch_commit(url: str, commit: str, shown: str, checkout: Path) -> Path:
+    """The one commit COMMIT of the repository at URL, put in CHECKOUT."""
+
+    checkout.mkdir(parents=True)
+    steps = (["init", "--quiet", str(checkout)],
+             ["-C", str(checkout), "fetch", "--quiet", "--depth", "1", "--",
+              url, commit],
+             ["-C", str(checkout), "-c", "advice.detachedHead=false",
+              "checkout", "--quiet", "FETCH_HEAD"])
+    for args in steps:
+        result = _git(args)
+        if result.returncode:
+            why = _last_line(result)
+            raise ExtensionError(
+                f"Could not download commit {commit[:7]} of {shown}"
+                + (f": {why}" if why else "."))
+    _remove_tree(checkout / ".git")
+    return checkout
 
 
 # Whether extensions keep themselves up to date: on unless switched off.

@@ -1866,7 +1866,7 @@ def _catalog_rows(panel: Panel) -> list[Setting]:
                  else f"Couldn't read it: {catalog.get('problem') or ''}")
         if catalog.get("official"):
             rows.append(_note("extensions.catalog.official",
-                              "Flash (Official)", words))
+                              "Approved (XN Software's list)", words))
             continue
         address = str(catalog.get("id") or "")
         rows.append(_note(f"extensions.catalog.{_slug(address)}",

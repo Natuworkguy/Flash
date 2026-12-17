@@ -5812,7 +5812,7 @@ def _list_store(words: str) -> None:
         if wanted and not listed:
             continue
         body.append("\n")
-        body.append("From Flash" if catalog["official"] else catalog["name"],
+        body.append("Approved" if catalog["official"] else catalog["name"],
                     style="bold")
         if not catalog["official"]:
             body.append(f"  {catalog['address']}", style=DIM)
@@ -5826,6 +5826,8 @@ def _list_store(words: str) -> None:
             body.append(f"  {entry['name']}", style="bold")
             if entry["official"]:
                 body.append("  Official", style=ACCENT)
+            elif entry["approved"]:
+                body.append("  community", style=DIM)
             if entry["installed"]:
                 body.append("  installed", style=DIM)
             body.append("\n")

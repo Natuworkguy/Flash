@@ -83,17 +83,27 @@ A catalog only points the way. Every extension still installs from its
 own source, and any `github@` or `git@` address installs whether a
 catalog lists it or not.
 
-### The official catalog
+### The Approved list
 
-Flash's own catalog is `flash/web/store/catalog.json` in Flash's
+The first shelf in the store is Approved: extensions looked over and
+approved by XN Software. Its catalog is `flash/web/store/catalog.json` in Flash's
 repository, with its icons beside it in `flash/web/store/`. Flash reads it
 from the branch it updates from, so a new listing reaches everyone without
 a release, and falls back to the copy that came with the install when
 GitHub can't be reached.
 
-An extension whose source is in the GitHub account Flash itself comes from
-carries the Official tag, in the store and in the Installed list. A
-catalog can't give the tag by saying so.
+An entry marked `"official": true` there is made by XN Software and
+carries the Official tag, in the store and in the Installed list. It
+installs from its own branch and updates as that moves.
+
+An entry without it is a community extension that XN Software approved.
+It is shown as Community, and it has to name the `"commit"` that was
+looked over (the full 40 character id). Get installs exactly that commit
+(`github@owner/repo#<commit>`), and updates keep it there, so what you
+run is what was approved. A community entry with no commit isn't listed.
+To approve a newer version, the catalog's commit is changed.
+
+No other catalog can give the Official tag, or approval, by saying so.
 
 ### Adding catalogs
 
@@ -129,6 +139,10 @@ and shown beside the official one.
   ]
 }
 ```
+
+`icon` here is the catalog's picture for the card. An extension can bring
+its own instead with `"icon"` in its `flash-extension.json`, which the
+store uses when it can read it.
 
 `name` and `source` are needed; the source is a `github@` or `git@`
 address (never a folder). Pictures are `https://` addresses or paths
@@ -201,6 +215,7 @@ and cannot point outside it.
 | `settings` | Choices the user makes for the extension, in its own settings panel. See below. |
 | `ui` | What it changes of the web page and the terminal: its own stylesheet and script, panels, buttons, a status line, the greeting, the banner. See below. |
 | `device` | A device it brings (a watch, a robot, a TV), on Flash's Devices page. See Devices. |
+| `icon` | A picture of the extension (png, jpg, webp or svg, up to 500 KB, inside the extension), shown in the store and the Installed list. |
 | `network` | `true` opens Flash's web UI to your network whenever Flash starts, as `--lan` does: for an extension that pairs a device, such as a watch, that reaches Flash there. The install preview says so. |
 
 ### Commands
