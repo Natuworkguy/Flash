@@ -12006,7 +12006,8 @@ class Handler(BaseHTTPRequestHandler):
         session = self.server.session
 
         if path in ("/api/voice/print", "/api/voice/wake-teach",
-                    "/api/voice/hook", "/api/voice/identify",
+                    "/api/voice/hook", "/api/voice/state",
+                    "/api/voice/identify",
                     "/api/voice/people", "/api/voice/enroll",
                     "/api/voice/hint") and not people.is_admin():
             # Voices Flash knows, and the wake word, are this computer's.
@@ -12312,6 +12313,17 @@ class Handler(BaseHTTPRequestHandler):
                     ) from None
             kept = wake_voice.teach(clips[:8])
             return {"taught": True, **kept}
+
+        if path == "/api/voice/state":
+            # Where voice mode is (listening, paused, off...), and why when
+            # paused ("music"), for any paired device's screen to show.
+            state = str(body.get("state") or "")[:20]
+            if state not in VOICE_STATES:
+                raise ValueError("state is one of "
+                                 + ", ".join(VOICE_STATES) + ".")
+            session.hub.publish({"type": "voice-state", "state": state,
+                                 "why": str(body.get("why") or "")[:20]})
+            return {}
 
         if path == "/api/voice/hook":
             # A moment of voice mode, for the extensions in the middle of
@@ -13060,6 +13072,10 @@ def _switch_lan(server: "Server", lan: bool) -> None:
 
 # A paired device seen this long ago is awake, though it holds no stream.
 AWAKE_SEEN = 60
+
+# Where voice mode can be, as "voice-state" tells paired devices.
+VOICE_STATES = ("setup", "listening", "hearing", "thinking", "speaking",
+                "paused", "asking", "off")
 
 
 def _player_hooks(session: "Session") -> None:

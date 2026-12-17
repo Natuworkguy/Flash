@@ -111,3 +111,20 @@ previous keys work it, wherever it plays. A small helper does this
 (flash/nowplaying.swift), built the first time something plays, with
 Xcode's command line tools. Windows and Linux have no such helper yet.
 
+
+## Voice mode while music plays
+
+When Flash starts playing, voice mode on the page pauses, so the song isn't
+heard as speech and Flash doesn't talk over it. Say "resume", or tap the
+orb, to carry on, as after any pause. The voice page says "Paused while
+music plays".
+
+Every paired device hears where voice mode is, to show it on its screen:
+
+```json
+{"type": "voice-state", "state": "paused", "why": "music"}
+```
+
+`state` is one of setup, listening, hearing, thinking, speaking, paused,
+asking or off; `why` is "music" when the music paused it, else empty. A page
+sends it with `POST /api/voice/state` `{"state", "why"}`, only as it changes.

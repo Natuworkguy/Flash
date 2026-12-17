@@ -23260,8 +23260,18 @@ addEventListener("pagehide", () => {
     body: JSON.stringify({ event: "end", conversation: voice.talk }) }).catch(() => {});
 });
 
+// Where voice mode is, for the screens of paired devices ("voice-state"):
+// any extension's device may show it. Sent only as it changes.
+function voiceShow(state, why = "") {
+  if (voice.team || (state === voice.shown && why === voice.shownWhy)) return;
+  voice.shown = state;
+  voice.shownWhy = why;
+  api("/api/voice/state", { state, why }).catch(() => {});
+}
+
 function setVoice(state, hint) {
   if (state !== voice.state) voiceTell("state", { state });
+  voiceShow(state, state === "paused" ? voice.pausedFor || "" : "");
   voice.state = state;
   const panel = $("#voice");
   panel.dataset.state = state;
@@ -23455,6 +23465,7 @@ function endVoice() {
   endSparkCall();
   if (!voice.on) return;
   voiceTell("end");
+  voiceShow("off");
   setTimeout(startWake, 800);
   if (voice.state === "setup") command("voice-cancel").catch(() => {});
   voice.on = false;
@@ -23634,7 +23645,14 @@ async function hear(pcm, speaking = "") {
 // nothing else, so a conversation in the room is not sent to Flash.
 // Resolves false if voice mode ended meanwhile.
 async function pausedUntilResume() {
-  setVoice("paused");
+  // Music Flash started: paused so it isn't heard as speech, or talked over.
+  voice.pausedFor = voice.pauseFor || "";
+  voice.pauseFor = "";
+  setVoice("paused", voice.pausedFor === "music" ? "Paused while music plays. Say \u201cresume\u201d, or tap the orb." : undefined);
+  try { return await waitForResume(); } finally { voice.pausedFor = ""; }
+}
+
+async function waitForResume() {
   for (;;) {
     const tapped = new Promise((resolve) => { voice.tap = () => { voice.tap = null; resolve("tap"); }; });
     const which = await Promise.race([tapped, listenOnce({ pause: 0.8, patience: Infinity, longest: 6 })]);
@@ -23659,6 +23677,7 @@ async function voiceLoop() {
   while (voice.on) {
     let heard = carried;
     carried = null;
+    if (!heard && voice.pauseFor) { if (!(await pausedUntilResume())) return; continue; }
     if (!heard) {
       setVoice("listening");
       // After a question that needs thought, they get longer, and a
@@ -23667,6 +23686,7 @@ async function voiceLoop() {
       voice.askedLast = false;
       const pcm = await listenOnce({ live: true, backchannel: true, patience: asked ? 16 : VOICE_PATIENCE });
       if (!voice.on) return;
+      if (voice.pauseFor) { if (!(await pausedUntilResume())) return; continue; }
       if (!pcm && asked && quickSay(info && info.voice_quiet && info.voice_quiet.think)) continue;
       if (!pcm) { if (!(await pausedUntilResume())) return; continue; }
       setVoice("hearing");
@@ -25563,7 +25583,15 @@ function ownMusicFold(small) {
 }
 
 function onNowPlaying(event) {
-  showOwnMusic(event.now || {});
+  const was = ownMusic.now || {}, now = event.now || {};
+  const started = now.title && !now.paused && !(was.title && !was.paused);
+  // Music starting pauses voice mode, so the song isn't heard as speech;
+  // "resume", or a tap on the orb, carries on as after any pause.
+  if (started && voice.on && !voice.team && !sparkCall.on && voice.how !== "wake" && voice.state !== "paused") {
+    voice.pauseFor = "music";
+    if (voice.state === "listening" && voice.turn) voice.turn.finish(null);
+  }
+  showOwnMusic(now);
   if (event.error) toast(event.error);
 }
 

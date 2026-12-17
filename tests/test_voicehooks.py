@@ -320,3 +320,19 @@ class TestThePage:
         })
 
         assert status == 200 and json.loads(body) == {"woke": False}
+
+
+def test_devices_hear_where_voice_mode_is(server):  # noqa: F811
+    queue = server.session.hub.subscribe()
+    status, _ = request(server, "POST", "/api/voice/state",
+                        {"state": "paused", "why": "music"})
+    assert status == 200  # nosec B101
+    sent = []
+    while not queue.empty():
+        sent.append(queue.get_nowait())
+    assert {"type": "voice-state", "state": "paused",
+            "why": "music"} in [  # nosec B101
+        {k: e.get(k) for k in ("type", "state", "why")} for e in sent
+        if isinstance(e, dict)]
+    assert request(server, "POST", "/api/voice/state",
+                   {"state": "dancing"})[0] == 400  # nosec B101
