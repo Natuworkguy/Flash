@@ -79,7 +79,6 @@ flash = [
     "web/store/*.json",
     "web/store/*.svg",
     "web/store/*.png",
-    "web/store/*.txt",
 ]
 
 [tool.ruff]

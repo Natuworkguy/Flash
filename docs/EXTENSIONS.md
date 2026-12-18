@@ -90,15 +90,11 @@ approved by XN Software. Its catalog is `catalog.json` in its own
 repository, `flash-catalog`, read from its main branch, so a change there
 reaches everyone without a new Flash. Its icons sit beside it.
 
-The list is signed. Flash takes it only when `catalog.json.sig` beside it
-is a good Ed25519 signature of the file's exact bytes, by a key Flash
-ships with (`flash/web/store/catalog-keys.txt`). Whoever sits between
-Flash and the list can't swap in one that points at a fake extension:
-it wouldn't carry the signature. Each signed list has a `"serial"` that
-only goes up, and Flash never takes one lower than a list it has already
-taken, so an old list can't be replayed either. The last good list is kept
-on this computer (`~/.flash/store/`); with none, Flash uses the copy that
-came with it. `sign.py` in `flash-catalog` makes the key and signs.
+Flash reads it only over HTTPS, from that one GitHub address, with the
+certificate checked, and follows no redirect to another host or to plain
+HTTP. The last list it read is kept on this computer (`~/.flash/store/`);
+with none, Flash uses the copy that came with it. Another catalog can't
+list an extension under a name the Approved list already uses.
 
 An entry marked `"official": true` there is made by XN Software and
 carries the Official tag, in the store and in the Installed list. It

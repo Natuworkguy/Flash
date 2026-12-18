@@ -8,16 +8,11 @@ like any other, and any github@ address installs whether a catalog lists
 it or not.
 
 The official catalog (the Approved list) is `catalog.json` in its own
-repository, flash-catalog, so it changes without a new Flash. It is
-signed: `catalog.json.sig` beside it is an Ed25519 signature of the
-file's exact bytes, by a key whose public half ships with Flash
-(web/store/catalog-keys.txt). A catalog that doesn't carry a good
-signature is never used, wherever it came from or whatever sits between,
-so nobody can slip in a list that points at a fake extension. Each
-signed catalog has a "serial" that only goes up: an older one, even
-signed, isn't taken once a newer one has been, so an old list can't be
-replayed either. The last good one is kept on this computer, and the
-copy that came with Flash is used when there is none.
+repository, flash-catalog, read from its main branch, so it changes
+without a new Flash. It is read only over https from that one fixed
+address, with the certificate checked and no redirect to anywhere else.
+The last list read is kept on this computer for when it can't be
+reached, and the copy that came with Flash is used when there is none.
 
 Other catalogs are added by their address in Settings (FLASH_CATALOGS)
 and shown beside it. They can't approve anything, and a listing there
@@ -37,8 +32,6 @@ back with its problem in words.
 
 from __future__ import annotations
 
-import base64
-import contextlib
 import json
 import os
 import re
@@ -64,10 +57,7 @@ OFFICIAL_OWNER = REPO.split("/", 1)[0]
 CATALOG_REPO = f"{OFFICIAL_OWNER}/flash-catalog"
 OFFICIAL_URL = (f"https://raw.githubusercontent.com/{CATALOG_REPO}/main/"
                 "catalog.json")
-SIGNATURE_URL = OFFICIAL_URL + ".sig"
-# The public keys a signed catalog is checked against, one to a line.
-KEYS_FILE = STORE_DIR / "catalog-keys.txt"
-# The last signed catalog taken, and its signature, kept here.
+# The last Approved list read, kept here.
 KEPT_DIR = FLASH_DIR / "store"
 
 # Other catalogs, by address, separated by commas.
@@ -199,11 +189,26 @@ def file_url(address: str) -> str:
     return address
 
 
+class _SameHost(urllib.request.HTTPRedirectHandler):
+    """Redirects followed only to https on the same host: a catalog is
+    never read from somewhere it didn't say."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        old = urllib.parse.urlsplit(req.full_url)
+        new = urllib.parse.urlsplit(newurl)
+        if new.scheme != "https" or new.hostname != old.hostname:
+            raise StoreError("It sent Flash somewhere else.")
+        return super().redirect_request(req, fp, code, msg, headers,
+                                        newurl)
+
+
+# https only, with the certificate checked (the default), and no
+# redirect off the host.
+_OPENER = urllib.request.build_opener(_SameHost())
+
+
 def _fetch(url: str) -> Any:
-    try:
-        return json.loads(_fetch_raw(url).decode("utf-8-sig"))
-    except (UnicodeDecodeError, ValueError):
-        raise StoreError("It isn't a JSON file.") from None
+    return _json(_fetch_raw(url))
 
 
 def _fetch_raw(url: str) -> bytes:
@@ -215,8 +220,7 @@ def _fetch_raw(url: str) -> bytes:
     if not url.startswith("https://"):
         raise StoreError("Only https addresses are read.")
     try:
-        with urllib.request.urlopen(  # nosec B310
-                request, timeout=_TIMEOUT) as answer:
+        with _OPENER.open(request, timeout=_TIMEOUT) as answer:
             body = answer.read(_MAX_BYTES + 1)
     except urllib.error.HTTPError as exc:
         raise StoreError(
@@ -229,120 +233,51 @@ def _fetch_raw(url: str) -> bytes:
     return body
 
 
-# --------------------------------------------------------- the signature
-
-
-def trusted_keys() -> list[bytes]:
-    """The Ed25519 public keys a catalog may be signed with: each line
-    of KEYS_FILE that isn't empty or a # note, in base64."""
-
-    found = []
+def _kept() -> Optional[bytes]:
     try:
-        lines = KEYS_FILE.read_text(encoding="utf-8").splitlines()
-    except OSError:
-        return []
-    for line in lines:
-        line = line.split("#", 1)[0].strip()
-        if not line:
-            continue
-        try:
-            key = base64.b64decode(line, validate=True)
-        except ValueError:
-            continue
-        if len(key) == 32:
-            found.append(key)
-    return found
-
-
-def verify(body: bytes, signature: bytes, keys: Optional[list] = None
-           ) -> bool:
-    """Whether SIGNATURE (base64, as in catalog.json.sig) is one of KEYS
-    (the trusted ones) signing exactly BODY."""
-
-    from cryptography.exceptions import InvalidSignature
-    from cryptography.hazmat.primitives.asymmetric.ed25519 import (
-        Ed25519PublicKey)
-
-    try:
-        raw = base64.b64decode(signature.strip(), validate=True)
-    except ValueError:
-        return False
-    if len(raw) != 64:
-        return False
-    for key in trusted_keys() if keys is None else keys:
-        try:
-            Ed25519PublicKey.from_public_bytes(key).verify(raw, body)
-            return True
-        except (InvalidSignature, ValueError):
-            continue
-    return False
-
-
-def _serial(data: Any) -> int:
-    value = data.get("serial") if isinstance(data, dict) else None
-    return value if isinstance(value, int) and value >= 0 else 0
-
-
-def _kept() -> Optional[tuple[bytes, bytes]]:
-    try:
-        return ((KEPT_DIR / "catalog.json").read_bytes(),
-                (KEPT_DIR / "catalog.json.sig").read_bytes())
+        return (KEPT_DIR / "catalog.json").read_bytes()
     except OSError:
         return None
 
 
-def _keep(body: bytes, signature: bytes) -> None:
+def _keep(body: bytes) -> None:
     try:
         KEPT_DIR.mkdir(parents=True, exist_ok=True)
-        for name, data in (("catalog.json", body),
-                           ("catalog.json.sig", signature)):
-            part = KEPT_DIR / (name + ".part")
-            part.write_bytes(data)
-            part.replace(KEPT_DIR / name)
+        part = KEPT_DIR / "catalog.json.part"
+        part.write_bytes(body)
+        part.replace(KEPT_DIR / "catalog.json")
     except OSError:
         pass
 
 
-def _signed(body: bytes, signature: bytes) -> Any:
-    """BODY's catalog when SIGNATURE is good, else StoreError."""
-
-    if not verify(body, signature):
-        raise StoreError("The Approved list didn't carry a good signature, "
-                         "so it wasn't used.")
+def _json(body: bytes) -> Any:
     try:
         return json.loads(body.decode("utf-8-sig"))
     except (UnicodeDecodeError, ValueError):
-        raise StoreError("The Approved list isn't a JSON file.") from None
+        raise StoreError("It isn't a JSON file.") from None
 
 
 def _official() -> tuple[Any, str, str]:
     """The Approved list to show: (data, base for its pictures, problem).
-    The online one when it is signed and no older than the last taken,
-    else the last taken, else the copy that came with Flash."""
+    The online one, else the last one read, else the copy that came with
+    Flash."""
 
-    bundled = json.loads(OFFICIAL_FILE.read_text(encoding="utf-8"))
-    kept = None
-    have = _kept()
-    if have:
-        with contextlib.suppress(StoreError):
-            kept = _signed(*have)
-    floor = max(_serial(bundled), _serial(kept))
-    problem = ""
     try:
         body = _fetch_raw(OFFICIAL_URL)
-        signature = _fetch_raw(SIGNATURE_URL)
-        data = _signed(body, signature)
-        if _serial(data) < floor:
-            raise StoreError("The Approved list online is older than one "
-                             "already taken, so it wasn't used.")
-        if kept is None or body != have[0]:
-            _keep(body, signature)
+        data = _json(body)
+        parse(data, OFFICIAL_URL, official=True)
+        _keep(body)
         return data, OFFICIAL_URL, ""
     except StoreError as exc:
         problem = str(exc)
-    if kept is not None and _serial(kept) >= _serial(bundled):
-        return kept, OFFICIAL_URL, problem
-    return bundled, "/static/store/catalog.json", problem
+    kept = _kept()
+    if kept is not None:
+        try:
+            return _json(kept), OFFICIAL_URL, problem
+        except StoreError:
+            pass
+    return (json.loads(OFFICIAL_FILE.read_text(encoding="utf-8")),
+            "/static/store/catalog.json", problem)
 
 
 def _text(value: Any, limit: int) -> str:

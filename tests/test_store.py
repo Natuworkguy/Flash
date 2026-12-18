@@ -6,6 +6,9 @@ import pytest
 
 from flash import extensions, settings_panel, store, updater, web
 
+# The real reader, before the tests' own stand-in replaces it.
+_real_fetch_raw = store._fetch_raw
+
 
 def _catalog(*entries, **top):
     return {"name": "Friends", "about": "Things friends made.",
@@ -321,46 +324,21 @@ def test_a_source_at_a_commit_fetches_that_commit(tmp_path):
         shutil.rmtree(checkout.parent, ignore_errors=True)
 
 
-# ------------------------------------------- the signed Approved list
+# ------------------------------------------------ the Approved list
 
 
-def _signer():
-    import base64
+def _online(monkeypatch, entries):
+    """The Approved list served online."""
 
-    from cryptography.hazmat.primitives import serialization
-    from cryptography.hazmat.primitives.asymmetric.ed25519 import (
-        Ed25519PrivateKey)
-
-    key = Ed25519PrivateKey.generate()
-    public = key.public_key().public_bytes(serialization.Encoding.Raw,
-                                           serialization.PublicFormat.Raw)
-
-    def sign(body):
-        return base64.b64encode(key.sign(body)) + b"\n"
-
-    return base64.b64encode(public).decode(), sign
-
-
-def _online(monkeypatch, tmp_path, entries, serial=5, signer=None,
-            trusted=None):
-    """The Approved list served online, signed by SIGNER, with Flash
-    trusting TRUSTED (the signer's own key unless said)."""
-
-    public, sign = signer or _signer()
-    keys = tmp_path / "keys.txt"
-    keys.write_text(f"# trusted\n{trusted or public}\n")
-    monkeypatch.setattr(store, "KEYS_FILE", keys)
-    body = json.dumps({"serial": serial, "extensions": entries}).encode()
-    served = {store.OFFICIAL_URL: body, store.SIGNATURE_URL: sign(body)}
+    body = json.dumps({"extensions": entries}).encode()
 
     def fetched(url):
-        if url in served:
-            return served[url]
+        if url == store.OFFICIAL_URL:
+            return body
         raise store.StoreError("not here")
 
     monkeypatch.setattr(store, "_fetch_raw", fetched)
     store.forget()
-    return served, sign
 
 
 MADE = dict(ENTRY, name="made", source="github@xn/made", official=True)
@@ -370,76 +348,52 @@ def test_the_approved_list_lives_in_its_own_repository():
     assert store.official_url() == (
         f"https://raw.githubusercontent.com/{store.OFFICIAL_OWNER}/"
         "flash-catalog/main/catalog.json")
-    assert store.SIGNATURE_URL == store.official_url() + ".sig"
 
 
-def test_a_signed_list_is_taken_and_kept(monkeypatch, tmp_path):
-    _online(monkeypatch, tmp_path, [MADE])
+def test_the_online_list_is_used_and_kept(monkeypatch):
+    _online(monkeypatch, [MADE])
     listed = store.read(store.OFFICIAL_ID)
     assert [e["name"] for e in listed["extensions"]] == ["made"]
     assert listed["problem"] == ""
-    assert (store.KEPT_DIR / "catalog.json").exists()
-    # Offline later: the one kept, not the copy that came with Flash.
-    monkeypatch.setattr(store, "_fetch_raw", lambda url: (_ for _ in ()).throw(
-        store.StoreError("offline")))
+    # Out of reach later: the one kept, not the copy that came with Flash.
+    def offline(url):
+        raise store.StoreError("offline")
+
+    monkeypatch.setattr(store, "_fetch_raw", offline)
     store.forget()
-    assert [e["name"] for e in store.read(store.OFFICIAL_ID)["extensions"]
-            ] == ["made"]
-
-
-def test_a_list_signed_by_anyone_else_is_never_used(monkeypatch, tmp_path):
-    stranger = _signer()
-    _online(monkeypatch, tmp_path, [dict(MADE, source="github@evil/made")],
-            signer=stranger, trusted=_signer()[0])
     listed = store.read(store.OFFICIAL_ID)
-    # The copy that came with Flash instead, and why.
-    assert "made" not in [e["name"] for e in listed["extensions"]]
-    assert "claude" in [e["name"] for e in listed["extensions"]]
-    assert "signature" in listed["problem"]
-    assert not store.is_official("github@evil/made")
-
-
-def test_a_changed_list_fails_its_signature(monkeypatch, tmp_path):
-    served, _ = _online(monkeypatch, tmp_path, [MADE])
-    served[store.OFFICIAL_URL] = served[store.OFFICIAL_URL].replace(
-        b"github@xn/made", b"github@evil/made")
-    listed = store.read(store.OFFICIAL_ID)
-    assert all(e["source"] != "github@evil/made"
-               for e in listed["extensions"])
+    assert [e["name"] for e in listed["extensions"]] == ["made"]
     assert listed["problem"]
 
 
-def test_an_older_signed_list_is_not_replayed(monkeypatch, tmp_path):
-    signer = _signer()
-    _online(monkeypatch, tmp_path, [MADE], serial=7, signer=signer)
-    store.read(store.OFFICIAL_ID)
-    _online(monkeypatch, tmp_path,
-            [dict(MADE, name="old", source="github@xn/old")], serial=6,
-            signer=signer)
-    listed = store.read(store.OFFICIAL_ID)
-    assert [e["name"] for e in listed["extensions"]] == ["made"]
-    assert "older" in listed["problem"]
-
-
-def test_no_trusted_key_means_the_copy_that_came_with_flash(
-        monkeypatch, tmp_path):
-    _online(monkeypatch, tmp_path, [MADE], trusted="# none yet")
+def test_with_nothing_kept_the_copy_that_came_with_flash(monkeypatch):
     listed = store.read(store.OFFICIAL_ID)
     assert "claude" in [e["name"] for e in listed["extensions"]]
 
 
-def test_the_keys_that_ship_are_read(tmp_path, monkeypatch):
-    keys = tmp_path / "keys.txt"
-    public = _signer()[0]
-    keys.write_text(f"# note\n\n{public}  # mine\nnot base64!\nAAAA\n")
-    monkeypatch.setattr(store, "KEYS_FILE", keys)
-    assert len(store.trusted_keys()) == 1
-    assert store.KEYS_FILE != store.STORE_DIR / "x"
-    assert (store.STORE_DIR / "catalog-keys.txt").exists()
+def test_a_catalog_is_never_read_over_plain_http():
+    with pytest.raises(store.StoreError):
+        _real_fetch_raw("http://example.com/c.json")
 
 
-def test_another_catalog_cant_take_an_approved_name(monkeypatch, tmp_path):
-    _online(monkeypatch, tmp_path, [MADE])
+def test_a_redirect_to_another_host_is_refused():
+    import urllib.request
+
+    handler = store._SameHost()
+    request = urllib.request.Request("https://raw.example.com/c.json")
+    with pytest.raises(store.StoreError):
+        handler.redirect_request(request, None, 302, "Found", {},
+                                 "https://evil.example.com/c.json")
+    with pytest.raises(store.StoreError):
+        handler.redirect_request(request, None, 302, "Found", {},
+                                 "http://raw.example.com/c.json")
+    assert handler.redirect_request(
+        request, None, 302, "Found", {},
+        "https://raw.example.com/d.json").full_url.endswith("/d.json")
+
+
+def test_another_catalog_cant_take_an_approved_name(monkeypatch):
+    _online(monkeypatch, [MADE])
     monkeypatch.setenv(store.SETTING, "https://example.com/c.json")
     monkeypatch.setattr(store, "_fetch", lambda url: _catalog(
         dict(ENTRY, name="made", source="github@evil/made"),
@@ -451,10 +405,9 @@ def test_another_catalog_cant_take_an_approved_name(monkeypatch, tmp_path):
     assert "made" not in names and {"same", "weather"} <= set(names)
 
 
-def test_a_community_extension_moves_with_its_approved_commit(
-        monkeypatch, tmp_path):
+def test_a_community_extension_moves_with_its_approved_commit(monkeypatch):
     newer = "f" * 40
-    _online(monkeypatch, tmp_path, [dict(ENTRY, commit=newer)])
+    _online(monkeypatch, [dict(ENTRY, commit=newer)])
     assert store.current_source(f"github@pal/weather#{COMMIT}") == (
         f"github@pal/weather#{newer}")
     # Others stay where they are.
