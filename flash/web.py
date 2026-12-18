@@ -51,7 +51,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from queue import Empty, Queue
 from typing import Any, Optional
-from urllib.parse import parse_qs, quote, unquote, urlparse
+from urllib.parse import parse_qs, quote, unquote, urlencode, urlparse
 
 import httpx
 import segno
@@ -796,6 +796,8 @@ autocomplete="off" spellcheck="false" maxlength="64"></label>
 required maxlength="40"></label>
 <label>Password<input id="password" name="password" type="password"
 autocomplete="current-password" required minlength="8"></label>
+<label id="again-field" hidden>Password again<input id="again"
+type="password" autocomplete="new-password" minlength="8"></label>
 <div class="row"><button id="go">Sign in</button></div>
 <p id="other"><a id="other-link" href="/join">Have an invite code? Join</a></p>
 <p id="said" role="status"></p>
@@ -813,13 +815,20 @@ autocomplete="current-password" required minlength="8"></label>
     document.getElementById("head").textContent = "Join Flash";
     document.getElementById("sub").textContent = "You were invited to share this Flash with a team. Pick the name they will know you by, and a password of at least 8 characters.";
     document.getElementById("password").autocomplete = "new-password";
+    document.getElementById("again-field").hidden = false;
+    document.getElementById("again").required = true;
     document.getElementById("go").textContent = "Join";
   }
   const form = document.getElementById("f");
   form.onsubmit = async (e) => {
     e.preventDefault();
     const go = document.getElementById("go"), said = document.getElementById("said");
-    go.disabled = true; said.textContent = "";
+    said.textContent = "";
+    if (join && document.getElementById("again").value !== document.getElementById("password").value) {
+      said.textContent = "The two passwords don't match.";
+      return;
+    }
+    go.disabled = true;
     try {
       const r = await fetch(join ? "/api/join" : "/api/signin", {
         method: "POST", credentials: "same-origin",
@@ -10850,8 +10859,14 @@ def _people_command(session: "Session", name: str, arg: str, body: dict,
             return told()
         if name == "people-invite":
             code = people.invite(me, arg or people.MEMBER)
+            found = session.addresses()
+            # For a phone's camera: the app's own join link, with every
+            # address this Flash has, so it works away from home too.
+            app_link = "flash://join?" + urlencode(
+                [("a", a) for a in found[:8]] + [("invite", code)])
             return {**told(), "code": code, "path": f"/join?code={code}",
-                    "addresses": session.addresses()}
+                    "addresses": found, "app_link": app_link,
+                    "qr": qr_svg(app_link)}
         if name == "people-invites-cancel":
             if not people.is_admin(me):
                 raise people.TeamError("Only the owner or an admin can.")

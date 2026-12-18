@@ -1991,6 +1991,8 @@ body.empty:not(.on-page) #project-btn { display: inline-flex; }
 .team-link { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; margin-top: 12px; }
 .team-link .settings-sub { margin: 0; }
 .team-link .row { display: flex; gap: 8px; flex-wrap: wrap; }
+.team-qr { width: 168px; height: 168px; padding: 10px; border-radius: 12px; background: #fff; }
+.team-qr svg { width: 100%; height: 100%; display: block; }
 .team-link code { padding: 8px 10px; border-radius: 8px; background: var(--bg-2, rgba(128,128,128,.12)); word-break: break-all; }
 @keyframes think-glow { 50% { filter: drop-shadow(0 0 4px color-mix(in srgb, var(--accent) 70%, transparent)); } }
 #auto-btn.on { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 45%, transparent); background: color-mix(in srgb, var(--accent) 10%, transparent); }
@@ -20139,7 +20141,11 @@ function drawInvite(body, you, r) {
   const show = () => {
     shown.innerHTML = "";
     if (!lastInvite) return;
-    const { link, code, role } = lastInvite;
+    const { link, code, role, qr } = lastInvite;
+    if (qr) {
+      shown.appendChild(el("p", "settings-sub", "Scan it with the phone app or the phone's camera:"));
+      shown.appendChild(el("div", "team-qr", qr));
+    }
     shown.appendChild(el("p", "settings-sub", `New ${role} invite. Send them this link:`));
     shown.appendChild(el("code")).textContent = link;
     shown.appendChild(el("p", "settings-sub", "Or the code:"));
@@ -20158,7 +20164,7 @@ function drawInvite(body, you, r) {
     try {
       const got = await command("people-invite", b.dataset.role);
       const base = (got.addresses || [])[0] || location.origin;
-      lastInvite = { link: `${base.replace(/\/$/, "")}${got.path}`, code: got.code, role: b.dataset.role };
+      lastInvite = { link: `${base.replace(/\/$/, "")}${got.path}`, code: got.code, role: b.dataset.role, qr: got.qr || "" };
       // The team changed, so the tab may have been drawn again meanwhile.
       drawPeople(body.isConnected ? body : document.querySelector(".settings .tab-body:not(.search-body)") || body);
     } catch (error) { showFailure(error); }
