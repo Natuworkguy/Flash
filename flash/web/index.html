@@ -5286,6 +5286,7 @@ body.empty #ext-head, body.on-page #ext-head { display: none; }
 /* Who's talking: the voices Flash knows, and the screen that learns one. */
 .vp-box { display: flex; flex-direction: column; gap: 14px; margin-top: 14px; }
 .vp-people { display: flex; flex-direction: column; gap: 12px; }
+.vp-for { margin: 12px 0; }
 .vp-person { display: flex; align-items: center; gap: 14px; padding: 14px 16px; border-radius: 14px; background: var(--panel, rgba(127,127,127,.06)); border: 1px solid var(--line, rgba(127,127,127,.18)); }
 .vp-face { flex: none; width: 38px; height: 38px; border-radius: 50%; display: grid; place-items: center; font-weight: 600; color: #fff; background: var(--accent, #3d8fe0); }
 .vp-about { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
@@ -22213,7 +22214,9 @@ function drawVoicePrint(box, vp) {
   const people = vp.people || [];
   const me = people.find((p) => p.owner);
   const redraw = (fresh) => { info.voice_print = fresh; drawVoicePrint(box, fresh); };
-  const sw = el("button", "setting-row", `<span class="what"><b>Know who's talking</b><span>${me ? "On: guests get a guest's answers when they speak to Flash. Typing here is always you." : "Teach Flash your voice first. Until then, everyone who speaks is treated as you."}</span></span><span class="switch" aria-hidden="true"></span>`);
+  const wakeOnly = vp.for === "wake";
+  const onWords = wakeOnly ? "On: your Hey Flash wakes Flash more readily, and one in a voice it doesn't know doesn't. Everyone who speaks gets your answers." : "On: guests get a guest's answers when they speak to Flash. Typing here is always you.";
+  const sw = el("button", "setting-row", `<span class="what"><b>Know who's talking</b><span>${me ? onWords : "Teach Flash your voice first. Until then, everyone who speaks is treated as you."}</span></span><span class="switch" aria-hidden="true"></span>`);
   sw.type = "button";
   sw.setAttribute("role", "switch");
   sw.setAttribute("aria-checked", vp.on !== false);
@@ -22224,6 +22227,31 @@ function drawVoicePrint(box, vp) {
     catch (error) { sw.setAttribute("aria-checked", !on); showFailure(error); }
   };
   box.append(sw);
+  // What knowing voices is for: who gets what, or only hearing the wake word better.
+  if (vp.on !== false) {
+    const uses = el("div", "vm-styles vp-for");
+    uses.setAttribute("role", "radiogroup");
+    uses.setAttribute("aria-label", "What knowing your voice does");
+    for (const [key, name, what] of [
+      ["answers", "Who gets what", "Guests get a guest's answers. Your Hey Flash is heard as usual."],
+      ["wake", "Only Hey Flash", "Nobody's answers change. Your Hey Flash is noticed more, and voices it doesn't know don't wake it."],
+    ]) {
+      const current = (vp.for || "answers") === key;
+      const chip = uses.appendChild(el("button", "vm-style" + (current ? " on" : ""), "<b></b><span></span>"));
+      chip.type = "button";
+      chip.setAttribute("role", "radio");
+      chip.setAttribute("aria-checked", current);
+      chip.querySelector("b").textContent = name;
+      chip.querySelector("span").textContent = what;
+      chip.onclick = async () => {
+        if (current) return;
+        chip.disabled = true;
+        try { redraw(await api("/api/voice/print", { action: "for", for: key })); toast(key === "wake" ? "Your voice now only helps Hey Flash" : "Guests get a guest's answers again"); }
+        catch (error) { chip.disabled = false; showFailure(error); }
+      };
+    }
+    box.append(uses);
+  }
   const list = el("div", "vp-people");
   const apartWord = (a) => a >= 1 ? "Easy to tell apart" : a >= 0.5 ? "Fairly distinct" : "Close to other voices: add lines in a quiet room";
   for (const p of people) {

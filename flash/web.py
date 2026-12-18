@@ -173,7 +173,7 @@ def _guest_refusal(chat: Any, name: str) -> str:
         return ""          # run_tool holds routine and the home in further
     from . import voiceprint
 
-    return voiceprint.refusal(speaker)
+    return voiceprint.refusal(speaker) if voiceprint.limited(speaker) else ""
 
 
 def _heard_speaker(pcm: bytes) -> dict:
@@ -184,7 +184,8 @@ def _heard_speaker(pcm: bytes) -> dict:
     try:
         from . import voiceprint
 
-        verdict = voiceprint.identify(pcm)
+        # Used for the wake word only, who is talking changes no turn.
+        verdict = voiceprint.identify(pcm) if voiceprint.guards() else None
     except Exception:  # noqa: BLE001
         return {}
     if verdict is None:
@@ -224,7 +225,8 @@ def _voice_print_info() -> dict:
     try:
         from . import voiceprint
 
-        return {"on": voiceprint.enabled(), "people": voiceprint.people(),
+        return {"on": voiceprint.enabled(), "for": voiceprint.used_for(),
+                "people": voiceprint.people(),
                 "lines": list(voiceprint.LINES),
                 "wanted": voiceprint.LINES_WANTED}
     except Exception:  # noqa: BLE001
@@ -234,7 +236,8 @@ def _voice_print_info() -> dict:
 def _voice_print(body: dict) -> dict:
     """The training screen's steps (Settings, Voice): "check" a line just
     read, "teach" a voice from the lines, "test" who a line sounds like,
-    "change" a name or trust, "forget" a voice, "on" to switch it."""
+    "change" a name or trust, "forget" a voice, "on" to switch it, "for"
+    to use it for who gets what (answers) or only for the wake word."""
 
     try:
         from . import voiceprint
@@ -275,6 +278,8 @@ def _voice_print(body: dict) -> dict:
         voiceprint.forget(str(body.get("person") or ""))
     elif action == "on":
         voiceprint.set_enabled(bool(body.get("on")))
+    elif action == "for":
+        voiceprint.set_used_for(str(body.get("for") or ""))
     elif action != "list":
         raise ValueError(f"no voice step {action!r}")
     return _voice_print_info()
@@ -9824,6 +9829,20 @@ def command(session: Session, body: dict, browser: str = "") -> dict:
             raise ValueError("pick off, light or more")
         ai.set_config_var(humanvoice.DISFLUENCY_SETTING, arg)
         return voice_models(session)
+
+    if name == "voice-print-for":
+        # What knowing voices is for: who gets what, or only Hey Flash.
+        # No arg: only how it stands.
+        try:
+            from . import voiceprint
+        except ImportError:
+            if arg:
+                raise ValueError("Knowing voices needs Flash's voice extras "
+                                 "installed.") from None
+            return {"for": "answers", "on": False, "missing": True}
+        if arg:
+            voiceprint.set_used_for(arg)
+        return {"for": voiceprint.used_for(), "on": voiceprint.enabled()}
 
     if name == "voice-streaming":
         # The model that shows the words as you talk: one not here yet

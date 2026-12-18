@@ -13480,6 +13480,8 @@ def _guest_stop(name: str, args: dict) -> Optional[str]:
         return None
     from . import voiceprint
 
+    if not voiceprint.limited(speaker):
+        return None
     action = str(args.get("action") or "list").strip().lower() \
         if isinstance(args, dict) else ""
     if name not in GUEST_TOOL_NAMES or (
@@ -13497,6 +13499,8 @@ def _guest_home_stop(entity: dict, action: str) -> Optional[str]:
         return None
     from . import smarthome, voiceprint
 
+    if not voiceprint.limited(speaker):
+        return None
     if action in ("watch", "unwatch") or smarthome.guarded(entity, action):
         return voiceprint.refusal(speaker)
     return None

@@ -1768,3 +1768,61 @@ class TestDismissals:
                                        first=True)["exit"]  # nosec B101
         assert not voice.voice_command("what can you do",
                                        first=True)["exit"]  # nosec B101
+
+
+class TestWakeByVoice:
+    """Knowing voices used for Hey Flash only (voiceprint.wake_check)."""
+
+    def _hear(self, monkeypatch, sure, whose):
+        monkeypatch.setenv("VOICE_WAKE_SENSITIVITY", "50")
+        _fake_audio(monkeypatch)
+        monkeypatch.setattr(voice, "_wake", {})
+        monkeypatch.setattr(voice, "_wake_audio", {})
+        monkeypatch.setattr(voice, "_wake_whose", lambda _audio: whose)
+
+        class Said:
+            resets = 0
+
+            def __init__(self, model, rate, grammar=None):
+                pass
+
+            def SetWords(self, _on):
+                pass
+
+            def AcceptWaveform(self, _data):
+                return True
+
+            def Result(self):
+                return json.dumps({"text": "hey flash", "result": [
+                    {"word": "hey", "conf": sure},
+                    {"word": "flash", "conf": sure}]})
+
+            def FinalResult(self):
+                return json.dumps({"text": "hey flash"})
+
+            def Reset(self):
+                Said.resets += 1
+
+        sys.modules["vosk"].KaldiRecognizer = Said
+        piece = b"\0" * (voice.BLOCK_FRAMES * 2)
+        try:
+            return voice.hear_wake("w", piece)
+        finally:
+            voice.hear_wake("w", b"", end=True)
+
+    def test_a_half_heard_hey_flash_in_your_voice_wakes(self, monkeypatch):
+        assert self._hear(monkeypatch, .3, "owner") == (True, "")  # nosec B101
+
+    def test_a_half_heard_one_otherwise_does_not(self, monkeypatch):
+        for whose in ("", "known", "stranger"):
+            assert self._hear(monkeypatch, .3, whose) == (  # nosec B101
+                False, "")
+
+    def test_a_voice_it_does_not_know_never_wakes(self, monkeypatch):
+        assert self._hear(monkeypatch, 1.0, "stranger") == (  # nosec B101
+            False, "")
+
+    def test_a_clear_one_wakes_as_before(self, monkeypatch):
+        for whose in ("", "known", "owner"):
+            assert self._hear(monkeypatch, 1.0, whose) == (  # nosec B101
+                True, "")

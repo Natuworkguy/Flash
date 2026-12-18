@@ -1369,6 +1369,14 @@ none until you stop. Pages and devices following along get each change as
 a `voice-words` event on the event stream (`id`, `text`, and `final`,
 true for the listening model's words), sent only to whoever is talking.
 
+Once Flash knows your voice (Settings, Voice, Who's talking), you choose
+what that does. "Who gets what", the default, gives a voice it doesn't
+know a guest's answers. "Only Hey Flash" changes nobody's answers and
+uses your voice only for the wake word: a Hey Flash the listening model
+half heard still wakes Flash when it's your voice, and one in a voice
+Flash doesn't know (a TV, a video, someone at the door) doesn't. In
+`/settings` it's "What knowing your voice does".
+
 In the web UI none of these commands need typing: wherever Flash finds a
 package missing (starting voice mode, a Phonon or Kokoro voice, a
 Moonshine or Parakeet model, a tool that failed for want of one), it shows an Install

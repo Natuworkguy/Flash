@@ -647,6 +647,10 @@ said); `verdict` is `null` until the owner has taught Flash their voice.
 `speaker` is a token: send it with the turn, as `voice_note:
 {"speaker": ...}` with `voice: true` on `/api/send`, and Flash answers
 as it would that person, a guest's answers for a guest.
+With knowing voices set to only help Hey Flash (Settings, Voice, Who's
+talking, `VOICE_PRINT_FOR=wake`), `verdict` still says who is talking,
+but `speaker` is empty, a turn sent with an old token gets the owner's
+answers, and `heard` carries no `speaker`.
 
 An extension can only teach Flash a voice that gets a guest's answers
 (greeted by name), and can't add lines to the owner's or a trusted

@@ -199,6 +199,9 @@ def _speaker() -> Optional[dict]:
     try:
         from . import voiceprint
 
+        # Knowing voices used for the wake word only: nobody's turn changes.
+        if not voiceprint.guards():
+            return None
         return voiceprint.identify(pcm)
     except Exception:  # noqa: BLE001
         return None

@@ -356,3 +356,65 @@ class TestVoiceApi:
         assert payload["speaker"] == "Mia"
         assert "speaker" not in voicehooks._payload("heard", "t",
                                                     {"text": "hi"})
+
+
+class TestOnlyHeyFlash:
+    """Knowing voices used for the wake word only: nobody's answers
+    change, and the voice only helps or stops a Hey Flash."""
+
+    @pytest.fixture
+    def wake_only(self, monkeypatch):
+        monkeypatch.setenv(voiceprint.FOR_SETTING, voiceprint.FOR_WAKE)
+
+    def test_answers_by_default(self):
+        assert voiceprint.used_for() == voiceprint.FOR_ANSWERS
+        assert voiceprint.guards() and not voiceprint.helps_wake()
+
+    def test_who_is_talking_changes_no_turn(self, owner, wake_only):
+        guest = {"who": "guest", "trusted": False}
+        assert not voiceprint.limited(guest)
+        assert voiceprint.turn_note(guest) == ""
+        assert voiceprint.keep(guest) == ""
+        assert web._heard_speaker(voice(215, 1.18, 7)) == {}
+
+    def test_a_token_kept_before_the_switch_gives_nothing(
+            self, monkeypatch):
+        token = voiceprint.keep({"who": "guest", "trusted": False})
+        monkeypatch.setenv(voiceprint.FOR_SETTING, voiceprint.FOR_WAKE)
+        assert voiceprint.take(token) is None
+
+    def test_a_guests_turn_keeps_every_tool(self, monkeypatch, wake_only):
+        monkeypatch.setitem(extensions.turn_from, "abcd1234",
+                            {"from": "voice", "speaker": {
+                                "who": "guest", "trusted": False}})
+        with tools.running_as("abcd1234"):
+            assert tools._guest_stop("read_email", {}) is None
+        chat = type("Chat", (), {"id": "abcd1234"})()
+        assert web._guest_refusal(chat, "read_chat") == ""
+
+    def test_says_whose_voice_said_the_wake_word(self, owner, wake_only):
+        assert voiceprint.wake_check(voice(120, 1.0, 300)) == "owner"
+        assert voiceprint.wake_check(voice(290, 1.3, 301)) == "stranger"
+        assert voiceprint.wake_check(
+            voice(120, 1.0, 5, seconds=.4)) == ""
+
+    def test_says_nothing_when_used_for_answers_or_off(
+            self, owner, monkeypatch):
+        assert voiceprint.wake_check(voice(290, 1.3, 301)) == ""
+        monkeypatch.setenv(voiceprint.FOR_SETTING, voiceprint.FOR_WAKE)
+        monkeypatch.setenv(voiceprint.SETTING, "off")
+        assert voiceprint.wake_check(voice(290, 1.3, 301)) == ""
+
+    def test_chosen_in_settings(self, monkeypatch):
+        kept = {}
+        monkeypatch.setattr("flash.ai.set_config_var",
+                            lambda k, v: kept.__setitem__(k, v))
+        monkeypatch.setattr("flash.ai.unset_config_var",
+                            lambda k: kept.pop(k, None) or True)
+        got = web._voice_print({"action": "for", "for": "wake"})
+        assert kept == {voiceprint.FOR_SETTING: "wake"}
+        assert "for" in got
+        web._voice_print({"action": "for", "for": "answers"})
+        assert kept == {}
+        with pytest.raises(ValueError, match="answers or wake"):
+            web._voice_print({"action": "for", "for": "sometimes"})

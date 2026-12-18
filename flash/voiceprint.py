@@ -18,6 +18,12 @@ This is a light check, not a lock. A recording of the owner, or a voice
 very like theirs, can pass it. So it only ever takes away: a voice it does
 not know gets less (no mail, messages, files or memories, no unlocking),
 and a door still asks before it opens, whoever is talking.
+
+What it is for is a setting (VOICE_PRINT_FOR). "answers", the default, is
+the above. "wake" leaves every voice the owner's answers and uses the voice
+only for the wake word (voice.hear_wake, wake_check): a Hey Flash the
+listening model half heard wakes Flash when it is the owner's voice, and one
+in a voice Flash does not know (a TV, a video, someone at the door) does not.
 """
 
 from __future__ import annotations
@@ -49,6 +55,11 @@ CLIP_LONGEST = 15.0
 # How long a heard verdict waits for the turn it belongs to.
 VERDICT_SECONDS = 120.0
 SETTING = "VOICE_PRINT"
+# What knowing voices is for: who gets what (answers), or only the wake
+# word (wake), leaving everyone the owner's answers.
+FOR_SETTING = "VOICE_PRINT_FOR"
+FOR_ANSWERS, FOR_WAKE = "answers", "wake"
+FOR_CHOICES = (FOR_ANSWERS, FOR_WAKE)
 
 # Lines to read while training: a big pool (voicelines), read until the
 # person says they're done.
@@ -77,6 +88,36 @@ def set_enabled(on: bool) -> None:
     from . import ai
 
     ai.set_config_var(SETTING, "on" if on else "off")
+
+
+def used_for() -> str:
+    """What knowing voices is for: FOR_ANSWERS or FOR_WAKE."""
+
+    found = (os.environ.get(FOR_SETTING) or "").strip().lower()
+    return FOR_WAKE if found == FOR_WAKE else FOR_ANSWERS
+
+
+def set_used_for(how: str) -> None:
+    from . import ai
+
+    if how not in FOR_CHOICES:
+        raise VoiceError("pick answers or wake")
+    if how == FOR_ANSWERS:
+        ai.unset_config_var(FOR_SETTING)
+    else:
+        ai.set_config_var(FOR_SETTING, how)
+
+
+def guards() -> bool:
+    """Whether who is talking changes what they get."""
+
+    return enabled() and used_for() == FOR_ANSWERS
+
+
+def helps_wake() -> bool:
+    """Whether the voice is heard with the wake word, and only then."""
+
+    return enabled() and used_for() == FOR_WAKE
 
 
 # ---------------------------------------------------------------- sound
@@ -560,9 +601,9 @@ def identify(pcm: bytes) -> Optional[dict]:
 
 def keep(verdict: Optional[dict]) -> str:
     """A token for VERDICT, which the page sends back with the turn it
-    belongs to. "" for none."""
+    belongs to. "" for none, and when who is talking changes nothing."""
 
-    if verdict is None:
+    if verdict is None or not guards():
         return ""
     token = secrets.token_urlsafe(12)
     now = time.time()
@@ -581,9 +622,30 @@ def take(token: Any) -> Optional[dict]:
         return None
     with _lock:
         got = _heard.pop(token, None)
-    if got is None or time.time() - got[0] > VERDICT_SECONDS:
+    if got is None or not guards() or time.time() - got[0] > VERDICT_SECONDS:
         return None
     return got[1]
+
+
+# ------------------------------------------------------------ wake word
+
+
+def wake_check(pcm: bytes) -> str:
+    """With knowing voices used for the wake word only, whose voice said
+    the wake word in PCM: "owner", "known" (someone else Flash knows),
+    "stranger" (a voice it does not know at all), or "" when it can't
+    tell or this is not what knowing voices is for."""
+
+    if not helps_wake():
+        return ""
+    verdict = identify(pcm)
+    if verdict is None:
+        return ""
+    if verdict.get("owner"):
+        return "owner"
+    if verdict.get("id"):
+        return "known"
+    return "stranger" if verdict.get("who") == "guest" else ""
 
 
 # ---------------------------------------------------------------- turns
@@ -592,14 +654,14 @@ def take(token: Any) -> Optional[dict]:
 def limited(speaker: Optional[dict]) -> bool:
     """Whether a turn said by SPEAKER gets a guest's tools only."""
 
-    return bool(speaker) and not speaker.get("trusted")
+    return bool(speaker) and not speaker.get("trusted") and guards()
 
 
 def turn_note(speaker: Optional[dict]) -> str:
     """For the model, with what was said: who said it, when it was not the
     owner. "" for the owner or a turn nobody heard."""
 
-    if not speaker or speaker.get("owner"):
+    if not speaker or speaker.get("owner") or not guards():
         return ""
     who = str(speaker.get("who") or "")
     if speaker.get("trusted"):

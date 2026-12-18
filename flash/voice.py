@@ -2852,6 +2852,18 @@ def _confirm_wake(audio: bytes) -> bool:
     return _name_heard(said, wake_phrases())
 
 
+def _wake_whose(audio: bytes) -> str:
+    """Whose voice said the wake word in AUDIO, when knowing voices is used
+    for the wake word only (voiceprint.wake_check); "" otherwise."""
+
+    try:
+        from . import voiceprint
+
+        return voiceprint.wake_check(audio)
+    except Exception:  # noqa: BLE001
+        return ""
+
+
 def hear_wake(stream: str, pcm: bytes, end: bool = False) -> tuple[bool, str]:
     """Whether the wake word was just said in STREAM, now PCM (16 kHz mono
     16-bit) is heard too. END lets it go. Returns `(woke, "")`, or
@@ -2905,13 +2917,19 @@ def hear_wake(stream: str, pcm: bytes, end: bool = False) -> tuple[bool, str]:
                 _wake[stream] = found
     _, recognizer, lock, _ = found
     woke = False
+    # The phrase, heard in full but less surely than the sensitivity asks:
+    # the owner's voice saying it (voiceprint.wake_check) still wakes Flash.
+    half_heard = False
     sensitivity = wake_sensitivity()
     with lock:
         block = BLOCK_FRAMES * 2
         for start in range(0, len(pcm) - len(pcm) % 2, block):
             piece = pcm[start:start + block]
             if recognizer.AcceptWaveform(piece):
-                woke = _woke_surely(recognizer.Result(), sensitivity)
+                result = recognizer.Result()
+                woke = _woke_surely(result, sensitivity)
+                half_heard = half_heard or (not woke
+                                            and _woke(result, "text"))
             elif sensitivity >= WAKE_EAGER:
                 woke = _woke(recognizer.PartialResult(), "partial")
             if woke:
@@ -2934,11 +2952,22 @@ def hear_wake(stream: str, pcm: bytes, end: bool = False) -> tuple[bool, str]:
         voiced = not wake_voice.no_voice_in(recent)
     except Exception:  # noqa: BLE001
         own, voiced = "", True
-    if woke and own != "tight" and not _confirm_wake(recent):
-        woke = own == "loose"
+    # With knowing voices used for the wake word only: whose voice it is,
+    # asked only when there is a wake to make or to rescue.
+    whose = ""
+    if woke or half_heard or own == "tight":
+        whose = _wake_whose(recent)
+    if not woke and half_heard and whose == "owner":
+        woke = True
+    elif woke and own != "tight" and not _confirm_wake(recent):
+        woke = own == "loose" or whose == "owner"
     elif not woke and own == "tight":
         woke = True
-    woke = woke and voiced
+    # A voice Flash does not know (a TV, a video, a caller) wakes nothing.
+    woke = woke and voiced and whose != "stranger"
+    if woke and half_heard:
+        with lock:
+            recognizer.Reset()
     if woke:
         with _wake_lock:
             if stream in _wake_audio:

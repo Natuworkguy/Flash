@@ -1087,6 +1087,15 @@ GENERAL = Page("general", "General", [
         _browser("general.voice-print", "Who's talking",
                  "Recording your voice print uses the page's microphone, "
                  "so it's done in the page."),
+        Setting("general.voice-print-for", "What knowing your voice does",
+                "Who gets what, or only hearing Hey Flash better: your "
+                "Hey Flash more readily, and none from voices it doesn't "
+                "know.",
+                kind="choice",
+                choices=[("answers", "Guests get a guest's answers"),
+                         ("wake", "Only Hey Flash")],
+                read=lambda p: p.read("voice-print-for").get("for"),
+                write=lambda p, v: p.run("voice-print-for", v)),
     ]),
     Section("Timers and alarms", [
         _pref("general.timer-jingle", "Jingle",
