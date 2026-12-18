@@ -1,0 +1,4 @@
+# The public keys the Approved list (catalog.json in flash-catalog) may be
+# signed with, one to a line, in base64. A catalog signed by none of them
+# is never used. "python sign.py keygen" in flash-catalog makes a key and
+# prints the line to put here.

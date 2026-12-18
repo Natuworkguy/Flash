@@ -3040,16 +3040,16 @@ class Session:
                       note_card=chat_message_entry("from", child, said[-1]))
 
     def keep_extensions_updated(self) -> None:
-        """Extensions brought up to date by themselves: a few minutes
-        after Flash opens, then every UPDATE_CHECK_SECONDS, while the
-        setting is on (Settings, Extensions)."""
+        """Extensions looked at for a newer version a few minutes after
+        Flash opens, then every UPDATE_CHECK_SECONDS: each one found is
+        marked with a dot, and, while the setting is on (Settings,
+        Extensions), updated by itself."""
 
         def run() -> None:
-            wait = 300
+            wait = 90
             while not self._stop_watching.wait(wait):
                 wait = UPDATE_CHECK_SECONDS
-                if extensions.updates_on():
-                    _quietly(lambda: update_extensions(self))
+                _quietly(lambda: update_extensions(self))
 
         threading.Thread(target=run, name="extension-updates",
                          daemon=True).start()
@@ -7136,6 +7136,8 @@ def status(ai) -> dict:
         # What a double tap on a team chat message reacts with.
         "team_chat_quick_react": teamchat.quick_react(),
         "extension_updates": extensions.updates_on(),
+        # {name: version} of each extension with a newer version out.
+        "extension_newer": extensions.newer(),
         "call_interrupt": voice.interrupt_how("calls"),
         "wake_sensitivity": voice.wake_sensitivity(),
         "wake_voice": _wake_voice_taught(),
@@ -7523,6 +7525,8 @@ def _extension_info(ext: "extensions.Extension") -> dict:
         "source": ext.source,
         # Made by XN Software: marked official in the official catalog.
         "official": store.is_official(ext.source),
+        # A newer version out, found by the background look: a dot.
+        "newer": extensions.newer().get(ext.name, ""),
         # Its own picture, when its manifest names one.
         "icon": (f"/extension-icon/{quote(ext.name)}?v="
                  f"{int(ext.icon.stat().st_mtime)}"
@@ -7639,6 +7643,8 @@ def self_update(session: Session, name: str, quiet: bool = False) -> dict:
             have.path
         ):
             extensions.discard(checkout)
+            if not extensions.is_newer(new.version, have.version):
+                extensions.forget_newer(have.name)
             return {"status": "current", "name": have.name,
                     "version": have.version}
         clashes = extensions.clashes(new, RESERVED_COMMANDS,
@@ -7668,6 +7674,7 @@ def self_update(session: Session, name: str, quiet: bool = False) -> dict:
         raise ValueError(f"Could not update {name}: {exc}") from None
     finally:
         extensions.discard(checkout)
+    extensions.forget_newer(ext.name)
     session.hub.publish({"type": "status"})
     session.hub.publish({"type": "extension-updated", "name": ext.name,
                          "version": ext.version})
@@ -7678,21 +7685,70 @@ def self_update(session: Session, name: str, quiet: bool = False) -> dict:
     return {"status": "updated", "name": ext.name, "version": ext.version}
 
 
-UPDATE_CHECK_SECONDS = 6 * 3600
+# How often extensions are looked at for a newer version: only their
+# manifests are read, so this can be often.
+UPDATE_CHECK_SECONDS = 3600
 
 
-def update_extensions(session: Session) -> list[dict]:
-    """Every extension with a source, kept up to date by itself (the
-    background check, while the setting is on)."""
+def latest_version(ext: "extensions.Extension") -> str:
+    """The version EXT would update to, from where it came from: read
+    from its manifest in its repository where it can be, otherwise from
+    a fresh copy fetched and thrown away."""
 
-    done = []
+    try:
+        return store.latest_version(ext.source)
+    except store.StoreError:
+        if store._GITHUB_RE.match(ext.source or ""):
+            raise
+    spec = extensions.update_source(ext.name)
+    kind, target = extensions.parse_source(spec)
+    if kind == "path" and not extensions.is_bundle(target):
+        return extensions.load(Path(target)).version
+    checkout = extensions.fetch(spec)
+    try:
+        return extensions.load(checkout).version
+    finally:
+        extensions.discard(checkout)
+
+
+def check_extension_versions(session: Optional[Session] = None
+                             ) -> dict[str, str]:
+    """Which extensions have a newer version out than the one in place:
+    {name: version}, kept for the dots on the page. One that can't be
+    looked at keeps what was known of it."""
+
+    before = extensions.newer()
+    found = {}
     for ext in extensions.installed():
         if not ext.source:
             continue
         try:
-            done.append(self_update(session, ext.name, quiet=True))
+            version = latest_version(ext)
+        except (store.StoreError, extensions.ExtensionError, OSError,
+                ValueError):
+            if ext.name in before:
+                found[ext.name] = before[ext.name]
+            continue
+        if extensions.is_newer(version, ext.version):
+            found[ext.name] = version
+    if extensions.set_newer(found) and session is not None:
+        session.hub.publish({"type": "status"})
+    return found
+
+
+def update_extensions(session: Session) -> list[dict]:
+    """The background look: which extensions have a newer version out,
+    and, while the setting is on, those (and only those) updated."""
+
+    newer = check_extension_versions(session)
+    if not extensions.updates_on():
+        return []
+    done = []
+    for name in newer:
+        try:
+            done.append(self_update(session, name, quiet=True))
         except ValueError as exc:
-            done.append({"status": "failed", "name": ext.name,
+            done.append({"status": "failed", "name": name,
                          "error": str(exc)})
     return done
 

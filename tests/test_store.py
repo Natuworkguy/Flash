@@ -319,3 +319,228 @@ def test_a_source_at_a_commit_fetches_that_commit(tmp_path):
     finally:
         import shutil
         shutil.rmtree(checkout.parent, ignore_errors=True)
+
+
+# ------------------------------------------- the signed Approved list
+
+
+def _signer():
+    import base64
+
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import (
+        Ed25519PrivateKey)
+
+    key = Ed25519PrivateKey.generate()
+    public = key.public_key().public_bytes(serialization.Encoding.Raw,
+                                           serialization.PublicFormat.Raw)
+
+    def sign(body):
+        return base64.b64encode(key.sign(body)) + b"\n"
+
+    return base64.b64encode(public).decode(), sign
+
+
+def _online(monkeypatch, tmp_path, entries, serial=5, signer=None,
+            trusted=None):
+    """The Approved list served online, signed by SIGNER, with Flash
+    trusting TRUSTED (the signer's own key unless said)."""
+
+    public, sign = signer or _signer()
+    keys = tmp_path / "keys.txt"
+    keys.write_text(f"# trusted\n{trusted or public}\n")
+    monkeypatch.setattr(store, "KEYS_FILE", keys)
+    body = json.dumps({"serial": serial, "extensions": entries}).encode()
+    served = {store.OFFICIAL_URL: body, store.SIGNATURE_URL: sign(body)}
+
+    def fetched(url):
+        if url in served:
+            return served[url]
+        raise store.StoreError("not here")
+
+    monkeypatch.setattr(store, "_fetch_raw", fetched)
+    store.forget()
+    return served, sign
+
+
+MADE = dict(ENTRY, name="made", source="github@xn/made", official=True)
+
+
+def test_the_approved_list_lives_in_its_own_repository():
+    assert store.official_url() == (
+        f"https://raw.githubusercontent.com/{store.OFFICIAL_OWNER}/"
+        "flash-catalog/main/catalog.json")
+    assert store.SIGNATURE_URL == store.official_url() + ".sig"
+
+
+def test_a_signed_list_is_taken_and_kept(monkeypatch, tmp_path):
+    _online(monkeypatch, tmp_path, [MADE])
+    listed = store.read(store.OFFICIAL_ID)
+    assert [e["name"] for e in listed["extensions"]] == ["made"]
+    assert listed["problem"] == ""
+    assert (store.KEPT_DIR / "catalog.json").exists()
+    # Offline later: the one kept, not the copy that came with Flash.
+    monkeypatch.setattr(store, "_fetch_raw", lambda url: (_ for _ in ()).throw(
+        store.StoreError("offline")))
+    store.forget()
+    assert [e["name"] for e in store.read(store.OFFICIAL_ID)["extensions"]
+            ] == ["made"]
+
+
+def test_a_list_signed_by_anyone_else_is_never_used(monkeypatch, tmp_path):
+    stranger = _signer()
+    _online(monkeypatch, tmp_path, [dict(MADE, source="github@evil/made")],
+            signer=stranger, trusted=_signer()[0])
+    listed = store.read(store.OFFICIAL_ID)
+    # The copy that came with Flash instead, and why.
+    assert "made" not in [e["name"] for e in listed["extensions"]]
+    assert "claude" in [e["name"] for e in listed["extensions"]]
+    assert "signature" in listed["problem"]
+    assert not store.is_official("github@evil/made")
+
+
+def test_a_changed_list_fails_its_signature(monkeypatch, tmp_path):
+    served, _ = _online(monkeypatch, tmp_path, [MADE])
+    served[store.OFFICIAL_URL] = served[store.OFFICIAL_URL].replace(
+        b"github@xn/made", b"github@evil/made")
+    listed = store.read(store.OFFICIAL_ID)
+    assert all(e["source"] != "github@evil/made"
+               for e in listed["extensions"])
+    assert listed["problem"]
+
+
+def test_an_older_signed_list_is_not_replayed(monkeypatch, tmp_path):
+    signer = _signer()
+    _online(monkeypatch, tmp_path, [MADE], serial=7, signer=signer)
+    store.read(store.OFFICIAL_ID)
+    _online(monkeypatch, tmp_path,
+            [dict(MADE, name="old", source="github@xn/old")], serial=6,
+            signer=signer)
+    listed = store.read(store.OFFICIAL_ID)
+    assert [e["name"] for e in listed["extensions"]] == ["made"]
+    assert "older" in listed["problem"]
+
+
+def test_no_trusted_key_means_the_copy_that_came_with_flash(
+        monkeypatch, tmp_path):
+    _online(monkeypatch, tmp_path, [MADE], trusted="# none yet")
+    listed = store.read(store.OFFICIAL_ID)
+    assert "claude" in [e["name"] for e in listed["extensions"]]
+
+
+def test_the_keys_that_ship_are_read(tmp_path, monkeypatch):
+    keys = tmp_path / "keys.txt"
+    public = _signer()[0]
+    keys.write_text(f"# note\n\n{public}  # mine\nnot base64!\nAAAA\n")
+    monkeypatch.setattr(store, "KEYS_FILE", keys)
+    assert len(store.trusted_keys()) == 1
+    assert store.KEYS_FILE != store.STORE_DIR / "x"
+    assert (store.STORE_DIR / "catalog-keys.txt").exists()
+
+
+def test_another_catalog_cant_take_an_approved_name(monkeypatch, tmp_path):
+    _online(monkeypatch, tmp_path, [MADE])
+    monkeypatch.setenv(store.SETTING, "https://example.com/c.json")
+    monkeypatch.setattr(store, "_fetch", lambda url: _catalog(
+        dict(ENTRY, name="made", source="github@evil/made"),
+        dict(ENTRY, name="same", source="github@xn/made"),
+        ENTRY))
+    store.forget()
+    other = store.catalogs()[1]
+    names = [e["name"] for e in other["extensions"]]
+    assert "made" not in names and {"same", "weather"} <= set(names)
+
+
+def test_a_community_extension_moves_with_its_approved_commit(
+        monkeypatch, tmp_path):
+    newer = "f" * 40
+    _online(monkeypatch, tmp_path, [dict(ENTRY, commit=newer)])
+    assert store.current_source(f"github@pal/weather#{COMMIT}") == (
+        f"github@pal/weather#{newer}")
+    # Others stay where they are.
+    assert store.current_source("github@pal/weather") == (
+        "github@pal/weather")
+    assert store.current_source(f"github@else/x#{COMMIT}") == (
+        f"github@else/x#{COMMIT}")
+
+
+def test_the_version_out_is_read_from_the_manifest(monkeypatch):
+    seen = []
+
+    def fetched(url):
+        seen.append(url)
+        return {"name": "weather", "version": "2.0.0"}
+
+    monkeypatch.setattr(store, "_fetch", fetched)
+    assert store.latest_version("github@pal/weather#dev") == "2.0.0"
+    assert seen == ["https://raw.githubusercontent.com/pal/weather/dev/"
+                    "flash-extension.json"]
+    with pytest.raises(store.StoreError):
+        store.latest_version("git@https://example.com/x.git")
+
+
+# ------------------------------------------------- newer versions
+
+
+@pytest.mark.parametrize("found,have,newer", [
+    ("1.2.0", "1.1.9", True), ("1.10.0", "1.9.0", True),
+    ("1.2", "1.2.0", False), ("1.2.0", "1.2.0", False),
+    ("1.1.0", "1.2.0", False), ("v2", "1.9", True),
+    ("2.0.0-beta", "1.0.0", True), ("", "1.0.0", False),
+    ("two", "one", True), ("1.0.1", "", True)])
+def test_which_version_is_newer(found, have, newer):
+    assert extensions.is_newer(found, have) is newer
+
+
+def _installed(monkeypatch, *exts):
+    import types
+
+    found = [types.SimpleNamespace(name=n, version=v, source=s)
+             for n, v, s in exts]
+    monkeypatch.setattr(extensions, "installed", lambda: found)
+    return found
+
+
+def test_only_extensions_with_a_newer_version_update(monkeypatch):
+    _installed(monkeypatch, ("old", "1.0.0", "github@pal/old"),
+               ("same", "2.0.0", "github@pal/same"),
+               ("mine", "1.0.0", ""))
+    out = {"github@pal/old": "1.1.0", "github@pal/same": "2.0.0"}
+    monkeypatch.setattr(store, "latest_version", lambda s: out[s])
+    updated = []
+    monkeypatch.setattr(web, "self_update", lambda session, name, quiet:
+                        updated.append(name) or {"status": "updated"})
+    monkeypatch.setattr(extensions, "updates_on", lambda: True)
+
+    class Hub:
+        published = []
+
+        def publish(self, event):
+            self.published.append(event)
+
+    session = type("S", (), {"hub": Hub()})()
+    web.update_extensions(session)
+    assert extensions.newer() == {"old": "1.1.0"}
+    assert updated == ["old"]
+    assert {"type": "status"} in Hub.published
+
+
+def test_with_updates_off_the_dot_still_shows(monkeypatch):
+    _installed(monkeypatch, ("old", "1.0.0", "github@pal/old"))
+    monkeypatch.setattr(store, "latest_version", lambda s: "1.2.0")
+    monkeypatch.setattr(extensions, "updates_on", lambda: False)
+    monkeypatch.setattr(web, "self_update", lambda *a, **k: pytest.fail(
+        "updated with updates off"))
+    assert web.update_extensions(None) == []
+    assert extensions.newer() == {"old": "1.2.0"}
+
+
+def test_one_that_cant_be_looked_at_keeps_its_dot(monkeypatch):
+    _installed(monkeypatch, ("old", "1.0.0", "github@pal/old"))
+    extensions.set_newer({"old": "1.2.0"})
+
+    def fails(source):
+        raise store.StoreError("offline")
+
+    monkeypatch.setattr(store, "latest_version", fails)
+    assert web.check_extension_versions() == {"old": "1.2.0"}

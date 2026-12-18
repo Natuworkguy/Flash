@@ -3006,7 +3006,7 @@ button.item-row:hover { background: var(--hover); }
 .store-icon.letter { background: linear-gradient(135deg, hsl(var(--hue, 20) 55% 52%), hsl(calc(var(--hue, 20) + 30) 55% 36%)); color: #fff; font: 600 24px var(--sans); }
 .store-icon.small { width: 40px; height: 40px; border-radius: 11px; }
 .store-icon.small.letter { font-size: 17px; }
-.ext-row { gap: 14px; }
+.ext-item { gap: 14px; }
 .store-approved { font-size: 12.5px; color: var(--text-2); line-height: 1.45; }
 .store-icon.big { width: 84px; height: 84px; border-radius: 20px; }
 .store-icon.big.letter { font-size: 36px; }
@@ -5257,8 +5257,11 @@ body.on-page #ext-widgets, body.voice-on #ext-widgets { display: none !important
 .ext-block.ext-js { padding: 12px 14px; }
 .ext-badge { margin-left: auto; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--accent); color: #fff; font-size: 11px; font-weight: 700; line-height: 18px; text-align: center; }
 .ext-badge:empty { display: none; }
-#briefing-btn .new-dot { margin-left: auto; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent); animation: new-dot-in 0.4s var(--spring); }
-#briefing-btn .new-dot[hidden] { display: none; }
+#briefing-btn .new-dot, #extensions-btn .new-dot { margin-left: auto; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent); animation: new-dot-in 0.4s var(--spring); }
+#briefing-btn .new-dot[hidden], #extensions-btn .new-dot[hidden], .ext-new[hidden] { display: none; }
+/* A newer version out: a dot by the extension's name and on its tab. */
+.ext-new { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent); animation: new-dot-in 0.4s var(--spring); }
+.tabs button .ext-new { display: inline-block; margin-left: 8px; vertical-align: middle; }
 @keyframes new-dot-in { from { transform: scale(0); } }
 #ext-head { display: inline-flex; gap: 6px; margin-left: 4px; }
 #ext-head:empty { display: none; }
@@ -13291,6 +13294,24 @@ function drawExtensionsPage() {
     if (b && b.dataset.tab !== extensionsTab) select(b.dataset.tab, true);
   };
   select(extensionsTab, false);
+  markExtensionNews();
+}
+
+// A dot on Extensions in the sidebar and on its Installed tab while any
+// extension has a newer version out.
+function markExtensionNews() {
+  const newer = Object.keys(info.extension_newer || {});
+  const dot = $("#extensions-btn .new-dot");
+  if (dot) {
+    dot.hidden = !newer.length;
+    $("#extensions-btn").dataset.tip = newer.length ? `Extensions · ${newer.length === 1 ? "1 has" : `${newer.length} have`} a newer version` : "Extensions";
+  }
+  const tab = document.querySelector('.page .tabs button[data-tab="installed"]');
+  if (tab) {
+    let mark = tab.querySelector(".ext-new");
+    if (!mark) { mark = el("span", "ext-new"); mark.setAttribute("aria-label", "Updates out"); tab.appendChild(mark); }
+    mark.hidden = !newer.length;
+  }
 }
 
 // The Official tag: an extension from the account Flash itself comes from.
@@ -18519,11 +18540,18 @@ async function drawExtensions(body) {
   const list = el("div", "item-list ext-list");
   r.extensions.forEach((ext, i) => {
     ext.secrets = r.secrets || [];
-    const row = el("div", "item-row ext-row", `<span class="main"><span class="top"><span class="name"></span><span class="ver"></span></span><span class="desc"></span><span class="chips"></span><span class="src"></span></span>`);
+    const row = el("div", "item-row ext-item", `<span class="main"><span class="top"><span class="name"></span><span class="ver"></span></span><span class="desc"></span><span class="chips"></span><span class="src"></span></span>`);
     row.prepend(storeIcon({ name: ext.name, title: ext.name, icon: ext.icon }, "small"));
     row.style.setProperty("--i", i);
     row.querySelector(".name").textContent = ext.name;
     row.querySelector(".ver").textContent = ext.version ? `v${ext.version}` : "";
+    if (ext.newer) {
+      // A newer version out: a dot by its name until it's in.
+      const dot = el("span", "ext-new");
+      dot.dataset.tip = `Version ${ext.newer} is out`;
+      dot.setAttribute("aria-label", `Version ${ext.newer} is out`);
+      row.querySelector(".name").after(dot);
+    }
     if (ext.official) row.querySelector(".top").appendChild(officialTag());
     row.querySelector(".desc").textContent = ext.description;
     row.querySelector(".src").textContent = ext.source;
@@ -18553,7 +18581,7 @@ async function drawExtensions(body) {
     if (ext.source) {
       // Pulled again and shown before it goes in, like an install; the
       // copy in place stays until the new one is.
-      const update = el("button", "btn small", "Update");
+      const update = el("button", ext.newer ? "btn small primary" : "btn small", ext.newer ? `Update to ${esc(ext.newer)}` : "Update");
       update.type = "button";
       update.onclick = () => extensionForm({ update: ext.name, spec: ext.source });
       row.appendChild(update);
@@ -26713,6 +26741,7 @@ function renderInfo() {
   // Switched off in Settings: no button, no dot, no Alt B.
   $("#briefing-btn").hidden = info.briefing === false;
   $("#briefing-btn .new-dot").hidden = !info.briefing_new;
+  markExtensionNews();
   showPublic();
   syncScene();
   syncSettingsAlerts();
@@ -33170,7 +33199,7 @@ foldRoster(pref("roster", "open") === "folded", true);
 $("#spark-roster").addEventListener("scroll", rosterMore, { passive: true });
 $("#sidebar").addEventListener("scroll", rosterMore, { passive: true });
 addEventListener("resize", rosterMore);
-$("#extensions-btn").innerHTML = icon("puzzle") + "<span>Extensions</span>";
+$("#extensions-btn").innerHTML = icon("puzzle") + "<span>Extensions</span><span class=\"new-dot\" hidden aria-label=\"Updates out\"></span>";
 $("#devices-btn").innerHTML = icon("monitor") + "<span>Devices</span>";
 
 // ---------------------------------------------------------------------------

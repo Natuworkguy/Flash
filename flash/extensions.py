@@ -2831,7 +2831,67 @@ def update_source(name: str) -> str:
             f"{extension.name} does not say where it came from, so it "
             "cannot be pulled again. Install it again from its source.")
     pull_folder(extension.source)
-    return extension.source
+    from . import store
+
+    # A community extension locked to the commit XN Software approved
+    # moves to the commit approved now, and only then.
+    return store.current_source(extension.source)
+
+
+# The newer version out for an extension, by its name: found by the
+# background look at each one's source, and shown with a dot until it
+# is in. Only these are updated by themselves.
+_newer: dict[str, str] = {}
+_newer_lock = threading.Lock()
+
+
+def version_key(text: str) -> Optional[tuple[int, ...]]:
+    """The numbers of a version, to compare: "1.10.2" is (1, 10, 2).
+    Words after a - or + (1.2.0-beta) don't count. None for one with
+    no numbers."""
+
+    core = (text or "").strip().lstrip("vV").split("+", 1)[0]
+    core = core.split("-", 1)[0]
+    parts = re.findall(r"\d+", core)
+    return tuple(int(p) for p in parts) if parts else None
+
+
+def is_newer(found: str, have: str) -> bool:
+    """Whether version FOUND comes after HAVE. Two versions that aren't
+    numbers are newer only by being different."""
+
+    found, have = (found or "").strip(), (have or "").strip()
+    if not found or found == have:
+        return False
+    a, b = version_key(found), version_key(have)
+    if a is None or b is None:
+        return True
+    width = max(len(a), len(b))
+    return a + (0,) * (width - len(a)) > b + (0,) * (width - len(b))
+
+
+def newer() -> dict[str, str]:
+    """{name: version} of each extension with a newer version out."""
+
+    with _newer_lock:
+        return dict(_newer)
+
+
+def set_newer(found: dict[str, str]) -> bool:
+    """Keep FOUND as what has a newer version out. Whether it changed."""
+
+    with _newer_lock:
+        changed = found != _newer
+        _newer.clear()
+        _newer.update(found)
+    return changed
+
+
+def forget_newer(name: str) -> None:
+    """NAME is up to date now: no dot."""
+
+    with _newer_lock:
+        _newer.pop(name, None)
 
 
 def pull_folder(spec: str) -> bool:

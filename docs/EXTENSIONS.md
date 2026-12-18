@@ -86,11 +86,19 @@ catalog lists it or not.
 ### The Approved list
 
 The first shelf in the store is Approved: extensions looked over and
-approved by XN Software. Its catalog is `flash/web/store/catalog.json` in Flash's
-repository, with its icons beside it in `flash/web/store/`. Flash reads it
-from the branch it updates from, so a new listing reaches everyone without
-a release, and falls back to the copy that came with the install when
-GitHub can't be reached.
+approved by XN Software. Its catalog is `catalog.json` in its own
+repository, `flash-catalog`, read from its main branch, so a change there
+reaches everyone without a new Flash. Its icons sit beside it.
+
+The list is signed. Flash takes it only when `catalog.json.sig` beside it
+is a good Ed25519 signature of the file's exact bytes, by a key Flash
+ships with (`flash/web/store/catalog-keys.txt`). Whoever sits between
+Flash and the list can't swap in one that points at a fake extension:
+it wouldn't carry the signature. Each signed list has a `"serial"` that
+only goes up, and Flash never takes one lower than a list it has already
+taken, so an old list can't be replayed either. The last good list is kept
+on this computer (`~/.flash/store/`); with none, Flash uses the copy that
+came with it. `sign.py` in `flash-catalog` makes the key and signs.
 
 An entry marked `"official": true` there is made by XN Software and
 carries the Official tag, in the store and in the Installed list. It
@@ -103,7 +111,21 @@ looked over (the full 40 character id). Get installs exactly that commit
 run is what was approved. A community entry with no commit isn't listed.
 To approve a newer version, the catalog's commit is changed.
 
-No other catalog can give the Official tag, or approval, by saying so.
+No other catalog can give the Official tag, or approval, by saying so,
+and a listing in another catalog that takes an approved extension's name
+from another repository is left out.
+
+### Newer versions
+
+Flash looks at each installed extension a minute or so after it opens,
+then every hour, for a newer `version` in its manifest where it came from
+(read from the repository without fetching it where it can be). One with
+a newer version gets a dot by its name, on the Installed tab and on
+Extensions in the sidebar, and its Update button says which version. With
+Settings, Extensions, "Update extensions by themselves" on, those, and
+only those, are updated. So raise `version` when you publish a change:
+one that keeps its version is only fetched when someone presses Update.
+An update that asks for more than before still waits for a yes.
 
 ### Adding catalogs
 
@@ -201,7 +223,7 @@ and cannot point outside it.
 | Field | Meaning |
 | --- | --- |
 | `name` | Lowercase letters, digits, `-` and `_`. It is also the install folder's name. |
-| `description`, `version` | Shown when installing and in `/extension`. |
+| `description`, `version` | Shown when installing and in `/extension`. A higher `version` is what tells Flash there is an update (see Newer versions). |
 | `prompt` | A text file added to the system prompt on every turn, up to 8000 characters. Keep it short: local models have small context windows. |
 | `commands` | Slash commands. See below. |
 | `tools` | Tools the model can call. See below. |

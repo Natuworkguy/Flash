@@ -7,11 +7,22 @@ extension still installs from its own source, shown and confirmed first
 like any other, and any github@ address installs whether a catalog lists
 it or not.
 
-The official catalog is the file `flash/web/store/catalog.json` in
-Flash's own repository. Flash reads it from the branch it updates from,
-so a new listing reaches everyone without a release, and falls back to
-the copy that came with this install. Other catalogs are added by their
-address in Settings (FLASH_CATALOGS) and shown beside it.
+The official catalog (the Approved list) is `catalog.json` in its own
+repository, flash-catalog, so it changes without a new Flash. It is
+signed: `catalog.json.sig` beside it is an Ed25519 signature of the
+file's exact bytes, by a key whose public half ships with Flash
+(web/store/catalog-keys.txt). A catalog that doesn't carry a good
+signature is never used, wherever it came from or whatever sits between,
+so nobody can slip in a list that points at a fake extension. Each
+signed catalog has a "serial" that only goes up: an older one, even
+signed, isn't taken once a newer one has been, so an old list can't be
+replayed either. The last good one is kept on this computer, and the
+copy that came with Flash is used when there is none.
+
+Other catalogs are added by their address in Settings (FLASH_CATALOGS)
+and shown beside it. They can't approve anything, and a listing there
+that takes the name of an approved extension from another repository is
+left out.
 
 Every extension in the official catalog is approved by XN Software.
 Those XN Software makes itself are marked "official": true there and
@@ -26,6 +37,8 @@ back with its problem in words.
 
 from __future__ import annotations
 
+import base64
+import contextlib
 import json
 import os
 import re
@@ -37,16 +50,25 @@ import urllib.request
 from pathlib import Path
 from typing import Any, Optional
 
+from .paths import FLASH_DIR
 from .version import REPO
 
 # Where the catalog that comes with Flash lives, and its pictures, served
 # by the web page under /static/store/.
 STORE_DIR = Path(__file__).parent / "web" / "store"
 OFFICIAL_FILE = STORE_DIR / "catalog.json"
-OFFICIAL_PATH = "flash/web/store/catalog.json"
 OFFICIAL_ID = "official"
 # Whose extensions are official: the account Flash itself comes from.
 OFFICIAL_OWNER = REPO.split("/", 1)[0]
+# The Approved list's own repository, read from its main branch.
+CATALOG_REPO = f"{OFFICIAL_OWNER}/flash-catalog"
+OFFICIAL_URL = (f"https://raw.githubusercontent.com/{CATALOG_REPO}/main/"
+                "catalog.json")
+SIGNATURE_URL = OFFICIAL_URL + ".sig"
+# The public keys a signed catalog is checked against, one to a line.
+KEYS_FILE = STORE_DIR / "catalog-keys.txt"
+# The last signed catalog taken, and its signature, kept here.
+KEPT_DIR = FLASH_DIR / "store"
 
 # Other catalogs, by address, separated by commas.
 SETTING = "FLASH_CATALOGS"
@@ -160,14 +182,9 @@ def _save(addresses: list[str]) -> None:
 
 
 def official_url() -> str:
-    """The official catalog in Flash's repository, on the branch this
-    Flash updates from."""
+    """The official catalog, in its own repository."""
 
-    from . import updater
-
-    branch = updater.channel()
-    return (f"https://raw.githubusercontent.com/{REPO}/"
-            f"{urllib.parse.quote(branch, safe='/')}/{OFFICIAL_PATH}")
+    return OFFICIAL_URL
 
 
 def file_url(address: str) -> str:
@@ -183,6 +200,15 @@ def file_url(address: str) -> str:
 
 
 def _fetch(url: str) -> Any:
+    try:
+        return json.loads(_fetch_raw(url).decode("utf-8-sig"))
+    except (UnicodeDecodeError, ValueError):
+        raise StoreError("It isn't a JSON file.") from None
+
+
+def _fetch_raw(url: str) -> bytes:
+    """The bytes at URL, an https address, up to the catalog limit."""
+
     request = urllib.request.Request(  # nosec B310 -- https only
         url, headers={"Accept": "application/json",
                       "User-Agent": "flash-store"})
@@ -200,10 +226,123 @@ def _fetch(url: str) -> Any:
         raise StoreError(f"Could not reach it ({exc}).") from None
     if len(body) > _MAX_BYTES:
         raise StoreError("The file is too big to be a catalog.")
+    return body
+
+
+# --------------------------------------------------------- the signature
+
+
+def trusted_keys() -> list[bytes]:
+    """The Ed25519 public keys a catalog may be signed with: each line
+    of KEYS_FILE that isn't empty or a # note, in base64."""
+
+    found = []
+    try:
+        lines = KEYS_FILE.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return []
+    for line in lines:
+        line = line.split("#", 1)[0].strip()
+        if not line:
+            continue
+        try:
+            key = base64.b64decode(line, validate=True)
+        except ValueError:
+            continue
+        if len(key) == 32:
+            found.append(key)
+    return found
+
+
+def verify(body: bytes, signature: bytes, keys: Optional[list] = None
+           ) -> bool:
+    """Whether SIGNATURE (base64, as in catalog.json.sig) is one of KEYS
+    (the trusted ones) signing exactly BODY."""
+
+    from cryptography.exceptions import InvalidSignature
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import (
+        Ed25519PublicKey)
+
+    try:
+        raw = base64.b64decode(signature.strip(), validate=True)
+    except ValueError:
+        return False
+    if len(raw) != 64:
+        return False
+    for key in trusted_keys() if keys is None else keys:
+        try:
+            Ed25519PublicKey.from_public_bytes(key).verify(raw, body)
+            return True
+        except (InvalidSignature, ValueError):
+            continue
+    return False
+
+
+def _serial(data: Any) -> int:
+    value = data.get("serial") if isinstance(data, dict) else None
+    return value if isinstance(value, int) and value >= 0 else 0
+
+
+def _kept() -> Optional[tuple[bytes, bytes]]:
+    try:
+        return ((KEPT_DIR / "catalog.json").read_bytes(),
+                (KEPT_DIR / "catalog.json.sig").read_bytes())
+    except OSError:
+        return None
+
+
+def _keep(body: bytes, signature: bytes) -> None:
+    try:
+        KEPT_DIR.mkdir(parents=True, exist_ok=True)
+        for name, data in (("catalog.json", body),
+                           ("catalog.json.sig", signature)):
+            part = KEPT_DIR / (name + ".part")
+            part.write_bytes(data)
+            part.replace(KEPT_DIR / name)
+    except OSError:
+        pass
+
+
+def _signed(body: bytes, signature: bytes) -> Any:
+    """BODY's catalog when SIGNATURE is good, else StoreError."""
+
+    if not verify(body, signature):
+        raise StoreError("The Approved list didn't carry a good signature, "
+                         "so it wasn't used.")
     try:
         return json.loads(body.decode("utf-8-sig"))
     except (UnicodeDecodeError, ValueError):
-        raise StoreError("It isn't a JSON file.") from None
+        raise StoreError("The Approved list isn't a JSON file.") from None
+
+
+def _official() -> tuple[Any, str, str]:
+    """The Approved list to show: (data, base for its pictures, problem).
+    The online one when it is signed and no older than the last taken,
+    else the last taken, else the copy that came with Flash."""
+
+    bundled = json.loads(OFFICIAL_FILE.read_text(encoding="utf-8"))
+    kept = None
+    have = _kept()
+    if have:
+        with contextlib.suppress(StoreError):
+            kept = _signed(*have)
+    floor = max(_serial(bundled), _serial(kept))
+    problem = ""
+    try:
+        body = _fetch_raw(OFFICIAL_URL)
+        signature = _fetch_raw(SIGNATURE_URL)
+        data = _signed(body, signature)
+        if _serial(data) < floor:
+            raise StoreError("The Approved list online is older than one "
+                             "already taken, so it wasn't used.")
+        if kept is None or body != have[0]:
+            _keep(body, signature)
+        return data, OFFICIAL_URL, ""
+    except StoreError as exc:
+        problem = str(exc)
+    if kept is not None and _serial(kept) >= _serial(bundled):
+        return kept, OFFICIAL_URL, problem
+    return bundled, "/static/store/catalog.json", problem
 
 
 def _text(value: Any, limit: int) -> str:
@@ -333,14 +472,22 @@ def read(address: str, *, fresh: bool = False) -> dict:
         return kept[1]
     found: dict = {"id": address, "address": url if official else address,
                    "official": official, "ok": True, "problem": ""}
+    if official:
+        data, base, problem = _official()
+        found.update(parse(data, base, official=True))
+        # Said when the list shown isn't the newest signed one: offline,
+        # or one that didn't pass its check.
+        found["problem"] = problem
+        wait = _RETRY_SECONDS if problem else _FRESH_SECONDS
+        with _lock:
+            _cache[address] = (now + wait, found)
+        return found
     try:
         found.update(parse(_fetch(url), url, official=official))
         wait = _FRESH_SECONDS
     except StoreError as exc:
         wait = _RETRY_SECONDS
         if official:
-            # The copy that came with Flash, when the repository's can't
-            # be read (offline, or a branch without the file yet).
             found.update(_bundled())
             found["problem"] = ""
         else:
@@ -367,11 +514,22 @@ def catalogs(*, fresh: bool = False) -> list[dict]:
 
     have = {e.name: e for e in extensions.installed()}
     found = []
+    approved: dict[str, str] = {}
     for address in [OFFICIAL_ID] + added():
         listed = read(address, fresh=fresh)
         shown = dict(listed)
+        entries = listed.get("extensions") or []
+        if address == OFFICIAL_ID:
+            approved = {e["name"]: _repo_of(e["source"]) or e["source"]
+                        for e in entries}
+        else:
+            # Another catalog's listing under an approved extension's
+            # name, from somewhere else: a look-alike, left out.
+            entries = [e for e in entries if e["name"] not in approved
+                       or approved[e["name"]] == (
+                           _repo_of(e["source"]) or e["source"])]
         shown["extensions"] = [_mark(e, have.get(e["name"]))
-                               for e in listed.get("extensions") or []]
+                               for e in entries]
         _with_own_icons(shown["extensions"])
         found.append(shown)
     return found
@@ -420,7 +578,7 @@ def _raw_base(source: str) -> str:
             f"{urllib.parse.quote(branch or 'HEAD', safe='/')}/")
 
 
-def manifest(source: str) -> dict:
+def manifest(source: str, *, fresh: bool = False) -> dict:
     """SOURCE's flash-extension.json, read from its repository without
     fetching it, kept for a while like a catalog."""
 
@@ -428,7 +586,7 @@ def manifest(source: str) -> dict:
     now = time.monotonic()
     with _lock:
         kept = _manifests.get(base)
-    if kept and now < kept[0]:
+    if kept and not fresh and now < kept[0]:
         if isinstance(kept[1], StoreError):
             raise kept[1]
         return kept[1]
@@ -444,6 +602,30 @@ def manifest(source: str) -> dict:
     if isinstance(found, StoreError):
         raise found
     return found
+
+
+def current_source(source: str) -> str:
+    """Where an extension installed from SOURCE updates from. The same,
+    except for a community extension locked to a commit the Approved
+    list no longer names: that one moves to the commit approved now."""
+
+    found = _GITHUB_RE.match((source or "").strip())
+    if not found or not _COMMIT_RE.match(found.group(3) or ""):
+        return source
+    repo = _repo_of(source)
+    for entry in read(OFFICIAL_ID).get("extensions") or []:
+        if not entry["official"] and _repo_of(entry["source"]) == repo:
+            return entry["source"]
+    return source
+
+
+def latest_version(source: str) -> str:
+    """The version an extension installed from SOURCE would update to,
+    read from its manifest in its repository (github@ sources only:
+    StoreError for others, which have to be fetched to know)."""
+
+    data = manifest(current_source(source), fresh=True)
+    return _text(data.get("version"), 40)
 
 
 def own_icon(source: str, data: dict) -> str:
