@@ -27,6 +27,7 @@ over; a pause you asked for stays paused.
 from __future__ import annotations
 
 import contextlib
+import json
 import os
 import re
 import secrets
@@ -371,6 +372,196 @@ def _app_say(service: str, verb: str) -> None:
         computer.do("pause" if verb == "pause" else "play")
 
 
+# What Music and Spotify say they play: name, artist, album, length, where
+# it is, its state and volume (and Spotify's cover), one line, by tabs.
+_TRACK = (
+    'tell application "{app}"\nif player state is stopped then return ""\n'
+    "set t to current track\nreturn (name of t) & tab & (artist of t) & tab "
+    "& (album of t) & tab & ((duration of t{ms}) as text) & tab & "
+    "((player position) as text) & tab & (player state as text) & tab & "
+    "((sound volume) as text){art}\nend tell")
+_tracks: dict[str, tuple] = {}  # service: (read when, the song)
+_covers: dict[tuple, str] = {}  # (title, artist): a cover's address
+_heard: dict[str, float] = {}  # service: when it was last seen playing
+_put_away: dict[str, str] = {}  # service: the paused song closed here
+RECENT = 1800  # a paused app's song shows this long after it played
+
+
+def _on_mac() -> bool:
+    return sys.platform == "darwin"
+
+
+def _number(text: str) -> float:
+    try:
+        return float(text.strip().replace(",", "."))
+    except ValueError:
+        return 0.0
+
+
+def app_track(service: str) -> dict:
+    """The song SERVICE's app (Music or Spotify on this Mac) has now:
+    title, artist, album, duration, position, paused, volume and art; {}
+    when none. The app is asked only when it is open, at most every 2 s."""
+
+    if service not in SCRIPTED or not _on_mac():
+        return {}
+    at, seen = _tracks.get(service, (0.0, {}))
+    if time.monotonic() - at < 2:
+        return seen
+    seen = {}
+    if app_pids(service):
+        script = _TRACK.format(
+            app=APPS[service], ms=" / 1000" if service == "spotify" else "",
+            art=" & tab & (artwork url of t)" if service == "spotify" else "")
+        with contextlib.suppress(Exception):
+            parts = _osa(script).strip("\r\n").split("\t")
+            if len(parts) >= 7 and parts[0]:
+                art = parts[7].strip() if len(parts) > 7 else ""
+                seen = {"title": parts[0], "artist": parts[1],
+                        "album": parts[2], "duration": _number(parts[3]),
+                        "position": _number(parts[4]),
+                        "paused": parts[5].strip() != "playing",
+                        "volume": int(_number(parts[6])),
+                        "art": art if art.startswith("https://") else ""}
+    if seen and not seen["art"]:
+        seen["art"] = _cover(seen["title"], seen["artist"])
+    if seen and not seen["paused"]:
+        _heard[service] = time.monotonic()
+    _tracks[service] = (time.monotonic(), seen)
+    return seen
+
+
+def _cover(title: str, artist: str) -> str:
+    """A cover for the song from Apple's public search, looked up once, out
+    of the way: "" until it is found."""
+
+    key = (title, artist)
+    if key in _covers:
+        return _covers[key]
+    _covers[key] = ""
+
+    def look() -> None:
+        import httpx
+
+        with contextlib.suppress(Exception):
+            items = httpx.get("https://itunes.apple.com/search", params={
+                "term": f"{title} {artist}", "media": "music",
+                "entity": "song", "limit": 1}, timeout=8).json().get(
+                    "results") or []
+            if items:
+                _covers[key] = str(items[0].get("artworkUrl100") or "") \
+                    .replace("100x100bb", "600x600bb")
+        while len(_covers) > 200:
+            _covers.pop(next(iter(_covers)))
+
+    threading.Thread(target=look, daemon=True, name="player-cover").start()
+    return ""
+
+
+def outside() -> dict:
+    """A song Music or Spotify plays itself on this Mac, with the fields
+    now() has (out "app", app its service), so the page can show and
+    control it; {} when none. A paused one shows for a while after it
+    played, and not once it is closed here."""
+
+    from .music import NAMES
+
+    found = [(s, t) for s in SCRIPTED if (t := app_track(s))]
+    found.sort(key=lambda st: st[1]["paused"])  # what plays first
+    for service, t in found:
+        if t["paused"] and (
+                _put_away.get(service) == t["title"] or
+                time.monotonic() - _heard.get(service, -RECENT) > RECENT):
+            continue
+        if not t["paused"]:
+            _put_away.pop(service, None)
+        return {"title": t["title"], "app": service, "out": "app",
+                "where": f"{NAMES.get(service, service)} on this Mac",
+                "device": "", "paused": t["paused"], "held": False,
+                "waking": "", "starting": False, "live": False,
+                "volume": t["volume"], "artist": t["artist"],
+                "album": t["album"], "art": t["art"],
+                "position": round(min(t["position"], t["duration"] or
+                                      t["position"]), 1),
+                "duration": t["duration"], "can_seek": t["duration"] > 0,
+                "has_next": True, "has_previous": True,
+                "at": round(time.time(), 2)}
+    return {}
+
+
+_APP_VERBS = {"pause": "pause", "resume": "play", "next": "next track",
+              "previous": "previous track"}
+
+
+def app_control(action: str, value: Any = 0) -> str:
+    """pause, resume, stop, next, previous, seek (VALUE, seconds) or volume
+    (VALUE, 0-100) for the song a music app plays itself (outside())."""
+
+    from .music import NAMES
+
+    shown = outside()
+    if not shown:
+        raise PlayerError("No music app on this Mac is playing a song.")
+    service = shown["app"]
+    app, named = APPS[service], NAMES.get(service, service)
+    if action in _APP_VERBS:
+        _osa(f'tell application "{app}" to {_APP_VERBS[action]}')
+    elif action == "stop":
+        _osa(f'tell application "{app}" to pause')
+        _put_away[service] = shown["title"]
+    elif action == "seek":
+        _osa(f'tell application "{app}" to set player position to '
+             f"{max(0, int(float(value or 0)))}")
+    elif action == "volume":
+        _osa(f'tell application "{app}" to set sound volume to '
+             f"{max(0, min(100, int(float(value or 0))))}")
+    else:
+        raise PlayerError(f"{named} can't {action}.")
+    _tracks.pop(service, None)
+    if action in ("next", "previous"):
+        time.sleep(0.4)  # the app moves on
+        _tracks.pop(service, None)
+        now_on = app_track(service)
+        return f"Playing {now_on.get('title') or 'the next song'} in {named}."
+    return {"pause": f"Paused {shown['title']} in {named}.",
+            "stop": f"Paused {shown['title']} in {named}.",
+            "resume": f"Playing {shown['title']} in {named} again.",
+            "seek": f"{shown['title']} from {int(float(value or 0)) // 60}:"
+                    f"{int(float(value or 0)) % 60:02d}.",
+            "volume": f"{named}'s volume {int(float(value or 0))}."}[action]
+
+
+_watching = threading.Event()
+
+
+def watch_apps() -> None:
+    """On a Mac, tell the pages when the song in Music or Spotify changes
+    (or a device playing one of them gets a new one): a look every 4 s."""
+
+    if not _on_mac() or _watching.is_set():
+        return
+    _watching.set()
+
+    def follow() -> None:
+        last: Any = None
+        while True:
+            time.sleep(4)
+            with contextlib.suppress(Exception):
+                with _lock:
+                    mine = _now.get("from_app", "") if playing() else ""
+                    busy = bool(_now) and not mine
+                if busy:
+                    last = None
+                    continue
+                t = app_track(mine) if mine else outside()
+                key = (mine, t.get("title"), t.get("paused"), t.get("app"))
+                if last is not None and key != last:
+                    _announce(bool(mine))
+                last = key
+
+    threading.Thread(target=follow, daemon=True, name="player-apps").start()
+
+
 def _app_stream(service: str) -> Optional[subprocess.Popen]:
     """The app's sound alone, as a paired device plays it, the app kept quiet
     on the Mac meanwhile; None when it can't be heard."""
@@ -580,13 +771,17 @@ def _watch(process: subprocess.Popen, key: str) -> None:
             ended = process.returncode == 0 or (
                 length and _elapsed() >= length - 5)
             title = _now.get("title", "")
+            was = dict(_now)
             _now.clear()
             if not ended:
                 why = why or f"the player stopped (code {process.returncode})"
                 _note(title, why)
                 _failed.clear()
                 _failed.update(title=title, why=why, at=time.time())
-        _announce(True)
+        if ended:
+            _ended(was)
+        else:
+            _announce(True)
 
     threading.Thread(target=wait, daemon=True, name="player-watch").start()
 
@@ -664,8 +859,11 @@ def finished(key: str, ran_out: bool) -> None:
         if not (ran_out and _now and _now.get("key") == key and
                 not _now.get("paused") and _now.get("out") == "device"):
             return
+        was = dict(_now)
+        # The device still has a little of it to play.
+        was["left"] = max(0.0, float(_now.get("duration") or 0) - _elapsed())
         _now.clear()
-    _announce(True)  # over: every player puts itself away
+    _ended(was)  # the next song, or every player puts itself away
 
 
 def _app_start() -> None:
@@ -742,6 +940,51 @@ def _music_app() -> None:
         with contextlib.suppress(Exception):
             _osa(f'tell application "Music" to set sound volume to '
                  f'{int(_now["volume"])}')
+    _name_stream(_now.get("key", ""), _now["title"], _now.get("artist", ""),
+                 _now.get("art", ""))
+
+
+def _quoted(text: str) -> str:
+    return '"' + str(text).replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def _name_stream(key: str, title: str, artist: str, art: str) -> None:
+    """The Music app names a stream by its address, and AirPlay speakers
+    and TVs show that: give the track the song's name, artist and cover
+    once it plays."""
+
+    def name() -> None:
+        time.sleep(1.5)  # the stream is a track by then
+        with _lock:
+            if _now.get("key") != key:
+                return
+        sets = [f"set name of t to {_quoted(title)}"]
+        if artist:
+            sets.append(f"set artist of t to {_quoted(artist)}")
+        cover = ""
+        if art.startswith("https://"):
+            with contextlib.suppress(Exception):
+                import httpx
+
+                got = httpx.get(art, timeout=8, follow_redirects=True)
+                if got.status_code == 200 and got.content:
+                    fd, cover = tempfile.mkstemp(prefix="flash-cover-",
+                                                 suffix=".jpg")
+                    with os.fdopen(fd, "wb") as out:
+                        out.write(got.content)
+        if cover:
+            sets.append(f"set data of artwork 1 of t to (read (POSIX file "
+                        f"{_quoted(cover)}) as picture)")
+        script = 'tell application "Music"\nset t to current track\n' + \
+            "".join(f"try\n{line}\nend try\n" for line in sets) + \
+            "end tell"
+        with contextlib.suppress(Exception):
+            _osa(script)
+        if cover:
+            with contextlib.suppress(OSError):
+                os.remove(cover)
+
+    threading.Thread(target=name, daemon=True, name="player-name").start()
 
 
 def _start() -> None:
@@ -826,6 +1069,41 @@ def _aim(out: str, device: str = "", speakers: Optional[list] = None) -> None:
         if sys.platform != "darwin":
             raise PlayerError("AirPlay speakers are played to from a Mac.")
         _now["speakers"] = list(speakers or [])
+    # Each place keeps its own volume: right on one can be loud on another.
+    saved = _volumes().get(_place_key())
+    if isinstance(saved, int):
+        _now["volume"] = saved
+    else:
+        _now.pop("volume", None)  # the place's own level until one is set
+
+
+def _place_key() -> str:
+    out = _now.get("out", "")
+    if out == "device":
+        return "device:" + str(_now.get("device") or "")
+    if out == "airplay":
+        return "airplay:" + ",".join(sorted(_now.get("speakers") or []))
+    return out
+
+
+def _volumes_path() -> Path:
+    return Path.home() / ".flash" / "volumes.json"
+
+
+def _volumes() -> dict:
+    try:
+        found = json.loads(_volumes_path().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return found if isinstance(found, dict) else {}
+
+
+def _keep_volume(level: int) -> None:
+    kept = _volumes()
+    kept[_place_key()] = level
+    with contextlib.suppress(OSError):
+        _volumes_path().parent.mkdir(parents=True, exist_ok=True)
+        _volumes_path().write_text(json.dumps(kept), encoding="utf-8")
 
 
 def _asleep(out: str, device: str) -> Optional[dict]:
@@ -954,7 +1232,9 @@ def playing() -> bool:
         if app is None and length and not _now.get("paused") and \
                 _elapsed() > length + 3:
             _halt()
+            was = dict(_now)
             _now.clear()  # played to its end elsewhere (on a paired device)
+            _ended(was, tell=False)
             return False
         return True
 
@@ -965,6 +1245,21 @@ def now() -> dict:
     if not playing():
         return {}
     with _lock:
+        song = app_track(_now["from_app"]) if _now.get("from_app") else {}
+        if song:
+            # An app's sound on a device: the song the app says it plays.
+            return {"title": song["title"], "where": _where(),
+                    "out": _now.get("out", ""),
+                    "device": _now.get("device", ""),
+                    "paused": bool(_now.get("paused")) or song["paused"],
+                    "held": bool(_now.get("held")), "waking": "",
+                    "starting": False, "live": False,
+                    "volume": int(_now.get("volume", 70)),
+                    "artist": song["artist"], "art": song["art"],
+                    "position": round(song["position"], 1),
+                    "duration": song["duration"], "can_seek": False,
+                    "has_next": True, "has_previous": True,
+                    "at": round(time.time(), 2)}
         length = float(_now.get("duration") or 0)
         live = bool(_now.get("live"))
         return {"title": _now.get("title", ""), "where": _where(),
@@ -1006,6 +1301,13 @@ def can_play_here() -> str:
     return "This computer plays it through mpv or ffplay."
 
 
+def playing_id() -> str:
+    """The YouTube id of what Flash plays itself, or "" when it has none."""
+
+    with _lock:
+        return str(_now.get("id") or "") if playing() else ""
+
+
 def volume() -> int:
     """The volume Flash plays at itself, 0-100 (70 until one is set)."""
 
@@ -1045,6 +1347,17 @@ def control(action: str, value: Any = 0) -> str:
     (VALUE, 0-100) for what Flash plays itself; "hold" and "release" for a
     robot that was spoken to. Everyone showing it hears what changed."""
 
+    with _lock:
+        service = _now.get("from_app", "") if playing() else ""
+    if action in ("next", "previous") and service in SCRIPTED:
+        from .music import NAMES
+
+        _osa(f'tell application "{APPS[service]}" to {_APP_VERBS[action]}')
+        _tracks.pop(service, None)
+        time.sleep(0.4)
+        _tracks.pop(service, None)
+        _announce(True)
+        return f"Skipped in {NAMES.get(service, service)}."
     if action == "next":
         return next_song()
     was_device = _now.get("out") == "device"
@@ -1065,7 +1378,7 @@ def _announce(to_device: bool = False) -> None:
 
         with contextlib.suppress(Exception):
             nowplaying.show(shown)  # Control Center, and the media keys
-    news: dict[str, Any] = {"type": "now-playing", "now": shown}
+    news: dict[str, Any] = {"type": "now-playing", "now": shown or outside()}
     if not shown:
         why = failure(time.time() - 3)
         if why:
@@ -1123,6 +1436,7 @@ def _control(action: str, value: Any = 0) -> str:
         if action == "volume":
             level = max(0, min(100, int(value or 0)))
             _now["volume"] = level
+            _keep_volume(level)
             if _now.get("paused"):
                 return f"Volume {level}."
             if _now.get("out") == "device":
@@ -1179,22 +1493,92 @@ def next_song() -> str:
     with _lock:
         if not playing():
             raise PlayerError("Flash isn't playing anything itself.")
-        video, mix = _now.get("id", ""), list(_now.get("mix") or [])
-        if not video or _now.get("live"):
+        if not _now.get("id") or _now.get("live"):
             raise PlayerError("One song plays at a time: play another.")
-        heard = {f.get("id") for f in _history} | {video}
-    mix = mix or _mix(video)
-    after = [v for v in mix if v not in heard]
-    if not after:
-        raise PlayerError("YouTube has nothing more after this one.")
-    found = _youtube(f"https://www.youtube.com/watch?v={after[0]}")
-    found["mix"] = mix
+        was = dict(_now)
+        video = was["id"]
+    found = _following(was)
     with _lock:
         if not playing() or _now.get("id") != video:
             return "Something else is playing now."
         said = _switch(found)
     _announce()
     return said
+
+
+def _following(was: dict) -> dict:
+    """The song YouTube plays after WAS (its mix), not one heard lately."""
+
+    video = was.get("id", "")
+    with _lock:
+        heard = {f.get("id") for f in _history} | {video}
+    mix = list(was.get("mix") or []) or _mix(video)
+    after = [v for v in mix if v not in heard]
+    if not after:
+        raise PlayerError("YouTube has nothing more after this one.")
+    found = _youtube(f"https://www.youtube.com/watch?v={after[0]}")
+    found["mix"] = mix
+    return found
+
+
+# What happens when a song plays to its end: "next" (the default), "loop"
+# or "stop", as Settings say ("music-after").
+AFTER = ("next", "loop", "stop")
+
+
+def after_song() -> str:
+    from . import page_prefs
+
+    with contextlib.suppress(Exception):
+        how = page_prefs.read().get("music-after", "")
+        if how in AFTER:
+            return how
+    return "next"
+
+
+def _ended(was: dict, tell: bool = True) -> None:
+    """WAS played to its end: the next song in the same place, the same
+    one again, or nothing (and every player puts itself away). The page and
+    the device hear only of the next song, so nothing flickers away."""
+
+    how = after_song()
+    if how == "next" and not was.get("id"):
+        how = "stop"  # a file or a station: nothing comes after
+    if how == "stop" or was.get("live") or was.get("from_app"):
+        if tell:
+            _announce(True)
+        return
+
+    def carry_on() -> None:
+        begun = time.monotonic()
+        try:
+            found = ({k: was[k] for k in ("title", "src", *SHOWN) if k in was}
+                     if how == "loop" else _following(was))
+        except Exception:  # noqa: BLE001 (nothing more: it ends)
+            found = {}
+        wait = min(15.0, float(was.get("left") or 0)) - (
+            time.monotonic() - begun)
+        if found and wait > 0:
+            time.sleep(wait)
+        with _lock:
+            if found and not _now:  # nothing else asked for meanwhile
+                if how == "next":
+                    _history.append({k: was.get(k) for k in (
+                        "title", "src", "live", *SHOWN)
+                        if was.get(k) is not None})
+                    del _history[:-20]
+                _now.update({k: was[k] for k in _PLACE if k in was})
+                _now.update(title=found["title"], src=found["src"],
+                            live=False, offset=0.0)
+                _now.update({k: found[k] for k in SHOWN if found.get(k)})
+                try:
+                    _start()
+                except Exception:  # noqa: BLE001 (it ends here)
+                    _now.clear()
+        _announce(True)
+
+    threading.Thread(target=carry_on, daemon=True,
+                     name="player-after").start()
 
 
 def _switch(found: dict, remember: bool = True) -> str:

@@ -144,6 +144,8 @@ KEYS: dict[str, Callable[[str], str]] = {
     "music-service": _music_service,
     "timer-jingle": _timer_jingle,
     "music-out": _music_out,
+    # When a song ends: "" or "next" (the next song), "loop" or "stop".
+    "music-after": _one_of("", "next", "loop", "stop"),
 }
 
 

@@ -30,7 +30,7 @@ as one event:
 | `starting` | true from the start until the first sound is heard: show it as loading, not playing |
 | `volume` | 0 to 100 |
 | `where` | a name to show: "this computer", the device's name, the speakers |
-| `out`, `device` | `computer`, `device` (`device` is its id) or `airplay` |
+| `out`, `device` | `computer`, `device` (`device` is its id), `airplay`, or `app`: a music app on the Mac playing it itself (`app` names it) |
 | `live` | a station with no start or end |
 | `can_seek`, `has_next`, `has_previous` | which controls to offer |
 
@@ -45,6 +45,20 @@ every change, so there is no need to ask over and over.
 Music playing on a paired device is included: it plays what Flash sends it,
 so Flash always knows where it is, and its own controls come back to Flash
 as the same commands below.
+
+On a Mac, when Flash's own player is idle, `now` is the song the Music or
+Spotify app plays itself (`out` is `app`), so a player can show and drive
+it too; the same controls below go to that app, and `move` with a device
+sends the app's sound there. A change of song in the app comes as an event
+within a few seconds.
+
+When a song plays to its end, Flash plays the next one in its mix in the
+same place (`next`), the same one again (`loop`) or nothing (`stop`), as the
+`music-after` setting says; the new song comes as one event, with no empty
+`now` between. Each place keeps its own volume.
+
+`"arg": "like"` keeps what plays in the user's liked songs, which a spoken
+"play" then finds by its whole name or a short one.
 
 ## Driving it
 

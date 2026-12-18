@@ -8607,7 +8607,7 @@ def play_music(query: str = "", service: str = "",
     this computer, AirPlay or a paired device that plays it; or pause,
     resume, stop, move or turn down what plays."""
 
-    from . import computer, media, music, page_prefs, player
+    from . import computer, liked, media, music, page_prefs, player
 
     action = str(action or "play").strip().lower()
     service = str(service or "").strip().lower().replace(" ", "_")
@@ -8615,7 +8615,10 @@ def play_music(query: str = "", service: str = "",
     where = f" on {device}" if device else ""
     tool_line(f"Music({action} {query or ''}{where})".replace(" )", ")"))
     try:
-        if action == "speakers":
+        if action in ("find", "now", "like", "unlike", "liked", "loop",
+                      "after"):
+            result = _music_more(action, str(query or "").strip(), service)
+        elif action == "speakers":
             names = [o["label"] for o in player.outputs() if o["id"]]
             names += [n for n in media.speaker_names()
                       if not n.endswith("(AirPlay)")]
@@ -8648,6 +8651,11 @@ def play_music(query: str = "", service: str = "",
         elif action == "play":
             if not str(query or "").strip():
                 raise music.MusicError("Name the song, station or link.")
+            fav = None if re.match(r"\w+://", str(query)) else \
+                liked.match(str(query))
+            if fav is not None:
+                # One they like, by its whole name or a short one.
+                query = f"{fav['title']} {fav.get('artist', '')}".strip()
             target = _music_target(device)
             elsewhere = ""
             if target is None and not device:
@@ -8683,8 +8691,14 @@ def play_music(query: str = "", service: str = "",
                                   if len(others) > 1 else "")
                                + others[-1] + ": say where to move it.")
         elif action in ("pause", "resume", "stop", "next", "previous",
-                        "volume") and player.playing() and not (device and media.ha_ready() and
-                                          _music_target(device) is None):
+                        "volume") and player.playing() and not (
+                            device and media.ha_ready() and
+                            _music_target(device) is None) and not (
+                            # Flash's own song is paused and an app plays:
+                            # "pause the music" means the app's.
+                            action == "pause" and not device and
+                            player.now().get("paused") and
+                            player.outside().get("paused") is False):
             target = _music_target(device)
             if action == "resume" and target is not None and \
                     not _plays_at(target):
@@ -8695,6 +8709,10 @@ def play_music(query: str = "", service: str = "",
             else:
                 result = player.control(action,
                                         int(_clamp(value, 0, 100, 50)))
+        elif (action in ("pause", "resume", "stop", "next", "previous",
+                         "volume") and not device and player.outside()):
+            # Music or Spotify plays it itself on this Mac.
+            result = player.app_control(action, int(_clamp(value, 0, 100, 50)))
         elif (action in ("pause", "resume", "stop", "next", "volume")
               and device and media.ha_ready()):
             level = int(_clamp(value, 0, 100, 50))
@@ -8732,6 +8750,62 @@ def play_music(query: str = "", service: str = "",
         return result
     tool_result(result)
     return result
+
+
+def _music_more(action: str, query: str, service: str) -> str:
+    """play_music's find, now, like, unlike, liked and after (loop)."""
+
+    from . import computer, liked, page_prefs, player
+
+    if action == "find":
+        if not query:
+            raise ValueError("Name the song to look for.")
+        kind = "youtube" if service in ("youtube", "youtube_music") else ""
+        found = player.find(query, kind)
+        length = int(float(found.get("duration") or 0))
+        said = found["title"] + (f" by {found['artist']}" if found.get(
+            "artist") and found["artist"] not in found["title"] else "")
+        if length:
+            said += f" ({length // 60}:{length % 60:02d})"
+        return f"Found {said}. Nothing is playing it yet."
+    shown = player.now() or player.outside()
+    if action == "now":
+        if shown:
+            state = "paused" if shown.get("paused") else "playing"
+            return (f"{shown['title']}" + (f" by {shown['artist']}" if
+                                            shown.get("artist") else "")
+                    + f", {state} on {shown['where']}.")
+        try:
+            return computer.do("now_playing")
+        except computer.ComputerError:
+            return "Nothing Flash can see is playing."
+    if action == "like":
+        if query:
+            try:
+                found = player.find(query)
+                return liked.add(found["title"], found.get("artist", ""),
+                                 found.get("id", ""))
+            except Exception:  # noqa: BLE001 (kept as they said it)
+                return liked.add(query)
+        if not shown:
+            raise ValueError("Nothing is playing: name the song to like.")
+        return liked.add(shown["title"], shown.get("artist", ""),
+                         player.playing_id())
+    if action == "unlike":
+        return liked.remove(query or shown.get("title", ""))
+    if action == "liked":
+        kept = liked.songs()
+        if not kept:
+            return "No liked songs yet."
+        return f"{len(kept)} liked: " + "; ".join(
+            liked.named(s) for s in kept[:40]) + "."
+    how = "loop" if action == "loop" else query.lower()
+    if how not in player.AFTER:
+        raise ValueError("After a song: next, loop or stop.")
+    page_prefs.put("music-after", how)
+    return {"next": "The next song plays when one ends.",
+            "loop": "Each song plays again when it ends.",
+            "stop": "Music stops when a song ends."}[how]
 
 
 # The last song sent to a service's web player, so "move it to the robot"
@@ -11224,7 +11298,13 @@ tools: list[dict[str, Any]] = [
                 "there; asked on one that can't (a phone, a watch), it "
                 "plays on the computer and says where else it can. 'move' "
                 "with device carries on what plays there. The user can say "
-                "\"Hey Flash, pause the music\" without you."
+                "\"Hey Flash, pause the music\" without you. Also: find "
+                "(query: check a song exists, without playing it), now "
+                "(what plays, in Flash or Music or Spotify on the Mac), "
+                "like (query, or what plays), unlike, liked (their liked "
+                "songs: play finds one by its whole or a short name), "
+                "loop (each song again), after (query next, loop or stop: "
+                "what comes when a song ends; next is the default)."
             ),
             "parameters": {
                 "type": "object",
@@ -11243,7 +11323,8 @@ tools: list[dict[str, Any]] = [
                     "action": {"type": "string",
                                "enum": ["play", "pause", "resume", "stop",
                                         "next", "previous", "volume", "move",
-                                        "speakers"]},
+                                        "speakers", "find", "now", "like",
+                                        "unlike", "liked", "loop", "after"]},
                     "device": {"type": "string", "description": (
                         "Where: a paired device's name, computer, an AirPlay "
                         "speaker or a Home Assistant speaker. Empty: the "

@@ -5787,6 +5787,8 @@ def _sink(session: Session, chat: Chat):
                                  "playing": True}
             elif not now:
                 return None
+            elif action == "pause" and not now.get("playing", True):
+                return None  # already paused: the music playing is elsewhere
             elif action == "stop":
                 session.music = {}
             elif action in ("pause", "resume"):
@@ -8483,17 +8485,45 @@ def command(session: Session, body: dict, browser: str = "") -> dict:
         # What Flash plays itself, for the page's controls.
         from . import player as own_player
 
-        return {"now": own_player.now() if own_player.playing() else {}}
+        own_player.watch_apps()  # a song changing in Music or Spotify
+        return {"now": (own_player.now() if own_player.playing() else {})
+                or own_player.outside()}
 
     if name == "music-player":
         # The page's controls for what Flash plays itself: pause, resume,
         # stop, previous, volume (body value) and move (body output).
+        from . import liked
         from . import player as own_player
         from .tools import _music_target
 
-        if not own_player.playing():
-            raise ValueError("Flash isn't playing anything itself.")
         try:
+            if arg == "like":
+                # The heart on the player: what plays, kept as liked.
+                shown = own_player.now() or own_player.outside()
+                if not shown:
+                    raise ValueError("Nothing is playing.")
+                return {"said": liked.add(shown["title"],
+                                          shown.get("artist", ""),
+                                          own_player.playing_id()),
+                        "now": shown}
+            if not own_player.playing():
+                # Music or Spotify playing it itself: its own controls,
+                # or its sound sent on to a device.
+                if not own_player.outside():
+                    raise ValueError("Flash isn't playing anything itself.")
+                if arg == "move":
+                    target = _music_target(str(body.get("output") or ""))
+                    if target is None or target[0] != "device":
+                        raise ValueError("The app plays on this Mac itself: "
+                                         "pick a device to send it to.")
+                    said = own_player.play(own_player.from_app(
+                        own_player.outside()["app"]), *target)
+                else:
+                    said = own_player.app_control(
+                        arg, float(body.get("value") or 0))
+                return {"said": said, "now": (own_player.now() if
+                                              own_player.playing() else {})
+                        or own_player.outside()}
             if arg == "move":
                 target = _music_target(str(body.get("output") or ""))
                 if target is None:
@@ -8506,14 +8536,23 @@ def command(session: Session, body: dict, browser: str = "") -> dict:
                 raise ValueError(f"Unknown music control {arg!r}.")
         except own_player.PlayerError as exc:
             raise ValueError(str(exc)) from None
-        return {"said": said, "now": own_player.now()
-                if own_player.playing() else {}}
+        return {"said": said, "now": (own_player.now()
+                if own_player.playing() else {}) or own_player.outside()}
 
     if name == "music":
         from . import player as own_player
 
-        if own_player.playing() and arg in ("pause", "resume", "stop"):
+        if own_player.playing() and arg in ("pause", "resume", "stop") \
+                and not (arg == "pause" and own_player.now().get("paused")
+                         and own_player.outside().get("paused") is False):
             return {"said": own_player.control(arg)}
+        if not own_player.playing() and own_player.outside() and arg in (
+                "pause", "resume", "stop", "next"):
+            # Music or Spotify plays it itself on this Mac.
+            try:
+                return {"said": own_player.app_control(arg)}
+            except own_player.PlayerError as exc:
+                raise ValueError(str(exc)) from None
         if own_player.playing() and arg in ("louder", "quieter"):
             level = own_player.volume() + (15 if arg == "louder" else -15)
             return {"said": own_player.control("volume", level)}
@@ -8523,7 +8562,8 @@ def command(session: Session, body: dict, browser: str = "") -> dict:
             session.music = {}
             session.hub.publish({"type": "music", "action": "stop"})
             return {"said": "Stopped."}
-        if session.music and arg in ("pause", "resume"):
+        if session.music and arg in ("pause", "resume") and \
+                session.music.get("playing", True) != (arg == "resume"):
             session.music["playing"] = arg == "resume"
             session.hub.publish({"type": "music", "action": arg})
             return {"said": "Paused." if arg == "pause" else "Playing."}

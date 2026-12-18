@@ -1818,6 +1818,11 @@ CONNECTORS = Page("connectors", "Connectors", [
         _pref("connectors.music-out", "Play music on",
               "Where music plays when you don't say. Said to Flash Bot, it "
               "plays on Flash Bot.", "music-out", "", _music_outs),
+        _pref("connectors.music-after", "When a song ends",
+              "Flash's own player plays the next song in its mix, the same "
+              "one again, or stops.", "music-after", "",
+              [("", "Play the next song"), ("loop", "Play it again"),
+               ("stop", "Stop")]),
     ], rows=_music_rows),
 ])
 

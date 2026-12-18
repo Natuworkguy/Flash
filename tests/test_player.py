@@ -587,3 +587,119 @@ def test_a_device_holding_the_stream_is_awake():
     assert not hub.listening("d1")
     hub.subscribe("key1")
     assert hub.listening("d1") and not hub.listening("d2")
+
+
+def _wait_for(check, seconds=3.0):
+    import time
+
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        if check():
+            return True
+        time.sleep(0.02)
+    return check()
+
+
+def test_at_a_songs_end_the_next_one_plays_in_the_same_place(
+        bot, monkeypatch):
+    monkeypatch.setattr(player, "_following", lambda was: {
+        "title": "After", "src": "/m/after.mp3", "id": "bbbbbbbbbbb",
+        "artist": "Them"})
+    player._history.clear()
+    player.play({"title": "First", "src": "/m/first.mp3",
+                 "id": "aaaaaaaaaaa"}, "device", "kitchen")
+    player.finished(player._now["key"], True)
+    assert _wait_for(lambda: player._now.get("title") == "After")
+    assert player._now["device"] == "r2"
+    music = [e for e in bot if e["signal"] == "music"]
+    assert music[-1]["data"]["title"] == "After"  # the device shows it
+    assert player._history[-1]["title"] == "First"
+
+
+def test_a_song_can_loop_or_stop_at_its_end(bot, monkeypatch):
+    monkeypatch.setattr(player, "_following", lambda was: pytest.fail(
+        "looked for the next song"))
+    page_prefs.put("music-after", "loop")
+    player.play({"title": "Again", "src": "/m/again.mp3",
+                 "id": "ccccccccccc"}, "device", "kitchen")
+    key = player._now["key"]
+    player.finished(key, True)
+    assert _wait_for(lambda: player._now.get("key") not in (None, key))
+    assert player._now["title"] == "Again"
+    page_prefs.put("music-after", "stop")
+    player.finished(player._now["key"], True)
+    assert not player.playing()
+    # A file with no mix has nothing after it, even set to next.
+    page_prefs.put("music-after", "")
+    player.play({"title": "File", "src": "/m/file.mp3"}, "device")
+    player.finished(player._now["key"], True)
+    assert not player.playing()
+
+
+def test_each_place_keeps_its_own_volume(bot):
+    player.play({"title": "Song", "src": "/m/song.mp3"}, "device", "kitchen")
+    player.control("volume", 90)
+    player.move("device", "desk")
+    assert "volume" not in bot[-1]["data"]  # the desk's own level
+    player.control("volume", 30)
+    player.move("device", "kitchen")
+    assert bot[-1]["data"]["volume"] == 90
+    player.move("device", "desk")
+    assert bot[-1]["data"]["volume"] == 30
+
+
+def test_music_and_spotify_songs_show_and_are_controlled(monkeypatch):
+    said = []
+    monkeypatch.setattr(player, "_on_mac", lambda: True)
+    monkeypatch.setattr(player, "app_pids",
+                        lambda s: [7] if s == "spotify" else [])
+    monkeypatch.setattr(player, "_cover", lambda t, a: "")
+
+    def osa(script):
+        said.append(script)
+        return ("Ode\tThe Band\tTunes\t200\t12,5\tplaying\t40\t"
+                "https://i.example/cover.jpg")
+    monkeypatch.setattr(player, "_osa", osa)
+    player._tracks.clear()
+    player._now.clear()
+    shown = player.outside()
+    assert shown["title"] == "Ode" and shown["artist"] == "The Band"
+    assert shown["app"] == "spotify" and shown["position"] == 12.5
+    assert shown["art"] == "https://i.example/cover.jpg"
+    assert player.app_control("pause") == "Paused Ode in Spotify."
+    assert said[-1] == 'tell application "Spotify" to pause'
+    player.app_control("volume", 25)
+    assert said[-1].endswith("set sound volume to 25")
+    # "Pause the music" with nothing of Flash's own playing: the app's.
+    player._tracks.clear()
+    assert tools.play_music(action="pause") == "Paused Ode in Spotify."
+    assert said[-1] == 'tell application "Spotify" to pause'
+
+
+def test_a_song_is_found_without_playing_it(monkeypatch):
+    monkeypatch.setattr(player, "find", lambda q, s="": {
+        "title": "Scenes", "artist": "Them", "src": "x", "duration": 241})
+    monkeypatch.setattr(player, "play", lambda *a, **k: pytest.fail("played"))
+    assert tools.play_music("scenes", action="find") == \
+        "Found Scenes by Them (4:01). Nothing is playing it yet."
+
+
+def test_liked_songs_play_by_a_short_name(monkeypatch):
+    from flash import liked
+
+    liked.add("Scenes from a Midnight Movie", "Gloom Ward")
+    liked.add("Ode", "The Band")
+    assert liked.match("midnight movie")["title"].startswith("Scenes")
+    assert liked.match("scenes")["title"].startswith("Scenes")
+    assert liked.match("Scenes from a Midnight Movie by Gloom Ward")
+    assert liked.match("thunder road") is None
+    asked = []
+    monkeypatch.setattr(tools, "_play_on",
+                        lambda target, query, service, device:
+                        asked.append(query) or "ok")
+    tools.play_music("midnight movie")
+    assert asked == ["Scenes from a Midnight Movie Gloom Ward"]
+    assert "2 liked" in tools.play_music(action="liked")
+    liked.remove("ode")
+    assert [s["title"] for s in liked.songs()] == [
+        "Scenes from a Midnight Movie"]

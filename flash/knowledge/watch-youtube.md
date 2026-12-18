@@ -10,4 +10,4 @@ description: Watch a YouTube video or Short from its link and say what is in it
 - Sparks have it too; sub-agents do not.
 
 Example:
-watch_youtube {"url": "https://youtube.com/shorts/d04gm9xVWbw"}
+watch_youtube {"url": "https://youtube.com/shorts/VIDEO_ID"}
