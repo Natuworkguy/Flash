@@ -72,6 +72,19 @@ struct CalendarRead {
                 "all_day": event.isAllDay,
                 "location": event.location ?? "",
                 "notes": event.notes ?? "",
+                "attendees": (event.attendees ?? []).map { person -> [String: Any] in
+                    let address = person.url.absoluteString
+                    let email = address.hasPrefix("mailto:") ? String(address.dropFirst(7)) : ""
+                    let status: String
+                    switch person.participantStatus {
+                    case .accepted: status = "accepted"
+                    case .declined: status = "declined"
+                    case .tentative: status = "tentative"
+                    case .pending: status = "pending"
+                    default: status = ""
+                    }
+                    return ["name": person.name ?? "", "email": email, "status": status]
+                },
             ])
         }
         say(["events": found])

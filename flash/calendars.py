@@ -87,12 +87,31 @@ class Event:
     # "apple:<calendar name>".
     calendar: str = "flash"
     repeats: str = ""
+    # Who else is asked: {"name", "email", "status"} each, status one
+    # of "accepted", "declined", "tentative", "pending" or "".
+    attendees: list = field(default_factory=list)
     extra: dict = field(default_factory=dict)
 
     def summary(self) -> dict:
         found = asdict(self)
         found.pop("extra")
         return found
+
+
+def _attendee(name: str, email: str, status: str) -> Optional[dict]:
+    """One attendee in the shape every calendar hands out, or None."""
+
+    email = str(email or "").strip()
+    if email.lower().startswith("mailto:"):
+        email = email[len("mailto:"):]
+    name = " ".join(str(name or "").split())[:80] or email
+    if not name:
+        return None
+    status = str(status or "").lower().replace("-", "")
+    status = {"needsaction": "pending", "accepted": "accepted",
+              "declined": "declined", "tentative": "tentative",
+              "pending": "pending"}.get(status, "")
+    return {"name": name, "email": email[:120], "status": status}
 
 
 # Times ---------------------------------------------------------------------
@@ -249,6 +268,11 @@ def parse_ics(text: str, calendar: str) -> list[dict]:
             current["notes"] = _unescape(value)[:1000]
         elif name == "UID":
             current["uid"] = value
+        elif name == "ATTENDEE":
+            who = _attendee(_unescape(params.get("CN", "").strip('"')),
+                            value, params.get("PARTSTAT", ""))
+            if who and len(current.setdefault("attendees", [])) < 100:
+                current["attendees"].append(who)
         elif name == "RRULE":
             current["rrule"] = value
         elif name == "STATUS" and value.upper() == "CANCELLED":
@@ -281,7 +305,8 @@ def _expand(raw: dict, start: datetime, end: datetime) -> list[Event]:
             end=_iso(moment + length) if raw.get("end") else "",
             all_day=bool(raw.get("all_day")), where=raw.get("where", ""),
             notes=raw.get("notes", ""), calendar=raw["calendar"],
-            repeats="yes" if raw.get("rrule") else ""))
+            repeats="yes" if raw.get("rrule") else "",
+            attendees=list(raw.get("attendees") or [])))
     return out
 
 
@@ -427,7 +452,12 @@ def _from_google(item: dict, calendar: str) -> Optional[Event]:
         where=item.get("location") or "",
         notes=(item.get("description") or "")[:1000],
         calendar=f"google:{calendar}",
-        repeats="yes" if item.get("recurringEventId") else "")
+        repeats="yes" if item.get("recurringEventId") else "",
+        attendees=[who for who in (
+            _attendee(a.get("displayName", ""), a.get("email", ""),
+                      a.get("responseStatus", ""))
+            for a in (item.get("attendees") or [])[:100]
+            if isinstance(a, dict)) if who])
 
 
 def _google_events(start: datetime, end: datetime) -> list[Event]:
@@ -700,7 +730,12 @@ def _reader_events(start: datetime, end: datetime) -> list[Event]:
             all_day=bool(item.get("all_day")),
             where=str(item.get("location") or ""),
             notes=str(item.get("notes") or "")[:1000],
-            calendar=f"apple:{cal}"))
+            calendar=f"apple:{cal}",
+            attendees=[who for who in (
+                _attendee(a.get("name", ""), a.get("email", ""),
+                          a.get("status", ""))
+                for a in (item.get("attendees") or [])[:100]
+                if isinstance(a, dict)) if who]))
     return out
 
 

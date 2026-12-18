@@ -153,3 +153,27 @@ def test_signing_in_checks_its_state():
         calendars.google_finish("code", "wrong")
     with pytest.raises(calendars.CalendarError, match="Desktop app"):
         calendars.google_sign_in_url("nope", "", "x")
+
+
+def test_attendees_come_with_each_event():
+    text = ("BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:sync\n"
+            "DTSTART:20261103T170000Z\nDTEND:20261103T173000Z\n"
+            "SUMMARY:Sync\n"
+            'ATTENDEE;CN="Ana Ruiz";PARTSTAT=ACCEPTED:mailto:ana@example.com\n'
+            "ATTENDEE;PARTSTAT=NEEDS-ACTION:mailto:bo@example.com\n"
+            "END:VEVENT\nEND:VCALENDAR\n")
+    raw = calendars.parse_ics(text, "feed:work")
+    event = calendars._expand(raw[0], calendars.parse_time("2026-11-01"),
+                              calendars.parse_time("2026-11-05"))[0]
+    assert event.summary()["attendees"] == [
+        {"name": "Ana Ruiz", "email": "ana@example.com", "status": "accepted"},
+        {"name": "bo@example.com", "email": "bo@example.com",
+         "status": "pending"}]
+    google = calendars._from_google({
+        "id": "x", "summary": "Lunch",
+        "start": {"dateTime": "2026-11-03T12:00:00Z"},
+        "end": {"dateTime": "2026-11-03T13:00:00Z"},
+        "attendees": [{"email": "cy@example.com", "displayName": "Cy",
+                       "responseStatus": "tentative"}, "junk"]}, "primary")
+    assert google.attendees == [
+        {"name": "Cy", "email": "cy@example.com", "status": "tentative"}]
