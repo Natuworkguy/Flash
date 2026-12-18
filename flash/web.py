@@ -8192,7 +8192,7 @@ def command(session: Session, body: dict, browser: str = "") -> dict:
                 printers.set_default(str(arg or ""))
             elif name == "printer-add":
                 added = printers.add(str(body.get("address") or arg or ""),
-                                     str(body.get("name") or ""))
+                                     str(body.get("printer") or ""))
                 if not printers.listing()["default"]:
                     printers.set_default(added)
             else:
@@ -9688,6 +9688,13 @@ def command(session: Session, body: dict, browser: str = "") -> dict:
         return {"browsers": session.access.listing(
             browser, session.hub.owners(), only=_browsers_mine()
         ), "remember": remembering()}
+
+    if name == "web-opens":
+        # Settings > General, Flash shortcut: what flash --web opens.
+        if arg in ("app", "browser"):
+            ai.set_config_var(WEB_OPENS_SETTING, arg)
+        return {"opens": "app" if web_opens_app() else "browser",
+                "mac": sys.platform == "darwin"}
 
     if name == "shortcut-window":
         # Settings > General: the Flash shortcut opens Flash as an app of its
@@ -13840,27 +13847,75 @@ def opens_in_window() -> bool:
     return (os.environ.get(WINDOW_SETTING) or default).strip() != "0"
 
 
+def _app_window(url: str) -> bool:
+    """URL in a browser's window of its own (Edge, Chrome, Brave or
+    Chromium in app mode), if one is here."""
+
+    kind = "windows" if os.name == "nt" else "linux"
+    for found in APP_BROWSERS[kind]:
+        path = (os.path.expandvars(found) if kind == "windows"
+                else shutil.which(found))
+        if path and os.path.exists(path):
+            try:
+                subprocess.Popen([path, f"--app={url}",
+                                  "--window-size=1280,860"],  # nosec B603
+                                 stdin=subprocess.DEVNULL,
+                                 stdout=subprocess.DEVNULL,
+                                 stderr=subprocess.DEVNULL,
+                                 start_new_session=True)
+                return True
+            except OSError:
+                continue
+    return False
+
+
 def open_page(url: str) -> None:
     """URL in a window of its own when the setting asks for one and a
-    browser that can make one is here (Edge, Chrome, Brave or Chromium in
-    app mode), else in the browser. On a Mac the Flash app is the window."""
+    browser that can make one is here, else in the browser. On a Mac the
+    Flash app is the window."""
 
-    if opens_in_window() and sys.platform != "darwin":
-        kind = "windows" if os.name == "nt" else "linux"
-        for found in APP_BROWSERS[kind]:
-            path = (os.path.expandvars(found) if kind == "windows"
-                    else shutil.which(found))
-            if path and os.path.exists(path):
-                try:
-                    subprocess.Popen([path, f"--app={url}",
-                                      "--window-size=1280,860"],  # nosec B603
-                                     stdin=subprocess.DEVNULL,
-                                     stdout=subprocess.DEVNULL,
-                                     stderr=subprocess.DEVNULL,
-                                     start_new_session=True)
-                    return
-                except OSError:
-                    continue
+    if opens_in_window() and sys.platform != "darwin" and _app_window(url):
+        return
+    webbrowser.open(url)
+
+
+# What flash --web opens once it serves: "browser", a tab in the browser
+# (as it always did), or "app", Flash as an app of its own.
+WEB_OPENS_SETTING = "FLASH_WEB_OPENS"
+
+
+def web_opens_app() -> bool:
+    return (os.environ.get(WEB_OPENS_SETTING) or "").strip() == "app"
+
+
+def _mac_app() -> bool:
+    """The Flash app, on a Mac that has it. It shows the Flash that
+    running.json names, so it opens onto the one just started."""
+
+    from . import launcher
+
+    app = launcher.place()
+    if not app.exists():
+        return False
+    try:
+        subprocess.Popen(["/usr/bin/open", str(app)],  # nosec B603
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, start_new_session=True)
+        return True
+    except OSError:
+        return False
+
+
+def open_web(url: str) -> None:
+    """flash --web's page: in Flash's own app when the setting says so and
+    there is one (the Flash app on a Mac, a browser's app window
+    elsewhere), else in the browser."""
+
+    if web_opens_app():
+        if sys.platform == "darwin" and _mac_app():
+            return
+        if sys.platform != "darwin" and _app_window(url):
+            return
     webbrowser.open(url)
 
 

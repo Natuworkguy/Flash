@@ -12109,6 +12109,26 @@ function drawGeneral(body) {
   command("shortcut-window", "", null).then((r) => markOpens(r.window)).catch(() => markOpens(true));
   body.appendChild(opens);
 
+  // What flash --web opens once it has started the page.
+  const webOpens = el("div", "setting-row static visuals-row", `<span class="what"><b><code>flash --web</code> opens</b><span>What starting Flash's web page from the terminal opens: Flash's own app, or a tab in your browser.</span></span><span class="side"><span class="seg" role="radiogroup" aria-label="flash --web opens"></span></span>`);
+  const webSeg = webOpens.querySelector(".seg");
+  const markWeb = (how) => { for (const b of webSeg.children) { const on = b.dataset.how === how; b.classList.toggle("on", on); b.setAttribute("aria-checked", on); } };
+  for (const [how, label] of [["app", "Flash's own app"], ["browser", "In the browser"]]) {
+    const b = el("button", "");
+    b.type = "button";
+    b.textContent = label;
+    b.dataset.how = how;
+    b.setAttribute("role", "radio");
+    b.onclick = async () => {
+      markWeb(how);
+      try { const r = await command("web-opens", how, null); markWeb(r.opens); toast(r.opens === "app" ? "flash --web opens Flash's own app" : "flash --web opens Flash in your browser"); }
+      catch (error) { showFailure(error); }
+    };
+    webSeg.appendChild(b);
+  }
+  command("web-opens", "", null).then((r) => markWeb(r.opens)).catch(() => markWeb("browser"));
+  body.appendChild(webOpens);
+
   body.insertAdjacentHTML("beforeend", `<h2 class="settings-section settings-gap">Conversation</h2><p class="settings-sub">What happens when a chat outgrows the model's context window, where the last three exchanges always stay word for word, how chats are named, and how replies look.</p>`);
   const row = el("button", "setting-row", `<span class="what"><b>Summarize old messages</b><span>Have the model condense what no longer fits into a summary it keeps reading. Off, the oldest messages are dropped instead, which is faster and never loses detail from the ones kept.</span></span><span class="switch" aria-hidden="true"></span>`);
   row.type = "button";
@@ -21013,7 +21033,7 @@ async function drawPrinters(box, given = null) {
     if (!address) return;
     const button = form.querySelector("button");
     button.disabled = true;
-    try { drawPrinters(box, await command("printer-add", "", null, { address, name: form.pname.value.trim() })); toast("Printer added"); }
+    try { drawPrinters(box, await command("printer-add", "", null, { address, printer: form.pname.value.trim() })); toast("Printer added"); }
     catch (error) { showFailure(error); button.disabled = false; }
   };
 }

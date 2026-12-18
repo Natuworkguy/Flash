@@ -7967,6 +7967,7 @@ def _main() -> None:
                 port=args.port or web.DEFAULT_PORT,
                 open_browser=not args.no_open,
                 lan=args.lan,
+                opener=web.open_web,
             )
         except OSError as exc:
             show_error(str(exc))

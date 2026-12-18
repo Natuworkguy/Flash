@@ -869,6 +869,13 @@ GENERAL = Page("general", "General", [
                 read=lambda p: "app" if p.read("shortcut-window")
                 .get("window") else "browser",
                 write=lambda p, v: p.run("shortcut-window", v)),
+        Setting("general.web-opens", "flash --web opens",
+                "What starting the web page from the terminal opens.",
+                kind="choice",
+                choices=[("app", "Flash's own app"),
+                         ("browser", "A tab in the browser")],
+                read=lambda p: p.read("web-opens").get("opens") or "browser",
+                write=lambda p, v: p.run("web-opens", v)),
     ]),
     Section("Conversation", [
         _switch("general.compact", "Summarize old messages",
@@ -1713,7 +1720,7 @@ CONNECTORS = Page("connectors", "Connectors", [
                         Field("name", "Name", required=False)),
                 write=lambda p, f: p.run("printer-add",
                                          address=f["address"],
-                                         name=f.get("name", ""))),
+                                         printer=f.get("name", ""))),
     ], rows=_printer_rows),
     Section("Calendar", [
         Setting("connectors.calendar-add", "Add a calendar feed",
