@@ -431,7 +431,7 @@ HTML_SANDBOX = "sandbox allow-scripts allow-forms allow-popups allow-modals"
 # opens whatever the address names: a chat, a project, a settings tab.
 PAGE_PATHS = re.compile(
     r"^/(?:c/[0-9a-f]{8}|p/[0-9a-f]{8}|projects|skills(?:/knowledge)?"
-    r"|sparks|extensions(?:/(?:store|installed))?|devices|made"
+    r"|sparks|extensions(?:/(?:store|installed))?|devices|made|automations"
     r"|briefing|x/[a-z0-9][a-z0-9_-]{0,63}/[a-z][a-z0-9_-]{0,31}"
     r"|settings(?:/(?:general|usage|memory|email|connectors|security"
     r"|people|developer))?)?"
@@ -3634,6 +3634,12 @@ class Session:
             text, kept = _capture(text)
             attached, in_pasted = _capture_pasted(attached)
             kept = [*kept, *in_pasted]
+            if not chat.incognito and (
+                    not people.enabled() or
+                    (people.current() or people.OWNER) == people.OWNER):
+                from . import automations
+
+                automations.heard(text, chat.id)
             if kept:
                 from . import vault
 
@@ -9941,19 +9947,12 @@ def command(session: Session, body: dict, browser: str = "") -> dict:
         return voice_models(session)
 
     if name == "tunnel":
-        if arg == "off":
-            session.tunnel.stop()
-        elif arg:
-            if not session.port:
-                raise ValueError("This Flash cannot open a tunnel.")
-            try:
-                session.tunnel.start(arg, session.port,
-                                     check=reaches(session))
-            except tunnel.TunnelError as exc:
-                raise ValueError(str(exc)) from None
-            _warn_public(session)
-        session.hub.publish({"type": "status"})
+        if arg:
+            tunnel_switch(session, arg)
         return tunnel_info(session)
+
+    if name == "automations" or name.startswith("automation-"):
+        return _automation_command(session, name, arg, body)
 
     if name == "browser-link":
         # A paired phone opens Flash in its browser at the address it
@@ -13240,6 +13239,127 @@ def reaches(session: "Session") -> Callable[[str], str]:
     return check
 
 
+# The tunnel service turned on last, for an automation that turns it on
+# without naming one.
+TUNNEL_LAST = "FLASH_TUNNEL_LAST"
+
+
+def tunnel_switch(session: "Session", service: str) -> dict:
+    """The tunnel off ("off"), or on through SERVICE (the one used last,
+    else the first one installed, for ""). Its status; ValueError with
+    why it couldn't."""
+
+    from . import ai  # deferred: ai imports half of Flash
+
+    if service == "off":
+        session.tunnel.stop()
+    else:
+        if not session.port:
+            raise ValueError("This Flash cannot open a tunnel.")
+        if not service:
+            service = os.getenv(TUNNEL_LAST, "").strip() or next(
+                (s["name"] for s in tunnel.services() if s["installed"]),
+                "")
+            if not service:
+                raise ValueError("No tunnel service is installed. Pick one "
+                                 "in Settings, General, Network.")
+        try:
+            session.tunnel.start(service, session.port,
+                                 check=reaches(session))
+        except tunnel.TunnelError as exc:
+            raise ValueError(str(exc)) from None
+        if os.getenv(TUNNEL_LAST, "") != service:
+            ai.set_config_var(TUNNEL_LAST, service)
+        _warn_public(session)
+    session.hub.publish({"type": "status"})
+    return session.tunnel.status()
+
+
+def _automation_command(session: "Session", name: str, arg: str,
+                        body: dict) -> dict:
+    """The Automations page: make, change, run and read them; and the
+    open hook, automation-event, any app with Flash's token sends."""
+
+    from . import automations
+
+    try:
+        if name == "automations":
+            return {"automations": [automations.summary(a) for a in
+                                    automations.all_automations()],
+                    "running": automations.running()}
+        if name == "automation-catalog":
+            return {**automations.catalog(),
+                    "templates": automations.templates()}
+        if name == "automation-save":
+            made = automations.save(body.get("automation") or {}, arg)
+            return {"automation": automations.summary(made)}
+        if name == "automation-on":
+            made = automations.set_on(arg, bool(body.get("on")))
+            return {"automation": automations.summary(made)}
+        if name == "automation-run":
+            automations.start(arg, "by hand")
+            return {"automation": automations.summary(
+                automations.find(arg) or {})}
+        if name == "automation-stop":
+            return {"stopped": automations.stop(arg)}
+        if name == "automation-delete":
+            if not automations.remove(arg):
+                raise ValueError(f"No automation called {arg!r}.")
+            return {"deleted": arg}
+        if name == "automation-event":
+            # The open hook: an extension's own trigger by its name
+            # (<extension>.<trigger>), anything else as an event the
+            # "Event from an app" trigger waits for.
+            data = body.get("data")
+            data = dict(data) if isinstance(data, dict) else {}
+            if not arg:
+                raise ValueError("An event needs a name.")
+            automations.load_extensions()
+            kind = automations.TRIGGERS.get(arg)
+            if kind is not None and kind.extension and kind.mode == "event":
+                started = automations.emit(arg, data)
+            else:
+                started = automations.emit("signal", {**data, "name": arg})
+            return {"started": started}
+    except automations.AutomationError as exc:
+        raise ValueError(str(exc)) from None
+    raise ValueError(f"unknown command {name!r}")
+
+
+def _automation_host(session: "Session") -> None:
+    """What automations do through this server: the tunnel, a chat, a
+    note, news for the page."""
+
+    from . import automations
+
+    def tunnel_set(state: str, service: str) -> str:
+        found = tunnel_switch(session, "off" if state == "off" else service)
+        if state == "off":
+            return "off"
+        return f"on at {found.get('url')}" if found.get("url") else "on"
+
+    def ask(prompt: str, same: str) -> str:
+        chat = session.chats.get(same) if same else None
+        if chat is None:
+            chat = session.new_chat()
+        session.send(chat, prompt)
+        return chat.id
+
+    def note(title: str, text: str) -> None:
+        session.hub.note("notify", title, text)
+        session.hub.publish({"type": "notify", "title": title, "text": text})
+        if not session.hub.watched():
+            from . import notify
+
+            notify.desktop(title, text)
+
+    automations.set_host(
+        tunnel_set=tunnel_set, tunnel_state=session.tunnel.status, ask=ask,
+        note=note, publish=session.hub.publish)
+    session.tunnel.changed = lambda st: automations.emit("tunnel", st)
+    automations.start_engine()
+
+
 def tunnel_info(session: "Session") -> dict:
     """The tunnel, for Settings: its state, the link through it with the
     token, a QR code of that, and the services to pick from."""
@@ -13593,6 +13713,9 @@ def _home_watcher(session: "Session"):
     from . import homewatch, routines
 
     def arrived(kind: str) -> None:
+        from . import automations
+
+        automations.emit("presence", {"kind": kind})
         for routine in routines.for_when(kind):
             try:
                 did, said = routines.run_unattended(routine)
@@ -13682,6 +13805,8 @@ def _attach(server: "Server", standalone: bool) -> None:
     from . import workbench
 
     workbench.start(session)
+    # Automations: started by their triggers for as long as this serves.
+    _automation_host(session)
 
     # Another Flash running them, and this one set to take over: done in
     # the background, as it waits for that keeper to go.

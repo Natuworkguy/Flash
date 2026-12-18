@@ -456,6 +456,12 @@ def _announce(it: dict) -> None:
     with contextlib.suppress(Exception):
         from .notify import desktop
         desktop(title, body)
+    # Automations waiting for a timer or alarm to ring.
+    with contextlib.suppress(Exception):
+        from . import automations
+        automations.emit("clock", {"kind": it["kind"], "label":
+                                   str(it.get("label") or ""),
+                                   "title": title})
 
 
 _sound: Optional[threading.Thread] = None

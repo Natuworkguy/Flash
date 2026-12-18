@@ -3507,6 +3507,115 @@ body.all-stopped .org-node, body.all-stopped .spark-card { animation: all-halt 0
 @keyframes hire-wave { to { transform: translateX(48px); opacity: 0; } }
 
 /* Flows: steps handed from spark to spark, drawn left to right. */
+/* Automations: the list, and the block editor. Every block keeps space around it. */
+.auto-bar { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 18px; }
+.auto-list { display: flex; flex-direction: column; gap: 12px; margin-bottom: 26px; max-width: 760px; }
+.auto-card { padding: 14px 16px; border-radius: 18px; border: 1px solid var(--border); background: var(--surface); animation: rise 0.35s var(--ease) both; animation-delay: calc(var(--i, 0) * 30ms); }
+.auto-card.off { opacity: 0.72; }
+.auto-top { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
+.auto-name { font-weight: 650; font-size: 15px; letter-spacing: -0.01em; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.auto-state { font-size: 12px; padding: 2px 9px; border-radius: 99px; border: 1px solid var(--border); background: var(--bg); color: var(--text-2); }
+.auto-state[data-state="running"] { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); }
+.auto-state[data-state="done"] { color: var(--add); border-color: color-mix(in srgb, var(--add) 45%, var(--border)); }
+.auto-state[data-state="failed"], .auto-state[data-state="stopped"] { color: var(--del); border-color: color-mix(in srgb, var(--del) 40%, var(--border)); }
+.auto-switch { margin-left: auto; padding: 4px; border-radius: 999px; }
+.auto-switch[aria-checked="true"] .switch { background: var(--accent); }
+.auto-switch[aria-checked="true"] .switch::after { transform: translateX(16px); }
+.auto-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+.auto-chip { font-size: 12.5px; padding: 3px 10px; border-radius: 99px; background: var(--bg); border: 1px solid var(--border); color: var(--text-2); }
+.auto-meta { font-size: 13px; color: var(--text-3); margin: 0 0 12px; }
+.auto-buttons { display: flex; flex-wrap: wrap; gap: 6px; }
+.auto-log { margin-top: 12px; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--border); background: var(--bg); display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+.auto-log-line { font: 12.5px/1.55 var(--mono); color: var(--text-2); white-space: pre-wrap; word-break: break-word; }
+.auto-log .btn { margin-top: 4px; }
+.auto-h { font-size: 15px; font-weight: 600; margin: 0 0 12px; }
+.auto-starters { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; max-width: 760px; margin-bottom: 24px; }
+.auto-starter { display: flex; flex-direction: column; gap: 4px; padding: 12px 14px; border-radius: 14px; border: 1px solid var(--border); background: var(--surface); text-align: left; font: inherit; color: inherit; cursor: pointer; transition: border-color 0.15s, transform 0.1s; }
+.auto-starter:hover { border-color: var(--border-strong); }
+.auto-starter:active { transform: scale(0.99); }
+.auto-starter b { font-size: 14px; font-weight: 600; }
+.auto-starter span { font-size: 13px; color: var(--text-3); line-height: 1.4; }
+
+/* The editor */
+.auto-editor { max-width: 760px; }
+.auto-named { display: flex; flex-direction: column; gap: 6px; margin-bottom: 22px; }
+.auto-named span, .auto-label { font-size: 12.5px; font-weight: 500; color: var(--text-3); }
+.auto-editor input[type="text"], .auto-editor input[type="number"], .auto-editor input[type="time"], .auto-editor input[type="search"], .auto-editor select, .auto-editor textarea, .auto-lib input[type="search"] {
+  font: 14px var(--sans); color: var(--text); background: var(--bg); border: 1px solid var(--border-strong); border-radius: 10px; padding: 8px 11px; outline: 0; min-width: 0; }
+.auto-editor input:focus, .auto-editor select:focus, .auto-editor textarea:focus, .auto-lib input:focus { border-color: var(--accent); }
+.auto-named input { font-size: 16px; padding: 10px 12px; }
+.auto-editor textarea { resize: vertical; width: 100%; line-height: 1.45; }
+.auto-section { margin-bottom: 26px; }
+.auto-section > h2 { font-size: 17px; font-weight: 650; margin: 0 0 4px; letter-spacing: -0.01em; }
+.auto-section > p { font-size: 13px; color: var(--text-3); margin: 0 0 12px; line-height: 1.45; }
+.auto-stack { display: flex; flex-direction: column; gap: 10px; align-items: stretch; border-radius: 14px; }
+.auto-stack.drop-end { box-shadow: inset 0 -3px 0 var(--accent); }
+.auto-block { --c: var(--text-2); position: relative; padding: 10px 12px 12px; border-radius: 16px; border: 1px solid color-mix(in srgb, var(--c) 32%, var(--border)); background: color-mix(in srgb, var(--c) 7%, var(--surface)); transition: opacity 0.15s, box-shadow 0.15s; }
+.auto-block.dragging { opacity: 0.4; }
+.auto-block.drop-before { box-shadow: 0 -4px 0 -1px var(--accent); }
+.auto-head { display: flex; align-items: center; gap: 9px; min-height: 30px; }
+.auto-grip { display: grid; place-items: center; width: 18px; height: 26px; color: var(--text-3); cursor: grab; flex: none; touch-action: none; }
+.auto-grip:active { cursor: grabbing; }
+.auto-grip svg { width: 14px; height: 14px; }
+.auto-ic { flex: none; width: 28px; height: 28px; display: grid; place-items: center; border-radius: 8px; background: var(--c); color: #fff; }
+.auto-ic svg { width: 15px; height: 15px; }
+.auto-title { font-size: 14px; font-weight: 600; min-width: 0; }
+.auto-tools { margin-left: auto; display: flex; gap: 2px; flex: none; }
+.auto-tool { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 8px; color: var(--text-3); }
+.auto-tool:hover { background: var(--hover); color: var(--text); }
+.auto-tool svg { width: 15px; height: 15px; }
+.auto-fields { display: flex; flex-wrap: wrap; gap: 10px 12px; margin-top: 10px; }
+.auto-field { display: flex; flex-direction: column; gap: 5px; min-width: 140px; flex: 1 1 160px; }
+.auto-field.wide { flex-basis: 100%; }
+.auto-field.check { flex-direction: row; align-items: center; gap: 8px; flex: 0 1 auto; min-width: 0; }
+.auto-field.check input { width: 16px; height: 16px; accent-color: var(--accent); }
+.auto-help { font-size: 12px; color: var(--text-3); line-height: 1.4; }
+.auto-why { font-size: 12.5px; color: var(--del); margin: 8px 0 0; }
+.auto-days { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.auto-day { width: 32px; height: 32px; border-radius: 50%; border: 1px solid var(--border-strong); font-size: 13px; font-weight: 600; color: var(--text-2); background: var(--bg); }
+.auto-day[aria-pressed="true"] { background: var(--c); border-color: var(--c); color: #fff; }
+.auto-days-hint { font-size: 12.5px; color: var(--text-3); margin-left: 4px; }
+.auto-match { margin-left: 4px; padding: 5px 9px !important; font-size: 13px !important; }
+.auto-conds { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
+.auto-cond { padding: 8px 10px 10px; border-radius: 12px; }
+.auto-not { font-size: 12px; font-weight: 600; padding: 3px 9px; border-radius: 99px; border: 1px solid var(--border-strong); color: var(--text-3); margin-right: 2px; }
+.auto-not[aria-pressed="true"] { background: var(--text); color: var(--bg); border-color: var(--text); }
+.auto-lane { margin-top: 12px; padding-left: 14px; border-left: 2px solid color-mix(in srgb, var(--c) 40%, transparent); display: flex; flex-direction: column; gap: 8px; }
+.auto-lane-name { font-size: 12.5px; font-weight: 600; color: var(--text-2); }
+.auto-add { display: inline-flex; align-self: flex-start; align-items: center; gap: 6px; padding: 7px 12px; border-radius: 10px; border: 1px dashed var(--border-strong); font-size: 13px; color: var(--text-2); }
+.auto-add:hover { color: var(--text); border-color: var(--text-3); background: var(--hover); }
+.auto-add svg { width: 14px; height: 14px; }
+.auto-on { max-width: 760px; margin-bottom: 18px; text-align: left; width: 100%; }
+.auto-error { color: var(--del); font-size: 13.5px; margin: 0 0 12px; }
+.auto-foot { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 30px; }
+.auto-block.g-time { --c: #3b82f6; }
+.auto-block.g-flash, .auto-tile.g-flash { --c: #f97316; }
+.auto-block.g-network, .auto-tile.g-network { --c: #14b8a6; }
+.auto-block.g-device, .auto-tile.g-device { --c: #64748b; }
+.auto-block.g-home, .auto-tile.g-home { --c: #eab308; }
+.auto-block.g-messages, .auto-tile.g-messages { --c: #22c55e; }
+.auto-block.g-apps, .auto-tile.g-apps { --c: #8b5cf6; }
+.auto-block.g-logic, .auto-tile.g-logic { --c: #6366f1; }
+.auto-block.g-extensions, .auto-tile.g-extensions { --c: #ec4899; }
+.auto-tile.g-time { --c: #3b82f6; }
+
+/* The library */
+.auto-shade { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; padding: 20px; background: rgba(0, 0, 0, 0.32); animation: fade 0.15s both; }
+.auto-lib { width: min(640px, 100%); max-height: min(78vh, 720px); display: flex; flex-direction: column; gap: 12px; padding: 16px; border-radius: 20px; background: var(--bg); border: 1px solid var(--border); box-shadow: 0 24px 60px rgba(0, 0, 0, 0.3); }
+.auto-lib-head { display: flex; align-items: center; gap: 8px; }
+.auto-lib-head b { font-size: 16px; font-weight: 650; }
+.auto-lib-head .auto-tool { margin-left: auto; }
+.auto-lib input[type="search"] { width: 100%; }
+.auto-lib-body { overflow: auto; display: flex; flex-direction: column; gap: 10px; padding-bottom: 4px; }
+.auto-lib-group { font-size: 12.5px; font-weight: 600; color: var(--text-3); text-transform: uppercase; letter-spacing: 0.04em; margin: 6px 0 0; }
+.auto-lib-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 8px; }
+.auto-tile { --c: var(--text-2); display: flex; align-items: flex-start; gap: 10px; padding: 10px; border-radius: 14px; border: 1px solid var(--border); background: var(--surface); text-align: left; font: inherit; color: inherit; cursor: pointer; transition: border-color 0.15s; }
+.auto-tile:hover { border-color: color-mix(in srgb, var(--c) 55%, var(--border)); }
+.auto-tile.unavailable { opacity: 0.6; }
+.auto-tile-words { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.auto-tile-words b { font-size: 13.5px; font-weight: 600; }
+.auto-tile-words span { font-size: 12px; color: var(--text-3); line-height: 1.35; }
+
 .flow-stack { margin-bottom: 22px; }
 .flow-stack .flow-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 4px 2px 10px; }
 .flow-stack .flow-head .team-loose { margin: 0; }
@@ -5450,6 +5559,7 @@ html.mac-app:not(.mac-full) #board .board-top { min-height: calc(var(--title-bar
     <div id="spark-roster" aria-label="Your sparks"></div>
     <button class="side-row" id="extensions-btn" data-tip="Extensions"></button>
     <div id="ext-side"></div>
+    <button class="side-row" id="automations-btn" data-tip="Automations: triggers, ifs and steps"></button>
     <button class="side-row" id="devices-btn" data-tip="Devices: connect an iPhone, a watch, a robot, a TV"></button>
     <button class="side-row in-more" id="side-more" data-tip="More" aria-haspopup="menu"></button>
     </div>
@@ -5683,6 +5793,9 @@ const ICON = {
   thumbUp: '<path d="M7 10v12"/><path d="M15 5.88 14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2a3.13 3.13 0 0 1 3 3.88Z"/>',
   thumbDown: '<path d="M17 14V2"/><path d="M9 18.12 10 14H4.17a2 2 0 0 1-1.92-2.56l2.33-8A2 2 0 0 1 6.5 2H20a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-2.76a2 2 0 0 0-1.79 1.11L12 22a3.13 3.13 0 0 1-3-3.88Z"/>',
   play: '<path d="M8 5.5v13a1 1 0 0 0 1.5.86l10.5-6.5a1 1 0 0 0 0-1.72L9.5 4.64A1 1 0 0 0 8 5.5Z" fill="currentColor" stroke="none"/>',
+  bulb: '<path d="M9 18h6M10 21h4"/><path d="M12 3a6 6 0 0 0-3.6 10.8c.7.5 1.1 1.3 1.1 2.2h5c0-.9.4-1.7 1.1-2.2A6 6 0 0 0 12 3Z"/>',
+  grip: '<circle cx="9" cy="6" r="1.3" fill="currentColor" stroke="none"/><circle cx="15" cy="6" r="1.3" fill="currentColor" stroke="none"/><circle cx="9" cy="12" r="1.3" fill="currentColor" stroke="none"/><circle cx="15" cy="12" r="1.3" fill="currentColor" stroke="none"/><circle cx="9" cy="18" r="1.3" fill="currentColor" stroke="none"/><circle cx="15" cy="18" r="1.3" fill="currentColor" stroke="none"/>',
+  list: '<path d="M8 6h13M8 12h13M8 18h13M3.5 6h.01M3.5 12h.01M3.5 18h.01"/>',
   pause: '<rect x="6.5" y="5" width="4" height="14" rx="1" fill="currentColor" stroke="none"/><rect x="13.5" y="5" width="4" height="14" rx="1" fill="currentColor" stroke="none"/>',
   music: '<path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/>',
   loop: '<path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/>',
@@ -5966,7 +6079,7 @@ function routeTo(path) {
   } else if ((m = path.match(/^\/extensions(?:\/(store|installed))?\/?$/))) {
     view = "extensions";
     extensionsTab = m[1] === "store" ? "store" : "installed";
-  } else if ((m = path.match(/^\/(projects|sparks|extensions|devices|made)\/?$/))) {
+  } else if ((m = path.match(/^\/(projects|sparks|extensions|devices|made|automations)\/?$/))) {
     view = m[1];
   } else if (/^\/briefing\/?$/.test(path)) {
     // The briefing, over a new chat: it opens once the page is in.
@@ -11444,11 +11557,11 @@ function drawPage() {
   document.body.classList.toggle("page-projects", view === "projects");
   document.body.classList.toggle("page-project", view === "project");
   document.body.classList.toggle("page-settings", view === "settings");
-  document.body.classList.toggle("page-tool", view === "skills" || view === "sparks" || view === "extensions" || view === "devices" || view === "made" || view === "inbox");
+  document.body.classList.toggle("page-tool", view === "skills" || view === "sparks" || view === "extensions" || view === "devices" || view === "made" || view === "automations" || view === "inbox");
   messagesEl.textContent = "";
   streamNode = null;
   $("#crumb").hidden = true;
-  const pages = { projects: drawProjects, settings: drawSettings, skills: drawSkillsPage, sparks: drawSparksPage, extensions: drawExtensionsPage, devices: drawDevicesPage, made: drawMadePage, inbox: drawInboxPage };
+  const pages = { projects: drawProjects, settings: drawSettings, skills: drawSkillsPage, sparks: drawSparksPage, extensions: drawExtensionsPage, devices: drawDevicesPage, made: drawMadePage, automations: drawAutomationsPage, inbox: drawInboxPage };
   (pages[view] || drawProject)();
   renderPending();
   renderBtw();
@@ -13851,6 +13964,493 @@ async function checkInbox() {
 }
 setTimeout(checkInbox, 3000);
 setInterval(checkInbox, 60000);
+
+// Automations: when something happens, Flash runs steps made of blocks:
+// actions, ifs, waits and repeats. Triggers, conditions and actions come
+// from Flash ("automation-catalog"), extensions' own among them, so the
+// editor draws whatever kinds there are from their fields.
+let autoDraft = null;     // the automation open in the editor; null shows the list
+let autoCatalog = null;   // the kinds there are, and the templates
+let autoShown = "";       // the automation whose last run is open
+let autoDragging = null;  // the block being dragged: { list, i }
+const AUTO_DAYS = [["sun", "S", "Sunday"], ["mon", "M", "Monday"], ["tue", "T", "Tuesday"], ["wed", "W", "Wednesday"],
+  ["thu", "T", "Thursday"], ["fri", "F", "Friday"], ["sat", "S", "Saturday"]];
+const AUTO_UNITS = [["seconds", "seconds"], ["minutes", "minutes"], ["hours", "hours"]];
+const AUTO_LOGIC = [
+  { name: "if", title: "If", about: "Do some steps only when something is true, and others when it isn't.", icon: "branch", make: () => ({ kind: "if", match: "all", conditions: [], then: [], else: [] }) },
+  { name: "wait", title: "Wait", about: "Pause before the next step.", icon: "clock", make: () => ({ kind: "wait", amount: 1, unit: "minutes" }) },
+  { name: "repeat", title: "Repeat", about: "Do the steps inside a number of times.", icon: "retry", make: () => ({ kind: "repeat", times: 3, blocks: [] }) },
+  { name: "stop", title: "Stop this run", about: "End here, skipping every step after it.", icon: "stop", make: () => ({ kind: "stop" }) },
+];
+
+async function autoKinds(fresh) {
+  if (!autoCatalog || fresh) autoCatalog = await command("automation-catalog");
+  return autoCatalog;
+}
+const autoKind = (table, name) => (autoCatalog?.[table] || []).find((k) => k.name === name);
+const autoTint = (group) => "g-" + String(group || "logic").toLowerCase().replace(/[^a-z]+/g, "");
+const autoIcon = (name) => icon(ICON[name] ? name : "bolt");
+function autoDefaults(kind) {
+  const values = {};
+  for (const f of kind.fields || []) values[f.id] = f.default ?? (f.type === "switch" ? false : f.type === "days" ? [] : "");
+  return values;
+}
+function autoRedraw() {
+  const y = logEl.scrollTop;
+  drawPage();
+  logEl.scrollTop = y;
+}
+function autoEdit(automation) {
+  autoDraft = structuredClone(automation);
+  autoDraft.triggers ||= [];
+  autoDraft.blocks ||= [];
+  autoKinds().then(() => (view === "automations" ? drawPage() : showPage("automations"))).catch(showFailure);
+}
+function autoWhen(seconds) {
+  const d = new Date(seconds * 1000);
+  const today = new Date();
+  const tomorrow = new Date(Date.now() + 86400000);
+  const time = d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+  if (d.toDateString() === today.toDateString()) return `today at ${time}`;
+  if (d.toDateString() === tomorrow.toDateString()) return `tomorrow at ${time}`;
+  return `${d.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" })} at ${time}`;
+}
+
+function drawAutomationsPage() {
+  if (autoDraft) return drawAutomationEditor();
+  toolPage("Automations", async (body) => {
+    body.appendChild(el("p", "page-sub", "When something happens, Flash does the steps you set, with ifs, waits and repeats. Build them from blocks."));
+    const bar = body.appendChild(el("div", "auto-bar"));
+    const make = bar.appendChild(el("button", "btn primary with-icon", `${icon("plus")}<span>New automation</span>`));
+    make.type = "button";
+    make.onclick = () => autoEdit({ name: "", on: true, triggers: [], blocks: [] });
+    const list = body.appendChild(el("div", "auto-list"));
+    let found;
+    try { [found] = await Promise.all([command("automations"), autoKinds(true)]); }
+    catch (error) { list.appendChild(el("p", "page-empty", esc(error.message))); return; }
+    if (autoDraft) return;
+    const every = found.automations || [];
+    if (!every.length) list.appendChild(el("p", "page-empty", "No automations yet. Make one from blocks, or start from a template below."));
+    for (const [i, a] of every.entries()) list.appendChild(autoCard(a, i));
+    body.appendChild(el("h2", "auto-h", "Start from a template"));
+    const starters = body.appendChild(el("div", "auto-starters"));
+    for (const t of autoCatalog.templates || []) {
+      const b = starters.appendChild(el("button", "auto-starter", `<b></b><span></span>`));
+      b.type = "button";
+      b.querySelector("b").textContent = t.title;
+      b.querySelector("span").textContent = t.about;
+      b.onclick = () => autoEdit(t.automation);
+    }
+  });
+}
+
+function autoCard(a, i) {
+  const card = el("div", "auto-card" + (a.on ? "" : " off"));
+  card.style.setProperty("--i", i);
+  const top = card.appendChild(el("div", "auto-top"));
+  top.appendChild(el("b", "auto-name")).textContent = a.name;
+  const last = (a.runs || [])[0];
+  const state = a.running ? "running" : last?.state;
+  if (state) {
+    const chip = top.appendChild(el("span", "auto-state"));
+    chip.dataset.state = state;
+    chip.textContent = { running: "Running", done: "Finished", failed: "Failed", stopped: "Stopped" }[state] || state;
+  }
+  const sw = top.appendChild(el("button", "auto-switch", `<span class="switch"></span>`));
+  sw.type = "button";
+  sw.setAttribute("role", "switch");
+  sw.setAttribute("aria-checked", String(!!a.on));
+  sw.setAttribute("aria-label", a.on ? `Turn ${a.name} off` : `Turn ${a.name} on`);
+  sw.dataset.tip = a.on ? "On" : "Off";
+  sw.onclick = async () => {
+    sw.disabled = true;
+    try { await command("automation-on", a.id, current, { on: !a.on }); toast(`${a.name} is ${a.on ? "off" : "on"}`); drawPage(); }
+    catch (error) { showFailure(error); sw.disabled = false; }
+  };
+  const chips = card.appendChild(el("div", "auto-chips"));
+  for (const words of a.trigger_words?.length ? a.trigger_words : ["Run by hand"]) chips.appendChild(el("span", "auto-chip")).textContent = words;
+  const meta = [];
+  if (a.running) meta.push("Running now");
+  else if (a.on && a.next) meta.push(`Next ${autoWhen(a.next)}`);
+  if (!a.on) meta.push("Off, so nothing starts it");
+  if (last) meta.push(`Last ran ${ago(last.at)}${last.why ? `, ${last.why}` : ""}`);
+  if (meta.length) card.appendChild(el("p", "auto-meta")).textContent = meta.join(" · ");
+  const buttons = card.appendChild(el("div", "auto-buttons"));
+  const btn = (label, ic, fn, cls = "") => {
+    const b = buttons.appendChild(el("button", `btn small with-icon ${cls}`.trim(), `${icon(ic)}<span>${label}</span>`));
+    b.type = "button";
+    b.onclick = () => fn(b);
+    return b;
+  };
+  const act = async (b, name, said) => {
+    b.disabled = true;
+    try { await command(name, a.id, current); if (said) toast(said); drawPage(); }
+    catch (error) { showFailure(error); b.disabled = false; }
+  };
+  if (a.running) btn("Stop", "stop", (b) => act(b, "automation-stop", `${a.name} stopped`));
+  else btn("Run now", "play", (b) => act(b, "automation-run", `${a.name} started`), "primary");
+  btn("Edit", "edit", () => autoEdit(a));
+  if (last) btn(autoShown === a.id ? "Hide last run" : "Last run", "list", () => { autoShown = autoShown === a.id ? "" : a.id; autoRedraw(); });
+  btn("Delete", "trash", async (b) => {
+    if (!(await confirmPop(b, { title: `Delete ${a.name}?`, text: "It stops for good, and its runs go with it.", yes: "Delete" }))) return;
+    act(b, "automation-delete", `${a.name} deleted`);
+  });
+  if (last && autoShown === a.id) {
+    const log = card.appendChild(el("div", "auto-log"));
+    for (const line of last.log?.length ? last.log : ["Nothing to show."]) log.appendChild(el("div", "auto-log-line")).textContent = line;
+    if (last.chat) {
+      const open = log.appendChild(el("button", "btn small with-icon", `${icon("chat")}<span>Open its chat</span>`));
+      open.type = "button";
+      open.onclick = () => switchTo(last.chat);
+    }
+  }
+  return card;
+}
+
+// The editor: When (triggers) and Do (blocks), each block a card with
+// its fields inline, ifs with their two lanes, steps moved by dragging
+// the handle or with the arrows.
+function drawAutomationEditor() {
+  const a = autoDraft;
+  toolPage(a.id ? "Edit automation" : "New automation", (body) => {
+    body.classList.add("auto-editor");
+    const named = body.appendChild(el("label", "auto-named", `<span>Name</span><input type="text" maxlength="80" placeholder="Tunnel during work hours">`));
+    const name = named.querySelector("input");
+    name.value = a.name || "";
+    name.oninput = () => { a.name = name.value; };
+
+    const when = body.appendChild(autoSection("When", "Any one of these starts it. With none, it runs only when you press Run now."));
+    const triggers = when.appendChild(el("div", "auto-stack"));
+    a.triggers.forEach((t, i) => triggers.appendChild(autoTrigger(t, i)));
+    when.appendChild(autoAdd("Add a trigger", () => autoPick("triggers", (made) => { a.triggers.push(made); autoRedraw(); })));
+
+    const steps = body.appendChild(autoSection("Do", "Steps run top to bottom. In any text, {trigger.name} puts in what started it, and {time} or {date} the time now."));
+    steps.appendChild(autoBlocks(a.blocks, 0));
+
+    const on = body.appendChild(el("button", "auto-on setting-row", `<span class="what"><b>On</b><span>Off keeps it, but nothing starts it until you turn it on.</span></span><span class="switch"></span>`));
+    on.type = "button";
+    on.setAttribute("role", "switch");
+    on.setAttribute("aria-checked", String(a.on !== false));
+    on.onclick = () => { a.on = a.on === false; on.setAttribute("aria-checked", String(a.on)); };
+
+    const error = body.appendChild(el("p", "auto-error"));
+    error.hidden = true;
+    const foot = body.appendChild(el("div", "auto-foot"));
+    const save = foot.appendChild(el("button", "btn primary", "Save"));
+    save.type = "button";
+    save.onclick = async () => {
+      save.disabled = true;
+      error.hidden = true;
+      try {
+        const sent = { name: a.name || "", on: a.on !== false, triggers: a.triggers, blocks: a.blocks };
+        const got = await command("automation-save", a.id || "", current, { automation: sent });
+        toast(`${got.automation.name} saved`);
+        autoDraft = null;
+        drawPage();
+      } catch (e) {
+        error.textContent = e.message || String(e);
+        error.hidden = false;
+        save.disabled = false;
+      }
+    };
+    const cancel = foot.appendChild(el("button", "btn", "Cancel"));
+    cancel.type = "button";
+    cancel.onclick = () => { autoDraft = null; drawPage(); };
+  });
+}
+
+function autoSection(title, about) {
+  const part = el("section", "auto-section", `<h2></h2><p></p>`);
+  part.querySelector("h2").textContent = title;
+  part.querySelector("p").textContent = about;
+  return part;
+}
+function autoAdd(label, fn) {
+  const b = el("button", "auto-add", `${icon("plus")}<span></span>`);
+  b.type = "button";
+  b.querySelector("span").textContent = label;
+  b.onclick = fn;
+  return b;
+}
+function autoTool(ic, tip, fn) {
+  const b = el("button", "auto-tool", icon(ic));
+  b.type = "button";
+  b.setAttribute("aria-label", tip);
+  b.dataset.tip = tip;
+  b.onclick = (e) => { e.stopPropagation(); fn(); };
+  return b;
+}
+// A block's card: its tint, icon and title, the tools on its right.
+function autoShell(title, ic, group, tools) {
+  const node = el("div", `auto-block ${autoTint(group)}`);
+  const head = node.appendChild(el("div", "auto-head"));
+  head.appendChild(el("span", "auto-ic", autoIcon(ic)));
+  head.appendChild(el("b", "auto-title")).textContent = title;
+  const right = head.appendChild(el("span", "auto-tools"));
+  for (const t of tools) right.appendChild(t);
+  return node;
+}
+function autoWhy(node, kind) {
+  if (!kind) node.appendChild(el("p", "auto-why", "Whatever added this isn't installed now, so it can't run."));
+  else if (kind.available) node.appendChild(el("p", "auto-why")).textContent = kind.available;
+}
+
+function autoTrigger(t, i) {
+  const kind = autoKind("triggers", t.kind);
+  const node = autoShell(kind?.title || t.kind, kind?.icon, kind?.group, [
+    autoTool("x", "Remove this trigger", () => { autoDraft.triggers.splice(i, 1); autoRedraw(); })]);
+  autoWhy(node, kind);
+  if (kind?.fields?.length) autoFields(node.appendChild(el("div", "auto-fields")), kind, t.with ||= {});
+  return node;
+}
+
+function autoBlocks(list, depth) {
+  const stack = el("div", "auto-stack");
+  list.forEach((_, i) => stack.appendChild(autoBlock(list, i, depth)));
+  stack.appendChild(autoAdd(depth ? "Add a step here" : "Add a step", () => autoPick("actions", (made) => { list.push(made); autoRedraw(); })));
+  // Dropping a dragged block: before the block under the pointer, or at
+  // the end. The innermost list takes it.
+  const spot = (e) => {
+    const kids = [...stack.children].filter((n) => n.classList.contains("auto-block"));
+    const at = kids.findIndex((n) => { const r = n.getBoundingClientRect(); return e.clientY < r.top + r.height / 2; });
+    return at < 0 ? kids.length : at;
+  };
+  const clear = () => { for (const n of document.querySelectorAll(".drop-before, .drop-end")) n.classList.remove("drop-before", "drop-end"); };
+  stack.ondragover = (e) => {
+    if (!autoDragging || autoInside(autoDragging.list[autoDragging.i], list)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    clear();
+    const at = spot(e);
+    const kids = [...stack.children].filter((n) => n.classList.contains("auto-block"));
+    (kids[at] || stack).classList.add(kids[at] ? "drop-before" : "drop-end");
+  };
+  stack.ondragleave = (e) => { if (!stack.contains(e.relatedTarget)) clear(); };
+  stack.ondrop = (e) => {
+    if (!autoDragging || autoInside(autoDragging.list[autoDragging.i], list)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    clear();
+    const { list: from, i } = autoDragging;
+    let at = spot(e);
+    const [moved] = from.splice(i, 1);
+    if (from === list && at > i) at -= 1;
+    list.splice(at, 0, moved);
+    autoDragging = null;
+    autoRedraw();
+  };
+  return stack;
+}
+// Whether LIST is BLOCK's own or inside it: a block can't go into itself.
+function autoInside(block, list) {
+  for (const lane of [block.then, block.else, block.blocks]) {
+    if (!Array.isArray(lane)) continue;
+    if (lane === list) return true;
+    if (lane.some((b) => autoInside(b, list))) return true;
+  }
+  return false;
+}
+
+function autoBlock(list, i, depth) {
+  const b = list[i];
+  const tools = [
+    autoTool("up", "Move up", () => { if (i > 0) { [list[i - 1], list[i]] = [list[i], list[i - 1]]; autoRedraw(); } }),
+    autoTool("down", "Move down", () => { if (i < list.length - 1) { [list[i + 1], list[i]] = [list[i], list[i + 1]]; autoRedraw(); } }),
+    autoTool("copy", "Duplicate", () => { list.splice(i + 1, 0, structuredClone(b)); autoRedraw(); }),
+    autoTool("trash", "Remove this step", () => { list.splice(i, 1); autoRedraw(); }),
+  ];
+  let node;
+  if (b.kind === "action") {
+    const kind = autoKind("actions", b.action);
+    node = autoShell(kind?.title || b.action, kind?.icon, kind?.group, tools);
+    autoWhy(node, kind);
+    if (kind?.fields?.length) autoFields(node.appendChild(el("div", "auto-fields")), kind, b.with ||= {});
+  } else if (b.kind === "if") {
+    node = autoShell("If", "branch", "logic", tools);
+    node.classList.add("auto-if");
+    const match = el("select", "auto-match", `<option value="all">all of these are true</option><option value="any">any of these is true</option>`);
+    match.value = b.match === "any" ? "any" : "all";
+    match.onchange = () => { b.match = match.value; };
+    node.querySelector(".auto-title").after(match);
+    const conds = node.appendChild(el("div", "auto-conds"));
+    b.conditions ||= [];
+    b.conditions.forEach((c, ci) => conds.appendChild(autoCondition(b.conditions, ci)));
+    conds.appendChild(autoAdd("Add a condition", () => autoPick("conditions", (made) => { b.conditions.push(made); autoRedraw(); })));
+    for (const [lane, label] of [["then", "Then"], ["else", "Otherwise"]]) {
+      b[lane] ||= [];
+      const part = node.appendChild(el("div", "auto-lane", `<span class="auto-lane-name"></span>`));
+      part.querySelector(".auto-lane-name").textContent = label;
+      part.appendChild(autoBlocks(b[lane], depth + 1));
+    }
+  } else if (b.kind === "wait") {
+    node = autoShell("Wait", "clock", "logic", tools);
+    const fields = node.appendChild(el("div", "auto-fields"));
+    autoFields(fields, { fields: [
+      { id: "amount", label: "For", type: "number", low: 0, default: 1 },
+      { id: "unit", label: "Unit", type: "select", options: AUTO_UNITS.map(([value, label]) => ({ value, label })), default: "minutes" },
+    ] }, b);
+  } else if (b.kind === "repeat") {
+    node = autoShell("Repeat", "retry", "logic", tools);
+    node.classList.add("auto-if");
+    autoFields(node.appendChild(el("div", "auto-fields")), { fields: [{ id: "times", label: "Times", type: "number", low: 1, high: 500, default: 3 }] }, b);
+    b.blocks ||= [];
+    const part = node.appendChild(el("div", "auto-lane", `<span class="auto-lane-name">Each time</span>`));
+    part.appendChild(autoBlocks(b.blocks, depth + 1));
+  } else {
+    node = autoShell("Stop this run", "stop", "logic", tools);
+  }
+  // Dragged by its handle only, so its fields still select text.
+  const grip = el("span", "auto-grip", icon("grip"));
+  grip.dataset.tip = "Drag to move";
+  node.querySelector(".auto-head").prepend(grip);
+  grip.onpointerdown = () => { node.draggable = true; };
+  node.ondragstart = (e) => {
+    e.stopPropagation();
+    autoDragging = { list, i };
+    e.dataTransfer.effectAllowed = "move";
+    e.dataTransfer.setData("text/plain", "block");
+    requestAnimationFrame(() => node.classList.add("dragging"));
+  };
+  node.ondragend = () => { node.draggable = false; node.classList.remove("dragging"); autoDragging = null; for (const n of document.querySelectorAll(".drop-before, .drop-end")) n.classList.remove("drop-before", "drop-end"); };
+  return node;
+}
+
+function autoCondition(list, i) {
+  const c = list[i];
+  const kind = autoKind("conditions", c.kind);
+  const not = el("button", "auto-not", "Not");
+  not.type = "button";
+  not.setAttribute("aria-pressed", String(!!c.not));
+  not.dataset.tip = "Flip it: true when this isn't";
+  not.onclick = () => { c.not = !c.not; not.setAttribute("aria-pressed", String(c.not)); };
+  const node = autoShell(kind?.title || c.kind, kind?.icon, kind?.group, [not, autoTool("x", "Remove this condition", () => { list.splice(i, 1); autoRedraw(); })]);
+  node.classList.add("auto-cond");
+  autoWhy(node, kind);
+  if (kind?.fields?.length) autoFields(node.appendChild(el("div", "auto-fields")), kind, c.with ||= {});
+  return node;
+}
+
+// A kind's fields, inline, each writing straight into VALUES.
+function autoFields(box, kind, values) {
+  for (const f of kind.fields || []) {
+    if (!(f.id in values)) values[f.id] = f.default ?? (f.type === "switch" ? false : f.type === "days" ? [] : "");
+    const wide = f.type === "long" || f.type === "days";
+    const field = box.appendChild(el(f.type === "days" ? "div" : "label", `auto-field${wide ? " wide" : ""}${f.type === "switch" ? " check" : ""}`, `<span class="auto-label"></span>`));
+    field.querySelector(".auto-label").textContent = f.label;
+    let input;
+    if (f.type === "long") {
+      input = el("textarea");
+      input.rows = 2;
+      input.value = values[f.id] ?? "";
+      input.oninput = () => { values[f.id] = input.value; };
+    } else if (f.type === "number") {
+      input = el("input");
+      input.type = "number";
+      if (f.low != null) input.min = f.low;
+      if (f.high != null) input.max = f.high;
+      input.value = values[f.id] ?? "";
+      input.oninput = () => { values[f.id] = input.value === "" ? "" : Number(input.value); };
+    } else if (f.type === "select") {
+      input = el("select");
+      for (const o of f.options || []) {
+        const option = input.appendChild(el("option"));
+        option.value = o.value;
+        option.textContent = o.label;
+      }
+      const now = String(values[f.id] ?? "");
+      if ((f.options || []).some((o) => String(o.value) === now)) input.value = now;
+      else if (f.options?.length) values[f.id] = input.value = String(f.options[0].value);
+      input.onchange = () => { values[f.id] = input.value; };
+    } else if (f.type === "switch") {
+      input = el("input");
+      input.type = "checkbox";
+      input.checked = !!values[f.id];
+      input.onchange = () => { values[f.id] = input.checked; };
+    } else if (f.type === "time") {
+      input = el("input");
+      input.type = "time";
+      input.value = values[f.id] || "";
+      input.oninput = () => { values[f.id] = input.value; };
+    } else if (f.type === "days") {
+      input = el("div", "auto-days");
+      if (!Array.isArray(values[f.id])) values[f.id] = [];
+      const hint = el("span", "auto-days-hint");
+      const draw = () => { hint.textContent = values[f.id].length ? "" : "Every day"; };
+      for (const [day, letter, full] of AUTO_DAYS) {
+        const d = input.appendChild(el("button", "auto-day"));
+        d.type = "button";
+        d.textContent = letter;
+        d.setAttribute("aria-label", full);
+        d.setAttribute("aria-pressed", String(values[f.id].includes(day)));
+        d.onclick = () => {
+          const days = new Set(values[f.id]);
+          if (days.has(day)) days.delete(day); else days.add(day);
+          values[f.id] = AUTO_DAYS.map(([x]) => x).filter((x) => days.has(x));
+          d.setAttribute("aria-pressed", String(days.has(day)));
+          draw();
+        };
+      }
+      input.appendChild(hint);
+      draw();
+    } else {
+      input = el("input");
+      input.type = "text";
+      input.value = values[f.id] ?? "";
+      input.oninput = () => { values[f.id] = input.value; };
+    }
+    if (f.placeholder && "placeholder" in input) input.placeholder = f.placeholder;
+    field.appendChild(input);
+    if (f.help) field.appendChild(el("small", "auto-help")).textContent = f.help;
+  }
+}
+
+// The library: every kind of trigger, condition or step, by group, to
+// search and pick from.
+function autoPick(table, done) {
+  const shade = document.body.appendChild(el("div", "auto-shade"));
+  const box = shade.appendChild(el("div", "auto-lib"));
+  box.setAttribute("role", "dialog");
+  const title = { triggers: "Add a trigger", conditions: "Add a condition", actions: "Add a step" }[table];
+  box.setAttribute("aria-label", title);
+  box.innerHTML = `<div class="auto-lib-head"><b></b></div><input type="search" class="auto-lib-search" placeholder="Search"><div class="auto-lib-body"></div>`;
+  box.querySelector("b").textContent = title;
+  const shut = () => { shade.remove(); document.removeEventListener("keydown", keys, true); };
+  const keys = (e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); shut(); } };
+  document.addEventListener("keydown", keys, true);
+  box.querySelector(".auto-lib-head").appendChild(autoTool("x", "Close", shut));
+  shade.onclick = (e) => { if (e.target === shade) shut(); };
+  const items = [];
+  if (table === "actions") for (const l of AUTO_LOGIC) items.push({ ...l, group: "Logic" });
+  for (const k of autoCatalog[table] || []) items.push({ ...k, make: () => table === "actions"
+    ? { kind: "action", action: k.name, with: autoDefaults(k) }
+    : table === "conditions" ? { kind: k.name, with: autoDefaults(k), not: false } : { kind: k.name, with: autoDefaults(k) } });
+  const order = [...(table === "actions" ? ["Logic"] : []), ...(autoCatalog.groups || [])];
+  const search = box.querySelector(".auto-lib-search");
+  const list = box.querySelector(".auto-lib-body");
+  const draw = () => {
+    const q = search.value.trim().toLowerCase();
+    list.textContent = "";
+    const shown = items.filter((k) => !q || `${k.title} ${k.about} ${k.group}`.toLowerCase().includes(q));
+    if (!shown.length) list.appendChild(el("p", "page-empty", "Nothing matches."));
+    for (const group of [...new Set([...order, ...shown.map((k) => k.group)])]) {
+      const these = shown.filter((k) => k.group === group);
+      if (!these.length) continue;
+      list.appendChild(el("h3", "auto-lib-group")).textContent = group;
+      const grid = list.appendChild(el("div", "auto-lib-grid"));
+      for (const k of these) {
+        const tile = grid.appendChild(el("button", `auto-tile ${autoTint(k.group)}`, `<span class="auto-ic">${autoIcon(k.icon)}</span><span class="auto-tile-words"><b></b><span></span></span>`));
+        tile.type = "button";
+        tile.querySelector("b").textContent = k.title;
+        tile.querySelector(".auto-tile-words span").textContent = k.available || k.about;
+        if (k.available) tile.classList.add("unavailable");
+        tile.onclick = () => { shut(); done(k.make()); };
+      }
+    }
+  };
+  search.oninput = draw;
+  draw();
+  search.focus();
+}
 
 const drawMadePage = () => toolPage("Made", async (body) => {
   body.appendChild(el("p", "page-sub", "Everything Flash made, in every chat. Each one opens in the chat that made it, and stays editable there."));
@@ -22076,6 +22676,7 @@ function markSide() {
   $("#sparks-btn").classList.toggle("active", !panel && view === "sparks");
   $("#extensions-btn").classList.toggle("active", !panel && view === "extensions");
   $("#devices-btn").classList.toggle("active", !panel && view === "devices");
+  $("#automations-btn").classList.toggle("active", !panel && view === "automations");
   $("#settings-btn").classList.toggle("active", !panel && view === "settings");
   for (const row of document.querySelectorAll("#sidebar .ext-row[data-url]")) row.classList.toggle("active", row.dataset.url === panel);
 }
@@ -26112,6 +26713,7 @@ function apply(event) {
   if (event.type === "music") { onMusic(event); return; }
   if (event.type === "now-playing") { onNowPlaying(event); return; }
   if (event.type === "clock") { clockRefresh(); return; }
+  if (event.type === "automations") { if (view === "automations" && !autoDraft && !document.querySelector(".auto-shade") && !document.querySelector(".page")?.contains(document.activeElement)) autoRedraw(); return; }
   if (event.type === "whiteboard") { boardEvent(event); return; }
   if (event.type === "server-stopping") { setTimeout(serverStopped, 500); return; }
   if (event.type === "calendar") { const box = document.querySelector(".cal-box"); if (box) drawCalendarSettings(box); toast("Google Calendar is connected"); return; }
@@ -26459,7 +27061,7 @@ function refreshLite() {
     // Not while something on the page is being edited: redrawing it
     // would throw away what is half typed.
     const editing = messagesEl.contains(document.activeElement) && /TEXTAREA|INPUT/.test(document.activeElement.tagName);
-    if (!["chat", "settings", "skills", "sparks", "extensions", "made", "inbox"].includes(view) && !editing && $("#form").hidden) drawPage();
+    if (!["chat", "settings", "skills", "sparks", "extensions", "made", "automations", "inbox"].includes(view) && !editing && $("#form").hidden) drawPage();
     renderChats();
     renderInfo();
     renderSparkBtn();
@@ -32194,6 +32796,7 @@ const ACTIONS = [
   { label: "Brief me: Flash reads the briefing to you", keys: "", slash: "/brief", run: () => briefMe() },
   { label: "Skills", keys: "", slash: "/skills", run: () => showPage("skills") },
   { label: "Made: everything Flash made", keys: "", slash: "/made", run: () => showPage("made") },
+  { label: "Automations: when something happens, do steps", keys: "", slash: "/automations", run: () => showPage("automations") },
   { label: "Inbox: approvals and reports from background work", keys: "", slash: "/inbox", run: () => showPage("inbox") },
   { label: "Sparks", keys: "", slash: "/sparks", run: () => showPage("sparks") },
   { label: "Background", keys: "", slash: "/background", run: () => showSettings("general") },
@@ -33105,6 +33708,7 @@ $("#skills-btn").onclick = () => showPage("skills");
 $("#sparks-btn").onclick = () => showPage("sparks");
 $("#extensions-btn").onclick = () => showPage("extensions");
 $("#devices-btn").onclick = () => showPage("devices");
+$("#automations-btn").onclick = () => showPage("automations");
 $("#crumb").onclick = () => { const c = chats.get(current); const id = c ? c.project : viewProject; if (id) openProject(id, "back"); };
 $("#title").onclick = rename;
 $("#keys-btn").onclick = () => openHelp();
@@ -33267,6 +33871,7 @@ $("#sidebar").addEventListener("scroll", rosterMore, { passive: true });
 addEventListener("resize", rosterMore);
 $("#extensions-btn").innerHTML = icon("puzzle") + "<span>Extensions</span><span class=\"new-dot\" hidden aria-label=\"Updates out\"></span>";
 $("#devices-btn").innerHTML = icon("monitor") + "<span>Devices</span>";
+$("#automations-btn").innerHTML = icon("bolt") + "<span>Automations</span>";
 
 // ---------------------------------------------------------------------------
 // The rows under New chat, in the order the user put them, and any of them
@@ -33275,7 +33880,7 @@ $("#devices-btn").innerHTML = icon("monitor") + "<span>Devices</span>";
 // Kept for this browser. A spark list and the extensions' rows go with
 // the row they belong to.
 const SIDE_ROWS = [["search-btn", "Search"], ["briefing-btn", "Briefing"], ["projects-btn", "Projects"], ["made-btn", "Made"],
-  ["skills-btn", "Skills"], ["sparks-btn", "Sparks"], ["extensions-btn", "Extensions"], ["devices-btn", "Devices"]];
+  ["skills-btn", "Skills"], ["sparks-btn", "Sparks"], ["extensions-btn", "Extensions"], ["automations-btn", "Automations"], ["devices-btn", "Devices"]];
 // Rows in the More menu until you move them out: the ones most people open now and then, not every day.
 const SIDE_TUCKED = new Set(["made-btn", "skills-btn", "extensions-btn"]);
 const SIDE_WITH = { "sparks-btn": "spark-roster", "extensions-btn": "ext-side" };

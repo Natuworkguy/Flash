@@ -976,6 +976,64 @@ Placing a call asks the user first, every time, autonomous mode or not
 (UltraAuto aside), showing who and the engine's `label`. The steps after
 it on the same call do not ask again.
 
+### Automations
+
+Automations (the Automations page) start on a trigger and run blocks:
+actions, ifs with conditions, waits and repeats. An extension can add
+triggers, conditions and actions of its own, which show in the editor's
+library under Extensions, named `<extension>.<name>`:
+
+```json
+"automations": {
+  "triggers": [
+    {"name": "pressed", "title": "Button pressed",
+     "fields": [{"id": "button", "type": "select",
+                 "options": ["a", {"value": "b", "label": "Button B"}]}]},
+    {"name": "door", "title": "Door opens", "run": ["python", "./door.py"],
+     "every": 30}],
+  "conditions": [
+    {"name": "busy", "title": "I'm busy", "run": ["python", "./busy.py"]}],
+  "actions": [
+    {"name": "light", "title": "Light up", "run": ["python", "./light.py"],
+     "fields": [{"id": "colour", "label": "Colour", "default": "red"}],
+     "timeout": 30}]
+}
+```
+
+Each has a `name` (lowercase letters, digits, `-` and `_`), and may
+have a `title`, an `about` line and `fields`, which the editor draws
+inline. A field has an `id`, a `type` (`text`, `long`, `number`,
+`select`, `switch`, `time` or `days`), and may have `label`,
+`placeholder`, `help`, `default`, `min` and `max`; a `select` needs
+`options`, each a value or `{"value", "label"}`.
+
+Flash runs `run` with one JSON object on stdin, `{"with": {...the
+fields' values...}, "trigger": {...what started the run...},
+"automation": "its name"}`, and reads the last JSON line it writes:
+
+| Kind | Answer |
+| --- | --- |
+| action | `{"ok": true, "said": "what it did"}` |
+| condition | `{"ok": true, "result": true}` |
+| trigger with `run` | `{"ok": true, "state": ...}`: Flash asks every `every` seconds (60 if left out, 5 at least), and the trigger fires each time `state` changes. The first answer only shows where things stand. |
+
+`{"ok": false, "error": "..."}` stops the run and says why. A trigger
+with no `run` is one the extension sends itself, when it happens: the
+`automation-event` command, with the trigger's full name as `arg` and
+what happened as `data`. A field given a value in the automation has to
+match what `data` says of it.
+
+```sh
+curl -s "$FLASH_WEB_URL/api/command" -H "X-Flash-Token: $FLASH_WEB_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"name": "automation-event", "arg": "lamp.pressed", "data": {"button": "b"}}'
+```
+
+Any program with Flash's token can send an event of any other name the
+same way: it starts automations with the "Event from an app" trigger for
+that name. In an action's text, `{trigger.button}` puts in what `data`
+said.
+
 ### Jingles
 
 An extension can bring its own sounds for alarms and timers. They show
