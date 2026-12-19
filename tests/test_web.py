@@ -608,6 +608,43 @@ def request(srv, method, path, body=None, headers=None, token=True):
     return response.status, data
 
 
+def test_web_voice_uses_remote_speech_only_when_enabled(server, monkeypatch):
+    from flash import remote_speech
+
+    monkeypatch.setenv("FLASH_REMOTE_STT", "1")
+    monkeypatch.setenv("FLASH_REMOTE_TTS", "1")
+    clips, lines = [], []
+
+    def hear(pcm):
+        clips.append(pcm)
+        return "A plain test.", ""
+
+    def say(text):
+        lines.append(text)
+        return b"audio", ""
+
+    monkeypatch.setattr(remote_speech, "transcribe", hear)
+    monkeypatch.setattr(remote_speech, "synthesize", say)
+    status, body = request(server, "POST", "/api/command",
+                           {"name": "voice-status"})
+    assert status == 200
+    ready = json.loads(body)
+    assert ready["ready"] and ready["remote_stt"] and ready["remote_tts"]
+    assert ready["missing"] == []
+    status, body = request(server, "POST", "/api/voice/live",
+                           {"data": "AAA=", "id": "early"})
+    assert status == 200 and json.loads(body)["off"]
+    assert not clips
+    status, body = request(server, "POST", "/api/voice/hear",
+                           {"data": "AAA="})
+    assert status == 200 and json.loads(body)["text"] == "A plain test."
+    assert clips == [b"\0\0"]
+    status, body = request(server, "POST", "/api/voice/say",
+                           {"text": "A plain reply."})
+    assert status == 200 and json.loads(body)["audio"] == "YXVkaW8="
+    assert lines == ["A plain reply."]
+
+
 class TestLocks:
     def test_no_token_no_entry(self, server):
         assert request(server, "GET", "/", token=False)[0] == 403
