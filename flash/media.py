@@ -299,6 +299,18 @@ def airplay_devices() -> list[str]:
     return [s.strip() for s in said.split(",") if s.strip()]
 
 
+def music_devices(kind: str) -> list[str]:
+    """Names in Music's AirPlay list belonging to a local output kind."""
+    if not on_mac() or kind not in ("computer", "Bluetooth device"):
+        return []
+    with contextlib.suppress(Exception):
+        said = _osa(
+            'tell application "Music" to get name of every AirPlay device '
+            f'whose kind is {kind}')
+        return [s.strip() for s in said.split(",") if s.strip()]
+    return []
+
+
 def _match(name: str, names: list[str]) -> Optional[str]:
     want = _words(name)
     for n in names:
@@ -317,11 +329,12 @@ def set_airplay(names: list[str]) -> str:
     have = airplay_devices()
     picked = []
     for n in names:
-        m = _match(n, have) or (
-            _match("computer", have)
-            if _words(n) in (["this", "mac"], ["here"], ["mac"])
-            else None
-        )
+        m = _match(n, have)
+        if m is None and _words(n) in (
+                ["computer"], ["this", "computer"], ["this", "mac"],
+                ["here"], ["mac"]):
+            m = next((name for name in music_devices("computer")
+                      if name in have), None)
         if m is None:
             raise MediaError(
                 f"No AirPlay speaker called {n!r}. The Mac sees: "

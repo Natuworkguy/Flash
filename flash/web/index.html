@@ -2533,7 +2533,19 @@ body:has(#call-elsewhere:not([hidden])) #own-music { top: 64px; }
 #own-music .om-menu button:hover { background: var(--surface-2, var(--bg)); }
 #own-music .om-menu button svg { width: 14px; height: 14px; color: var(--accent); flex: none; }
 #own-music .om-menu button .om-tick { width: 14px; flex: none; }
-@media (max-width: 560px) { #own-music .om-vol { display: none; } #own-music .om-keys .om-prev { display: none; } }
+body.voice-on #music-bar { margin-top: 8px; }
+#own-music .om-keys .icon-btn:not(.om-play) { color: var(--text-2); }
+#own-music .om-keys .icon-btn:not(.om-play):is(:hover, :focus-visible) { color: var(--text); }
+@media (max-width: 560px) {
+  #own-music:not(.om-pill) { grid-template-columns: 36px minmax(0, 1fr); }
+  #own-music:not(.om-pill) .om-art { grid-row: auto; width: 36px; height: 36px; }
+  #own-music .om-keys, #own-music .om-row { grid-column: 1 / -1; }
+  #own-music .om-row { flex-wrap: wrap; gap: 8px; }
+  #own-music .om-seek { flex-basis: 126px; }
+  #own-music .om-vol input { width: 48px; }
+  #own-music .om-out > button { max-width: 130px; }
+  #own-music.om-pill .om-keys { grid-column: auto; }
+}
 .other-keeper .auto-takeover { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--text-3); cursor: pointer; }
 .email-form .field > span i { font-style: normal; color: var(--text-3); font-weight: 400; }
 .email-form-title { font-size: 14px; font-weight: 600; margin: 0 0 12px; }
@@ -5548,10 +5560,10 @@ html.mac-app:not(.mac-full) #board .board-top { min-height: calc(var(--title-bar
           <button type="button" class="icon-btn voice-board" data-tip="Whiteboard" aria-label="Whiteboard"></button>
           <button type="button" class="icon-btn voice-end" data-tip="End voice mode" data-keys="Esc" aria-label="End voice mode"></button>
         </div>
-        <div class="shell"><div class="glow" aria-hidden="true"></div>
-        <div id="timer-bar" hidden aria-label="Timers and alarms" aria-live="polite"></div>
         <div id="music-bar" hidden aria-label="Music"><span class="music-art"><span id="music-frame"></span></span><span class="music-what"><b class="music-title"></b><small class="music-said">Flash's player</small></span><button type="button" class="icon-btn music-toggle" aria-label="Pause"></button><input type="range" class="music-volume" min="0" max="100" value="70" aria-label="Volume"><button type="button" class="icon-btn music-close" aria-label="Stop"></button></div>
         <div id="own-music" hidden role="region" aria-label="Now playing"><span class="om-art"></span><span class="om-words"><b class="om-title"></b><small class="om-sub"></small></span><span class="om-keys"><button type="button" class="icon-btn om-prev" aria-label="Previous" data-tip="Previous"></button><button type="button" class="icon-btn om-play" aria-label="Pause"></button><button type="button" class="icon-btn om-next" aria-label="Next" data-tip="Next"></button><button type="button" class="icon-btn om-like" aria-label="Like this song" data-tip="Like this song"></button><button type="button" class="icon-btn om-fold" aria-label="Make it small" data-tip="Make it small"></button><button type="button" class="icon-btn om-close" aria-label="Stop" data-tip="Stop"></button></span><span class="om-row"><span class="om-seek"><span class="om-at">0:00</span><input type="range" class="om-bar" min="0" max="100" step="1" value="0" aria-label="Where in the song"><span class="om-len">0:00</span></span><span class="om-live" hidden>Live</span><span class="om-vol"><span class="om-vol-icon"></span><input type="range" min="0" max="100" value="70" aria-label="Volume"></span><span class="om-out"><button type="button" aria-haspopup="menu" aria-label="Play on"></button><span class="om-menu" role="menu" hidden></span></span></span></div>
+        <div class="shell"><div class="glow" aria-hidden="true"></div>
+        <div id="timer-bar" hidden aria-label="Timers and alarms" aria-live="polite"></div>
         <div id="board-bar" hidden aria-label="Whiteboard"></div>
         <form id="composer" autocomplete="off">
           <div id="tray" hidden aria-label="Attached"></div>
@@ -5685,6 +5697,9 @@ const ICON = {
   play: '<path d="M8 5.5v13a1 1 0 0 0 1.5.86l10.5-6.5a1 1 0 0 0 0-1.72L9.5 4.64A1 1 0 0 0 8 5.5Z" fill="currentColor" stroke="none"/>',
   pause: '<rect x="6.5" y="5" width="4" height="14" rx="1" fill="currentColor" stroke="none"/><rect x="13.5" y="5" width="4" height="14" rx="1" fill="currentColor" stroke="none"/>',
   music: '<path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/>',
+  previous: '<path d="M7 5.5v13"/><path d="M18 5.5v13L9 12z"/>',
+  next: '<path d="M17 5.5v13"/><path d="M6 5.5v13L15 12z"/>',
+  heart: '<path d="M12 20s-7-4.4-9-9.2C1.6 7.4 3.8 4 7.2 4c2 0 3.6 1.1 4.8 2.9C13.2 5.1 14.8 4 16.8 4c3.4 0 5.6 3.4 4.2 6.8C19 15.6 12 20 12 20z"/>',
   loop: '<path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/>',
   volume: '<path d="M11 5 6 9H2v6h4l5 4V5Z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/>',
   halt: '<rect x="6.5" y="6.5" width="11" height="11" rx="2" fill="currentColor" stroke="none"/>',
@@ -25835,7 +25850,7 @@ function ownMusicHere() {
 function drawOwnMusicOut() {
   const out = $("#own-music .om-out > button"), here = ownMusicHere();
   const label = ownMusic.outputs.find((o) => o.id === here)?.label || ownMusic.now.where || "This computer";
-  out.innerHTML = `${icon("speaker")}<span></span>${icon("chevron-down")}`;
+  out.innerHTML = `${icon("volume")}<span></span>${icon("chevDown")}`;
   out.querySelector("span").textContent = label;
 }
 
@@ -25870,8 +25885,9 @@ function reducedMotion() { return matchMedia("(prefers-reduced-motion: reduce)")
 // Cards at the top (the player, a call elsewhere) sit over the chat box,
 // whatever the sidebar does.
 function placeTopCards() {
-  const box = $("#composer"), main = document.querySelector("main");
-  const r = box && box.offsetWidth ? box.getBoundingClientRect() : main?.getBoundingClientRect();
+  const box = $("#composer").offsetWidth ? $("#composer") : $("#voice");
+  const main = document.querySelector("main");
+  const r = box.offsetWidth ? box.getBoundingClientRect() : main?.getBoundingClientRect();
   if (!r) return;
   const room = main ? main.getBoundingClientRect().width : innerWidth;
   document.documentElement.style.setProperty("--top-x", `${Math.round(r.left + r.width / 2)}px`);
@@ -25917,11 +25933,11 @@ function watchOwnMusic() {
   bar.querySelector(".om-prev").innerHTML = icon("previous");
   bar.querySelector(".om-next").innerHTML = icon("next");
   bar.querySelector(".om-close").innerHTML = icon("x");
-  bar.querySelector(".om-vol-icon").innerHTML = icon("speaker");
+  bar.querySelector(".om-vol-icon").innerHTML = icon("volume");
   bar.querySelector(".om-prev").onclick = () => ownMusicDo("previous");
   bar.querySelector(".om-next").onclick = () => ownMusicDo("next");
   bar.querySelector(".om-play").onclick = () => ownMusicDo(ownMusic.now.paused ? "resume" : "pause");
-  bar.querySelector(".om-fold").innerHTML = icon("chevron-up");
+  bar.querySelector(".om-fold").innerHTML = icon("chevUp");
   bar.querySelector(".om-like").innerHTML = icon("heart");
   bar.querySelector(".om-like").onclick = async (e) => {
     e.stopPropagation();

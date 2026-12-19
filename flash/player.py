@@ -639,10 +639,14 @@ def outputs() -> list[dict]:
         from . import media
 
         with contextlib.suppress(Exception):
-            for name in media.airplay_devices():
-                if name.lower() != "computer":
+            names = media.airplay_devices()
+            local = set(media.music_devices("computer"))
+            bluetooth = set(media.music_devices("Bluetooth device"))
+            for name in names:
+                if name.lower() != "computer" and name not in local:
+                    kind = "Bluetooth" if name in bluetooth else "AirPlay"
                     out.append({"id": f"airplay:{name}",
-                                "label": f"{name} (AirPlay)"})
+                                "label": f"{name} ({kind})"})
     return out
 
 

@@ -40,11 +40,36 @@ def test_youtube_is_found_by_search(monkeypatch):
     import ddgs
 
     monkeypatch.setattr(ddgs, "DDGS", Fake)
-    found = music.find_youtube("a song")
+    found = music.find_youtube("the song")
     assert found == {"id": "dQw4w9WgXcQ", "title": "The song",
                      "url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ"}
     assert music.find_youtube("https://youtu.be/dQw4w9WgXcQ")["id"] == \
         "dQw4w9WgXcQ"
+
+
+def test_matching_checks_title_and_requested_version(monkeypatch):
+    wrong = {"content": "https://youtu.be/abcdefghijk",
+             "title": "forgive me (Slowed Down)"}
+    original = {"content": "https://youtu.be/abcdefghijl",
+                "title": "It's Just a Burning Memory"}
+    correct = {"content": "https://youtu.be/abcdefghijm",
+               "title": "The Caretaker - It's just a burning memory (Slowed + Reverb)"}
+    batches = iter([[correct, wrong], [wrong, original, correct]])
+
+    class Fake:
+        def videos(self, query, max_results=10):
+            return next(batches, [wrong, original])
+
+    import ddgs
+
+    monkeypatch.setattr(ddgs, "DDGS", Fake)
+    monkeypatch.setattr(music.time, "sleep", lambda s: None)
+    monkeypatch.setattr(player, "ytdlp", lambda: None)
+    query = "It’s Just a Burning Memory, slowed"
+    assert music.find_youtube(query)["id"] == "abcdefghijm"
+    assert music.find_youtube(query)["id"] == "abcdefghijm"
+    with pytest.raises(music.MusicError):
+        music.find_youtube(query)
 
 
 def test_it_plays_in_the_page_and_is_paused(monkeypatch):
@@ -190,7 +215,7 @@ def test_a_search_that_finds_nothing_is_tried_again(monkeypatch):
 
     monkeypatch.setattr(ddgs, "DDGS", Fake)
     monkeypatch.setattr(music.time, "sleep", lambda s: None)
-    assert music.find_youtube("Scenes by Hippo Campus")["id"] == \
+    assert music.find_youtube("The Song")["id"] == \
         "dQw4w9WgXcQ"
     assert len(calls) == 2
 
@@ -215,8 +240,8 @@ def test_simpler_words_then_youtube_itself(monkeypatch):
     assert seen[-1] == "scenes youtube"
 
     def ran(cmd, **kw):
-        return subprocess.CompletedProcess(cmd, 0, "dQw4w9WgXcQ\nScenes\n",
-                                           "")
+        return subprocess.CompletedProcess(
+            cmd, 0, '{"id":"dQw4w9WgXcQ","title":"Scenes"}\n', "")
 
     monkeypatch.setattr(player, "ytdlp", lambda: ["yt-dlp"])
     monkeypatch.setattr(music.subprocess, "run", ran)
@@ -239,7 +264,8 @@ def test_any_casing_finds_the_same_song(monkeypatch):
         def videos(self, query, max_results=10):
             seen.append(query)
             return [{"content": "https://www.youtube.com/watch?v="
-                                "dQw4w9WgXcQ", "title": "The song"}]
+                                "dQw4w9WgXcQ",
+                     "title": "Scenes from a Midnight Movie"}]
 
     import ddgs
 
@@ -263,7 +289,9 @@ def test_youtube_musics_own_song_search_comes_before_every_video(
     def ran(cmd, **kw):
         asked.append(cmd[-1])
         return subprocess.CompletedProcess(
-            cmd, 0, "dQw4w9WgXcQ\nScenes from a Midnight Movie\n", "")
+            cmd, 0, '{"id":"abcdefghijk","title":"Wrong track"}\n'
+            '{"id":"dQw4w9WgXcQ","title":"Scenes from a Midnight Movie"}\n',
+            "")
 
     monkeypatch.setattr(ddgs, "DDGS", Fake)
     monkeypatch.setattr(music.time, "sleep", lambda s: None)

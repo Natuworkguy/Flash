@@ -201,6 +201,7 @@ def test_the_default_place_is_kept_by_flash(bot, monkeypatch, tmp_path):
     monkeypatch.setattr(player, "find", lambda q, s="": {
         "title": q, "src": "/m/a.mp3"})
     assert music.default_service() == "pandora"
+    page_prefs.put("music-service", "youtube")
     assert tools.play_music("tune").startswith("Playing tune on Desk Bot.")
 
 
@@ -432,7 +433,7 @@ def test_asked_on_a_phone_it_plays_on_the_computer_and_says_where_else(
     said = tools.play_music("a song", "youtube")
     assert played == ["computer"]
     assert "Nathan's iPhone can't play music itself" in said
-    assert "Desk Bot or Kitchen Bot" in said
+    assert "Desk Bot" in said and "Kitchen Bot" in said
     # A place set in Settings is still where it goes.
     page_prefs.put("music-out", "device:r2")
     played.clear()
@@ -452,7 +453,12 @@ def test_airplay_speakers_are_places_too(bot, monkeypatch, tmp_path):
     monkeypatch.setattr(player.sys, "platform", "darwin")
     monkeypatch.setattr(media, "on_mac", lambda: True)
     monkeypatch.setattr(media, "airplay_devices",
-                        lambda: ["Computer", "Kitchen HomePod"])
+                        lambda: ["Bedroom Mac", "Kitchen HomePod", "QC Ultra"])
+    monkeypatch.setattr(media, "music_devices", lambda kind: (
+        ["Bedroom Mac"] if kind == "computer" else ["QC Ultra"]))
+    assert {"id": "airplay:QC Ultra",
+            "label": "QC Ultra (Bluetooth)"} in player.outputs()
+    assert not any(o["id"] == "airplay:Bedroom Mac" for o in player.outputs())
     assert {"id": "airplay:Kitchen HomePod",
             "label": "Kitchen HomePod (AirPlay)"} in player.outputs()
     monkeypatch.setattr(player, "find", lambda q, s="": {
@@ -609,7 +615,8 @@ def test_at_a_songs_end_the_next_one_plays_in_the_same_place(
     player.play({"title": "First", "src": "/m/first.mp3",
                  "id": "aaaaaaaaaaa"}, "device", "kitchen")
     player.finished(player._now["key"], True)
-    assert _wait_for(lambda: player._now.get("title") == "After")
+    assert _wait_for(lambda: any(e["signal"] == "music" and
+                                 e["data"]["title"] == "After" for e in bot))
     assert player._now["device"] == "r2"
     music = [e for e in bot if e["signal"] == "music"]
     assert music[-1]["data"]["title"] == "After"  # the device shows it

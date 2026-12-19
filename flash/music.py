@@ -24,6 +24,7 @@ import subprocess  # nosec B404
 import sys
 import tempfile
 import time
+import unicodedata
 from pathlib import Path
 from typing import Any, Optional
 
@@ -81,23 +82,95 @@ def _simpler(query: str) -> list[str]:
     return out
 
 
-def _search_once(query: str) -> Optional[dict]:
-    """One search of the web's videos for QUERY on YouTube: the first
-    YouTube video, or None. Raises the search's own failure."""
+_SEARCH_LIMIT = 10
+_VERSIONS = {
+    "slow": r"\b(?:slow(?:ed|er)(?:\s+down)?|at half speed)\b",
+    "fast": r"\b(?:sped|speed|speeded)\s+up\b",
+    "reverb": r"\breverb\b",
+}
+_VERSION_TAIL = re.compile(
+    r"[\s(,\[, -]+(?:super\s+)?(?:" + "|".join(_VERSIONS.values()) +
+    r")(?:[\s+&,]+(?:" + "|".join(_VERSIONS.values()) +
+    r"))*(?:\s+(?:edit|ver\.?|version))?[\s)\]]*$", re.I)
+
+
+def _title_words(text: str) -> str:
+    text = unicodedata.normalize("NFKC", text).casefold()
+    return " ".join(re.findall(r"[^\W_]+", text.replace("’", "").replace(
+        "'", ""), re.UNICODE))
+
+
+def _phrase(phrase: str, words: str) -> bool:
+    return bool(phrase) and f" {phrase} " in f" {words} "
+
+
+def _wanted(query: str) -> tuple[str, str, set[str]]:
+    # Search can retry with fewer words, but relevance always uses the
+    # original request, including the artist and any requested version.
+    bare = re.sub(r"^(?:play|put on)\s+|\s+official (?:music )?video$",
+                  "", query.strip(), flags=re.I)
+    versions: set[str] = set()
+
+    def without_version(text: str) -> str:
+        tail = _VERSION_TAIL.search(text)
+        if tail is None:
+            return text
+        versions.update(key for key, pattern in _VERSIONS.items()
+                        if re.search(pattern, tail[0], re.I))
+        return text[:tail.start()].strip()
+
+    bare = without_version(bare)
+    title, by, artist = bare.casefold().rpartition(" by ")
+    if by and title and artist:
+        return _title_words(without_version(title)), _title_words(artist), versions
+    return _title_words(bare), "", versions
+
+
+def _pick(query: str, candidates) -> Optional[dict]:
+    wanted, artist, version = _wanted(query)
+    full = f"{wanted} by {artist}" if artist else wanted
+    best = None
+    best_score = 0
+    for video, item in candidates:
+        title = str(item.get("title") or "")
+        words = _title_words(title)
+        if not _phrase(wanted, words):
+            continue
+        if artist and not (_phrase(full, words) or any(
+                _phrase(artist, _title_words(str(item.get(key) or "")))
+                for key in ("title", "artist", "creator", "uploader", "channel",
+                            "publisher"))):
+            continue
+        remaining = f" {words} ".replace(f" {wanted} ", " ", 1)
+        variants = {key for key, pattern in _VERSIONS.items()
+                    if re.search(pattern, remaining)}
+        if not version <= variants:
+            continue
+        # An exact title is strongest; don't prefer an altered version unless
+        # requested. Use the source order only for equally relevant matches.
+        score = 1 + 2 * (words in (wanted, full)) + (version == variants)
+        if score > best_score:
+            best_score = score
+            best = {"id": video, "title": title,
+                    "url": f"https://www.youtube.com/watch?v={video}"}
+    return best
+
+
+def _search_once(query: str, original: str) -> Optional[dict]:
+    """One web video search, with candidates checked against ORIGINAL."""
 
     from ddgs import DDGS
 
-    results = DDGS().videos(f"{query} youtube", max_results=10)
-    for item in results or []:
-        link = str(item.get("content") or item.get("embed_url") or "")
-        video = youtube_id(link)
-        if video:
-            return {"id": video, "title": str(item.get("title") or query),
-                    "url": f"https://www.youtube.com/watch?v={video}"}
-    return None
+    results = DDGS().videos(f"{query} youtube", max_results=_SEARCH_LIMIT)
+    return _pick(original, (
+        (video, item) for item in results or []
+        if (video := youtube_id(str(item.get("content") or ""))
+            or youtube_id(str(item.get("embed_url") or "")))
+    ))
 
 
-def _search_ytdlp(query: str, songs: bool = False) -> Optional[dict]:
+def _search_ytdlp(query: str, original: str,
+                   songs: bool = False) -> Optional[dict]:
     """YouTube's own search, through yt-dlp, when it is there; with SONGS,
     YouTube Music's search for songs, which finds a song by its title
     better than a search of every video."""
@@ -110,19 +183,25 @@ def _search_ytdlp(query: str, songs: bool = False) -> Optional[dict]:
     if not tool:
         return None
     where = (f"https://music.youtube.com/search?q={quote(query)}#songs"
-             if songs else f"ytsearch1:{query}")
-    done = subprocess.run(  # nosec B603 -- yt-dlp, searching for words
-        [*tool, "--flat-playlist", "--playlist-items", "1", "--print", "id",
-         "--print", "title", where], capture_output=True, text=True,
+             if songs else f"ytsearch{_SEARCH_LIMIT}:{query}")
+    done = subprocess.run(  # nosec B603 -- the existing search tool
+        [*tool, "--flat-playlist", "--playlist-end", str(_SEARCH_LIMIT),
+         "--dump-json", where], capture_output=True, text=True,
         encoding="utf-8", errors="replace", timeout=TIMEOUT * 2, check=False)
-    lines = (done.stdout or "").strip().splitlines()
-    if done.returncode or len(lines) < 2 or not youtube_id(
-            f"https://youtu.be/{lines[0]}"):
+    if done.returncode:
         raise MusicError((done.stderr or "").strip().splitlines()[-1]
                          if (done.stderr or "").strip() else
-                         "YouTube's search answered nothing")
-    return {"id": lines[0], "title": lines[1] or query,
-            "url": f"https://www.youtube.com/watch?v={lines[0]}"}
+                         "The video search answered nothing")
+    candidates = []
+    for line in (done.stdout or "").splitlines():
+        try:
+            item = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(item, dict) and re.fullmatch(r"[\w-]{11}",
+                                                   str(item.get("id") or "")):
+            candidates.append((item["id"], item))
+    return _pick(original, candidates)
 
 
 # How many times the web search is tried before YouTube's own: it can say
@@ -144,7 +223,7 @@ def find_youtube(query: str) -> dict:
     for words in _simpler(query):
         for attempt in range(TRIES):
             try:
-                found = _search_once(words)
+                found = _search_once(words, query)
             except Exception as exc:  # noqa: BLE001 (its own failure)
                 found = None
                 said.append(str(exc) or type(exc).__name__)
@@ -154,7 +233,7 @@ def find_youtube(query: str) -> dict:
                 time.sleep(0.8)
         for songs in (True, False):
             try:
-                found = _search_ytdlp(words, songs)
+                found = _search_ytdlp(words, query, songs)
             except (MusicError, OSError, subprocess.SubprocessError) as exc:
                 found = None
                 said.append(str(exc))
