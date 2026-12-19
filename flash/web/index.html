@@ -12516,6 +12516,10 @@ function drawGeneral(body) {
   const mouseRow = el("button", "setting-row computer-use-mouse-row", `<span class="what"><b>Moving the mouse stops it</b><span>On, touching the mouse takes your computer back and stops the reply. Off, you can use the mouse while it works, and only the stop keys stop it.</span></span><span class="switch" aria-hidden="true"></span>`);
   mouseRow.type = "button";
   mouseRow.setAttribute("role", "switch");
+  // Keep working when locked: off unless turned on.
+  const lockedRow = el("button", "setting-row computer-use-locked-row", `<span class="what"><b>Keep working when locked</b><span>While Flash has your computer, the screen doesn’t sleep or lock by itself. A screen you lock yourself stays locked, and Flash goes on with what needs no screen.</span></span><span class="switch" aria-hidden="true"></span>`);
+  lockedRow.type = "button";
+  lockedRow.setAttribute("role", "switch");
   // Fast mode: off unless turned on, the plain way staying the default.
   const fastRow = el("button", "setting-row computer-use-fast-row", `<span class="what"><b>Fast mode</b><span>Several clicks and keys per step with one screenshot after them, and buttons and fields clicked by name, read from the app itself. Far fewer slow steps. Off, one action and one screenshot at a time.</span></span><span class="switch" aria-hidden="true"></span>`);
   fastRow.type = "button";
@@ -12537,6 +12541,8 @@ function drawGeneral(body) {
     humanRow.setAttribute("aria-checked", info.computer_use_human !== false && !info.computer_use_fast);
     const mouse = info.computer_use_mouse !== false;
     mouseRow.setAttribute("aria-checked", mouse);
+    lockedRow.hidden = !info.computer_use;
+    lockedRow.setAttribute("aria-checked", !!info.computer_use_locked);
     const stop = useWarn.querySelector(".use-stop");
     stop.textContent = "";
     stop.append("Press ");
@@ -12554,6 +12560,12 @@ function drawGeneral(body) {
     useRow.setAttribute("aria-checked", on);
     try { Object.assign(info, await command("computer-use-setting", on ? "on" : "off")); showUse(); }
     catch (error) { useRow.setAttribute("aria-checked", !on); showFailure(error); }
+  };
+  lockedRow.onclick = async () => {
+    const on = lockedRow.getAttribute("aria-checked") !== "true";
+    lockedRow.setAttribute("aria-checked", on);
+    try { Object.assign(info, await command("computer-use-locked", on ? "on" : "off")); showUse(); }
+    catch (error) { lockedRow.setAttribute("aria-checked", !on); showFailure(error); }
   };
   mouseRow.onclick = async () => {
     const on = mouseRow.getAttribute("aria-checked") !== "true";
@@ -12576,6 +12588,7 @@ function drawGeneral(body) {
     catch (error) { humanRow.setAttribute("aria-checked", !on); showFailure(error); }
   };
   body.appendChild(mouseRow);
+  body.appendChild(lockedRow);
   body.appendChild(humanRow);
   body.appendChild(fastRow);
   const appLists = computerAppLists();

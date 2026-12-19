@@ -949,6 +949,9 @@ GENERAL = Page("general", "General", [
         _switch("general.computer-use-mouse", "Stop when you move the "
                 "mouse", "Moving the mouse takes control back.",
                 "computer_use_mouse", "computer-use-mouse", default=True),
+        _switch("general.computer-use-locked", "Keep working when locked",
+                "While Flash has it, the screen doesn't lock by itself.",
+                "computer_use_locked", "computer-use-locked"),
         _switch("general.computer-use-human", "Move like a person",
                 "The pointer glides and typing has a rhythm.",
                 "computer_use_human", "computer-use-human", default=True,

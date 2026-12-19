@@ -135,6 +135,114 @@ def set_mouse_stops(on: bool) -> None:
     set_env_var(ENV_PATH, MOUSE_SETTING, os.environ[MOUSE_SETTING])
 
 
+# While locked: off unless turned on. On, the computer is kept from
+# sleeping its display and locking by itself while Flash has it, and a
+# screen step on a screen that is locked anyway says what still works.
+# Nothing gets past a lock screen: a Mac's and Windows' take no clicks
+# or keys from an app, and Flash never keeps or types the password.
+LOCKED_SETTING = "COMPUTER_USE_WHEN_LOCKED"
+# The steps that need the screen itself.
+_SCREEN_STEPS = ("screenshot",) + _POINTED + (
+    "type", "key", "scroll")
+
+
+def when_locked() -> bool:
+    from .notify import _saved
+
+    return _saved(LOCKED_SETTING).strip().lower() in (
+        "1", "on", "true", "yes")
+
+
+def set_when_locked(on: bool) -> None:
+    from .envfile import set_env_var
+    from .paths import ENV_PATH
+
+    os.environ[LOCKED_SETTING] = "1" if on else "0"
+    set_env_var(ENV_PATH, LOCKED_SETTING, os.environ[LOCKED_SETTING])
+    if on and _holder:
+        _hold_awake()
+    if not on:
+        _let_sleep()
+
+
+def screen_locked() -> bool:
+    """Whether the screen is locked now (False when this system will not
+    say)."""
+
+    from . import presence
+
+    try:
+        return bool(presence._readers()[1]())
+    except Exception:
+        return False
+
+
+LOCKED_STEP = (
+    "The screen is locked, so this step can't run: nothing sees or clicks "
+    "past a lock screen. Keep going with what needs no screen: commands, "
+    "files, opening apps and links, and scripting apps. If the screen is "
+    "needed, tell the user it waits for them to unlock it.")
+LOCKED_OFF = (
+    "The screen is locked, so this step can't run. Keep going with what "
+    "needs no screen, or tell the user. With Keep working when locked on "
+    "(Settings, Computer Use), Flash keeps the screen from locking by "
+    "itself while it works.")
+
+_awake: dict = {}
+
+
+def _hold_awake() -> None:
+    """Keep the display on, so the computer does not lock by itself, until
+    _let_sleep."""
+
+    if _awake.get("on"):
+        return
+    kind = system()
+    if kind == "mac" and shutil.which("caffeinate"):
+        with contextlib.suppress(OSError):
+            _awake["process"] = subprocess.Popen(  # nosec B603 B607
+                ["caffeinate", "-d", "-i", "-w", str(os.getpid())],
+                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL)
+    elif kind == "linux" and shutil.which("systemd-inhibit"):
+        with contextlib.suppress(OSError):
+            _awake["process"] = subprocess.Popen(  # nosec B603 B607
+                ["systemd-inhibit", "--what=idle", "--who=Flash",
+                 "--why=Flash is using the computer", "sleep", "infinity"],
+                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL)
+    elif kind == "windows":
+        stop = threading.Event()
+
+        def hold() -> None:
+            # Asked again and again from its own thread: the display and
+            # the system stay on while it runs, and not after.
+            with contextlib.suppress(Exception):
+                import ctypes
+
+                kernel = ctypes.windll.kernel32  # type: ignore[attr-defined]
+                while not stop.wait(0):
+                    kernel.SetThreadExecutionState(
+                        0x80000000 | 0x00000002 | 0x00000001)
+                    stop.wait(30)
+                kernel.SetThreadExecutionState(0x80000000)
+
+        _awake["stop"] = stop
+        threading.Thread(target=hold, name="awake-while-used",
+                         daemon=True).start()
+    _awake["on"] = True
+
+
+def _let_sleep() -> None:
+    process = _awake.pop("process", None)
+    if process is not None and process.poll() is None:
+        process.kill()
+    stop = _awake.pop("stop", None)
+    if stop is not None:
+        stop.set()
+    _awake.pop("on", None)
+
+
 def how_to_stop() -> str:
     """What takes the computer back, as said to the user."""
 
@@ -209,6 +317,8 @@ def take(owner: str, stop: Optional[Callable[[], None]] = None) -> None:
         _holder.update(owner=owner, stop=stop, at=time.monotonic(),
                        pointer=None)
     _watch()
+    if when_locked():
+        _hold_awake()
     # A glow around the screen while it is Flash's.
     screenglow.show(system())
 
@@ -224,6 +334,7 @@ def end(owner: Optional[str] = None) -> None:
 
 def _release() -> None:
     _holder.clear()
+    _let_sleep()
     screenglow.hide()
     process = _watching.pop("process", None)
     _watching.pop("thread", None)
@@ -385,6 +496,8 @@ def do(action: str, args: dict, owner: str) -> tuple[str, Optional[bytes]]:
         raise UseError(why)
     # Asleep since it was last used, or never used: woken first.
     woke = wake(force=action == "wake")
+    if action in _SCREEN_STEPS and screen_locked():
+        raise UseError(LOCKED_STEP if when_locked() else LOCKED_OFF)
     if action == "wait":
         seconds = min(MOST_WAIT, max(0.0, _number(args.get("seconds"), 1)))
         time.sleep(seconds)

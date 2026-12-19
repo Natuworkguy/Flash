@@ -3297,6 +3297,15 @@ def _computer_use_command(words: list[str]) -> None:
             "The mouse jumps straight to each point and text is typed at once.",  # noqa: E501
             style=DIM))
         return
+    if words[:1] == ["locked"] and words[1:] in (["on"], ["off"]):
+        computeruse.set_when_locked(words[1] == "on")
+        console.print(Text(
+            "While Flash has the computer, its screen doesn't sleep or lock "
+            "by itself. A screen locked by hand stays locked: Flash goes on "
+            "with what needs no screen."
+            if words[1] == "on" else
+            "The screen sleeps and locks as it always does.", style=DIM))
+        return
     if words[:1] == ["fast"] and words[1:] in (["on"], ["off"]):
         computeruse.set_fast(words[1] == "on")
         console.print(Text(
@@ -3308,8 +3317,8 @@ def _computer_use_command(words: list[str]) -> None:
         return
     if words and words not in (["on"], ["off"]):
         warn("Usage: /computer use [on|off], /computer use mouse "
-             "[on|off], /computer use human [on|off], or /computer use "
-             "fast [on|off]")
+             "[on|off], /computer use human [on|off], /computer use "
+             "locked [on|off], or /computer use fast [on|off]")
         return
     if words:
         try:
