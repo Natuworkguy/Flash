@@ -56,7 +56,7 @@ def _bluetooth_allowed():
         return None
 
 
-def _connected_here():
+def _connected_addresses():
     """Whether a supported pair is connected, from System Information, which
     uses no Bluetooth of this process's own; None when it can't tell."""
 
@@ -68,6 +68,7 @@ def _connected_here():
         found = json.loads(done.stdout)["SPBluetoothDataType"]
     except Exception:  # noqa: BLE001 -- unknown is said as unknown
         return None
+    addresses = set()
     for place in found if isinstance(found, list) else []:
         for entry in place.get("device_connected") or []:
             for about in (entry.values() if isinstance(entry, dict) else []):
@@ -78,9 +79,15 @@ def _connected_here():
                     product = int(str(about.get("device_productID", "")), 16)
                 except ValueError:
                     continue
-                if vendor == 0x05A7 and product in MODELS:
-                    return True
-    return False
+                if vendor in (0x05A7, 0x009E) and product in MODELS:
+                    address = about.get("device_address")
+                    addresses.add(address.lower().replace(":", "-") if address else "")
+    return addresses
+
+
+def _connected_here():
+    addresses = _connected_addresses()
+    return None if addresses is None else bool(addresses)
 
 
 def _device():
@@ -100,8 +107,11 @@ def _device():
         from IOBluetooth import IOBluetoothDevice
     except ImportError as exc:
         raise HeadphoneError("Bluetooth support is missing. Update Flash to install it.") from exc
-    devices = [d for d in (IOBluetoothDevice.pairedDevices() or [])
-               if d.vendorID() == 0x05A7 and d.productID() in MODELS and d.isConnected()]
+    connected = _connected_addresses() or set()
+    devices = list({d.addressString().lower().replace(":", "-"): d
+                    for d in (IOBluetoothDevice.pairedDevices() or [])
+                    if d.vendorID() in (0x05A7, 0x009E) and d.productID() in MODELS
+                    and (d.isConnected() or d.addressString().lower().replace(":", "-") in connected)}.values())
     if len(devices) > 1:
         raise HeadphoneError("Connect one supported pair of headphones at a time.")
     return devices[0] if devices else None
@@ -143,7 +153,7 @@ def _delegate_class():
 
         @objc.typedSelector(b"v@:@^vQ")
         def rfcommChannelData_data_length_(self, channel, data, length):
-            self.data.put(bytes(data.as_buffer(length)))
+            self.data.put(bytes(data[:length] if isinstance(data, bytes) else data.as_buffer(length)))
 
         def rfcommChannelClosed_(self, channel):
             self.closed = True
@@ -164,7 +174,7 @@ def _open_control(device, new_delegate, tick):
     # already have the service cached. Use a fresh delegate for each attempt.
     candidates = (primary, FALLBACK_CHANNELS.get(product, primary))
     for index, channel_id in enumerate(candidates):
-        if not device.isConnected():
+        if not device.isConnected() and device.addressString().lower().replace(":", "-") not in (_connected_addresses() or set()):
             raise HeadphoneError("The headphones disconnected. Reconnect them in Mac Bluetooth, then choose Check again.")
         delegate = new_delegate()
         status, channel = device.openRFCOMMChannelSync_withChannelID_delegate_(None, channel_id, delegate)

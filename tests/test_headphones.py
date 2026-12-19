@@ -94,10 +94,11 @@ def test_with_no_headphones_connected_bluetooth_is_never_touched(monkeypatch):
     assert headphones._device() is None
 
 
-def test_system_information_finds_a_supported_pair(monkeypatch):
+@pytest.mark.parametrize("vendor", ["0x05A7", "0x009E"])
+def test_system_information_finds_a_supported_pair(monkeypatch, vendor):
     said = {"SPBluetoothDataType": [{"device_connected": [
         {"Mouse": {"device_vendorID": "0x004C", "device_productID": "0x0269"}},
-        {"QC Ultra": {"device_vendorID": "0x05A7", "device_productID": "0x4082"}}]}]}
+        {"QC Ultra": {"device_vendorID": vendor, "device_productID": "0x4082"}}]}]}
 
     class Done:
         stdout = __import__("json").dumps(said)
@@ -109,6 +110,22 @@ def test_system_information_finds_a_supported_pair(monkeypatch):
     assert headphones._connected_here() is False
     Done.stdout = "not json"
     assert headphones._connected_here() is None
+
+
+def test_system_connected_address_overrides_stale_iobluetooth(monkeypatch):
+    from types import SimpleNamespace
+
+    device = SimpleNamespace(vendorID=lambda: 0x009E, productID=lambda: 0x4066,
+                             isConnected=lambda: False,
+                             addressString=lambda: "BC-87-FA-25-4C-CD")
+    monkeypatch.setattr(headphones.sys, "platform", "darwin")
+    monkeypatch.setattr(headphones, "_connected_here", lambda: True)
+    monkeypatch.setattr(headphones, "_connected_addresses",
+                        lambda: {"bc-87-fa-25-4c-cd"})
+    monkeypatch.setattr(headphones, "_bluetooth_allowed", lambda: True)
+    monkeypatch.setitem(sys.modules, "IOBluetooth", SimpleNamespace(
+        IOBluetoothDevice=SimpleNamespace(pairedDevices=lambda: [device, device])))
+    assert headphones._device() is device
 
 
 class FakeBose:
