@@ -150,6 +150,23 @@ summarizes it on demand.
 - The models live in `~/.flash/models`. Deleting that directory frees the
   space; the next `/voice on` downloads them again.
 
+### Voice effects mid-conversation
+
+In regular Flash desktop/browser voice mode, say **“Use a deep voice”**,
+**“Use a bright voice”**, **“Use a soft voice”**, or **“Use a robot voice”**.
+Flash changes how it reads the next replies, without picking a different
+installed speaker or asking the chat model. Say **“Reset your voice”** to
+return to the default, or **“Use your normal voice”** to stop model-chosen
+effects until you reset or leave voice mode. Your choice isn't saved.
+
+Flash can also vary individual lines by itself. For example, ask
+“Say one line in a robot voice, then one in a deep voice.” It modulates
+the current synthetic voice with pitch, timing, level, and (for the robot
+voice) a filtered pulse. This isn't voice cloning or a true whisper.
+Only the direct spoken controls are limited to regular desktop/browser
+voice chat; model cues are supported when the reply uses Flash's updated
+speech engine.
+
 ### Letting Flash talk on a call you are on (Google Meet)
 
 In UltraAuto, on a Mac with the loopback devices installed

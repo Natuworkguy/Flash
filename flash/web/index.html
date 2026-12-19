@@ -7371,7 +7371,7 @@ document.addEventListener("submit", (e) => {
 const MATH_RE = /\uE000(\d+)\uE001/g;
 // A spoken reply's cues: a feeling ("[happy]") or a sound ("[laugh]"),
 // said in its voice and never shown (humanvoice.py has the list). "[ warm ]" is one too.
-const CUE_RE = /\[\s*(happy|excited|playful|warm|curious|surprised|thoughtful|calm|serious|sorry|sad|laugh|chuckle|sigh|breath|hm|gasp)\s*\][ \t]*/gi;
+const CUE_RE = /\[\s*(happy|excited|playful|warm|curious|surprised|thoughtful|calm|serious|sorry|sad|normalvoice|deepvoice|brightvoice|softvoice|robotvoice|laugh|chuckle|sigh|breath|hm|gasp)\s*\][ \t]*/gi;
 // A cue for a device an installed extension drives, "[bot:love]": hidden, and passed on with the
 // line when voice mode speaks through that device, which acts on it as it says the line.
 const DEVICE_CUE_RE = /\[([a-z][a-z0-9_]{0,40}):([a-z][a-z0-9_-]{0,40})\][ \t]*/gi;
@@ -23723,6 +23723,8 @@ function quickPrepare(spark = "") {
 }
 // LINE said now, quietly by GAIN, if it is made: nothing waits on it.
 function quickSay(line, spark = "", gain = 1) {
+  // The small responses were cached without the current voice effect.
+  if (voice.effect && !spark) return 0;
   const audio = line && quickMade.get(`${spark}|${line}`);
   // Speaking through a device: its quick words are left out (they would come late, and out of turn).
   if (audio && audio.remote !== undefined) { quickMade.delete(`${spark}|${line}`); return 0; }
@@ -23788,7 +23790,7 @@ function endVoice() {
   stopCam();
   hideGuide();
   const team = voice.team;
-  Object.assign(voice, { ctx: null, stream: null, turn: null, tap: null, source: null, played: null, analyser: null, state: "", team: null });
+  Object.assign(voice, { ctx: null, stream: null, turn: null, tap: null, source: null, played: null, analyser: null, state: "", team: null, effect: "" });
   $("#voice").hidden = true;
   document.body.classList.remove("voice-on");
   updateSend();
@@ -23973,6 +23975,27 @@ async function waitForResume() {
   }
 }
 
+const SESSION_VOICE_CUES = {
+  normal: "normalvoice", deep: "deepvoice", bright: "brightvoice",
+  soft: "softvoice", robot: "robotvoice",
+};
+
+function spokenVoiceEffect(text) {
+  const words = String(text || "").toLowerCase().replace(/[^a-z ]/g, " ")
+    .replace(/\s+/g, " ").trim().replace(/^please /, "").replace(/ please$/, "");
+  if (words === "reset your voice" || words === "go back to your normal voice") return "";
+  const match = words.match(/^(?:switch to|use|try) (?:a |your |the )?(normal|deep|bright|soft|robot|robotic) voice$/);
+  if (!match) return null;
+  return match[1] === "robotic" ? "robot" : match[1];
+}
+
+function withSessionVoice(line, effect) {
+  if (!Object.hasOwn(SESSION_VOICE_CUES, effect)) return line;
+  // The first delivery cue in a sentence wins. The user's session
+  // choice takes precedence over a one-line performance by the model.
+  return `[${SESSION_VOICE_CUES[effect]}] ${line}`;
+}
+
 async function voiceLoop() {
   // A call has a loop of its own: the spark speaks first, "hold on" is
   // said to it, and it goes on with the chat closed.
@@ -24010,6 +24033,15 @@ async function voiceLoop() {
       continue;
     }
     if (heard.exit) { endVoice(); toast("Voice mode off"); return; }
+    const effect = voice.team ? null : spokenVoiceEffect(heard.text);
+    if (effect !== null) {
+      voice.effect = effect;
+      const note = effect ? `Using the ${effect} voice.` : "Voice effects reset.";
+      toast(note);
+      setVoice("speaking");
+      await sayLine(note);
+      continue;
+    }
     if (heard.pause) { if (!(await pausedUntilResume())) return; continue; }
     // Started with "Hey Flash": a ping says the request is in, words and
     // all, before the wait for its answer.
@@ -25056,6 +25088,7 @@ function playRemote(line) {
 // A line of speech, made on this computer, ready to play.
 // SPARK: a spark on a call, said in a voice of its own.
 function makeSpeech(line, ctx = voice.ctx, spark = "") {
+  if (voice.on && !spark && ctx === voice.ctx) line = withSessionVoice(line, voice.effect);
   // Through the device: it makes the speech itself, from the words.
   if (voice.on && voice.speaker && !spark && ctx === voice.ctx) return Promise.resolve({ remote: line });
   return api("/api/voice/say", { text: line, ...(spark ? { spark } : {}) }).then((r) => {

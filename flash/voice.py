@@ -2285,8 +2285,9 @@ def _pcm_chunks(voice, text: str, rate: int = 22050):
             piece = fit_for_voice(piece)
             for part in (_parts(piece) if whole else [piece]):
                 if part:
+                    raw = b"".join(_said(voice, part, settings))
                     yield humanvoice.louder(
-                        b"".join(_said(voice, part, settings)), how.gain)
+                        humanvoice.color_audio(raw, rate, mood), how.gain)
         if breath:
             yield b"\x00\x00" * int(rate * breath)
 
@@ -3084,11 +3085,14 @@ def pitch_of(text: str) -> int:
 
     from . import humanvoice
 
-    if not STYLES[voice_style()].feeling:
-        return 0
     first = next(iter(sentences(humanvoice.for_ear(text or ""))), "")
     mood, _pieces = humanvoice.pieces(first)
-    return humanvoice.delivery(mood, humanvoice.strip(first)).detune
+    feeling = bool(STYLES[voice_style()].feeling)
+    if not feeling and mood not in humanvoice.VOICE_EFFECTS:
+        return 0
+    return humanvoice.delivery(
+        mood, humanvoice.strip(first), vary=feeling,
+    ).detune
 
 
 def synthesize_line(text: str, speaker: str = "") -> tuple[bytes, str, int]:

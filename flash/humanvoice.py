@@ -34,6 +34,15 @@ class Mood:
     gain: float = 1.0
 
 
+VOICE_EFFECTS = {
+    "normalvoice": Mood(),
+    "deepvoice": Mood(1.12, -340, 0.93),
+    "brightvoice": Mood(0.91, 250, 0.96),
+    "softvoice": Mood(1.15, -45, 0.48),
+    "robotvoice": Mood(1.04, -110, 0.88),
+}
+
+
 MOODS = {
     "happy": Mood(0.97, 45, 1.05),
     "excited": Mood(0.92, 90, 1.12),
@@ -46,6 +55,7 @@ MOODS = {
     "serious": Mood(1.04, -35, 1.0),
     "sorry": Mood(1.08, -50, 0.88),
     "sad": Mood(1.12, -80, 0.82),
+    **VOICE_EFFECTS,
 }
 
 # Sounds, and how each is made when the voice has no way of its own to
@@ -294,10 +304,33 @@ def delivery(mood: str, text: str, vary: bool = True) -> Mood:
     variation on top."""
 
     base = MOODS.get(mood, Mood())
+    if mood == "normalvoice":
+        return base
     if not vary:
         return base
     pace, cents = variation(text)
     return Mood(round(base.pace * pace, 3), base.detune + cents, base.gain)
+
+
+def color_audio(pcm: bytes, rate: int, mood: str) -> bytes:
+    """Give a synthetic voice a band-limited, pulsing robot texture."""
+
+    if mood != "robotvoice" or not pcm or rate <= 0:
+        return pcm
+    samples = array.array("h")
+    samples.frombytes(pcm[:len(pcm) - len(pcm) % 2])
+    low, top = 0.0, 0.0
+    rumble = 1 - math.exp(-2 * math.pi * 380 / rate)
+    hiss = 1 - math.exp(-2 * math.pi * min(3600, rate * 0.45) / rate)
+    period = max(1, round(rate / 43))
+    pulse = [0.73 + 0.27 * math.sin(2 * math.pi * i / period)
+             for i in range(period)]
+    for i, sample in enumerate(samples):
+        low += rumble * (sample - low)
+        top += hiss * (sample - low - top)
+        value = (0.28 * sample + 0.87 * top) * pulse[i % period]
+        samples[i] = round(max(-32768, min(32767, value)))
+    return samples.tobytes()
 
 
 # Sounds -------------------------------------------------------------------
@@ -638,6 +671,11 @@ How to sound like a person on the phone, not text read aloud:
   [happy] [excited] [playful] [warm] [curious] [surprised] [thoughtful]
   [calm] [serious] [sorry] [sad]. Your voice takes it on; most sentences
   need none.
+- To change your sound for a line, start it with [deepvoice],
+  [brightvoice], [softvoice], or [robotvoice]. Use these when asked or
+  when they fit a performance, not as a habit. [normalvoice] returns a
+  line to your normal pitch. Don't read out the controls or imitate a
+  specific person's voice.
 - Make the sounds people make, where they would, and sparingly (one a
   reply at most): [laugh] [chuckle] [sigh] [hm] [gasp].
 - Use their name now and then, not every time. Bring back what they said
