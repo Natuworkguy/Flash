@@ -82,15 +82,17 @@ class TestSkills:
         (lambda: create("../escape"), "not a skill name"),
         (lambda: skills.manage("create", "x", content="y"), "description"),
         (lambda: skills.manage("create", "x", description="d"), "content"),
-        (lambda: skills.manage(
-            "create", "x", description="d" * 200, content="y"),
-         "limit"),
         (lambda: skills.manage("explode", "x"), "unknown action"),
         (lambda: skills.manage("patch", "nope"), "No skill"),
     ])
     def test_refusals(self, call, message):
         with pytest.raises(SkillError, match=message):
             call()
+
+    def test_a_long_description_is_kept(self):
+        skills.manage("create", "long-desc", description="d" * 2000,
+                      content="y")
+        assert len(skills.find("long-desc").description) == 2000
 
     def test_a_long_skill_is_kept_whole(self):
         body = "1. A step.\n" * 2000

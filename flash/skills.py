@@ -45,7 +45,6 @@ SKILL_FILE = "SKILL.md"
 
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,47}$")
 
-MAX_DESCRIPTION_CHARS = 120
 
 # The list in the system prompt stops here. Past it, the names alone
 # would cost a local model a noticeable slice of its window.
@@ -360,11 +359,6 @@ def _description(value: Optional[str]) -> str:
     text = " ".join((value or "").split())
     if not text:
         raise SkillError("a skill needs a one-line description")
-    if len(text) > MAX_DESCRIPTION_CHARS:
-        raise SkillError(
-            f"the description is {len(text)} characters; the limit is "
-            f"{MAX_DESCRIPTION_CHARS}, since it is sent on every turn"
-        )
     return text
 
 
