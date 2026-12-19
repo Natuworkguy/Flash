@@ -19060,12 +19060,22 @@ async function drawSceneCards(grid) {
 const fmtBytes = (n) => (n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : `${Math.round(n / 1e6)} MB`);
 const VOICE_GROUPS = [["listening", "Listening", "Turns what you say into text."], ["speaking", "Speaking", "Reads Flash's replies aloud."]];
 
+function remoteSpeechWarning(info) {
+  const shared = [info.remote_stt && "your voice recordings", info.remote_tts && "the text Flash reads aloud"].filter(Boolean);
+  return shared.length ? `Remote speech is on. The server can receive and retain ${shared.join(" and ")}. Use only a server you trust, and avoid sharing sensitive information.` : "";
+}
+
 async function drawVoiceModels(box = document.querySelector(".voice-models")) {
   if (!box) return;
   let r;
   try { r = await command("voice-models"); } catch (error) { showFailure(error); return; }
   if (!box.isConnected) return;
   box.textContent = "";
+  const warning = remoteSpeechWarning(r);
+  if (warning) {
+    const note = box.appendChild(el("p", "settings-sub"));
+    note.textContent = warning + " HTTPS protects data in transit, not from the server operator. Flash does not upload chat history.";
+  }
   if (r.missing.length) box.appendChild(installWidget(r.missing, r.install, () => drawVoiceModels(box)));
   drawVoiceStyles(box, r);
   for (const [kind, title, sub] of VOICE_GROUPS) {
@@ -23622,6 +23632,8 @@ async function startVoice(team = null, how = "button") {
   stopWake();
   let status;
   try { status = await command("voice-status"); } catch (error) { showFailure(error); return; }
+  const warning = remoteSpeechWarning(status);
+  if (warning) toast(warning);
   if (status.missing.length) { askInstall(status.missing, status.install, () => startVoice(team, how)); return; }
   if (team && teamChat.id !== team) return;
   // Listening through a device instead (a desk robot, its microphone switch on): it hears you and

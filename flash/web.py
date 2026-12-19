@@ -97,6 +97,7 @@ from . import (
     pings,
     progress,
     providers,
+    remote_speech,
     rules,
     scope,
     showcase,
@@ -174,6 +175,21 @@ def _guest_refusal(chat: Any, name: str) -> str:
     from . import voiceprint
 
     return voiceprint.refusal(speaker) if voiceprint.limited(speaker) else ""
+
+
+def _remote_speech_options() -> dict[str, bool]:
+    return {"remote_stt": remote_speech.enabled("stt"),
+            "remote_tts": remote_speech.enabled("tts")}
+
+
+def _speech_model_options(remote: dict[str, bool]) -> dict[str, bool]:
+    return {kind: enabled for kind, enabled in remote.items() if enabled}
+
+
+def _speech_models_present(remote: dict[str, bool]) -> bool:
+    options = _speech_model_options(remote)
+    return (voice.web_models_present(**options) if options
+            else voice.models_present())
 
 
 def _heard_speaker(pcm: bytes) -> dict:
@@ -2893,7 +2909,10 @@ class Session:
 
             why = ""
             try:
-                why = voice.ensure_models(progress, self.voice_stop)
+                why = voice.ensure_models(
+                    progress, self.voice_stop,
+                    **_speech_model_options(_remote_speech_options()),
+                )
             finally:
                 with self._lock:
                     self.voice_setup = False
@@ -7502,6 +7521,7 @@ def voice_models(session: "Session") -> dict:
 
     job = session.voice_job
     streaming = voice.streaming_model()
+    remote = _remote_speech_options()
     return {
         "listening": listed("listening"),
         "speaking": listed("speaking"),
@@ -7517,8 +7537,9 @@ def voice_models(session: "Session") -> dict:
         "downloading": {"kind": job[0], "name": job[1]} if job else None,
         # Why there are no Siri voices to pick, and how to get some.
         "siri_note": voice.siri.note(),
-        "missing": voice.web_missing(),
+        "missing": voice.web_missing(**_speech_model_options(remote)),
         "install": voice.install_hint(),
+        **remote,
         # How the voice delivers what it says.
         "styles": [
             {"name": name, "label": style.label,
@@ -9838,16 +9859,18 @@ def command(session: Session, body: dict, browser: str = "") -> dict:
                 "you": bool(browser) and _hashed(browser) in gone}
 
     if name == "voice-status":
+        remote = _remote_speech_options()
         return {
-            "missing": voice.web_missing(),
-            "ready": voice.models_present(),
+            "missing": voice.web_missing(**_speech_model_options(remote)),
+            "ready": _speech_models_present(remote),
             "install": voice.install_hint(),
+            **remote,
         }
 
     if name == "voice-setup":
         # The models download once, on a thread; the page follows along
         # through "voice-setup" events.
-        if voice.models_present():
+        if _speech_models_present(_remote_speech_options()):
             return {"ready": True}
         session.set_up_voice()
         return {"ready": False}
@@ -12607,7 +12630,10 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError(
                     "that recording did not arrive whole"
                 ) from None
-            text, why = voice.transcribe(pcm)
+            transcribe = voice.transcribe
+            if remote_speech.enabled("stt"):
+                transcribe = remote_speech.transcribe
+            text, why = transcribe(pcm)
             if why:
                 raise ValueError(why)
             stream = str(body.get("id") or "")[:32]
@@ -12636,6 +12662,9 @@ class Handler(BaseHTTPRequestHandler):
 
         if path == "/api/voice/live":
             session.always.page_listening()
+            if remote_speech.enabled("stt"):
+                # Only the final clip goes to the worker. No rolling upload.
+                return {"text": "", "final": False, "off": True}
             # The words so far, while the user is still talking.
             try:
                 pcm = base64.b64decode(
@@ -12757,8 +12786,11 @@ class Handler(BaseHTTPRequestHandler):
                 # go back in, so it is said as it was meant.
                 said = humanvoice.recue(said, session.replies_lately())
             said = voice.speakable(said)
-            wav, why = voice.synthesize(said, speaker=own["voice"]) \
-                if own.get("voice") else voice.synthesize(said)
+            if remote_speech.enabled("tts"):
+                wav, why = remote_speech.synthesize(said)
+            else:
+                wav, why = voice.synthesize(said, speaker=own["voice"]) \
+                    if own.get("voice") else voice.synthesize(said)
             if why:
                 raise ValueError(why)
             # Its own pitch on top: the feeling it is said with, and the

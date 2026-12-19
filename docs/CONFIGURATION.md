@@ -225,6 +225,48 @@ When using a remote server:
 - Ensure any firewall allows access to the Ollama port (default `11434`).
 - Ensure the model in `MODEL` has been pulled on that server.
 
+## Remote speech processing
+
+Flash can keep conversations on the main computer and use a second computer
+for transcription, text-to-speech, or both. This is off by default, and is
+separate from a remote chat model and from pairing a Watch or iPhone.
+
+**Use only a server you trust.** Remote transcription sends the finished
+microphone recording; remote text-to-speech sends the text Flash is about to
+read, which may contain personal information. The server can see or retain
+that material even though the connection uses HTTPS. Flash does not send
+chat history, attachments, login tokens, or speaker profiles to the worker.
+
+1. On the faster computer, install this version of Flash's voice dependencies
+   and choose its speech models using the usual Flash settings. If those
+   models aren't downloaded yet, run `python -m flash.speechworker --setup`.
+2. Generate a long, random, dedicated key (for example,
+   `python -c 'import secrets; print(secrets.token_urlsafe(32))'`).
+   Set `FLASH_SPEECH_WORKER_KEY` on that computer, then start
+   `python -m flash.speechworker`. The worker only listens on
+   `127.0.0.1:7434` and provides speech endpoints, not the Flash chat app.
+3. Give the worker a private HTTPS URL. For example, on that machine run
+   `tailscale serve --https=8443 http://127.0.0.1:7434`, using a free port
+   and an HTTPS-enabled tailnet. Keep access limited to your devices. Do not
+   use Funnel. Leave the existing Flash app tunnel and its port unchanged.
+4. Add the settings below to the main Flash computer's config or launch
+   environment, then restart Flash. Enable either direction independently.
+
+```dotenv
+FLASH_REMOTE_SPEECH_URL=https://speech-computer.example.ts.net:8443
+FLASH_REMOTE_SPEECH_KEY=<the same dedicated speech-only key>
+FLASH_REMOTE_STT=1
+FLASH_REMOTE_TTS=1
+```
+
+This applies to desktop and browser voice mode and clients of the web host's
+voice endpoints, not to terminal listening. With remote transcription, live
+partial captions are off; only the finished recording is sent. Wake word and
+speaker verification remain local. With remote synthesis, the worker's
+configured voice is used. A failed worker request is shown as an error, not
+retried on an unconfigured service. Network delay can make a distant worker
+slower than using a local model.
+
 ## Verifying the active configuration
 
 Inside FLASH, run:

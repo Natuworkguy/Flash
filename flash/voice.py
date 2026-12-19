@@ -822,14 +822,27 @@ def listening_missing() -> list[str]:
     return [p for p in missing_packages() if p == hearing]
 
 
-def web_missing() -> list[str]:
+def web_missing(*, remote_stt=False, remote_tts=False) -> list[str]:
     """What voice in the web UI still needs installed.
 
     Listening and speaking only: the browser has the microphone and the
     speakers, so sounddevice is the terminal's business, not the page's.
     """
 
-    return [p for p in missing_packages() if p != "sounddevice"]
+    missing = missing_packages()
+    hearing = _hearing_package(vosk_model())
+    listening = {"vosk"}
+    if hearing:
+        listening.add(hearing[1])
+    return [p for p in missing if p != "sounddevice"
+            and not (remote_stt and p in listening)
+            and not (remote_tts and p not in listening)]
+
+
+def web_models_present(*, remote_stt=False, remote_tts=False) -> bool:
+    return ((remote_stt or (listening_installed(vosk_model())
+                            and listening_installed(wake_model())))
+            and (remote_tts or voice_installed(piper_voice())))
 
 
 # What a download returns when it was called off: not a failure to
@@ -906,6 +919,7 @@ def _unpack(archive: Path, into: Path) -> str:
 
 def ensure_models(
     on_progress: Progress, stop: Optional[threading.Event] = None,
+    *, remote_stt: bool = False, remote_tts: bool = False,
 ) -> str:
     """Download whatever voice mode is missing. Returns "" when ready.
 
@@ -914,12 +928,16 @@ def ensure_models(
     arrives.
     """
 
-    if models_present():
+    ready = (web_models_present(remote_stt=remote_stt, remote_tts=remote_tts)
+             if remote_stt or remote_tts else models_present())
+    if ready:
         return ""
 
-    return (download_listening(vosk_model(), on_progress, stop)
-            or download_listening(wake_model(), on_progress, stop)
-            or download_voice(piper_voice(), on_progress, stop))
+    why = "" if remote_stt else (
+        download_listening(vosk_model(), on_progress, stop)
+        or download_listening(wake_model(), on_progress, stop))
+    return why or ("" if remote_tts else
+                   download_voice(piper_voice(), on_progress, stop))
 
 
 def download_listening(
