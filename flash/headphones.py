@@ -24,6 +24,13 @@ MODELS = {
 }
 
 
+# First-generation Ultra also exposes BMAP on channel 1. Other models keep
+# their documented channel; never scan arbitrary RFCOMM services.
+# https://github.com/airvzxf/audiovek#quietcomfort-ultra-headphones
+FALLBACK_CHANNELS = {0x4066: 1}
+_RETRYABLE_OPEN = {0xE00002BC, 0xE00002C5, 0xE00002D5, 0xE00002D6, 0xE00002D8}
+
+
 class HeadphoneError(Exception):
     pass
 
@@ -127,7 +134,12 @@ def _delegate_class():
             if self is not None:
                 self.data = Queue()
                 self.closed = False
+                self.sdp_status = None
             return self
+
+        @objc.typedSelector(b"v@:@i")
+        def sdpQueryComplete_status_(self, device, status):
+            self.sdp_status = status
 
         @objc.typedSelector(b"v@:@^vQ")
         def rfcommChannelData_data_length_(self, channel, data, length):
@@ -137,6 +149,40 @@ def _delegate_class():
             self.closed = True
 
     return Delegate
+
+
+def _open_control(device, new_delegate, tick):
+    """Wait for macOS to finish SDP, then open only this model's BMAP ports."""
+    product = device.productID()
+    primary = MODELS[product][1]
+    discovery = new_delegate()
+    if device.performSDPQuery_(discovery) == 0:
+        until = time.monotonic() + 2.5
+        while discovery.sdp_status is None and time.monotonic() < until:
+            tick()
+    # If SDP is unavailable, try the known model channel anyway: macOS may
+    # already have the service cached. Use a fresh delegate for each attempt.
+    candidates = (primary, FALLBACK_CHANNELS.get(product, primary))
+    for index, channel_id in enumerate(candidates):
+        if not device.isConnected():
+            raise HeadphoneError("The headphones disconnected. Reconnect them in Mac Bluetooth, then choose Check again.")
+        delegate = new_delegate()
+        status, channel = device.openRFCOMMChannelSync_withChannelID_delegate_(None, channel_id, delegate)
+        if status == 0 and channel is not None:
+            return channel, delegate, channel_id != primary
+        if channel is not None:
+            channel.closeChannel()
+        if index == 0 and (not status or (status & 0xFFFFFFFF) in _RETRYABLE_OPEN):
+            until = time.monotonic() + 0.25
+            while time.monotonic() < until:
+                tick()
+            continue
+        break
+    raise HeadphoneError(
+        f"Couldn't open the headphones' Bluetooth control channel ({status}). "
+        "If the Bose app or another headphone-control app is open, quit it and choose Check again. "
+        "Keep the headphones connected in Mac Bluetooth."
+    )
 
 
 def _exchange(device, selected=None):
@@ -150,20 +196,14 @@ def _exchange(device, selected=None):
                                 type_modifier=objc._C_OUT),
                         3: dict(type=objc._C_USHT), 4: dict(type=objc._C_ID)}))
     model = MODELS[device.productID()]
-    delegate = _delegate_class().alloc().init()
+    delegate_cls = _delegate_class()
     loop = NSRunLoop.currentRunLoop()
 
     def tick():
         loop.runMode_beforeDate_(NSDefaultRunLoopMode,
                                  NSDate.dateWithTimeIntervalSinceNow_(0.02))
 
-    device.performSDPQuery_(None)
-    until = time.monotonic() + 1.5
-    while time.monotonic() < until:
-        tick()
-    status, channel = device.openRFCOMMChannelSync_withChannelID_delegate_(None, model[1], delegate)
-    if status or channel is None:
-        raise HeadphoneError(f"Couldn't open the headphones' Bluetooth control channel ({status}).")
+    channel, delegate, alternate = _open_control(device, lambda: delegate_cls.alloc().init(), tick)
 
     def request(function, operation, payload=b"", drain=False, block=31):
         while not delegate.data.empty():
@@ -191,7 +231,16 @@ def _exchange(device, selected=None):
             raise HeadphoneError("The headphones didn't answer.")
         return _frames(received)
 
+    def read_mode():
+        for block, function, op, payload in request(3, 1):
+            if block == 31 and function == 3 and op == 3 and payload:
+                return payload[0]
+        raise HeadphoneError("Couldn't read the headphones' current mode.")
+
     try:
+        if alternate:
+            # Prove the alternate endpoint speaks BMAP before sending a write.
+            read_mode()
         if device.productID() == 0x4039:
             request(1, 1, block=0)
         if selected is not None:
@@ -211,12 +260,7 @@ def _exchange(device, selected=None):
                 name = payload[6:38].split(b"\0", 1)[0].decode("utf-8", "replace")
                 if payload[4] and name and name != "None":
                     modes[payload[0]] = name
-        current = None
-        for block, function, op, payload in request(3, 1):
-            if block == 31 and function == 3 and op == 3 and payload:
-                current = payload[0]
-        if current is None:
-            raise HeadphoneError("Couldn't read the headphones' current mode.")
+        current = read_mode()
         return {"connected": True, "name": model[0], "current": current,
                 "modes": [{"id": key, "name": name} for key, name in sorted(modes.items())]}
     finally:

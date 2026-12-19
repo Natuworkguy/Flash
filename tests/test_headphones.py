@@ -109,3 +109,121 @@ def test_system_information_finds_a_supported_pair(monkeypatch):
     assert headphones._connected_here() is False
     Done.stdout = "not json"
     assert headphones._connected_here() is None
+
+
+class FakeBose:
+    def __init__(self, product, outcomes):
+        self.product = product
+        self.outcomes = iter(outcomes)
+        self.clock = 0
+        self.events = []
+        self.discovering = None
+        self.connected = True
+
+    def productID(self):
+        return self.product
+
+    def isConnected(self):
+        return self.connected
+
+    def performSDPQuery_(self, delegate):
+        self.events.append("starting SDP")
+        self.discovering = delegate
+        return 0
+
+    def tick(self):
+        self.clock += .05
+        if self.discovering and self.clock > 1.6:
+            self.discovering.sdp_status = 0
+            self.discovering = None
+            self.events.append("SDP finished")
+
+    def openRFCOMMChannelSync_withChannelID_delegate_(self, unused, port, delegate):
+        self.events.append(port)
+        outcome = next(self.outcomes)
+        if callable(outcome):
+            return outcome(delegate)
+        return outcome
+
+
+def test_qc_ultra_waits_for_sdp_and_can_use_its_alternate_port(monkeypatch):
+    from types import SimpleNamespace
+
+    channel = object()
+    device = FakeBose(0x4066, [(-536870212, None), (0, channel)])
+    monkeypatch.setattr(headphones.time, "monotonic", lambda: device.clock)
+    result, _, alternate = headphones._open_control(
+        device, lambda: SimpleNamespace(sdp_status=None), device.tick)
+    assert device.events == ["starting SDP", "SDP finished", 2, 1]
+    assert result is channel and alternate
+
+
+@pytest.mark.parametrize("product, port", [(0x4082, 2), (0x4075, 8)])
+def test_other_models_retry_only_their_documented_port(monkeypatch, product, port):
+    from types import SimpleNamespace
+
+    channel = object()
+    device = FakeBose(product, [(-536870212, None), (0, channel)])
+    monkeypatch.setattr(headphones.time, "monotonic", lambda: device.clock)
+    result, _, alternate = headphones._open_control(
+        device, lambda: SimpleNamespace(sdp_status=None), device.tick)
+    assert device.events == ["starting SDP", "SDP finished", port, port]
+    assert result is channel and not alternate
+
+
+def test_permanent_rejection_does_not_try_another_port(monkeypatch):
+    from types import SimpleNamespace
+
+    device = FakeBose(0x4066, [(0xE00002E2, None)])  # kIOReturnNotPermitted
+    monkeypatch.setattr(headphones.time, "monotonic", lambda: device.clock)
+    with pytest.raises(headphones.HeadphoneError, match="Check again"):
+        headphones._open_control(device, lambda: SimpleNamespace(sdp_status=None), device.tick)
+    assert device.events == ["starting SDP", "SDP finished", 2]
+
+
+@pytest.mark.parametrize("speaks_bmap", [True, False])
+def test_alternate_endpoint_is_validated_before_mode_change(monkeypatch, speaks_bmap):
+    from queue import Queue
+    from types import SimpleNamespace
+
+    requests = []
+    closed = []
+
+    def accepted(delegate):
+        def write(data, length):
+            assert len(data) == length
+            function, operation = data[1:3]
+            requests.append((function, operation))
+            if function == 3 and operation == 1:
+                response = bytes((31, 3, 3, 1, 1)) if speaks_bmap else bytes((7, 3, 3, 1, 1))
+            elif function == 3 and operation == 5:
+                response = bytes((31, 3, 6, 0))
+            else:
+                response = bytes((31, 6, 3, 0))
+            delegate.data.put(response)
+            return 0
+
+        return 0, SimpleNamespace(writeSync_length_=write, closeChannel=lambda: closed.append(True))
+
+    device = FakeBose(0x4066, [(-536870212, None), accepted])
+    monkeypatch.setattr(headphones.time, "monotonic", lambda: device.clock)
+    monkeypatch.setitem(sys.modules, "objc", SimpleNamespace(
+        registerMetaDataForSelector=lambda *a: None,
+        _C_PTR=b"^", _C_ID=b"@", _C_OUT=b"o", _C_USHT=b"S"))
+    date = SimpleNamespace(dateWithTimeIntervalSinceNow_=lambda _: None)
+    loop = SimpleNamespace(runMode_beforeDate_=lambda *a: device.tick())
+    monkeypatch.setitem(sys.modules, "Foundation", SimpleNamespace(
+        NSDate=date, NSDefaultRunLoopMode=None, NSRunLoop=SimpleNamespace(currentRunLoop=lambda: loop)))
+    delegate_cls = SimpleNamespace(alloc=lambda: SimpleNamespace(
+        init=lambda: SimpleNamespace(sdp_status=None, data=Queue(), closed=False)))
+    monkeypatch.setattr(headphones, "_delegate_class", lambda: delegate_cls)
+    monkeypatch.setattr(headphones, "_device", lambda: device)
+    if speaks_bmap:
+        assert headphones._status_here(1)["current"] == 1
+        assert requests[:2] == [(3, 1), (3, 5)]
+        assert requests.count((3, 5)) == 1
+    else:
+        with pytest.raises(headphones.HeadphoneError, match="current mode"):
+            headphones._status_here(1)
+        assert requests == [(3, 1)]
+    assert closed == [True]
