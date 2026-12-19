@@ -313,7 +313,7 @@ ELEMENTS = [
 
 @pytest.fixture
 def fast(monkeypatch, screen):
-    monkeypatch.setenv(computeruse.FAST_SETTING, "1")
+    monkeypatch.setattr("flash.notify._saved", lambda name: "0" if name == computeruse.HUMAN_SETTING else computeruse.os.environ.get(name, ""))
     monkeypatch.setattr(computeruse, "FAST_SETTLE", 0)
     # The fake pointer never moves: Flash's own clicks are not the user's.
     monkeypatch.setattr(computeruse, "_check_pointer", lambda owner: None)
@@ -325,8 +325,16 @@ def fast(monkeypatch, screen):
     computeruse._elements.clear()
 
 
-def test_fast_mode_is_off_until_turned_on(monkeypatch, screen):
-    monkeypatch.delenv(computeruse.FAST_SETTING, raising=False)
+def test_direct_input_is_default(monkeypatch, screen):
+    monkeypatch.setattr("flash.notify._saved", lambda name: "")
+    assert not computeruse.human()
+    assert computeruse.fast()
+    schema = tools.computer_use_tools()[0]["function"]
+    assert "steps" in schema["parameters"]["properties"]
+
+
+def test_human_movement_is_opt_in(monkeypatch, screen):
+    monkeypatch.setattr("flash.notify._saved", lambda name: "1" if name == computeruse.HUMAN_SETTING else computeruse.os.environ.get(name, ""))
     assert not computeruse.fast()  # nosec B101
     schema = tools.computer_use_tools()[0]["function"]
     assert "steps" not in schema["parameters"]["properties"]  # nosec B101
@@ -342,7 +350,7 @@ def test_fast_mode_offers_elements_and_steps(fast):
     props = schema["parameters"]["properties"]
     assert {"element", "to_element", "steps"} <= set(props)  # nosec B101
     assert "elements" in props["action"]["enum"]  # nosec B101
-    assert "Fast mode is on" in schema["description"]  # nosec B101
+    assert "Direct input" in schema["description"]  # nosec B101
 
 
 def test_elements_are_listed_without_a_screenshot(fast):
@@ -420,7 +428,8 @@ def test_the_web_and_terminal_switch_fast_mode(monkeypatch):
     from flash import ai
 
     monkeypatch.setattr("flash.envfile.set_env_var", lambda *a: None)
-    monkeypatch.setenv(computeruse.FAST_SETTING, "0")
+    monkeypatch.setattr("flash.notify._saved", lambda name: computeruse.os.environ.get(name, ""))
+    monkeypatch.setenv(computeruse.HUMAN_SETTING, "1")
     ai._computer_use_command(["fast", "on"])
     assert computeruse.fast()  # nosec B101
     ai._computer_use_command(["fast", "off"])

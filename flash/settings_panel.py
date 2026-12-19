@@ -954,12 +954,7 @@ GENERAL = Page("general", "General", [
                 "computer_use_locked", "computer-use-locked"),
         _switch("general.computer-use-human", "Move like a person",
                 "The pointer glides and typing has a rhythm.",
-                "computer_use_human", "computer-use-human", default=True,
-                locked=lambda p: "Off while Fast is on."
-                if p.info.get("computer_use_fast") else ""),
-        _switch("general.computer-use-fast", "Fast",
-                "Clicks and types at once.", "computer_use_fast",
-                "computer-use-fast"),
+                "computer_use_human", "computer-use-human"),
         Setting("general.computer-use-only", "Only these apps",
                 "Names, comma separated. Empty means any app.",
                 kind="text",

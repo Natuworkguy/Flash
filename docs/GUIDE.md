@@ -1744,15 +1744,7 @@ it looked at); click one to see it whole. The model
 is told to use every other tool first, as this is slow and can click
 the wrong thing, and never to type passwords or card numbers.
 
-It works the mouse and keys as a person does, so websites that turn away
-robots let it through: the pointer travels along a gentle curve, quick in
-the middle and slowing as it arrives, taking longer for small or distant
-targets, and a long reach sometimes overshoots a little and comes back. It
-rests on a button for a moment before pressing and holds the click as a
-finger does. Text goes in a key at a time in a typist's uneven rhythm, and
-the wheel turns in notches. You can still take the computer back mid-move.
-Turn it off with `/computer use human off` (or Move like a person in
-Settings) to have the pointer jump straight there; fast mode always jumps.
+By default, the pointer jumps straight to its target and typing is direct. Turn on Move like a person in Settings or use `/computer use human on` for curved pointer movement and paced typing.
 
 It asks before it takes your computer, every reply that wants it, even
 in autonomous mode; only UltraAuto skips the question. A yes lasts that
@@ -1773,16 +1765,7 @@ through it. Then:
   mouse off`; then only the stop keys take it back.
 - the Stop button and Esc still stop the reply as usual.
 
-**Fast mode** is a second, quicker way to work, off unless you turn it
-on (Fast mode in Settings, or `/computer use fast on`); the plain way
-stays the default. With it on, Flash can do several clicks and keys in
-one step and look only once at the end, and it can list the front
-window's buttons, fields, menus and links by name, read from the app
-itself through the system's accessibility support (System Events on a
-Mac, UI Automation on Windows, AT-SPI on Linux), then click or type into
-one by its name instead of finding it in a screenshot. Far fewer slow
-look-and-click rounds for the same work. Where an app lists nothing, it
-falls back to screenshots and points.
+By default, Flash can do several clicks and keys in one step and look once at the end. It can list the front window’s buttons, fields, menus and links by name through accessibility support, then click or type into one by name. Where an app lists nothing, it falls back to screenshots and points. Move like a person uses one action and screenshot per step.
 
 Only one chat has the computer at a time. It needs a model that can see
 images. On a Mac, the app Flash runs in needs Accessibility (for the

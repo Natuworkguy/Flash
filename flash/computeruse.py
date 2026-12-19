@@ -1378,7 +1378,7 @@ def _linux_stop_down() -> Optional[Callable[[], bool]]:
 
 # --- Fast mode --------------------------------------------------------------
 #
-# Off unless the user turns it on: the plain way stays the default. On, a
+# Direct input is the default. With human-like movement off, a
 # step can be several actions, done one after the other with a single
 # screenshot at the end, and the front window's buttons, fields and menus
 # can be listed by name from the system's accessibility tree (elements),
@@ -1389,17 +1389,12 @@ HUMAN_SETTING = "COMPUTER_USE_HUMAN"
 
 
 def human() -> bool:
-    """Whether the mouse and keys move as a person moves them: on unless
-    the user turned it off (fast mode jumps, whatever this says)."""
+    """Whether the mouse and keys move as a person moves them: off unless
+    the user turns it on."""
 
     from .notify import _saved
 
-    return _saved(HUMAN_SETTING).strip().lower() not in (
-        "0",
-        "off",
-        "false",
-        "no",
-    )
+    return _saved(HUMAN_SETTING).strip().lower() in ("1", "on", "true", "yes")
 
 
 def set_human(on: bool) -> None:
@@ -1426,19 +1421,13 @@ _elements: list[dict] = []
 
 
 def fast() -> bool:
-    """Whether fast mode is on: off unless the user turned it on."""
-
-    from .notify import _saved
-
-    return _saved(FAST_SETTING).strip().lower() in ("1", "on", "true", "yes")
+    """Use direct input when human-like movement is not selected."""
+    return not human()
 
 
 def set_fast(on: bool) -> None:
-    from .envfile import set_env_var
-    from .paths import ENV_PATH
-
-    os.environ[FAST_SETTING] = "1" if on else "0"
-    set_env_var(ENV_PATH, FAST_SETTING, os.environ[FAST_SETTING])
+    """Compatibility alias for older callers."""
+    set_human(not on)
 
 
 def element_point(name: str) -> tuple[float, float]:

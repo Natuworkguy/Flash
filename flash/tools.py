@@ -4009,7 +4009,7 @@ def computer_use_tools() -> list[dict[str, Any]]:
                 + "; ".join(f"{name}: {what}"
                             for name, what in actions.items())
                 + "."
-                + (" Fast mode is on: to be quick, list the elements "
+                + (" Direct input: to be quick, list the elements "
                    "and click or type into them by name (element), and "
                    "do several actions in one call with steps, looking "
                    "only once at the end. Fall back to a screenshot and "

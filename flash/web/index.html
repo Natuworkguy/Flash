@@ -12422,12 +12422,8 @@ function drawGeneral(body) {
   const lockedRow = el("button", "setting-row computer-use-locked-row", `<span class="what"><b>Keep working when locked</b><span>While Flash has your computer, the screen doesn’t sleep or lock by itself. A screen you lock yourself stays locked, and Flash goes on with what needs no screen.</span></span><span class="switch" aria-hidden="true"></span>`);
   lockedRow.type = "button";
   lockedRow.setAttribute("role", "switch");
-  // Fast mode: off unless turned on, the plain way staying the default.
-  const fastRow = el("button", "setting-row computer-use-fast-row", `<span class="what"><b>Fast mode</b><span>Several clicks and keys per step with one screenshot after them, and buttons and fields clicked by name, read from the app itself. Far fewer slow steps. Off, one action and one screenshot at a time.</span></span><span class="switch" aria-hidden="true"></span>`);
-  fastRow.type = "button";
-  fastRow.setAttribute("role", "switch");
-  // Like a person: on unless turned off. Sites that watch for robots see a hand on the mouse.
-  const humanRow = el("button", "setting-row computer-use-human-row", `<span class="what"><b>Move like a person</b><span>The pointer travels along a curve, quick in the middle and slowing as it arrives, sometimes overshooting a little; it rests on a button before clicking, and text comes a key at a time in a typist's rhythm. Websites that block robots see a hand on the mouse. Off, it jumps straight there. Fast mode always jumps.</span></span><span class="switch" aria-hidden="true"></span>`);
+  // Direct input is the default; human-like movement is optional.
+  const humanRow = el("button", "setting-row computer-use-human-row", `<span class="what"><b>Move like a person</b><span>The pointer travels along a curve, quick in the middle and slowing as it arrives, sometimes overshooting a little; it rests on a button before clicking, and text comes a key at a time in a typist's rhythm. Off, the pointer moves directly and actions can be grouped. On, actions are handled one at a time.</span></span><span class="switch" aria-hidden="true"></span>`);
   humanRow.type = "button";
   humanRow.setAttribute("role", "switch");
   let showUse = () => {
@@ -12436,11 +12432,8 @@ function drawGeneral(body) {
     useNeeds.hidden = !!info.computer;
     useWarn.hidden = !info.computer_use;
     mouseRow.hidden = !info.computer_use;
-    fastRow.hidden = !info.computer_use;
-    fastRow.setAttribute("aria-checked", !!info.computer_use_fast);
     humanRow.hidden = !info.computer_use;
-    humanRow.disabled = !!info.computer_use_fast;
-    humanRow.setAttribute("aria-checked", info.computer_use_human !== false && !info.computer_use_fast);
+    humanRow.setAttribute("aria-checked", !!info.computer_use_human);
     const mouse = info.computer_use_mouse !== false;
     mouseRow.setAttribute("aria-checked", mouse);
     lockedRow.hidden = !info.computer_use;
@@ -12477,12 +12470,6 @@ function drawGeneral(body) {
   };
   body.appendChild(useRow);
   body.appendChild(useNeeds);
-  fastRow.onclick = async () => {
-    const on = fastRow.getAttribute("aria-checked") !== "true";
-    fastRow.setAttribute("aria-checked", on);
-    try { Object.assign(info, await command("computer-use-fast", on ? "on" : "off")); showUse(); }
-    catch (error) { fastRow.setAttribute("aria-checked", !on); showFailure(error); }
-  };
   humanRow.onclick = async () => {
     const on = humanRow.getAttribute("aria-checked") !== "true";
     humanRow.setAttribute("aria-checked", on);
@@ -12492,7 +12479,6 @@ function drawGeneral(body) {
   body.appendChild(mouseRow);
   body.appendChild(lockedRow);
   body.appendChild(humanRow);
-  body.appendChild(fastRow);
   const appLists = computerAppLists();
   body.appendChild(appLists);
   body.appendChild(useWarn);
