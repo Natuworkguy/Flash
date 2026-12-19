@@ -224,10 +224,6 @@ class Tunnel:
         self._said: list[str] = []
         self._lock = threading.Lock()
         self._found = threading.Event()
-        # Told the status each time the tunnel turns on, off or fails
-        # (automations listen); the last state it was told.
-        self.changed: Optional[Callable[[dict], None]] = None
-        self._told = OFF
         # Never left running after Flash: its program would go on putting
         # this computer on the internet with nothing to stop it.
         atexit.register(self.stop)
@@ -245,19 +241,6 @@ class Tunnel:
             "state": self.state, "service": self.service, "url": self.url,
             "why": self.why, "since": self.since,
         }
-
-    def _tell(self) -> None:
-        """CHANGED hears of a new state: on, off or failed, once each."""
-
-        state = self.state
-        if state == STARTING or state == self._told:
-            return
-        self._told = state
-        if self.changed is not None:
-            try:
-                self.changed(self.status())
-            except Exception:  # noqa: BLE001, S110  # nosec B110
-                pass
 
     def start(self, name: str, port: int, wait: float = START_SECONDS,
               check: Optional[Callable[[str], str]] = None) -> dict:
@@ -308,7 +291,6 @@ class Tunnel:
                 )
             except OSError as exc:
                 self.state, self.why = FAILED, str(exc)
-                self._tell()
                 raise TunnelError(
                     f"{service.program} could not start: {exc}"
                 ) from None
@@ -322,16 +304,13 @@ class Tunnel:
             )
             self.stop()
             self.state, self.why = FAILED, why
-            self._tell()
             raise TunnelError(why)
         if check is not None:
             why = self._reach(check)
             if why:
                 self.stop()
                 self.state, self.why = FAILED, why
-                self._tell()
                 raise TunnelError(why)
-        self._tell()
         return self.status()
 
     def _reach(self, check: Callable[[str], str]) -> str:
@@ -388,16 +367,12 @@ class Tunnel:
                 [line for line in self._said if not line.startswith("+")])
             self.url = ""
             self._found.set()
-            self._tell()
 
     def stop(self) -> None:
         with self._lock:
             process, self._process = self._process, None
             self.state, self.url, self.since = OFF, "", 0.0
             self._found.set()
-        # Only once it was on: a start's own stop first tells nothing.
-        if self._told == ON:
-            self._tell()
         if process is not None and process.poll() is None:
             process.terminate()
             try:

@@ -374,20 +374,6 @@ def fresh_shift_rounds(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
-def no_automations_engine(monkeypatch):
-    """No test starts the thread that looks at automations' clocks.
-
-    The web server starts it, and once running it would outlive the test
-    and read extensions and automations a later test makes. A test ticks
-    an Engine of its own instead.
-    """
-
-    from flash import automations  # pylint: disable=import-outside-toplevel
-
-    monkeypatch.setattr(automations, "start_engine", automations.Engine)
-
-
-@pytest.fixture(autouse=True)
 def no_spark_keeper(monkeypatch):
     """No test starts the thread that runs sparks' shifts.
 

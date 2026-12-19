@@ -377,34 +377,6 @@ class TunnelService:
 
 
 @dataclass
-class AutomationKind:
-    """A trigger, condition or action it adds to Flash's automations,
-    named <extension>.<name> there. FIELDS are what the user fills in on
-    its block. An action's or condition's RUN gets {"with": the values,
-    "trigger": what started the run, "automation": its name} as JSON on
-    stdin and answers with a last line of JSON: {"ok": true, "said":
-    "..."} for an action, {"ok": true, "result": true} for a condition. A
-    trigger with RUN is looked at every EVERY seconds the same way, its
-    {"ok": true, "state": ...} starting the automation when the state
-    changes; one without is started by the extension itself, sending
-    Flash the automation-event command with its name."""
-
-    name: str
-    title: str
-    about: str = ""
-    fields: list = field(default_factory=list)
-    run: list = field(default_factory=list)
-    every: float = 60.0
-    timeout: int = DEFAULT_TIMEOUT
-
-
-AUTOMATION_KINDS = ("triggers", "conditions", "actions")
-AUTOMATION_FIELD_TYPES = ("text", "long", "number", "select", "switch",
-                          "time", "days")
-MOST_AUTOMATION_KINDS = 40
-
-
-@dataclass
 class Briefing:
     """A program that adds cards to the briefing: run when it is read,
     it writes a JSON list of {"title", "body"}, and maybe "id", "at" (a
@@ -617,9 +589,6 @@ class Extension:
     mail: list[MailProvider] = field(default_factory=list)
     video_calls: list[VideoCallEngine] = field(default_factory=list)
     jingles: list[Jingle] = field(default_factory=list)
-    # Triggers, conditions and actions for automations: (kind, entry),
-    # kind "trigger", "condition" or "action".
-    automations: list = field(default_factory=list)
     services: list[Service] = field(default_factory=list)
     # A folder of guides for the knowledge base (skills.knowledge).
     knowledge: Optional[Path] = None
@@ -710,11 +679,6 @@ class Extension:
         if self.tunnels:
             lines.append("tunnel services: " + ", ".join(
                 t.name for t in self.tunnels))
-        for kind in ("trigger", "condition", "action"):
-            names = [e.title or e.name for k, e in self.automations
-                     if k == kind]
-            if names:
-                lines.append(f"automation {kind}s: " + ", ".join(names))
         if self.briefing is not None:
             lines.append("cards in the briefing")
         if self.inbox is not None:
@@ -1106,96 +1070,6 @@ def _tunnel(entry: Any, root: Path, index: int) -> TunnelService:
         install=_text(entry.get("install"), f"{where}.install"),
         ready=_pattern(entry.get("ready"), f"{where}.ready"),
     )
-
-
-def _automation_field(entry: Any, where: str) -> dict:
-    if not isinstance(entry, dict):
-        raise ExtensionError(f"{where} has to be an object")
-    field_id = _text(entry.get("id"), f"{where}.id", required=True)
-    if not re.fullmatch(r"[a-z][a-z0-9_]{0,31}", field_id):
-        raise ExtensionError(f"{where}: {field_id!r} is not a field id "
-                             "(lowercase letters, digits and _)")
-    kind = str(entry.get("type") or "text")
-    if kind not in AUTOMATION_FIELD_TYPES:
-        raise ExtensionError(f"{where}.type is one of "
-                             + ", ".join(AUTOMATION_FIELD_TYPES))
-    made = {"id": field_id, "type": kind,
-            "label": _text(entry.get("label"), f"{where}.label") or field_id,
-            "placeholder": _text(entry.get("placeholder"),
-                                 f"{where}.placeholder"),
-            "help": _text(entry.get("help"), f"{where}.help"),
-            "default": entry.get("default", "")}
-    if kind == "select":
-        options = entry.get("options")
-        if not isinstance(options, list) or not options:
-            raise ExtensionError(f"{where}: a select needs options")
-        # Each a value, or {"value", "label"} to show other words.
-        made["options"] = [
-            [str(o.get("value", "")), str(o.get("label") or o.get("value"))]
-            if isinstance(o, dict) else [str(o), str(o)] for o in options]
-    for bound in ("min", "max"):
-        if isinstance(entry.get(bound), (int, float)):
-            made[bound] = entry[bound]
-    return made
-
-
-def _automations(value: Any, root: Path) -> list:
-    """The "automations" section: {"triggers": [...], "conditions":
-    [...], "actions": [...]}, as (kind, AutomationKind) pairs."""
-
-    if value is None:
-        return []
-    if not isinstance(value, dict):
-        raise ExtensionError('"automations" has to be an object with '
-                             'triggers, conditions or actions')
-    unknown = set(value) - set(AUTOMATION_KINDS)
-    if unknown:
-        raise ExtensionError(f'"automations" has {sorted(unknown)[0]!r}; '
-                             "it takes triggers, conditions and actions")
-    found = []
-    for group in AUTOMATION_KINDS:
-        entries = value.get(group) or []
-        if not isinstance(entries, list):
-            raise ExtensionError(f'"automations.{group}" has to be a list')
-        kind = group[:-1]
-        names = []
-        for index, entry in enumerate(entries):
-            where = f"automations.{group}[{index}]"
-            if not isinstance(entry, dict):
-                raise ExtensionError(f"{where} has to be an object")
-            name = _text(entry.get("name"), f"{where}.name",
-                         required=True).lower()
-            if not NAME_RE.match(name):
-                raise ExtensionError(f"{where}: {name!r} is not a name "
-                                     "(lowercase letters, digits, - and _)")
-            where = f"automation {kind} {name}"
-            given = entry.get("run")
-            run = _argv(given, root, where) if given is not None else []
-            if kind != "trigger" and not run:
-                raise ExtensionError(f'{where} needs "run"')
-            fields = entry.get("fields") or []
-            if not isinstance(fields, list):
-                raise ExtensionError(f'{where}: "fields" has to be a list')
-            every = entry.get("every", 60)
-            if not isinstance(every, (int, float)) or every < 5:
-                raise ExtensionError(f'{where}: "every" is seconds, 5 or '
-                                     "more")
-            found.append((kind, AutomationKind(
-                name=name,
-                title=_text(entry.get("title"), f"{where}.title") or name,
-                about=_text(entry.get("about"), f"{where}.about"),
-                fields=[_automation_field(f, f"{where}.fields[{n}]")
-                        for n, f in enumerate(fields)],
-                run=run, every=float(every),
-                timeout=_timeout(entry.get("timeout", DEFAULT_TIMEOUT),
-                                 where),
-            )))
-            names.append(name)
-        _unique(names, f"automation {kind}")
-    if len(found) > MOST_AUTOMATION_KINDS:
-        raise ExtensionError(f'"automations": {len(found)} of them; the '
-                             f"most is {MOST_AUTOMATION_KINDS}")
-    return found
 
 
 def _briefing(entry: Any, root: Path) -> Briefing:
@@ -1611,7 +1485,6 @@ def load(root: Path) -> Extension:
         ui = ext_ui.parse(manifest["ui"], root, {c.name for c in commands},
                           settings)
 
-    automations = _automations(manifest.get("automations"), root)
     services = (_services(manifest["services"], root)
                 if manifest.get("services") is not None else [])
     device = (_device(manifest["device"], name)
@@ -1619,14 +1492,12 @@ def load(root: Path) -> Extension:
     if not (commands or tools or prompt or backgrounds or providers
             or themes or loaders or events or voice or ui or speech
             or system_one or tunnels or briefing or inbox or knowledge
-            or services or device or mail or video_calls or jingles
-            or automations):
+            or services or device or mail or video_calls or jingles):
         raise ExtensionError(
             f"{MANIFEST} declares nothing: no commands, tools, prompt, "
             "backgrounds, providers, themes, loaders, events, voice, "
             "speech, system_one, tunnels, briefing, inbox, mail, "
-            "video_calls, jingles, automations, ui, knowledge, services "
-            "or device"
+            "video_calls, jingles, ui, knowledge, services or device"
         )
 
     try:
@@ -1661,7 +1532,6 @@ def load(root: Path) -> Extension:
         mail=mail,
         video_calls=video_calls,
         jingles=jingles,
-        automations=automations,
         services=services,
         network=_network(manifest.get("network", False)),
         device=device,
@@ -2385,22 +2255,6 @@ def tunnel_services() -> list[tuple[Extension, TunnelService]]:
                 taken.add(service.name)
                 found.append((extension, service))
     return found
-
-
-def automation_kinds() -> list[tuple[Extension, list]]:
-    """Every installed extension with triggers, conditions or actions
-    for automations, and them."""
-
-    return [(e, list(e.automations)) for e in installed() if e.automations]
-
-
-def automation_call(extension: Extension, entry: AutomationKind,
-                    request: dict) -> dict:
-    """ENTRY's program asked REQUEST: its JSON answer, {"ok": False,
-    "error"} however it went wrong."""
-
-    return _ask_program(extension, entry.run, entry.title or entry.name,
-                        entry.timeout, request)
 
 
 def _run_bytes(extension: Extension, run: list[str], given: bytes,
