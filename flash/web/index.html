@@ -1465,7 +1465,8 @@ body.course-open { overflow: hidden; }
 .tool .command code { flex: 1; min-width: 0; white-space: pre-wrap; word-break: break-word; font: inherit; color: inherit; background: none; border: 0; padding: 0; border-radius: 0; }
 .tool .command .timeout { flex: none; font: 11.5px var(--sans); color: var(--text-3); }
 /* The rule between what ran and what it printed. */
-.tool.shell .command + .body { border-top: 1px dashed var(--border-strong); }
+.tool .command + .body { border-top: 1px dashed var(--border-strong); }
+.headphone-mode { font: 13.5px var(--sans); color: var(--text); background: var(--bg); border: 1px solid var(--border-strong); border-radius: 9px; padding: 8px 32px 8px 12px; min-width: 130px; max-width: 100%; }
 .tool .diff { padding: 6px 0; }
 .tool .diff span { display: block; padding: 0 14px; }
 .tool .diff .a { color: var(--add); background: color-mix(in srgb, var(--add) 10%, transparent); }
@@ -7697,6 +7698,10 @@ function toolCard(label) {
     command.querySelector("code").textContent = shell[1];
     if (shell[2]) command.appendChild(el("span", "timeout")).textContent = `timeout ${shell[2]}s`;
     slideBox(card).appendChild(command);
+  } else {
+    const call = el("div", "command");
+    call.appendChild(el("code")).textContent = label;
+    slideBox(card).appendChild(call);
   }
   return card;
 }
@@ -21221,6 +21226,7 @@ async function drawHeadphones(box, again = false) {
   card.querySelector("b").textContent = found.name;
   message.textContent = "Listening mode";
   const select = document.createElement("select");
+  select.className = "headphone-mode";
   select.setAttribute("aria-label", "Headphone listening mode");
   for (const mode of found.modes) {
     const option = document.createElement("option");
