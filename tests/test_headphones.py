@@ -80,7 +80,7 @@ def test_after_a_crash_it_waits_for_check_again(on_mac, monkeypatch):
 
 def test_bluetooth_is_left_alone_without_macos_allowing_it(monkeypatch):
     monkeypatch.setattr(headphones.sys, "platform", "darwin")
-    monkeypatch.setattr(headphones, "_connected_here", lambda: True)
+    monkeypatch.setattr(headphones, "_connected_addresses", lambda: {"test"})
     monkeypatch.setattr(headphones, "_bluetooth_allowed", lambda: False)
     with pytest.raises(headphones.HeadphoneError, match="Privacy & Security > Bluetooth"):
         headphones._device()
@@ -88,7 +88,7 @@ def test_bluetooth_is_left_alone_without_macos_allowing_it(monkeypatch):
 
 def test_with_no_headphones_connected_bluetooth_is_never_touched(monkeypatch):
     monkeypatch.setattr(headphones.sys, "platform", "darwin")
-    monkeypatch.setattr(headphones, "_connected_here", lambda: False)
+    monkeypatch.setattr(headphones, "_connected_addresses", lambda: set())
     monkeypatch.setattr(headphones, "_bluetooth_allowed",
                         lambda: pytest.fail("Bluetooth was asked"))
     assert headphones._device() is None
@@ -119,7 +119,6 @@ def test_system_connected_address_overrides_stale_iobluetooth(monkeypatch):
                              isConnected=lambda: False,
                              addressString=lambda: "BC-87-FA-25-4C-CD")
     monkeypatch.setattr(headphones.sys, "platform", "darwin")
-    monkeypatch.setattr(headphones, "_connected_here", lambda: True)
     monkeypatch.setattr(headphones, "_connected_addresses",
                         lambda: {"bc-87-fa-25-4c-cd"})
     monkeypatch.setattr(headphones, "_bluetooth_allowed", lambda: True)
@@ -244,3 +243,63 @@ def test_alternate_endpoint_is_validated_before_mode_change(monkeypatch, speaks_
             headphones._status_here(1)
         assert requests == [(3, 1)]
     assert closed == [True]
+
+
+def test_bulk_mode_burst_and_fragmented_frames_finish_without_idle_wait(monkeypatch):
+    from queue import Queue
+    from types import SimpleNamespace
+
+    requests, closed = [], []
+
+    def accepted(delegate):
+        def write(packet, length):
+            requests.append(tuple(packet[:3]))
+            assert length == len(packet)
+            assert packet == bytes((31, 1, 5, 0))
+            burst = bytearray((31, 1, 7, 0, 31, 3, 3, 1, 3))
+            for index in range(10):
+                payload = bytearray(47)
+                name = ("Work" if index == 3 else "None").encode()
+                payload[0] = index
+                payload[4] = int(index == 3)
+                payload[6:6 + len(name)] = name
+                burst.extend(bytes((31, 6, 3, 47)) + payload)
+            burst.extend(bytes((31, 1, 6, 0)))
+            # The real delegate can receive arbitrary RFCOMM boundaries.
+            for offset in range(0, len(burst), 7):
+                delegate.data.put(bytes(burst[offset:offset + 7]))
+            return 0
+
+        return 0, SimpleNamespace(writeSync_length_=write,
+                                  closeChannel=lambda: closed.append(True))
+
+    device = FakeBose(0x4066, [accepted])
+    monkeypatch.setattr(headphones.time, "monotonic", lambda: device.clock)
+    monkeypatch.setitem(sys.modules, "objc", SimpleNamespace(
+        registerMetaDataForSelector=lambda *a: None,
+        _C_PTR=b"^", _C_ID=b"@", _C_OUT=b"o", _C_USHT=b"S"))
+    monkeypatch.setitem(sys.modules, "Foundation", SimpleNamespace(
+        NSDate=SimpleNamespace(dateWithTimeIntervalSinceNow_=lambda _: None),
+        NSDefaultRunLoopMode=None, NSRunLoop=SimpleNamespace(
+            currentRunLoop=lambda: SimpleNamespace(
+                runMode_beforeDate_=lambda *a: device.tick()))))
+    monkeypatch.setattr(headphones, "_delegate_class", lambda: SimpleNamespace(
+        alloc=lambda: SimpleNamespace(init=lambda: SimpleNamespace(
+            sdp_status=None, data=Queue(), closed=False))))
+    got = headphones._exchange(device)
+    assert got["current"] == 3
+    assert got["modes"][-1] == {"id": 3, "name": "Work"}
+    assert requests == [(31, 1, 5)]  # previously 10 slots plus current mode
+    assert device.clock < 1.7  # only the simulated SDP delay, no idle drain
+    assert closed == [True]
+
+
+def test_advanced_control_uses_same_crash_isolation(on_mac, monkeypatch):
+    _helper_runs(monkeypatch, 'print(\'{"eq": []}\')')
+    assert headphones.control("details", again=True) == {"eq": []}
+    _helper_runs(monkeypatch, "import os, signal; os.kill(os.getpid(), signal.SIGSEGV)")
+    with pytest.raises(headphones.HeadphoneError, match="Flash kept running"):
+        headphones.control("eq", [0, 0, 0])
+    assert headphones.crashed()
+    with pytest.raises(headphones.HeadphoneError, match="crashed on this Mac"):
+        headphones.control("details")
