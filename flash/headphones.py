@@ -182,19 +182,19 @@ def _open_control(device, new_delegate, tick):
         if not device.isConnected() and device.addressString().lower().replace(":", "-") not in (_connected_addresses() or set()):
             raise HeadphoneError("The headphones disconnected. Reconnect them in Mac Bluetooth, then choose Check again.")
         delegate = new_delegate()
-        status, channel = device.openRFCOMMChannelSync_withChannelID_delegate_(None, channel_id, delegate)
-        if status == 0 and channel is not None:
+        open_status, channel = device.openRFCOMMChannelSync_withChannelID_delegate_(None, channel_id, delegate)
+        if open_status == 0 and channel is not None:
             return channel, delegate, channel_id != primary
         if channel is not None:
             channel.closeChannel()
-        if index == 0 and (not status or (status & 0xFFFFFFFF) in _RETRYABLE_OPEN):
+        if index == 0 and (not open_status or (open_status & 0xFFFFFFFF) in _RETRYABLE_OPEN):
             until = time.monotonic() + 0.25
             while time.monotonic() < until:
                 tick()
             continue
         break
     raise HeadphoneError(
-        f"Couldn't open the headphones' Bluetooth control channel ({status}). "
+        f"Couldn't open the headphones' Bluetooth control channel ({open_status}). "
         "If the Bose app or another headphone-control app is open, quit it and choose Check again. "
         "Keep the headphones connected in Mac Bluetooth."
     )
