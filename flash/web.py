@@ -8806,6 +8806,17 @@ def command(session: Session, body: dict, browser: str = "") -> dict:
         except smarthome.HomeError as exc:
             raise ValueError(str(exc)) from None
 
+    if name == "say-aloud":
+        # Said aloud on this computer, in Flash's voice: for a shortcut
+        # on a paired phone. Answers once it has been said.
+        text = str(body.get("text") or arg or "").strip()
+        if not text:
+            raise ValueError("Give the words to say.")
+        reason, _ = voice.speak(text[:4000])
+        if reason:
+            raise ValueError(reason)
+        return {"said": text}
+
     if name == "speakers":
         from . import media
 
