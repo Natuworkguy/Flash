@@ -21211,9 +21211,7 @@ async function drawHeadphones(box, again = false) {
     found = await command("headphones", again ? "again" : "");
   } catch (error) {
     if (!card.isConnected) return;
-    message.textContent = error.message || "Couldn't check the headphones.";
-    actions.append(refresh);
-    return;
+    found = {connected: false, modes: [], error: error.message || "Couldn't check the headphones."};
   }
   if (!card.isConnected) return;
   if (found.available === false) {
@@ -21221,15 +21219,10 @@ async function drawHeadphones(box, again = false) {
     message.textContent = "Headphone controls are currently available on macOS.";
     return;
   }
-  if (!found.connected) {
-    state.textContent = "Not connected";
-    message.textContent = "Connect supported headphones to the Mac running Flash, then check again.";
-    actions.append(refresh);
-    return;
-  }
-  state.textContent = "Connected";
-  card.querySelector("b").textContent = found.name;
-  message.textContent = "Listening mode";
+  state.textContent = found.connected ? "Connected" : "Not connected";
+  if (found.connected) card.querySelector("b").textContent = found.name;
+  message.textContent = found.connected ? "Listening mode" :
+    found.error || "Connect supported headphones to the Mac running Flash. Watching for reconnection…";
   const select = document.createElement("select");
   select.className = "headphone-mode";
   select.setAttribute("aria-label", "Headphone listening mode");
@@ -21241,7 +21234,9 @@ async function drawHeadphones(box, again = false) {
       option.value = mode.id; option.textContent = mode.name; select.append(option);
     }
   }
-  showModes(found.modes);
+  showModes(found.modes || []);
+  select.hidden = !found.connected;
+  select.disabled = !found.connected;
   function showMode(mode) {
     select.querySelector("[data-live-mode]")?.remove();
     if (!Array.from(select.options).some(option => Number(option.value) === mode)) {
@@ -21251,7 +21246,7 @@ async function drawHeadphones(box, again = false) {
     }
     select.value = String(mode);
   }
-  showMode(found.current);
+  if (found.connected) showMode(found.current);
   let loadDetails = null;
   select.onchange = async () => {
     select.disabled = true;
@@ -21264,11 +21259,16 @@ async function drawHeadphones(box, again = false) {
       if (loadDetails) await loadDetails(true);
       if (result.current !== requested) toast("The headphones haven't switched modes yet.");
     } catch (error) {
-      showMode(found.current);
       showFailure(error);
+      // An acknowledged write followed by a failed read is not proof that
+      // the old mode still holds. Let the live reader refresh the actual mode.
+      try {
+        const actual = await command("headphones");
+        if (actual.connected) { found = actual; showModes(actual.modes); showMode(actual.current); }
+      } catch (_) { /* live reader will report the failed connection */ }
     } finally {
-      loadDetails?.lock(false);
-      select.disabled = false;
+      if (loadDetails) loadDetails.lock(false);
+      else select.disabled = false;
     }
   };
   actions.append(select, refresh);
@@ -21277,18 +21277,22 @@ async function drawHeadphones(box, again = false) {
   loadDetails = makeHeadphoneDetails(detailPanel, select, refresh, (mode, basic) => {
     if (basic?.modes) { found.modes = basic.modes; showModes(basic.modes); }
     found.current = mode; showMode(mode);
-  }, liveState => {
-    state.textContent = liveState === "live" ? "Live" : liveState === "disconnected" ? "Disconnected" : "Connected";
-    message.textContent = liveState === "disconnected" ? "Waiting for the headphones to reconnect…" : "Listening mode";
-  });
-  loadDetails(again);
+  }, (liveState, snapshot) => {
+    state.textContent = liveState === "live" ? "Live" : "Disconnected";
+    select.hidden = liveState !== "live";
+    if (snapshot?.basic?.name) card.querySelector("b").textContent = snapshot.basic.name;
+    message.textContent = liveState === "live" ? "Listening mode" :
+      snapshot?.error || "Waiting for the headphones to reconnect…";
+  }, found.connected);
+  if (found.connected) loadDetails(again);
+  else loadDetails.startLive();
 }
 
 // Detail requests are separate from the basic mode list: the main card can
 // be used while optional fields are loading. A missing field is not a value.
-function makeHeadphoneDetails(panel, modeSelect, refresh, showMode, showLiveState = () => {}) {
+function makeHeadphoneDetails(panel, modeSelect, refresh, showMode, showLiveState = () => {}, initiallyConnected = true) {
   let data = {}, busy = false, generation = 0, draftEq = null, liveStarted = false;
-  let connected = true, liveFailed = false;
+  let connected = initiallyConnected, liveFailed = false;
   const call = (action, value, again = false) => command("headphones-control", again ? "again" : "", null, { action, value });
   const button = (label, run, cls = "btn small") => {
     const b = el("button", cls); b.type = "button"; b.textContent = label; b.onclick = run; return b;
@@ -21306,7 +21310,7 @@ function makeHeadphoneDetails(panel, modeSelect, refresh, showMode, showLiveStat
         const snapshot = await command("headphones-live");
         if (serial === generation && panel.isConnected && !busy) {
           if (snapshot.state === "live") {
-            connected = true; showLiveState("live");
+            connected = true; showLiveState("live", snapshot);
             if (Number.isInteger(snapshot.basic?.current) && (Number(modeSelect.value) !== snapshot.basic.current || modeSelect.dataset.modes !== JSON.stringify(snapshot.basic.modes)))
               showMode(snapshot.basic.current, snapshot.basic);
             if (snapshot.details && JSON.stringify(data) !== JSON.stringify(snapshot.details)) {
@@ -21314,17 +21318,26 @@ function makeHeadphoneDetails(panel, modeSelect, refresh, showMode, showLiveStat
             } else lock(false);
             liveFailed = false;
           } else if (snapshot.state === "disconnected" || snapshot.state === "error") {
-            connected = false; showLiveState("disconnected"); lock(false);
+            connected = false; showLiveState("disconnected", snapshot);
+            // Never show another headset's old values or apply its EQ draft.
+            data = {}; draftEq = null; panel.replaceChildren(); lock(false);
             if (!liveFailed) { liveFailed = true; toast(snapshot.error || "Headphones disconnected; watching for reconnection."); }
           }
         }
       } catch (error) {
         // A failed optional live request is not permission to take control
         // or retry Bluetooth writes. Manual Check again remains available.
-        if (!liveFailed && panel.isConnected) { liveFailed = true; showFailure(error); }
+        if (serial === generation && panel.isConnected && !busy) {
+          connected = false; data = {}; draftEq = null; panel.replaceChildren();
+          showLiveState("disconnected", { error: error.message }); lock(false);
+          if (!liveFailed) { liveFailed = true; showFailure(error); }
+        }
       }
     }
     if (panel.isConnected) setTimeout(pollLive, 850);
+  }
+  function startLive() {
+    if (!liveStarted) { liveStarted = true; setTimeout(pollLive, 850); }
   }
   async function load(again = false) {
     const serial = ++generation;
@@ -21334,11 +21347,13 @@ function makeHeadphoneDetails(panel, modeSelect, refresh, showMode, showLiveStat
       const answer = await call("details", null, again);
       if (serial !== generation || !panel.isConnected) return;
       connected = true; data = answer; paint();
-      if (!liveStarted) { liveStarted = true; setTimeout(pollLive, 850); }
     } catch (error) {
       if (serial !== generation || !panel.isConnected) return;
+      connected = false; data = {}; draftEq = null;
       panel.textContent = error.message || "Couldn't read headphone details.";
-      panel.append(button("Try again", () => load(true)));
+      showLiveState("disconnected", {error: error.message}); lock(false);
+    } finally {
+      if (panel.isConnected) startLive();
     }
   }
   async function change(action, value) {
@@ -21421,10 +21436,7 @@ function makeHeadphoneDetails(panel, modeSelect, refresh, showMode, showLiveStat
       const entries = data.shortcut.choices.map(x => [x.id, x.name]);
       if (!entries.some(x => x[0] === data.shortcut.action)) entries.unshift([data.shortcut.action, "Current (not selectable)"]);
       choice("Press and hold", "Ordinary volume swipes are unchanged.", data.shortcut.action, entries, "shortcut");
-      if (data.shortcut.choices.some(x => x.id === 1)) {
-        const side = row("Ask Flash via Siri", "Select Voice assistant (Siri) to use normal Siri. For Ask Flash, create a macOS Shortcut named Ask Flash with a Run Shell Script action: flash --ask-voice (use the full path from command -v flash if needed). Hold the strip and ask Siri to run Ask Flash. Direct binding isn't verified on this headset.");
-        side.append(button("Copy command", () => navigator.clipboard.writeText("flash --ask-voice").then(() => toast("Copied Ask Flash command")).catch(showFailure)));
-      }
+
     }
     if (data.noise) {
       if (typeof data.noise.active_sense === "boolean") row("ActiveSense", `${data.noise.active_sense ? "On" : "Off"} · Changing this setting isn't verified on this firmware.`);
@@ -21453,6 +21465,7 @@ function makeHeadphoneDetails(panel, modeSelect, refresh, showMode, showLiveStat
     lock(busy);
   }
   load.lock = lock;
+  load.startLive = startLive;
   return load;
 }
 

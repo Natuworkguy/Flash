@@ -129,3 +129,13 @@ def test_crashed_live_helper_does_not_restart_without_manual_check(
         assert len(started) == 1
     finally:
         headphone_live.stop()
+
+
+def test_a_cancelled_old_lease_timer_cannot_close_new_connection(monkeypatch):
+    sentinel = object()
+    monkeypatch.setattr(headphone_live, "_timer", sentinel)
+    monkeypatch.setattr(headphone_live, "_proc", object())
+    monkeypatch.setattr(headphone_live, "stop", lambda: (_ for _ in ()).throw(
+        AssertionError("stale timer stopped the new connection")))
+    headphone_live._expire()
+    assert headphone_live._timer is sentinel

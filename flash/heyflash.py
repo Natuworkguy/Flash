@@ -244,9 +244,6 @@ class Listener:
         self._page = -PAGE_SECONDS
         self._stop = threading.Event()
         self._changed = threading.Event()
-        self._shortcut = threading.Event()
-        self._shortcut_at = 0.0
-        self._shortcut_claimed = False
         self._thread: Optional[threading.Thread] = None
         self._beats: Optional[threading.Thread] = None
         self._lock = threading.Lock()
@@ -269,48 +266,9 @@ class Listener:
 
     def stop(self) -> None:
         self._stop.set()
-        self._shortcut.clear()
         self._changed.set()
         _write_shared(lambda shared: (shared.get("listeners") or {}).pop(
             str(os.getpid()), None))
-
-    def request_shortcut(self) -> None:
-        """A local user-invoked shortcut, without enabling continuous wake."""
-        with self._lock:
-            if self._stop.is_set() or self._thread is None or not self._thread.is_alive():
-                raise ValueError("Flash's voice listener isn't running.")
-            if self.talking or self._shortcut_claimed or self._shortcut.is_set():
-                raise ValueError("Flash is already listening or talking.")
-            meetings = getattr(self.session, "meetings", None)
-            if meetings is not None and meetings.recording():
-                raise ValueError("Stop the meeting recording before asking Flash.")
-            if self.page_has_microphone() or self._yields():
-                raise ValueError("Another Flash voice session has the microphone.")
-            if not voice.listening_installed(voice.vosk_model()):
-                raise ValueError("Install a listening model in Flash Voice settings first.")
-            self._shortcut_at = time.monotonic()
-            self._shortcut.set()
-            self._changed.set()
-
-    def _take_shortcut(self) -> bool:
-        with self._lock:
-            if not self._shortcut.is_set():
-                return False
-            self._shortcut.clear()
-            if (time.monotonic() - self._shortcut_at > 5 or self._stop.is_set()
-                    or self.page_has_microphone() or self._yields()):
-                return False
-            self._shortcut_claimed = True
-            return True
-
-    def _shortcut_conversation(self) -> None:
-        try:
-            if self._prepare is not None:
-                self._prepare()
-            self._converse(how="shortcut")
-        finally:
-            with self._lock:
-                self._shortcut_claimed = False
 
     def wanted(self) -> bool:
         return self.always or enabled()
@@ -401,9 +359,6 @@ class Listener:
 
     def _run(self) -> None:
         while not self._stop.is_set():
-            if self._take_shortcut():
-                self._shortcut_conversation()
-                continue
             if not self.wanted():
                 self._set(problem="")
                 self._wait(CHECK_SECONDS)
@@ -412,10 +367,6 @@ class Listener:
                 self._wait(CHECK_SECONDS)
                 continue
             why = self._hear_wake()
-            if self._shortcut.is_set():
-                # The wake microphone has been closed; handle the explicit
-                # shortcut on the next pass without opening a second stream.
-                continue
             if why == WOKE:
                 if self._prepare is not None:
                     self._prepare()
@@ -438,8 +389,6 @@ class Listener:
                 self._set(listening=True, problem="")
                 silent = 0
                 while not self._stop.is_set() and self.wanted():
-                    if self._shortcut.is_set():
-                        return ""
                     block = bytes(mic.read(voice.BLOCK_FRAMES)[0])
                     if voice._level(block) < 1:
                         silent += 1
@@ -473,19 +422,17 @@ class Listener:
 
     # The conversation -----------------------------------------------
 
-    def _converse(self, how: str = "wake") -> None:
+    def _converse(self) -> None:
         talk = uuid.uuid4().hex[:10]
 
         def tell(event: str, **data: Any) -> None:
             voicehooks.tell(event, talk, source=SOURCE, **data)
 
         self._set(talking=True)
-        tell("start", how=how)
+        tell("start", how="wake")
         # Nothing on a screen says it heard: a chime does, rising as it
         # starts to listen and falling once it stops.
-        announced = how != "shortcut"
-        if announced:
-            self._chime(True)
+        self._chime(True)
         chat = None
         try:
             while not self._stop.is_set():
@@ -500,16 +447,7 @@ class Listener:
 
                 # A room that is never quiet (a video playing) would keep
                 # the turn open: it ends once the words stop changing too.
-                def ready(state: str) -> None:
-                    nonlocal announced
-                    # For an explicit shortcut, wait until voice.listen has
-                    # actually opened the microphone. Don't signal readiness
-                    # during cold model loading or after a permission failure.
-                    if how == "shortcut" and state == "listening" and not announced:
-                        announced = True
-                        self._chime(True)
-
-                text, why = self._listen(ready, words,
+                text, why = self._listen(lambda _state: None, words,
                                          settle=True, limit=TURN_SECONDS)
                 # Who said it, from how they sound: a voice Flash does not
                 # know gets a guest's turn (voiceprint).
@@ -572,8 +510,7 @@ class Listener:
                 if last:
                     return
         finally:
-            if announced:
-                self._chime(False)
+            self._chime(False)
             tell("end")
             self._set(talking=False)
 

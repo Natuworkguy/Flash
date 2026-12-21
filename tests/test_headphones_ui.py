@@ -52,7 +52,7 @@ def test_headphones_settings_controls():
           async function command(name,arg,chat,body) {
             requests.push({name,arg,body});
             if(name==='headphones')return structuredClone(basic);
-            if(name==='headphones-live')return structuredClone({state:'live',basic,details:detail});
+            if(name==='headphones-live')return basic.connected ? structuredClone({state:'live',basic,details:detail}) : {state:'disconnected'};
             if(name==='headphones-mode'){basic.current=body.mode;return structuredClone(basic);}
             const {action,value} = body;
             if(action==='details')return structuredClone(detail);
@@ -108,6 +108,8 @@ def test_headphones_settings_controls():
             )
             == "000000000002"
         )
+        assert page.get_by_text("Ask Flash via Siri").count() == 0
+        assert page.get_by_role("button", name="Copy command").count() == 0
         page.get_by_label("Press and hold").select_option(label="Voice assistant")
         page.wait_for_function("requests.some(r=>r.body?.action==='shortcut'&&r.body.value===1)")
         page.get_by_label("EQ preset").select_option(label="Bass boost")
@@ -119,6 +121,23 @@ def test_headphones_settings_controls():
         page.get_by_role("button", name="Reset draft").click()
         assert page.get_by_label("Bass", exact=True).input_value() == "-3"
         # External changes only update the view; no extra control writes.
+        assert page.evaluate("requests.filter(r=>r.body?.action==='eq').length") == 1
+        # Lose the connection with an unsubmitted EQ draft.
+        page.get_by_label("EQ preset").select_option(label="Bass boost")
+        page.evaluate("basic.connected=false")
+        page.get_by_text("Disconnected", exact=True).wait_for()
+        assert page.get_by_role("button", name="Apply EQ").count() == 0
+        assert page.get_by_label("Headphone listening mode").is_hidden()
+        # Connect a different supported model: no stale EQ values or writes.
+        page.evaluate("basic.connected=true; basic.name='Bose replacement'; basic.current=0; detail.product_id='4082'; detail.eq[0].value=2")
+        page.get_by_text("Bose replacement", exact=True).wait_for()
+        assert page.get_by_label("Bass", exact=True).input_value() == "2"
+        assert page.get_by_label("Headphone listening mode").is_visible()
+        # Opening settings with no pair connected also starts the watcher.
+        page.evaluate("basic.connected=false; drawHeadphones(document.querySelector('#panel'))")
+        page.get_by_text("Not connected", exact=True).wait_for()
+        page.evaluate("basic.connected=true")
+        page.get_by_role("button", name="Apply EQ").wait_for()
         assert page.evaluate("requests.filter(r=>r.body?.action==='eq').length") == 1
         page.locator("#panel").evaluate("p=>p.remove()")
         count = page.evaluate("requests.filter(r=>r.name==='headphones-live').length")

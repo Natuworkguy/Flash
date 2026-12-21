@@ -245,7 +245,8 @@ def test_alternate_endpoint_is_validated_before_mode_change(monkeypatch, speaks_
     assert closed == [True]
 
 
-def test_bulk_mode_burst_and_fragmented_frames_finish_without_idle_wait(monkeypatch):
+@pytest.mark.parametrize("missing_slot", [False, True])
+def test_bulk_mode_burst_and_fragmented_frames_finish_without_idle_wait(monkeypatch, missing_slot):
     from queue import Queue
     from types import SimpleNamespace
 
@@ -255,9 +256,11 @@ def test_bulk_mode_burst_and_fragmented_frames_finish_without_idle_wait(monkeypa
         def write(packet, length):
             requests.append(tuple(packet[:3]))
             assert length == len(packet)
+            if missing_slot and packet == bytes((31, 6, 1, 1, 9)):
+                return 0  # firmware simply ignores an empty slot
             assert packet == bytes((31, 1, 5, 0))
             burst = bytearray((31, 1, 7, 0, 31, 3, 3, 1, 3))
-            for index in range(10):
+            for index in range(9 if missing_slot else 10):
                 payload = bytearray(47)
                 name = ("Work" if index == 3 else "None").encode()
                 payload[0] = index
@@ -289,8 +292,8 @@ def test_bulk_mode_burst_and_fragmented_frames_finish_without_idle_wait(monkeypa
     got = headphones._exchange(device)
     assert got["current"] == 3
     assert got["modes"][-1] == {"id": 3, "name": "Work"}
-    assert requests == [(31, 1, 5)]  # previously 10 slots plus current mode
-    assert device.clock < 1.7  # only the simulated SDP delay, no idle drain
+    assert requests == ([(31, 1, 5), (31, 6, 1)] if missing_slot else [(31, 1, 5)])
+    assert device.clock < (2.8 if missing_slot else 1.7)  # no fixed idle drain
     assert closed == [True]
 
 
@@ -303,3 +306,75 @@ def test_advanced_control_uses_same_crash_isolation(on_mac, monkeypatch):
     assert headphones.crashed()
     with pytest.raises(headphones.HeadphoneError, match="crashed on this Mac"):
         headphones.control("details")
+
+
+def test_live_cache_uses_confirmed_snapshot_and_clears_when_disconnected(on_mac, monkeypatch):
+    from flash import headphone_live
+    headphones._details_kept.clear()
+    basic = {"connected": True, "current": 1, "modes": []}
+    details = {"battery": {"Headphones": 55}}
+    monkeypatch.setattr(headphone_live, "snapshot",
+                        lambda env: {"state": "live", "basic": basic, "details": details})
+    headphones.live()
+    assert headphones.status() == basic
+    assert headphones.control("details") == details
+    monkeypatch.setattr(headphone_live, "snapshot",
+                        lambda env: {"state": "disconnected"})
+    headphones.live()
+    assert not headphones._kept
+    assert not headphones._details_kept
+
+
+def test_invalid_nonobject_helper_answer_is_not_treated_as_device(on_mac, monkeypatch):
+    _helper_runs(monkeypatch, 'print("[]")')
+    with pytest.raises(headphones.HeadphoneError, match="invalid response"):
+        headphones.status()
+
+
+@pytest.mark.parametrize("configured", [False, True])
+def test_mode_change_rejects_empty_custom_slots(monkeypatch, configured):
+    from queue import Queue
+    from types import SimpleNamespace
+
+    requests = []
+    def accepted(delegate):
+        def write(packet, length):
+            requests.append(tuple(packet[:3]))
+            fn, op = packet[1:3]
+            if (fn, op) == (6, 1):
+                payload = bytearray(47)
+                payload[0] = 3
+                payload[4] = int(configured)
+                payload[6:10] = b"Work" if configured else b"None"
+                delegate.data.put(bytes((31, 6, 3, 47)) + payload)
+            elif (fn, op) == (3, 5):
+                delegate.data.put(bytes((31, 3, 6, 0)))
+            elif (fn, op) == (1, 5):
+                burst = bytearray()
+                for idx in range(10):
+                    payload = bytearray(47)
+                    payload[0] = idx
+                    burst.extend(bytes((31, 6, 3, 47)) + payload)
+                delegate.data.put(bytes(burst) + bytes((31, 1, 6, 0)))
+            elif (fn, op) == (3, 1):
+                delegate.data.put(bytes((31, 3, 3, 1, 3)))
+            return 0
+        return 0, SimpleNamespace(writeSync_length_=write, closeChannel=lambda: None)
+
+    device = FakeBose(0x4066, [accepted])
+    monkeypatch.setattr(headphones.time, "monotonic", lambda: device.clock)
+    monkeypatch.setitem(sys.modules, "objc", SimpleNamespace(
+        registerMetaDataForSelector=lambda *a: None, _C_PTR=b"^", _C_ID=b"@", _C_OUT=b"o", _C_USHT=b"S"))
+    monkeypatch.setitem(sys.modules, "Foundation", SimpleNamespace(
+        NSDate=SimpleNamespace(dateWithTimeIntervalSinceNow_=lambda _: None),
+        NSDefaultRunLoopMode=None, NSRunLoop=SimpleNamespace(currentRunLoop=lambda:
+            SimpleNamespace(runMode_beforeDate_=lambda *a: device.tick()))))
+    monkeypatch.setattr(headphones, "_delegate_class", lambda: SimpleNamespace(
+        alloc=lambda: SimpleNamespace(init=lambda: SimpleNamespace(sdp_status=None, data=Queue(), closed=False))))
+    if configured:
+        assert headphones._exchange(device, 3)["current"] == 3
+        assert requests.count((31, 3, 5)) == 1
+    else:
+        with pytest.raises(headphones.HeadphoneError, match="no longer available"):
+            headphones._exchange(device, 3)
+        assert (31, 3, 5) not in requests

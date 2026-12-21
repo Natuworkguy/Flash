@@ -296,7 +296,12 @@ def _exchange(device, selected=None, watch=None):
                      and len(p) >= model[3]}
             for slot in range(10):
                 if slot not in slots:
-                    responses.extend(request(6, 1, bytes((slot,)), timeout=1.0))
+                    try:
+                        responses.extend(request(6, 1, bytes((slot,)), timeout=1.0))
+                    except HeadphoneUnavailable:
+                        # Empty/unsupported slots may simply not answer.
+                        # A missing custom mode must not hide confirmed modes.
+                        continue
         current = None
         for block, function, op, payload in responses:
             if block == 31 and function == 6 and op == 3 and len(payload) >= model[3]:
@@ -334,6 +339,17 @@ def _exchange(device, selected=None, watch=None):
             except ControlError as exc:
                 raise HeadphoneError(str(exc)) from exc
         if selected is not None:
+            if selected not in model[2]:
+                # A custom mode can have been deleted from the Bose app
+                # since this settings page was loaded. Verify the slot.
+                slots = request(6, 1, bytes((selected,)), timeout=1.0)
+                if not any(
+                    (b, f, op) == (31, 6, 3)
+                    and len(p) >= model[3] and p[0] == selected
+                    and p[4] and p[6:38].split(b"\0", 1)[0] not in (b"", b"None")
+                    for b, f, op, p in slots
+                ):
+                    raise HeadphoneError("That custom headphone mode is no longer available.")
             replies = request(3, 5, bytes((selected, 0)))
             if not any(b == 31 and f == 3 and op in (6, 7) for b, f, op, _ in replies):
                 raise HeadphoneError("The headphones didn't accept the mode change.")
@@ -463,7 +479,9 @@ def _ask_helper(mode):
         said = json.loads(done.stdout.strip().splitlines()[-1])
     except ValueError as exc:
         raise HeadphoneError("The headphone check gave an answer Flash couldn't read.") from exc
-    if isinstance(said, dict) and said.get("error"):
+    if not isinstance(said, dict):
+        raise HeadphoneError("The headphone check gave an invalid response.")
+    if said.get("error"):
         raise HeadphoneError(str(said["error"]))
     return said
 
@@ -492,7 +510,17 @@ def live():
     with _lock:
         if crashed():
             return {"state": "error", "error": "Check again after a Bluetooth helper crash."}
-        return headphone_live.snapshot(_helper_env())
+        snapshot = headphone_live.snapshot(_helper_env())
+        if snapshot.get("state") == "live":
+            basic, details = snapshot.get("basic"), snapshot.get("details")
+            if isinstance(basic, dict) and basic.get("connected"):
+                _kept.update(at=time.monotonic(), said=dict(basic))
+            if isinstance(details, dict):
+                _details_kept.update(at=time.monotonic(), said=dict(details))
+        elif snapshot.get("state") in ("disconnected", "error"):
+            _kept.clear()
+            _details_kept.clear()
+        return snapshot
 
 
 def _watch_here():

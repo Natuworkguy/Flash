@@ -60,22 +60,5 @@ audio, or Off, depending on the reported flags. Normal volume swipes are
 unchanged. A native Flash press event is not verified: do not assign an
 undocumented action. The normal Siri option is not replaced by Flash.
 
-To use **Ask Flash** through Siri on the Mac:
-
-1. In Flash, set the slider shortcut to **Voice assistant (Siri)**.
-2. In the Mac's Shortcuts app, make a shortcut named **Ask Flash** with a
-   Run Shell Script action containing `flash --ask-voice`. If Flash isn't
-   on the Shortcuts shell PATH, use the full path printed by `command -v flash`
-   in Terminal instead. The Flash web UI must be running locally.
-3. Hold the slider, then tell Siri to run Ask Flash. Flash only opens the
-   microphone for that explicit request. A rising chime plays after the
-   microphone opens, a distinct ping when the spoken request is understood,
-   and a falling chime when the conversation ends. Existing wake settings
-   are not changed. If a voice session or meeting already has the microphone,
-   the shortcut refuses rather than starting a competing listener.
-
-The CLI sends only an authenticated loopback request; the microphone-start
-endpoint cannot be invoked by remote Flash clients or a Flash URL. This is an
-optional Siri handoff, not a direct physical Flash button binding. Siri's own
-behavior and Bluetooth observations still need testing with the actual Mac
-and headphones.
+The slider uses the headset’s native action. Flash does not intercept Siri,
+install a shortcut, or start its microphone when the slider is pressed.

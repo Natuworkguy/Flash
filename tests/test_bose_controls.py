@@ -316,3 +316,19 @@ def test_unknown_shortcut_events_are_not_writable():
     f.ack_without_change = True
     with pytest.raises(bose.ControlError, match="wasn't confirmed"):
         f.controls.change("shortcut", 1)
+
+
+def test_shortcut_unavailable_mask_is_respected():
+    mask = (1 << 1) | (1 << 3) | (1 << 19)
+    blocked = 1 << 19
+    result = bose._shortcut(
+        b"\x80\x09\x01" + mask.to_bytes(4, "big") + blocked.to_bytes(4, "big"))
+    assert result["action"] == 1
+    assert [choice["id"] for choice in result["choices"]] == [1, 3]
+
+
+def test_slot_ten_is_not_advertised_as_editable_wind_block():
+    f = Fixture()
+    f.current = 10
+    f.modes[10] = slot(10, "Reserved", editable=True)
+    assert not f.controls.noise()["wind_editable"]

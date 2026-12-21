@@ -135,7 +135,9 @@ def _shortcut(data):
     if len(data) not in (7, 11) or data[0] != 0x80 or data[1] not in (5, 9):
         raise ControlError("Unknown headphone shortcut layout.")
     mask = int.from_bytes(data[3:7], "big")
-    allowed = [i for i in SHORTCUTS if mask & (1 << i)]
+    # A newer response may also mark advertised actions unavailable.
+    unavailable = int.from_bytes(data[7:11], "big") if len(data) == 11 else 0
+    allowed = [i for i in SHORTCUTS if (mask & ~unavailable) & (1 << i)]
     if not allowed:
         raise ControlError("No supported shortcut actions were reported.")
     return {
@@ -298,7 +300,7 @@ class Controls:
                 mode = self.slot(current)
                 result.update(
                     wind_block=bool(mode[46]),
-                    wind_editable=current >= 3
+                    wind_editable=3 <= current <= 9
                     and mode[3] == 1
                     and mode[4] == 1
                     and mode[43] == 0,

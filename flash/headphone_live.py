@@ -165,6 +165,8 @@ def _read(proc):
 def _expire():
     global _timer
     with _lock:
+        if _timer is not threading.current_thread():
+            return
         _timer = None
         if _proc is None:
             return
@@ -187,6 +189,9 @@ def snapshot(env):
             if code < 0:
                 _latest = _crash(code)
                 return dict(_latest)
+            if _latest.get("state") not in ("error", "disconnected"):
+                _latest = {"state": "error",
+                           "error": "Live headphone connection ended."}
             if _failed_at == -RETRY_SECONDS:
                 _failed_at = now
             if now - _failed_at < RETRY_SECONDS:
