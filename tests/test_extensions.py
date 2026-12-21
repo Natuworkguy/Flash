@@ -1517,3 +1517,95 @@ def test_an_extension_can_have_as_many_settings_as_it_needs(tmp_path):
     folder = make(tmp_path / "many", {"name": "many", "prompt": "p.md",
                                       "settings": settings}, {"p.md": "hi"})
     assert len(extensions.load(folder).settings) == 40
+
+
+@pytest.mark.parametrize("message,desktop,expected", [
+    ("Could not resolve host: github.com", True, 2),
+    ("Could not resolve host: github.com", False, 1),
+    ("Could not resolve proxy: proxy.example", True, 1),
+    ("SSL certificate problem", True, 1),
+    ("Authentication failed", True, 1),
+    ("Could not resolve host: github.com.example", True, 1),
+])
+def test_github_dns_retry_is_narrow(monkeypatch, message, desktop, expected):
+    from flash import macapp
+
+    monkeypatch.setattr(macapp, "inside", lambda: desktop)
+    candidates = {"git": "/opt/homebrew/bin/git",
+                  "/usr/bin/git": "/usr/bin/git"}
+    monkeypatch.setattr(extensions.shutil, "which", candidates.get)
+    calls = []
+
+    def run(args, **kwargs):
+        calls.append((args, kwargs))
+        return subprocess.CompletedProcess(args, 128, "", message)
+
+    monkeypatch.setattr(extensions.subprocess, "run", run)
+    with pytest.raises(ExtensionError, match="Could not download"):
+        extensions.fetch("github@owner/repo")
+    assert len(calls) == expected
+    if expected == 2:
+        assert calls[0][0][1:] == calls[1][0][1:]
+        assert calls[0][1]["env"] == calls[1][1]["env"]
+        assert calls[1][0][0] == "/usr/bin/git"
+        assert calls[1][1]["timeout"] <= calls[0][1]["timeout"]
+
+
+def test_desktop_update_recovers_from_git_dns_failure(tmp_path, monkeypatch):
+    """The UI Update button retries a real clone, previews, then installs."""
+    from flash import macapp, web
+
+    repo = git_repo(tmp_path / "repo")
+    spec = "github@owner/repo"
+    source = make(tmp_path / "old", {
+        "name": "branchy", "version": "0", "prompt": "prompt.md",
+    }, {"prompt.md": "old"})
+    staged = extensions.fetch(f"path@{source}")
+    try:
+        extensions.install(staged, spec)
+    finally:
+        extensions.discard(staged)
+
+    real_git = extensions.shutil.which("git")
+    real_run = subprocess.run
+    real_which = extensions.shutil.which
+    # Simulate a Finder-launched Git failure, and let the system Git do
+    # the actual checkout of a controlled repo with no network.
+    first = str(tmp_path / "homebrew-git")
+    calls = []
+
+    def which(name):
+        if name == "git":
+            return first
+        if name == "/usr/bin/git":
+            return real_git
+        return real_which(name)
+
+    def run(args, **kwargs):
+        if args[0] == first:
+            calls.append(args)
+            return subprocess.CompletedProcess(
+                args, 128, "", "fatal: Could not resolve host: github.com")
+        if args[0] == real_git and "clone" in args:
+            calls.append(args)
+            args = [repo.as_uri() if arg ==
+                    "https://github.com/owner/repo.git" else arg
+                    for arg in args]
+        return real_run(args, **kwargs)
+
+    monkeypatch.setattr(macapp, "inside", lambda: True)
+    monkeypatch.setattr(extensions.shutil, "which", which)
+    monkeypatch.setattr(extensions.subprocess, "run", run)
+    session = web.Session()
+    try:
+        preview = web.command(session, {"name": "extension-update",
+                                        "arg": "branchy"})
+        assert preview["update"] and preview["source"] == spec
+        assert extensions.find("branchy").version == "0"
+        web.command(session, {"name": "extension-install",
+                              "arg": preview["id"]})
+        assert extensions.find("branchy").prompt == "main"
+        assert extensions.update_source("branchy") == spec
+        assert [call[0] for call in calls] == [first, real_git]
+    finally:
+        session.close()

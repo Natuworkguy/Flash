@@ -2596,8 +2596,17 @@ def is_bundle(target: str) -> bool:
     return ".bundle" in path.name.lower() and not path.is_dir()
 
 
+def _github_dns_failure(result: subprocess.CompletedProcess) -> bool:
+    """Git could not resolve GitHub itself (not its proxy or credentials)."""
+    return bool(result.returncode and re.search(
+        r"Could not resolve host: github\.com(?:\s|$)",
+        result.stderr or result.stdout or "", re.IGNORECASE,
+    ))
+
+
 def _git(args: list[str]) -> subprocess.CompletedProcess:
-    if not shutil.which("git"):
+    git = shutil.which("git")
+    if not git:
         raise ExtensionError(
             "git is needed to install from GitHub or a bundle, but was "
             "not found."
@@ -2606,13 +2615,46 @@ def _git(args: list[str]) -> subprocess.CompletedProcess:
     # for a username on the terminal, which would hang a session that
     # is only waiting for a clone.
     env = dict(os.environ, GIT_TERMINAL_PROMPT="0")
-    try:
-        return subprocess.run(  # nosec B603 B607
-            ["git", *args], capture_output=True, text=True, encoding="utf-8",
-            errors="replace",
-            timeout=CLONE_TIMEOUT_SECONDS, check=False, env=env,
-            stdin=subprocess.DEVNULL,
+
+    def run(executable: str, timeout: float) -> subprocess.CompletedProcess:
+        return subprocess.run(  # nosec B603
+            [executable, *args], capture_output=True, text=True,
+            encoding="utf-8", errors="replace", timeout=timeout,
+            check=False, env=env, stdin=subprocess.DEVNULL,
         )
+
+    try:
+        started = time.monotonic()
+        result = run(git, CLONE_TIMEOUT_SECONDS)
+        from . import macapp
+
+        # Finder's PATH puts Homebrew ahead of /usr/bin, even when the
+        # user's terminal selects Apple's Git. Those builds may use
+        # different DNS resolvers. Retry a public GitHub DNS failure with
+        # the other installed Git, under the SAME app permissions and
+        # environment. Never retry certificate, proxy or auth failures.
+        if (macapp.inside() and _github_dns_failure(result)
+                and any(arg.startswith("https://github.com/")
+                        for arg in args)):
+            tried = {os.path.realpath(git)}
+            for candidate in ("/usr/bin/git", "/opt/homebrew/bin/git",
+                              "/usr/local/bin/git"):
+                other = shutil.which(candidate)
+                if not other or os.path.realpath(other) in tried:
+                    continue
+                remaining = CLONE_TIMEOUT_SECONDS - (
+                    time.monotonic() - started)
+                if remaining <= 0:
+                    break
+                try:
+                    result = run(other, remaining)
+                except OSError:
+                    # A tool that no longer exists is not a DNS answer.
+                    continue
+                if not _github_dns_failure(result):
+                    return result
+                tried.add(os.path.realpath(other))
+        return result
     except subprocess.TimeoutExpired:
         raise ExtensionError(
             f"git took longer than {CLONE_TIMEOUT_SECONDS} seconds."
@@ -2621,7 +2663,14 @@ def _git(args: list[str]) -> subprocess.CompletedProcess:
 
 def _last_line(result: subprocess.CompletedProcess) -> str:
     detail = (result.stderr or result.stdout).strip()
-    return detail.splitlines()[-1] if detail else ""
+    why = detail.splitlines()[-1] if detail else ""
+    if _github_dns_failure(result):
+        from . import macapp
+
+        if macapp.inside():
+            why += (" (Flash.app could not resolve GitHub. Try updating "
+                    "from Terminal with flash update <name>.)")
+    return why
 
 
 def bundle_branch(target: str) -> str:
