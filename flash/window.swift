@@ -67,6 +67,9 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
         config.userContentController.add(self, name: "flashWindow")
         // Settings, Health check: what macOS lets Flash.app do, and asking for the rest (Permissions, below).
         config.userContentController.add(self, name: "flashPermissions")
+        // A link the page hands over to open in the Mac's default browser (an extension's sign-in page, say), since
+        // a page cannot open one on its own except when it is pressed.
+        config.userContentController.add(self, name: "flashOpen")
         web = WKWebView(frame: .zero, configuration: config)
         web.navigationDelegate = self
         web.uiDelegate = self
@@ -197,6 +200,11 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
         if message.name == "flashPermissions", message.frameInfo.isMainFrame, isFlash(message.frameInfo.securityOrigin) {
             permissionsAsked(message.body); return
         }
+        if message.name == "flashOpen", message.frameInfo.isMainFrame, isFlash(message.frameInfo.securityOrigin),
+           let text = message.body as? String, let url = URL(string: text),
+           ["http", "https"].contains(url.scheme?.lowercased() ?? "") {
+            NSWorkspace.shared.open(url); return
+        }
         if message.name == "flashWindow", message.frameInfo.isMainFrame, isFlash(message.frameInfo.securityOrigin),
            let look = message.body as? [String: Any] {
             pageLook(look); return
@@ -300,7 +308,9 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
         task.arguments = ["-c", job]
         var env = ProcessInfo.processInfo.environment
         env["PATH"] = "/opt/homebrew/bin:/usr/local/bin:\(NSHomeDirectory())/.local/bin:" + (env["PATH"] ?? "/usr/bin:/bin")
-        env["BROWSER"] = "/usr/bin/true"     // the window is the browser: Flash opens none of its own
+        // The window shows Flash's page, and Flash knows from FLASH_MAC_APP (below) to open no tab for it. No BROWSER
+        // is set: what Flash and its extensions open (a sign-in page) goes to the Mac's default browser.
+        env.removeValue(forKey: "BROWSER")
         // Flash started by this app, so macOS gives what Flash does to Flash.app (its permissions are kept here).
         // Flash says so in running.json, and its health check and messages name Flash.app.
         env["FLASH_MAC_APP"] = Bundle.main.bundlePath

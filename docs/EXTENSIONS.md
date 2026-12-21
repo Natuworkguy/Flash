@@ -359,6 +359,18 @@ as it goes; `/extension press <name> <id>` runs it in the terminal
 instead, where it can ask questions. It is for a step you start
 yourself, such as signing in.
 
+A web link the program prints (a sign-in page) shows under the button as
+a box of its own: the whole link as text that can be selected, with
+**Open in browser** and **Copy link**. Print the link before trying to
+open the browser, so it is there either way. When the press came from
+the panel and the browser has not come forward a moment after the link
+is printed, the panel opens it itself (Flash.app hands it to the
+system's default browser). A link that sends the browser back to
+`127.0.0.1` or `localhost` only works on the computer Flash runs on, and
+the panel says so when it is opened from another. The program's own
+`open`, `xdg-open`, `webbrowser` or `BROWSER` reach the default browser:
+Flash hands its programs no `BROWSER` that opens nothing.
+
 Any text setting can also be one of the secrets Flash keeps (`/secret`):
 pick it from the "Use a secret" menu beside the box, or set it to
 `{{secret:NAME}}`. The panel shows the secret's name on a chip, and the

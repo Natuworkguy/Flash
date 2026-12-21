@@ -14,6 +14,11 @@ import sys
 
 ENV = "FLASH_MAC_APP"
 
+# A BROWSER that opens nothing: what Flash.app set (before it said so with
+# FLASH_MAC_APP alone) so that Flash opened no tab beside its window.
+NOTHING = ("/usr/bin/true", "/bin/true", "true", ":")
+
+
 
 def path() -> str:
     """Flash.app's own path when it started this Flash, else ""."""
@@ -43,3 +48,28 @@ def where(pane: str) -> str:
     return (f"System Settings > Privacy & Security > {pane}: turn on the "
             "app Flash runs in, or open Flash.app, which keeps Flash's "
             "permissions with it.")
+
+
+def opens_nothing(browser: str) -> bool:
+    """Whether BROWSER (the variable's value) opens no browser at all."""
+
+    return browser.strip() in NOTHING
+
+
+def free_browser() -> None:
+    """At start, in Flash started by Flash.app: the app shows Flash's page
+    itself, and said so by setting BROWSER to a program that opens
+    nothing. Everything Flash and its extensions started inherited it, so
+    no sign-in link or other page ever reached the browser. Flash knows
+    the window is its page from FLASH_MAC_APP; everything else gets the
+    system's own browser."""
+
+    if inside() and opens_nothing(os.environ.get("BROWSER", "")):
+        os.environ.pop("BROWSER", None)
+
+
+def window_shows_page() -> bool:
+    """Whether Flash.app's window shows Flash's page, so Flash opens no
+    browser tab for it at start."""
+
+    return inside()

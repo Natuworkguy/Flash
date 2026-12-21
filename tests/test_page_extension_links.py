@@ -1,0 +1,118 @@
+# pylint: disable=C0114,C0115,C0116
+"""An extension button's links in its panel: the whole link as text, Open
+in browser and Copy link, the Mac app handed links to open, and the log
+left alone (a selection in it kept) while nothing new is printed."""
+
+import json
+import shutil
+import subprocess  # nosec B404
+from pathlib import Path
+
+import pytest
+
+HERE = Path(__file__).parent
+PAGE = HERE.parent / "flash" / "web" / "index.html"
+DOM = HERE / "page_dom.js"
+
+node = shutil.which("node")
+pytestmark = pytest.mark.skipif(node is None, reason="needs node")
+
+LINK = ("https://example.com/authorize?client_id=x&redirect_uri="
+        "http%3A%2F%2F127.0.0.1%3A63548%2Fauth%2Fcallback&state=abc")
+
+STUBS = """
+var location = { hostname: "127.0.0.1" };
+var window = { opened: [], open(url) { this.opened.push(url); return {}; } };
+const info = {};
+const refreshLite = () => said.commands.push({ name: "refresh" });
+const renderExtStatus = () => {};
+let pressState = { running: false, output: "", code: null, links: [] };
+said.answer = () => pressState;
+"""
+
+
+def run(script: str):
+    page = PAGE.read_text(encoding="utf-8")
+    start = page.index("// A button an extension's manifest lists")
+    end = page.index("const SECRET_REF =")
+    code = "\n".join([
+        DOM.read_text(encoding="utf-8"), STUBS, page[start:end],
+        f"(async () => {{ {script} }})().catch((e) => {{ "
+        "console.log(JSON.stringify({ error: String(e && e.stack || e) }));"
+        " });",
+    ])
+    done = subprocess.run(  # nosec B603
+        [node, "-e", code], capture_output=True, text=True,
+        encoding="utf-8", errors="replace", check=True,
+    )
+    said = json.loads(done.stdout)
+    assert "error" not in said, said.get("error")  # nosec B101
+    return said
+
+
+def test_link_box_has_the_whole_link_and_buttons():
+    said = run(f"""
+      const box = extensionLink({json.dumps(LINK)});
+      console.log(JSON.stringify({{
+        text: box.querySelector(".ext-link-text").textContent,
+        href: box.querySelector("a").attrs.href || box.querySelector("a").href,
+        buttons: box.querySelectorAll(".btn").map((b) => b.textContent),
+        note: box.querySelector(".ext-link-note").hidden,
+      }}));
+    """)
+    assert said["text"] == LINK
+    assert said["href"] == LINK
+    assert said["buttons"] == ["Open in browser", "Copy link"]
+    assert said["note"] is True
+
+
+def test_a_far_page_says_where_to_open_it():
+    said = run(f"""
+      location.hostname = "192.168.1.5";
+      const box = extensionLink({json.dumps(LINK)});
+      console.log(JSON.stringify({{
+        works: linkWorksHere({json.dumps(LINK)}),
+        other: linkWorksHere("https://example.com/login/device"),
+        note: box.querySelector(".ext-link-note").hidden,
+      }}));
+    """)
+    assert said == {"works": False, "other": True, "note": False}
+
+
+def test_the_mac_app_is_handed_the_link():
+    said = run(f"""
+      const handed = [];
+      window.webkit = {{ messageHandlers: {{ flashOpen: {{ postMessage: (u) => handed.push(u) }} }} }};
+      openOutside({json.dumps(LINK)}, true);
+      console.log(JSON.stringify({{ handed, tabs: window.opened }}));
+    """)
+    assert said == {"handed": [LINK], "tabs": []}
+
+
+def test_a_browser_opens_a_tab_and_says_when_blocked():
+    said = run(f"""
+      openOutside({json.dumps(LINK)}, false);
+      window.open = () => null;
+      const blocked = openOutside({json.dumps(LINK)}, false);
+      console.log(JSON.stringify({{ tabs: window.opened, blocked, toasts: said.toasts }}));
+    """)
+    assert said["tabs"] == [LINK]
+    assert said["blocked"] is False
+    assert len(said["toasts"]) == 1
+
+
+def test_panel_shows_links_from_the_press():
+    said = run(f"""
+      pressState = {{ running: false, code: 0,
+        output: "Open this sign-in link: {LINK}\\n", links: [{json.dumps(LINK)}] }};
+      const wrap = extensionButton({{ name: "x" }}, {{ id: "login", label: "Sign in", button: "Sign in", help: "" }});
+      await new Promise((r) => setTimeout(r, 10));
+      console.log(JSON.stringify({{
+        links: wrap.querySelectorAll(".ext-link-text").map((n) => n.textContent),
+        shown: !wrap.querySelector(".ext-links").hidden,
+        log: wrap.querySelector(".ext-button-log").textContent,
+      }}));
+    """)
+    assert said["links"] == [LINK]
+    assert said["shown"] is True
+    assert LINK in said["log"]

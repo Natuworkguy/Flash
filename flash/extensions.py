@@ -1992,6 +1992,14 @@ turn_from: dict[str, dict] = {}
 
 def environment(extension: Extension, chat: str = "") -> dict[str, str]:
     env = dict(os.environ)
+    # A BROWSER that opens nothing (what an app showing Flash in its own
+    # window may set, so Flash opens no tab of its own) would stop an
+    # extension's sign-in from opening the browser: its programs get the
+    # system's own.
+    from . import macapp
+
+    if macapp.inside() and macapp.opens_nothing(env.get("BROWSER", "")):
+        env.pop("BROWSER", None)
     env["FLASH_EXTENSION_DIR"] = str(extension.path)
     # Flash's own process, for what an extension starts that should end
     # with it (a live activity in another app, say).
@@ -2085,13 +2093,37 @@ def button(extension: Extension, setting_id: str) -> Setting:
     return found
 
 
+# A web link in what a button's program prints (a sign-in page, say), up
+# to the first space or quote. What ends a sentence after it is not part
+# of it.
+_LINK = re.compile(r"https?://[^\s<>\"'`]+")
+MAX_LINKS = 3
+
+
+def links_in(text: str) -> list[str]:
+    """The web links TEXT prints, each once, in the order printed (the
+    last few if there are many): the panel shows each as a link to open
+    and copy, since a sign-in link printed as plain text cannot be
+    pressed."""
+
+    found: list[str] = []
+    for match in _LINK.finditer(text or ""):
+        link = match.group(0).rstrip(".,;:!?)]}")
+        if len(link) > len("https://") and link not in found:
+            found.append(link)
+    return found[-MAX_LINKS:]
+
+
 def press_status(extension: Extension, setting_id: str) -> dict[str, Any]:
-    """How the button's last press is going: running, output, code."""
+    """How the button's last press is going: running, output, code, and
+    the links its output gives."""
 
     with _pressed_lock:
         state = pressed.get((extension.name, setting_id))
-        return dict(state) if state else {"running": False, "output": "",
-                                          "code": None}
+        state = dict(state) if state else {"running": False, "output": "",
+                                           "code": None}
+    state["links"] = links_in(state.get("output", ""))
+    return state
 
 
 def press(extension: Extension, setting_id: str) -> dict[str, Any]:

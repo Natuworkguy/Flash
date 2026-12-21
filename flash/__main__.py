@@ -50,6 +50,11 @@ def main() -> None:
     from . import cli
 
     cli.complete()
+    # Started by Flash.app: its window is Flash's page, and nothing else
+    # inherits a browser that opens nothing (sign-in links open).
+    from . import macapp
+
+    macapp.free_browser()
     if sys.argv[1:2] == ["completion"]:
         args = cli.parse_args()
         print(cli.completion_script(args.target or ""))

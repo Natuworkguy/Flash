@@ -1438,7 +1438,14 @@ body.course-open { overflow: hidden; }
 .doctor-list .doctor-summary[hidden] { display: none; }
 /* Settings, Health check, in the Mac app: what macOS lets Flash.app do, and asking for the rest. */
 .ext-button-wrap { display: flex; flex-direction: column; gap: 8px; }
-.ext-button-log { margin: 0 0 8px; padding: 10px 12px; max-height: 220px; overflow: auto; white-space: pre-wrap; word-break: break-word; font-size: 12px; line-height: 1.45; border-radius: 10px; background: var(--code-bg, rgba(127,127,127,.1)); }
+.ext-button-log { margin: 0 0 8px; padding: 10px 12px; max-height: 220px; overflow: auto; white-space: pre-wrap; word-break: break-word; font-size: 12px; line-height: 1.45; border-radius: 10px; background: var(--code-bg, rgba(127,127,127,.1)); user-select: text; -webkit-user-select: text; cursor: text; }
+.ext-links { display: flex; flex-direction: column; gap: 10px; margin: 0 0 8px; }
+.ext-link { display: flex; flex-direction: column; gap: 10px; padding: 12px; border: 1px solid var(--border); border-radius: 10px; }
+.ext-link-text { font-family: var(--mono, ui-monospace, monospace); font-size: 12px; line-height: 1.45; word-break: break-all; user-select: all; -webkit-user-select: all; cursor: text; max-height: 96px; overflow: auto; }
+.ext-link-acts { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-start; }
+.ext-link-acts .btn { text-decoration: none; }
+.ext-link-note { margin: 0; font-size: 12px; color: var(--text-3); }
+.copy-fallback { position: fixed; left: -9999px; top: 0; opacity: 0; }
 .perm-box { display: flex; flex-direction: column; gap: 12px; margin-top: 16px; }
 .perm-box[hidden] { display: none; }
 .perm-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
@@ -18817,7 +18824,11 @@ function toolPermissionRow(ext, tool) {
 
 // A button an extension's manifest lists (Log in, say): pressing it runs
 // its program in the background, and what that prints shows under it as
-// it goes, until it ends.
+// it goes, until it ends. A web link it prints (a sign-in page) shows as
+// a box of its own: the whole link, selectable, with Open in browser and
+// Copy. When the press asked for a sign-in and the browser did not come
+// forward on its own (this page still in front a moment later), Flash
+// opens the link itself.
 function extensionButton(ext, s) {
   const row = el("div", "setting-row static ext-button", `<span class="what"><b></b><span></span></span><span class="side"></span>`);
   row.querySelector("b").textContent = s.label;
@@ -18828,14 +18839,40 @@ function extensionButton(ext, s) {
   row.querySelector(".side").appendChild(go);
   const log = el("pre", "ext-button-log");
   log.hidden = true;
+  const links = el("div", "ext-links");
+  links.hidden = true;
   const wrap = el("div", "ext-button-wrap");
-  wrap.append(row, log);
+  wrap.append(row, log, links);
+  let shownOutput = null, shownLinks = "";
+  const opened = new Set();
   const show = (state) => {
-    log.hidden = !state.output;
-    log.textContent = state.output || "";
-    log.scrollTop = log.scrollHeight;
+    // Only redrawn when it changed, so a selection in it stays.
+    if (state.output !== shownOutput) {
+      shownOutput = state.output;
+      const atEnd = log.scrollTop + log.clientHeight >= log.scrollHeight - 4;
+      log.hidden = !state.output;
+      log.textContent = state.output || "";
+      if (atEnd) log.scrollTop = log.scrollHeight;
+    }
+    const found = state.links || [];
+    if (found.join("\n") !== shownLinks) {
+      shownLinks = found.join("\n");
+      links.textContent = "";
+      links.hidden = !found.length;
+      for (const link of found) links.appendChild(extensionLink(link));
+    }
     go.disabled = !!state.running;
     go.textContent = state.running ? "Running\u2026" : (s.button || s.label);
+    // A press from here that gives a link: open it if nothing else did.
+    const first = found[0];
+    if (wrap.dataset.pressed && state.running && first && !opened.has(first)) {
+      opened.add(first);
+      setTimeout(() => {
+        if (!wrap.isConnected || document.hidden || !document.hasFocus()) return;
+        if (!linkWorksHere(first)) return;
+        openOutside(first, true);
+      }, 2500);
+    }
   };
   const follow = async () => {
     let state;
@@ -18846,17 +18883,86 @@ function extensionButton(ext, s) {
     if (!state.running && state.code !== null && wrap.dataset.pressed) {
       delete wrap.dataset.pressed;
       toast(state.code === 0 ? `${s.button || s.label}: done` : `${s.button || s.label} ended with code ${state.code}`);
+      if (state.code === 0) {
+        // Signed in: the models, status lines and the rest it gives.
+        refreshLite();
+        try { info.extension_status = (await command("ext-status", "", null)).status; renderExtStatus(); } catch { /* next time */ }
+      }
     }
   };
   go.onclick = async () => {
     go.disabled = true;
     wrap.dataset.pressed = "1";
+    opened.clear();
     try { show(await command("extension-press", ext.name, null, { id: s.id })); }
     catch (error) { go.disabled = false; showFailure(error); return; }
     follow();
   };
   follow();
   return wrap;
+}
+
+// Whether LINK can work from this page: a sign-in that answers on this
+// computer (127.0.0.1, localhost) only works in a browser on the
+// computer Flash runs on.
+function linkWorksHere(link) {
+  const local = (host) => ["127.0.0.1", "localhost", "[::1]", "::1"].includes(host);
+  let back = false;
+  try { back = /(?:127\.0\.0\.1|localhost)(?:%3A|:|%2F|\/)/i.test(decodeURIComponent(link)); } catch { back = /127\.0\.0\.1|localhost/i.test(link); }
+  return !back || local(location.hostname);
+}
+
+// LINK in the default browser: Flash.app hands it to the Mac, a browser
+// opens a tab. A tab opened when nothing was pressed can be blocked (as
+// Safari does); QUIET then says nothing, since the Open button is there.
+function openOutside(link, quiet) {
+  const app = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.flashOpen;
+  if (app) { app.postMessage(link); return true; }
+  const tab = window.open(link, "_blank");
+  if (tab) { try { tab.opener = null; } catch { /* another site's */ } return true; }
+  if (!quiet) toast("Your browser blocked it. Copy the link and open it in a new tab.");
+  return false;
+}
+
+async function copyLink(link) {
+  try { await navigator.clipboard.writeText(link); toast("Link copied"); return; } catch { /* below */ }
+  // No clipboard for the page (an address that isn't secure): the old way.
+  const box = document.body.appendChild(el("textarea", "copy-fallback"));
+  box.value = link;
+  box.select();
+  let ok = false;
+  try { ok = document.execCommand("copy"); } catch { ok = false; }
+  box.remove();
+  toast(ok ? "Link copied" : "Could not copy. Select the link and copy it instead.");
+}
+
+// One link a button's program printed: the whole of it as text that can
+// be selected, and buttons to open and copy it.
+function extensionLink(link) {
+  const box = el("div", "ext-link", `<div class="ext-link-text" tabindex="0"></div><div class="ext-link-acts"></div><p class="ext-link-note"></p>`);
+  box.querySelector(".ext-link-text").textContent = link;
+  const acts = box.querySelector(".ext-link-acts");
+  const open = el("a", "btn small with-icon", `${icon("external")}<span>Open in browser</span>`);
+  open.href = link;
+  open.target = "_blank";
+  open.rel = "noopener noreferrer";
+  open.onclick = (event) => {
+    // Flash.app: to the Mac's default browser, not this window.
+    if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.flashOpen) {
+      event.preventDefault();
+      openOutside(link, false);
+    }
+  };
+  const copy = el("button", "btn small with-icon", `${icon("copy")}<span>Copy link</span>`);
+  copy.type = "button";
+  copy.onclick = () => copyLink(link);
+  acts.append(open, copy);
+  const note = box.querySelector(".ext-link-note");
+  note.hidden = linkWorksHere(link);
+  if (!note.hidden) {
+    note.textContent = "This link finishes on the computer Flash runs on, so open it in a browser there.";
+  }
+  return box;
 }
 
 const SECRET_REF = /^\{\{secret:([A-Za-z0-9_.-]{1,64})\}\}$/;

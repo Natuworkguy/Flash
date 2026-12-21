@@ -88,6 +88,7 @@ from . import (
     llamaserver,
     loaders,
     loop,
+    macapp,
     meeting,
     memory,
     modelchain,
@@ -14040,7 +14041,9 @@ def open_ui(port: int = DEFAULT_PORT, lan: bool = False,
     url = running_url()
     if url:
         console.print(Text("Opening Flash.", style=DIM))
-        open_page(url + tail)
+        # Flash.app opens the one running itself, in its window.
+        if not macapp.window_shows_page():
+            open_page(url + tail)
         return
     serve(port=port, open_browser=True, lan=lan, opener=open_page,
           **({"tail": tail} if tail else {}))
@@ -14068,7 +14071,8 @@ def serve(
             "Over SSH, so no browser here: forward the port (ssh -L "
             f"{server.port}:localhost:{server.port} ...) and open the "
             "link above where you are.", style=DIM))
-    elif open_browser:
+    elif open_browser and not macapp.window_shows_page():
+        # Flash.app shows the page in its own window: no tab beside it.
         (opener or webbrowser.open)(server.url + tail)
 
     running = [server]
