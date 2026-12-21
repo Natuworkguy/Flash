@@ -133,12 +133,62 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
     }
 
     // In full screen the buttons are gone, and so is the room the page keeps for them; it comes back as the window
-    // does, and is measured again once it is back.
-    func windowWillEnterFullScreen(_ note: Notification) { full = true; tellPage() }
-    func windowDidFailToEnterFullScreen(_ window: NSWindow) { full = false; tellPage() }
-    func windowWillExitFullScreen(_ note: Notification) { full = false; tellPage() }
-    func windowDidExitFullScreen(_ note: Notification) { tellPage() }
-    func windowDidFailToExitFullScreen(_ window: NSWindow) { full = true; tellPage() }
+    // does, and is measured again once it is back. The empty toolbar is put away too: in full screen macOS draws a
+    // toolbar as a solid bar across the top of the screen, above the page, in the system's colours rather than the
+    // page's. Without it the page reaches the top edge, and the window's buttons only slide down over it with the
+    // menu bar, in the page's own light or dark (pageLook).
+    func toolbarShown(_ shown: Bool) {
+        guard let bar = window.toolbar, bar.isVisible != shown else { return }
+        bar.isVisible = shown
+    }
+    func windowWillEnterFullScreen(_ note: Notification) { full = true; toolbarShown(false); tellPage() }
+    func windowDidEnterFullScreen(_ note: Notification) { toolbarShown(false) }
+    func windowDidFailToEnterFullScreen(_ window: NSWindow) { full = false; toolbarShown(true); tellPage() }
+    func windowWillExitFullScreen(_ note: Notification) { full = false; toolbarShown(true); tellPage() }
+    func windowDidExitFullScreen(_ note: Notification) { toolbarShown(true); tellPage() }
+    func windowDidFailToExitFullScreen(_ window: NSWindow) { full = true; toolbarShown(false); tellPage() }
+    // The menu bar and the window's buttons come and go together at the top of the screen; the page has the rest.
+    func window(_ window: NSWindow, willUseFullScreenPresentationOptions proposed: NSApplication.PresentationOptions)
+        -> NSApplication.PresentationOptions {
+        proposed.union([.fullScreen, .autoHideMenuBar, .autoHideToolbar])
+    }
+
+    // The page's light or dark, and its background, so what macOS draws around it matches: the window's buttons and
+    // the bar they slide down in at the top of a full screen, and the window itself wherever the page doesn't cover
+    // it (on the way into full screen, or past the page's edge when it is pulled). index.html says, each time its
+    // look changes. When the page follows the computer ("system"), so does the window, so the page keeps hearing
+    // when the computer changes.
+    func pageLook(_ look: [String: Any]) {
+        let choice = look["choice"] as? String ?? "system"
+        let theme = look["theme"] as? String
+        if choice == "system" || (theme != "light" && theme != "dark") {
+            window.appearance = nil
+        } else {
+            window.appearance = NSAppearance(named: theme == "light" ? .aqua : .darkAqua)
+        }
+        if let text = look["bg"] as? String, let color = cssColor(text) {
+            window.backgroundColor = color
+            if #available(macOS 12.0, *) { web.underPageBackgroundColor = color }
+        }
+    }
+
+    // A colour as CSS writes it: #rgb, #rrggbb, or rgb()/rgba() with numbers. Nil for anything else.
+    func cssColor(_ text: String) -> NSColor? {
+        let t = text.trimmingCharacters(in: .whitespaces).lowercased()
+        if t.hasPrefix("#") {
+            var hex = String(t.dropFirst())
+            if hex.count == 3 { hex = hex.map { "\($0)\($0)" }.joined() }
+            guard hex.count == 6, let n = UInt32(hex, radix: 16) else { return nil }
+            return NSColor(srgbRed: CGFloat((n >> 16) & 255) / 255, green: CGFloat((n >> 8) & 255) / 255,
+                           blue: CGFloat(n & 255) / 255, alpha: 1)
+        }
+        guard t.hasPrefix("rgb"), let open = t.firstIndex(of: "("), let close = t.lastIndex(of: ")") else { return nil }
+        let parts = t[t.index(after: open)..<close]
+            .split(whereSeparator: { $0 == "," || $0 == " " || $0 == "/" }).compactMap { Double($0) }
+        guard parts.count >= 3 else { return nil }
+        return NSColor(srgbRed: CGFloat(parts[0] / 255), green: CGFloat(parts[1] / 255), blue: CGFloat(parts[2] / 255),
+                       alpha: 1)
+    }
 
     // A press on an empty part of the page's top rows moves the window, as a title bar does, and a double press does
     // what the Mac is set to do with one (System Settings, Desktop & Dock: zoom, minimise or nothing). The page
@@ -146,6 +196,10 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
     func userContentController(_ scripts: WKUserContentController, didReceive message: WKScriptMessage) {
         if message.name == "flashPermissions", message.frameInfo.isMainFrame, isFlash(message.frameInfo.securityOrigin) {
             permissionsAsked(message.body); return
+        }
+        if message.name == "flashWindow", message.frameInfo.isMainFrame, isFlash(message.frameInfo.securityOrigin),
+           let look = message.body as? [String: Any] {
+            pageLook(look); return
         }
         guard message.name == "flashWindow", message.frameInfo.isMainFrame, !full, let what = message.body as? String else { return }
         if what == "drag" {

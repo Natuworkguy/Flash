@@ -26476,6 +26476,7 @@ function showSharedPref(key, value) {
     markThemeCards();
     const next = resolveTheme(themeChoice);
     if (next !== document.documentElement.dataset.theme) wipeTheme(next);
+    else tellWindowLook();
   } else if (key === "look") {
     look = readLook();
     applyLook();
@@ -30633,6 +30634,20 @@ function applyTheme(theme) {
   document.documentElement.dataset.theme = theme;
   const bg = getComputedStyle(document.documentElement).getPropertyValue("--bg").trim();
   document.querySelector('meta[name="theme-color"]').content = bg || (theme === "light" ? "#faf9f5" : "#262624");
+  tellWindowLook();
+}
+
+// In the Mac app (window.swift, pageLook) the window matches the page: its buttons, and the bar they slide down in
+// at the top of a full screen, in the page's light or dark and on its background, not the computer's.
+function tellWindowLook() {
+  const host = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.flashWindow;
+  if (!host) return;
+  try {
+    const root = document.documentElement;
+    const theme = root.dataset.theme;
+    const bg = getComputedStyle(root).getPropertyValue("--bg").trim() || (theme === "light" ? "#faf9f5" : "#262624");
+    host.postMessage({ choice: themeChoice, theme, bg });
+  } catch {}
 }
 
 // The look, per browser, on top of light or dark: a palette, an accent,
@@ -30727,6 +30742,7 @@ function setTheme(choice) {
   markThemeCards();
   const next = resolveTheme(choice);
   if (next !== document.documentElement.dataset.theme) wipeTheme(next);
+  else tellWindowLook();
 }
 
 function toggleTheme() {
