@@ -281,6 +281,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
 
     parser.add_argument(
+        "--ask-voice", action="store_true",
+        help="start a voice conversation in the local running Flash, "
+             "for example from a macOS Shortcut",
+    )
+
+    parser.add_argument(
         "--listen",
         action="store_true",
         help=(

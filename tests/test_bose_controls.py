@@ -33,6 +33,8 @@ class Fixture:
         }
         self.sidetone, self.spatial, self.multipoint, self.pairing = 2, 0, 7, 0
         self.live = bytes((4, 0, 1, 0, 1))
+        self.shortcut = 3
+        self.shortcut_mask = bytes.fromhex("0009400a")
         self.devices = {
             MAC: (3, "Mac"),
             PHONE: (1, "Phone"),
@@ -60,6 +62,9 @@ class Fixture:
                 assert len(payload) == 2
                 v, band = payload
                 self.values[band] = v if v < 128 else v - 256
+            elif key == (1, 9):
+                assert payload[:2] == bytes((0x80, 9))
+                self.shortcut = payload[2]
             elif key == (1, 11):
                 assert payload[0] == 1
                 self.sidetone = payload[1]
@@ -106,6 +111,7 @@ class Fixture:
                 (2, 2): bytes((80, 255, 255, 0)),
                 (1, 7): self.eq(),
                 (1, 11): bytes((1, self.sidetone, 15)),
+                (1, 9): bytes((0x80, 9, self.shortcut)) + self.shortcut_mask,
                 (1, 10): bytes((self.multipoint,)),
                 (5, 15): bytes((self.spatial,)),
                 (31, 3): bytes((self.current,)),
@@ -288,3 +294,25 @@ def test_web_route_forwards_validated_action(monkeypatch):
         {"name": "headphones-control", "action": "self_voice", "value": 2},
     ) == {"self_voice": 2}
     assert calls == [("self_voice", 2, False)]
+
+
+def test_volume_strip_shortcut_uses_reported_big_endian_mask():
+    f = Fixture()
+    result = f.controls.details()["shortcut"]
+    assert {item["id"] for item in result["choices"]} == {1, 3, 14, 16, 19}
+    assert result["action"] == 3
+    assert f.controls.change("shortcut", 19)["shortcut"]["action"] == 19
+    assert f.writes == [(1, 9, 2, bytes((0x80, 9, 19)))]
+    f.shortcut_mask = bytes.fromhex("00004002")
+    with pytest.raises(bose.ControlError, match="does not support"):
+        f.controls.change("shortcut", 16)
+    assert len(f.writes) == 1
+
+
+def test_unknown_shortcut_events_are_not_writable():
+    with pytest.raises(bose.ControlError):
+        bose._shortcut(bytes.fromhex("8004030009400a"))
+    f = Fixture()
+    f.ack_without_change = True
+    with pytest.raises(bose.ControlError, match="wasn't confirmed"):
+        f.controls.change("shortcut", 1)

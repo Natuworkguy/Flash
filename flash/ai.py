@@ -7922,6 +7922,16 @@ def _main() -> None:
         _keep_sparks()
         return
 
+    if getattr(args, "ask_voice", False):
+        from . import web
+
+        try:
+            web.ask_voice_running()
+        except ValueError as exc:
+            show_error(str(exc))
+            sys.exit(1)
+        return
+
     if args.listen:
         _keep_listening()
         return

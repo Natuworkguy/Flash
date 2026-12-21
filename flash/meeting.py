@@ -325,6 +325,10 @@ class Meetings:
             self._open[meeting.id] = meeting
         return meeting
 
+    def recording(self) -> bool:
+        with self._lock:
+            return bool(self._open)
+
     def in_chat(self, chat_id: str) -> Optional[Meeting]:
         """The meeting happening in the chat CHAT_ID, if one is."""
 

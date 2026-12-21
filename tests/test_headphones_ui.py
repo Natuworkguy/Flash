@@ -44,7 +44,7 @@ def test_headphones_settings_controls():
             multipoint:{enabled:true,editable:true},pairing:false,
             devices:[{id:'000000000001',name:'Mac',connected:true,this_device:true},
                      {id:'000000000002',name:'<img src=x onerror=alert(1)>',connected:false,this_device:false}],
-            source:'000000000001',can_route:false};
+            source:'000000000001',can_route:false,shortcut:{action:3,choices:[{id:1,name:"Voice assistant"},{id:3,name:"Battery level"},{id:19,name:"Immersive Audio"}]}};
           function el(tag, cls, html) { const n=document.createElement(tag); if(cls)n.className=cls; if(html!==undefined)n.innerHTML=html;return n; }
           function openForm(html, submit) { const box=document.querySelector('#dialog'); box.innerHTML='<form>'+html+'</form>'; const f=box.querySelector('form');f.onsubmit=async e=>{e.preventDefault();await submit();box.replaceChildren()};return f; }
           function toast() {}
@@ -52,6 +52,7 @@ def test_headphones_settings_controls():
           async function command(name,arg,chat,body) {
             requests.push({name,arg,body});
             if(name==='headphones')return structuredClone(basic);
+            if(name==='headphones-live')return structuredClone({state:'live',basic,details:detail});
             if(name==='headphones-mode'){basic.current=body.mode;return structuredClone(basic);}
             const {action,value} = body;
             if(action==='details')return structuredClone(detail);
@@ -59,6 +60,7 @@ def test_headphones_settings_controls():
             if(action==='immersive'){detail.immersive=value;basic.current=255;return {immersive:value,current:255};}
             if(action==='forget'){detail.devices=detail.devices.filter(d=>d.id!==value);return {devices:structuredClone(detail.devices)}}
             if(action==='self_voice'){detail.self_voice=value;return {self_voice:value};}
+            if(action==='shortcut'){detail.shortcut.action=value;return {shortcut:structuredClone(detail.shortcut)};}
             throw new Error('Unexpected action '+action);
           }
         """
@@ -106,5 +108,21 @@ def test_headphones_settings_controls():
             )
             == "000000000002"
         )
+        page.get_by_label("Press and hold").select_option(label="Voice assistant")
+        page.wait_for_function("requests.some(r=>r.body?.action==='shortcut'&&r.body.value===1)")
+        page.get_by_label("EQ preset").select_option(label="Bass boost")
+        page.evaluate("basic.current=1; detail.immersive=1; detail.eq[0].value=-3; detail.shortcut.action=19")
+        page.wait_for_function("document.querySelector('[aria-label=\"Headphone listening mode\"]').value==='1'")
+        assert page.get_by_label("Immersive Audio").input_value() == "1"
+        assert page.get_by_label("Press and hold").input_value() == "19"
+        assert page.get_by_label("Bass", exact=True).input_value() == "5"  # preserve unsubmitted EQ draft
+        page.get_by_role("button", name="Reset draft").click()
+        assert page.get_by_label("Bass", exact=True).input_value() == "-3"
+        # External changes only update the view; no extra control writes.
+        assert page.evaluate("requests.filter(r=>r.body?.action==='eq').length") == 1
+        page.locator("#panel").evaluate("p=>p.remove()")
+        count = page.evaluate("requests.filter(r=>r.name==='headphones-live').length")
+        page.wait_for_timeout(1100)
+        assert page.evaluate("requests.filter(r=>r.name==='headphones-live').length") == count
         assert not errors, errors
         browser.close()

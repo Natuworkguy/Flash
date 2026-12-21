@@ -19,8 +19,19 @@ EQ_NAMES = {0: "Bass", 1: "Midrange", 2: "Treble"}
 # Bose encodes high as 1 and low as 3, not ascending loudness.
 SELF_VOICE = {0: "Off", 1: "High", 2: "Medium", 3: "Low"}
 IMMERSIVE = {0: "Off", 1: "Still", 2: "Motion"}
+# Native right-earcup press-and-hold mappings; normal volume gestures are
+# not programmable. These are headset actions, not arbitrary host events.
+SHORTCUTS = {
+    1: "Voice assistant (Siri)",
+    3: "Battery level",
+    14: "Off",
+    16: "Spotify Tap",
+    19: "Immersive Audio",
+}
+SHORTCUT_MODELS = {ULTRA, ULTRA2, 0x4039}
 ACTIONS = {
     "details",
+    "shortcut",
     "eq",
     "self_voice",
     "immersive",
@@ -51,8 +62,12 @@ def validate(action, value=None):
             or any(type(v) is not int or not -10 <= v <= 10 for v in value)
         ):
             raise ControlError("Choose three EQ levels from -10 to 10.")
-    elif action in ("self_voice", "immersive"):
-        choices = SELF_VOICE if action == "self_voice" else IMMERSIVE
+    elif action in ("self_voice", "immersive", "shortcut"):
+        choices = {
+            "self_voice": SELF_VOICE,
+            "immersive": IMMERSIVE,
+            "shortcut": SHORTCUTS,
+        }[action]
         if type(value) is not int or value not in choices:
             raise ControlError("Choose a supported audio setting.")
     elif action in ("wind_block", "multipoint", "pairing"):
@@ -111,6 +126,24 @@ def _sidetone(data):
     if len(data) < 2 or data[0] != 1 or data[1] not in SELF_VOICE:
         raise ControlError("Unknown self-voice response.")
     return data[1]
+
+
+def _shortcut(data):
+    # First-gen 01 09 status is 80 09 <action> 00 09 40 0a;
+    # the mask is big endian (bits 1, 3, 14, 16, 19). Newer firmware
+    # may omit some actions. Don't offer arbitrary action IDs.
+    if len(data) not in (7, 11) or data[0] != 0x80 or data[1] not in (5, 9):
+        raise ControlError("Unknown headphone shortcut layout.")
+    mask = int.from_bytes(data[3:7], "big")
+    allowed = [i for i in SHORTCUTS if mask & (1 << i)]
+    if not allowed:
+        raise ControlError("No supported shortcut actions were reported.")
+    return {
+        "button": data[0],
+        "event": data[1],
+        "action": data[2],
+        "choices": [{"id": i, "name": SHORTCUTS[i]} for i in allowed],
+    }
 
 
 def _multipoint(data):
@@ -281,33 +314,33 @@ class Controls:
             }
         raise ControlError("Noise controls aren't verified for this headset.")
 
-    def details(self):
+    def details(self, known=None):
+        """Full discovery, or fast refresh of fields known to exist."""
         result = {"product_id": f"{self.product:04X}"}
-        self.optional(result, "firmware", lambda: _text(self.get(0, 5)))
-        self.optional(result, "device_name", lambda: _text(self.get(1, 2)[1:]))
-        self.optional(
-            result, "battery", lambda: _battery(self.product, self.get(2, 2))
-        )
-        self.optional(result, "eq", lambda: _eq(self.get(1, 7)))
-        self.optional(result, "self_voice", lambda: _sidetone(self.get(1, 11)))
-        self.optional(
-            result, "multipoint", lambda: _multipoint(self.get(1, 10))
-        )
+
+        def read(key, get):
+            if known is None or key in known:
+                self.optional(result, key, get)
+
+        if known is None:
+            read("firmware", lambda: _text(self.get(0, 5)))
+            read("device_name", lambda: _text(self.get(1, 2)[1:]))
+        read("battery", lambda: _battery(self.product, self.get(2, 2)))
+        read("eq", lambda: _eq(self.get(1, 7)))
+        read("self_voice", lambda: _sidetone(self.get(1, 11)))
+        read("multipoint", lambda: _multipoint(self.get(1, 10)))
+        if self.product in SHORTCUT_MODELS:
+            read("shortcut", lambda: _shortcut(self.get(1, 9)))
         if self.product == ULTRA:
-            self.optional(
-                result, "immersive", lambda: _one(self.get(5, 15), IMMERSIVE)
-            )
-        self.optional(result, "noise", self.noise)
+            read("immersive", lambda: _one(self.get(5, 15), IMMERSIVE))
+        read("noise", self.noise)
         if "noise" in result and "immersive" in result["noise"]:
             result["immersive"] = result["noise"]["immersive"]
         if self.product in CONNECTION_MODELS:
-            self.optional(
-                result, "pairing", lambda: bool(_one(self.get(4, 8), (0, 1)))
-            )
-            self.optional(result, "devices", self.paired)
-            self.optional(
-                result, "source", lambda: _active_source(self.get(5, 1))
-            )
+            read("pairing", lambda: bool(_one(self.get(4, 8), (0, 1))))
+            if known is None:
+                read("devices", self.paired)
+            read("source", lambda: _active_source(self.get(5, 1)))
             result["can_route"] = self.product == ULTRA2 and "source" in result
         return result
 
@@ -373,6 +406,26 @@ class Controls:
         validate(action, value)
         if action == "details":
             return self.details()
+        if action == "shortcut":
+            if self.product not in SHORTCUT_MODELS:
+                raise ControlError(
+                    "Shortcut remapping isn't verified for this model."
+                )
+            old = _shortcut(self.get(1, 9))
+            if value not in {item["id"] for item in old["choices"]}:
+                raise ControlError(
+                    "This headphone shortcut does not support that action."
+                )
+            if old["action"] != value:
+                self.write(1, 9, bytes((old["button"], old["event"], value)))
+            after = _shortcut(self.get(1, 9))
+            if (
+                after["action"] != value
+                or after["button"] != old["button"]
+                or after["event"] != old["event"]
+            ):
+                raise ControlError("Shortcut change wasn't confirmed.")
+            return {"shortcut": after}
         if action == "eq":
             bands = _eq(self.get(1, 7))
             if any(

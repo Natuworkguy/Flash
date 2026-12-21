@@ -21233,12 +21233,15 @@ async function drawHeadphones(box, again = false) {
   const select = document.createElement("select");
   select.className = "headphone-mode";
   select.setAttribute("aria-label", "Headphone listening mode");
-  for (const mode of found.modes) {
-    const option = document.createElement("option");
-    option.value = mode.id;
-    option.textContent = mode.name;
-    select.append(option);
+  function showModes(modes) {
+    if (JSON.stringify(modes) === select.dataset.modes) return;
+    select.dataset.modes = JSON.stringify(modes); select.replaceChildren();
+    for (const mode of modes) {
+      const option = document.createElement("option");
+      option.value = mode.id; option.textContent = mode.name; select.append(option);
+    }
   }
+  showModes(found.modes);
   function showMode(mode) {
     select.querySelector("[data-live-mode]")?.remove();
     if (!Array.from(select.options).some(option => Number(option.value) === mode)) {
@@ -21271,24 +21274,57 @@ async function drawHeadphones(box, again = false) {
   actions.append(select, refresh);
   const detailPanel = el("div", "headphone-details");
   box.append(detailPanel);
-  loadDetails = makeHeadphoneDetails(detailPanel, select, refresh, mode => {
+  loadDetails = makeHeadphoneDetails(detailPanel, select, refresh, (mode, basic) => {
+    if (basic?.modes) { found.modes = basic.modes; showModes(basic.modes); }
     found.current = mode; showMode(mode);
+  }, liveState => {
+    state.textContent = liveState === "live" ? "Live" : liveState === "disconnected" ? "Disconnected" : "Connected";
+    message.textContent = liveState === "disconnected" ? "Waiting for the headphones to reconnect…" : "Listening mode";
   });
   loadDetails(again);
 }
 
 // Detail requests are separate from the basic mode list: the main card can
 // be used while optional fields are loading. A missing field is not a value.
-function makeHeadphoneDetails(panel, modeSelect, refresh, showMode) {
-  let data = {}, busy = false, generation = 0;
+function makeHeadphoneDetails(panel, modeSelect, refresh, showMode, showLiveState = () => {}) {
+  let data = {}, busy = false, generation = 0, draftEq = null, liveStarted = false;
+  let connected = true, liveFailed = false;
   const call = (action, value, again = false) => command("headphones-control", again ? "again" : "", null, { action, value });
   const button = (label, run, cls = "btn small") => {
     const b = el("button", cls); b.type = "button"; b.textContent = label; b.onclick = run; return b;
   };
   function lock(on) {
     busy = on;
-    panel.querySelectorAll("button,select,input").forEach(c => c.disabled = on || c.dataset.unavailable === "1");
-    modeSelect.disabled = on; refresh.disabled = on;
+    panel.querySelectorAll("button,select,input").forEach(c => c.disabled = on || !connected || c.dataset.unavailable === "1");
+    modeSelect.disabled = on || !connected; refresh.disabled = on;
+  }
+  async function pollLive() {
+    if (!panel.isConnected) return;
+    const serial = generation;
+    if (!busy && !document.hidden && panel.getClientRects().length) {
+      try {
+        const snapshot = await command("headphones-live");
+        if (serial === generation && panel.isConnected && !busy) {
+          if (snapshot.state === "live") {
+            connected = true; showLiveState("live");
+            if (Number.isInteger(snapshot.basic?.current) && (Number(modeSelect.value) !== snapshot.basic.current || modeSelect.dataset.modes !== JSON.stringify(snapshot.basic.modes)))
+              showMode(snapshot.basic.current, snapshot.basic);
+            if (snapshot.details && JSON.stringify(data) !== JSON.stringify(snapshot.details)) {
+              data = snapshot.details; paint();
+            } else lock(false);
+            liveFailed = false;
+          } else if (snapshot.state === "disconnected" || snapshot.state === "error") {
+            connected = false; showLiveState("disconnected"); lock(false);
+            if (!liveFailed) { liveFailed = true; toast(snapshot.error || "Headphones disconnected; watching for reconnection."); }
+          }
+        }
+      } catch (error) {
+        // A failed optional live request is not permission to take control
+        // or retry Bluetooth writes. Manual Check again remains available.
+        if (!liveFailed && panel.isConnected) { liveFailed = true; showFailure(error); }
+      }
+    }
+    if (panel.isConnected) setTimeout(pollLive, 850);
   }
   async function load(again = false) {
     const serial = ++generation;
@@ -21297,7 +21333,8 @@ function makeHeadphoneDetails(panel, modeSelect, refresh, showMode) {
     try {
       const answer = await call("details", null, again);
       if (serial !== generation || !panel.isConnected) return;
-      data = answer; paint();
+      connected = true; data = answer; paint();
+      if (!liveStarted) { liveStarted = true; setTimeout(pollLive, 850); }
     } catch (error) {
       if (serial !== generation || !panel.isConnected) return;
       panel.textContent = error.message || "Couldn't read headphone details.";
@@ -21310,6 +21347,7 @@ function makeHeadphoneDetails(panel, modeSelect, refresh, showMode) {
     try {
       const answer = await call(action, value);
       if (!panel.isConnected) return;
+      if (action === "eq") draftEq = null;
       Object.assign(data, answer);
       if (Number.isInteger(answer.current)) showMode(answer.current);
       if (answer.refresh_devices) await load(true);
@@ -21367,16 +21405,27 @@ function makeHeadphoneDetails(panel, modeSelect, refresh, showMode) {
       block.append(preset);
       data.eq.forEach(band => {
         const label = el("label", "headphone-band"), name = el("span"), slider = document.createElement("input"), read = el("output");
-        name.textContent = band.name; slider.type = "range"; slider.min = String(band.min); slider.max = String(band.max); slider.step = "1"; slider.value = String(band.value); slider.setAttribute("aria-label", band.name);
-        read.textContent = slider.value; slider.oninput = () => { read.textContent = slider.value; preset.value = "0"; };
+        name.textContent = band.name; slider.type = "range"; slider.min = String(band.min); slider.max = String(band.max); slider.step = "1"; slider.value = String(draftEq?.[band.id] ?? band.value); slider.setAttribute("aria-label", band.name);
+        read.textContent = slider.value; slider.oninput = () => { read.textContent = slider.value; preset.value = "0"; draftEq = sliders.map(({slider}) => Number(slider.value)); };
         label.append(name, slider, read); block.append(label); sliders.push({slider, read});
       });
-      preset.onchange = () => { const levels = presets[Number(preset.value)][1]; if (levels) sliders.forEach(({slider, read}, i) => { slider.value = String(levels[i]); read.textContent = slider.value; }); };
+      preset.onchange = () => { const levels = presets[Number(preset.value)][1]; if (levels) { sliders.forEach(({slider, read}, i) => { slider.value = String(levels[i]); read.textContent = slider.value; }); draftEq = [...levels]; } };
       block.append(button("Apply EQ", () => change("eq", sliders.map(({slider}) => Number(slider.value)))));
+      block.append(button("Reset draft", () => { draftEq = null; paint(); }));
       side.append(block);
     }
     if (Number.isInteger(data.self_voice)) choice("Self Voice", "How much of your own voice you hear in calls.", data.self_voice, [[0,"Off"],[3,"Low"],[2,"Medium"],[1,"High"]], "self_voice");
     if (Number.isInteger(data.immersive)) choice("Immersive Audio", "Bose spatial sound setting.", data.immersive, [[0,"Off"],[1,"Still"],[2,"Motion"]], "immersive");
+    if (data.shortcut?.choices?.length) {
+      heading("Volume slider shortcut");
+      const entries = data.shortcut.choices.map(x => [x.id, x.name]);
+      if (!entries.some(x => x[0] === data.shortcut.action)) entries.unshift([data.shortcut.action, "Current (not selectable)"]);
+      choice("Press and hold", "Ordinary volume swipes are unchanged.", data.shortcut.action, entries, "shortcut");
+      if (data.shortcut.choices.some(x => x.id === 1)) {
+        const side = row("Ask Flash via Siri", "Select Voice assistant (Siri) to use normal Siri. For Ask Flash, create a macOS Shortcut named Ask Flash with a Run Shell Script action: flash --ask-voice (use the full path from command -v flash if needed). Hold the strip and ask Siri to run Ask Flash. Direct binding isn't verified on this headset.");
+        side.append(button("Copy command", () => navigator.clipboard.writeText("flash --ask-voice").then(() => toast("Copied Ask Flash command")).catch(showFailure)));
+      }
+    }
     if (data.noise) {
       if (typeof data.noise.active_sense === "boolean") row("ActiveSense", `${data.noise.active_sense ? "On" : "Off"} · Changing this setting isn't verified on this firmware.`);
       if (data.noise.wind_editable) toggle("Wind Block", "Reduces wind noise. May change noise cancellation.", data.noise.wind_block, "wind_block");
@@ -21401,7 +21450,7 @@ function makeHeadphoneDetails(panel, modeSelect, refresh, showMode) {
         if (!data.can_route) row("Audio source", "Connect the desired device and start playback there. Direct source switching isn't verified for this model.");
       }
     }
-    if (busy) lock(true);
+    lock(busy);
   }
   load.lock = lock;
   return load;

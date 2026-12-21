@@ -8770,10 +8770,13 @@ def command(session: Session, body: dict, browser: str = "") -> dict:
         session.review_chat(session.chat(chat_id), arg)
         return {}
 
-    if name in ("headphones", "headphones-mode", "headphones-control"):
+    if name in ("headphones", "headphones-mode", "headphones-control",
+                "headphones-live"):
         from . import headphones
 
         try:
+            if name == "headphones-live":
+                return headphones.live()
             if name == "headphones-control":
                 return headphones.control(body.get("action"), body.get("value"), again=arg == "again")
             if name == "headphones-mode":
@@ -12812,6 +12815,22 @@ class Handler(BaseHTTPRequestHandler):
                 )
             }
 
+        if path == "/api/voice/shortcut":
+            # Only a local, explicit OS shortcut possessing the owner's local
+            # token may start the host microphone. Never expose this as a
+            # browser command, a paired-device action, or a flash:// URL.
+            host = urlparse("http://" + self.headers.get("Host", "")).hostname
+            if (host not in ("127.0.0.1", "localhost", "::1")
+                    or not _is_loopback(self.client_address[0])
+                    or not _is_loopback(self._address())
+                    or self.headers.get("Origin") is not None
+                    or not session.access.token_matches(
+                        self.headers.get("X-Flash-Token"))
+                    or body):
+                raise ValueError("Ask Flash voice shortcut is local-only.")
+            session.always.request_shortcut()
+            return {"accepted": True}
+
         if path == "/api/command":
             return command(session, body, self.browser)
 
@@ -13849,6 +13868,34 @@ def print_links() -> bool:
                            style=DIM))
     return True
 
+
+
+def ask_voice_running() -> None:
+    """Invoke the local running listener; no URLs, remote hosts or tokens leak."""
+    import http.client
+    from urllib.parse import parse_qs
+
+    found = running_links()
+    if not found:
+        raise ValueError("Start Flash's web UI first.")
+    where = urlparse(found["url"])
+    token = (parse_qs(where.query).get("token") or [""])[0]
+    if (where.scheme != "http" or where.hostname not in
+            ("localhost", "127.0.0.1", "::1") or not where.port or not token):
+        raise ValueError("The running Flash link isn't a local authenticated link.")
+    # HTTPConnection neither follows redirects nor uses a proxy.
+    conn = http.client.HTTPConnection(where.hostname, where.port, timeout=5)
+    try:
+        conn.request("POST", "/api/voice/shortcut", body=b"{}", headers={
+            "Content-Type": "application/json", "X-Flash-Token": token})
+        response = conn.getresponse()
+        result = json.loads(response.read())
+        if response.status != 200 or result.get("accepted") is not True:
+            raise ValueError(result.get("error") or "Flash couldn't start voice.")
+    except (OSError, http.client.HTTPException) as exc:
+        raise ValueError("Couldn't reach Flash's local voice listener.") from exc
+    finally:
+        conn.close()
 
 def stop_running(timeout: float = 10.0) -> tuple:
     """Stop the web UI running on this computer, as `flash --stop`: asked
