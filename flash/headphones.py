@@ -35,6 +35,10 @@ class HeadphoneError(Exception):
     pass
 
 
+class HeadphoneUnavailable(HeadphoneError):
+    """The current request received no usable response, not a broken link."""
+
+
 # CBManagerAuthorization: 3 is allowed. Anything else, and touching
 # Bluetooth would have macOS end this process (it does so to an app that may
 # not use Bluetooth), which shows "Python quit unexpectedly".
@@ -93,7 +97,8 @@ def _connected_here():
 def _device():
     if sys.platform != "darwin":
         return None
-    if _connected_here() is False:
+    connected = _connected_addresses()
+    if connected is not None and not connected:
         # Nothing to talk to: Bluetooth is never touched.
         return None
     if not _bluetooth_allowed():
@@ -107,7 +112,7 @@ def _device():
         from IOBluetooth import IOBluetoothDevice
     except ImportError as exc:
         raise HeadphoneError("Bluetooth support is missing. Update Flash to install it.") from exc
-    connected = _connected_addresses() or set()
+    connected = connected or set()
     devices = list({d.addressString().lower().replace(":", "-"): d
                     for d in (IOBluetoothDevice.pairedDevices() or [])
                     if d.vendorID() in (0x05A7, 0x009E) and d.productID() in MODELS
@@ -177,25 +182,25 @@ def _open_control(device, new_delegate, tick):
         if not device.isConnected() and device.addressString().lower().replace(":", "-") not in (_connected_addresses() or set()):
             raise HeadphoneError("The headphones disconnected. Reconnect them in Mac Bluetooth, then choose Check again.")
         delegate = new_delegate()
-        status, channel = device.openRFCOMMChannelSync_withChannelID_delegate_(None, channel_id, delegate)
-        if status == 0 and channel is not None:
+        open_status, channel = device.openRFCOMMChannelSync_withChannelID_delegate_(None, channel_id, delegate)
+        if open_status == 0 and channel is not None:
             return channel, delegate, channel_id != primary
         if channel is not None:
             channel.closeChannel()
-        if index == 0 and (not status or (status & 0xFFFFFFFF) in _RETRYABLE_OPEN):
+        if index == 0 and (not open_status or (open_status & 0xFFFFFFFF) in _RETRYABLE_OPEN):
             until = time.monotonic() + 0.25
             while time.monotonic() < until:
                 tick()
             continue
         break
     raise HeadphoneError(
-        f"Couldn't open the headphones' Bluetooth control channel ({status}). "
+        f"Couldn't open the headphones' Bluetooth control channel ({open_status}). "
         "If the Bose app or another headphone-control app is open, quit it and choose Check again. "
         "Keep the headphones connected in Mac Bluetooth."
     )
 
 
-def _exchange(device, selected=None):
+def _exchange(device, selected=None, watch=None):
     import objc
     from Foundation import NSDate, NSDefaultRunLoopMode, NSRunLoop
     from queue import Empty
@@ -215,37 +220,100 @@ def _exchange(device, selected=None):
 
     channel, delegate, alternate = _open_control(device, lambda: delegate_cls.alloc().init(), tick)
 
-    def request(function, operation, payload=b"", drain=False, block=31):
-        while not delegate.data.empty():
-            delegate.data.get_nowait()
+    pending = b""
+
+    def collect():
+        # RFCOMM callbacks may split a BMAP frame or coalesce several. Keep
+        # partial bytes across callbacks rather than timing a fixed idle gap.
+        nonlocal pending
+        while True:
+            try:
+                pending += delegate.data.get_nowait()
+            except Empty:
+                break
+        result = []
+        while len(pending) >= 4 and len(pending) >= 4 + pending[3]:
+            end = 4 + pending[3]
+            result.extend(_frames(pending[:end]))
+            pending = pending[end:]
+        return result
+
+    def request(function, operation, payload=b"", drain=False, block=31, timeout=4.0):
+        collect()  # drop old complete notifications before writing a new command
         packet = bytes((block, function, operation, len(payload))) + payload
         status = channel.writeSync_length_(packet, len(packet))
         if status:
             raise HeadphoneError(f"Couldn't send the headphone command ({status}).")
-        deadline = time.monotonic() + 4
+        deadline = time.monotonic() + timeout
+        received = []
         last = None
-        received = b""
         while time.monotonic() < deadline:
-            tick()
-            try:
-                while True:
-                    received += delegate.data.get_nowait()
-                    last = time.monotonic()
-            except Empty:
-                pass
+            if watch is not None and watch.is_set():
+                raise HeadphoneError("Live headphone check stopped.")
+            found = collect()
+            if found:
+                received.extend(found)
+                last = time.monotonic()
+            matching = [op for b, f, op, _ in received if (b, f) == (block, function)]
+            if any(op in ((4, 6) if drain else (3, 4, 6)) for op in matching):
+                return received
             if delegate.closed:
                 raise HeadphoneError("The headphones disconnected.")
-            if last and time.monotonic() - last >= (0.6 if drain else 0.2):
-                break
-        if not received:
-            raise HeadphoneError("The headphones didn't answer.")
-        return _frames(received)
+            # QC45 sometimes sends PROCESSING only for the mode switch. Its
+            # actual state is read back by the caller; other writes must wait
+            # for their terminal reply and won't be retried blindly.
+            if (block, function, operation) == (31, 3, 5) and 7 in matching and last is not None and time.monotonic() - last >= .15:
+                return received
+            tick()
+        if pending:
+            raise HeadphoneError("The headphones sent an incomplete response.")
+        if drain and received:
+            return received
+        raise HeadphoneUnavailable("The headphones didn't answer this request.")
 
     def read_mode():
-        for block, function, op, payload in request(3, 1):
+        try:
+            responses = request(3, 1)
+        except HeadphoneUnavailable as exc:
+            raise HeadphoneError("Couldn't read the headphones' current mode.") from exc
+        for block, function, op, payload in responses:
             if block == 31 and function == 3 and op == 3 and payload:
                 return payload[0]
         raise HeadphoneError("Couldn't read the headphones' current mode.")
+
+    def read_modes(force_current=False):
+        modes = dict(model[2])
+        # The original Ultra's full status burst is documented, but individual
+        # slot reads remain a fallback for firmware that doesn't send them all.
+        try:
+            responses = request(1, 5, drain=True, timeout=2.0 if device.productID() == 0x4066 else 4.0)
+        except HeadphoneUnavailable:
+            if device.productID() != 0x4066:
+                raise
+            responses = []
+        if device.productID() == 0x4066:
+            slots = {p[0] for b, f, op, p in responses if (b, f, op) == (31, 6, 3)
+                     and len(p) >= model[3]}
+            for slot in range(10):
+                if slot not in slots:
+                    try:
+                        responses.extend(request(6, 1, bytes((slot,)), timeout=1.0))
+                    except HeadphoneUnavailable:
+                        # Empty/unsupported slots may simply not answer.
+                        # A missing custom mode must not hide confirmed modes.
+                        continue
+        current = None
+        for block, function, op, payload in responses:
+            if block == 31 and function == 6 and op == 3 and len(payload) >= model[3]:
+                name = payload[6:38].split(b"\0", 1)[0].decode("utf-8", "replace")
+                if (payload[0] in modes or payload[4]) and name and name != "None":
+                    modes[payload[0]] = name
+            if (block, function, op) == (31, 3, 3) and payload:
+                current = payload[0]
+        if force_current or current is None:
+            current = read_mode()
+        return {"connected": True, "name": model[0], "current": current,
+                "modes": [{"id": key, "name": name} for key, name in sorted(modes.items())]}
 
     try:
         if alternate:
@@ -253,26 +321,39 @@ def _exchange(device, selected=None):
             read_mode()
         if device.productID() == 0x4039:
             request(1, 1, block=0)
+        if watch is not None:
+            from .bose_controls import Controls
+            from .headphone_live import watch_device
+
+            watch_device(Controls(device.productID(), request,
+                                  HeadphoneUnavailable), read_modes,
+                         read_mode, collect, tick, watch,
+                         lambda: delegate.closed)
+            return None
+        if isinstance(selected, dict):
+            from .bose_controls import Controls, ControlError
+
+            try:
+                return Controls(device.productID(), request, HeadphoneUnavailable).change(
+                    selected["action"], selected.get("value"))
+            except ControlError as exc:
+                raise HeadphoneError(str(exc)) from exc
         if selected is not None:
+            if selected not in model[2]:
+                # A custom mode can have been deleted from the Bose app
+                # since this settings page was loaded. Verify the slot.
+                slots = request(6, 1, bytes((selected,)), timeout=1.0)
+                if not any(
+                    (b, f, op) == (31, 6, 3)
+                    and len(p) >= model[3] and p[0] == selected
+                    and p[4] and p[6:38].split(b"\0", 1)[0] not in (b"", b"None")
+                    for b, f, op, p in slots
+                ):
+                    raise HeadphoneError("That custom headphone mode is no longer available.")
             replies = request(3, 5, bytes((selected, 0)))
             if not any(b == 31 and f == 3 and op in (6, 7) for b, f, op, _ in replies):
                 raise HeadphoneError("The headphones didn't accept the mode change.")
-        modes = dict(model[2])
-        if device.productID() == 0x4066:
-            # First-generation Ultra enumerates slots with individual GETs.
-            responses = []
-            for slot in range(10):
-                responses.extend(request(6, 1, bytes((slot,))))
-        else:
-            responses = request(1, 5, drain=True)
-        for block, function, op, payload in responses:
-            if block == 31 and function == 6 and op == 3 and len(payload) >= model[3]:
-                name = payload[6:38].split(b"\0", 1)[0].decode("utf-8", "replace")
-                if payload[4] and name and name != "None":
-                    modes[payload[0]] = name
-        current = read_mode()
-        return {"connected": True, "name": model[0], "current": current,
-                "modes": [{"id": key, "name": name} for key, name in sorted(modes.items())]}
+        return read_modes(selected is not None)
     finally:
         channel.closeChannel()
 
@@ -289,6 +370,7 @@ CRASHED = "headphones-crashed"
 # A check is kept this long, so drawing Settings again doesn't run another.
 KEEP = 20.0
 _kept = {}
+_details_kept = {}
 
 
 def _crash_mark():
@@ -313,6 +395,7 @@ def status(mode=None, again=False):
     with _lock:
         if again:
             _kept.clear()
+            _details_kept.clear()
             _crash_mark().unlink(missing_ok=True)
         elif crashed():
             raise HeadphoneError(
@@ -321,19 +404,63 @@ def status(mode=None, again=False):
         if mode is None and _kept and time.monotonic() - _kept["at"] < KEEP:
             return dict(_kept["said"])
         _kept.clear()
+        _details_kept.clear()
+        from . import headphone_live
+
+        headphone_live.stop()
+        if again:
+            _crash_mark().unlink(missing_ok=True)
+        if not again and crashed():
+            raise HeadphoneError("Bluetooth helper crashed. Check again first.")
         said = _ask_helper(mode)
         _kept.update(at=time.monotonic(), said=dict(said))
         return said
 
 
+
+def control(action, value=None, again=False):
+    """One validated control request. Writes are serialized with mode checks."""
+    from .bose_controls import ControlError, validate
+
+    try:
+        validate(action, value)
+    except ControlError as exc:
+        raise HeadphoneError(str(exc)) from exc
+    if sys.platform != "darwin":
+        raise HeadphoneError("Headphone controls are currently available on macOS.")
+    request = {"action": action, "value": value}
+    if os.environ.get(HELPER_ENV) == "1":
+        return _status_here(request)
+    with _lock:
+        if crashed():
+            raise HeadphoneError("Checking for headphones crashed on this Mac before. Check again first.")
+        if action == "details" and not again and _details_kept and time.monotonic() - _details_kept["at"] < KEEP:
+            return dict(_details_kept["said"])
+        _details_kept.clear()
+        if action != "details":
+            _kept.clear()
+        from . import headphone_live
+
+        headphone_live.stop()
+        if crashed():
+            raise HeadphoneError("Bluetooth helper crashed. Check again first.")
+        said = _ask_helper(request)
+        if action == "details":
+            _details_kept.update(at=time.monotonic(), said=dict(said))
+        return said
+
 def _helper_command(mode):
     return [sys.executable, "-m", "flash.headphones", json.dumps(mode)]
 
 
-def _ask_helper(mode):
+def _helper_env():
     package_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    env = {**os.environ, HELPER_ENV: "1",
-           "PYTHONPATH": os.pathsep.join(p for p in (package_root, os.environ.get("PYTHONPATH", "")) if p)}
+    return {**os.environ, HELPER_ENV: "1",
+            "PYTHONPATH": os.pathsep.join(p for p in (package_root, os.environ.get("PYTHONPATH", "")) if p)}
+
+
+def _ask_helper(mode):
+    env = _helper_env()
     try:
         done = subprocess.run(  # nosec B603 -- this module, with a mode number
             _helper_command(mode), capture_output=True, text=True, env=env,
@@ -352,13 +479,19 @@ def _ask_helper(mode):
         said = json.loads(done.stdout.strip().splitlines()[-1])
     except ValueError as exc:
         raise HeadphoneError("The headphone check gave an answer Flash couldn't read.") from exc
-    if isinstance(said, dict) and said.get("error"):
+    if not isinstance(said, dict):
+        raise HeadphoneError("The headphone check gave an invalid response.")
+    if said.get("error"):
         raise HeadphoneError(str(said["error"]))
     return said
 
 
 def _status_here(mode=None):
     with _lock:
+        if isinstance(mode, dict):
+            from .bose_controls import validate
+
+            validate(mode.get("action"), mode.get("value"))
         device = _device()
         if not device:
             if mode is not None:
@@ -367,8 +500,59 @@ def _status_here(mode=None):
         return _exchange(device, mode)
 
 
+
+def live():
+    """Renew the short live-view lease, returning the latest device snapshot."""
+    if sys.platform != "darwin":
+        return {"state": "unavailable"}
+    from . import headphone_live
+
+    with _lock:
+        if crashed():
+            return {"state": "error", "error": "Check again after a Bluetooth helper crash."}
+        snapshot = headphone_live.snapshot(_helper_env())
+        if snapshot.get("state") == "live":
+            basic, details = snapshot.get("basic"), snapshot.get("details")
+            if isinstance(basic, dict) and basic.get("connected"):
+                _kept.update(at=time.monotonic(), said=dict(basic))
+            if isinstance(details, dict):
+                _details_kept.update(at=time.monotonic(), said=dict(details))
+        elif snapshot.get("state") in ("disconnected", "error"):
+            _kept.clear()
+            _details_kept.clear()
+        return snapshot
+
+
+def _watch_here():
+    # The parent closes stdin when the settings view goes away or a write
+    # needs the channel. The runloop always closes RFCOMM in its finally.
+    stop = threading.Event()
+
+    def wait_for_close():
+        # Raw descriptor read avoids a daemon holding Python's buffered
+        # stdin lock during interpreter shutdown after a disconnect.
+        try:
+            os.read(sys.stdin.fileno(), 1)
+        except OSError:
+            pass
+        stop.set()
+
+    threading.Thread(target=wait_for_close, daemon=True).start()
+    try:
+        device = _device()
+        if device is None:
+            print(json.dumps({"state": "disconnected"}), flush=True)
+            return
+        _exchange(device, watch=stop)
+    except HeadphoneError as exc:
+        if not stop.is_set():
+            print(json.dumps({"state": "error", "error": str(exc)}), flush=True)
+
 def main(argv=None):
     args = sys.argv[1:] if argv is None else argv
+    if args == ["--watch"]:
+        _watch_here()
+        return
     try:
         mode = json.loads(args[0]) if args else None
         print(json.dumps(_status_here(mode)))

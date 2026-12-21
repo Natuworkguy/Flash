@@ -8771,10 +8771,15 @@ def command(session: Session, body: dict, browser: str = "") -> dict:
         session.review_chat(session.chat(chat_id), arg)
         return {}
 
-    if name in ("headphones", "headphones-mode"):
+    if name in ("headphones", "headphones-mode", "headphones-control",
+                "headphones-live"):
         from . import headphones
 
         try:
+            if name == "headphones-live":
+                return headphones.live()
+            if name == "headphones-control":
+                return headphones.control(body.get("action"), body.get("value"), again=arg == "again")
             if name == "headphones-mode":
                 value = body.get("mode")
                 if not isinstance(value, int) or isinstance(value, bool):
