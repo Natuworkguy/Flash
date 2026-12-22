@@ -628,3 +628,61 @@ def test_no_global_flash_restarts_this_one(monkeypatch, tmp_path):
     monkeypatch.setattr(updater, "_pipx_venvs", lambda: [tmp_path])
     assert updater.running_globally() is True  # nosec B101
     assert updater.restart_command()[1:] == ["-m", "flash"]  # nosec B101
+
+
+def test_flash_app_update_retries_github_dns_with_another_git(monkeypatch):
+    _fake_posix(monkeypatch)
+    monkeypatch.setattr(updater.macapp, "inside", lambda: True)
+    dirs = iter(("/tmp/flash-first", "/tmp/flash-retry"))  # nosec B108
+    monkeypatch.setattr(updater.tempfile, "mkdtemp", lambda **_: next(dirs))
+    commands = []
+    monkeypatch.setattr(updater.shutil, "which", lambda name, **_: (
+        name if name.startswith("/") else f"/opt/homebrew/bin/{name}"
+    ))
+
+    def stream(cmd, _output=None):
+        commands.append(cmd)
+        if cmd[0] == "git":
+            return 128, "fatal: Could not resolve host: github.com"
+        return 0, ""
+
+    monkeypatch.setattr(updater, "_stream", stream)
+    progress = []
+    ok, _ = perform_update(branch="dev", on_output=progress.append)
+
+    assert ok  # nosec B101
+    first, retry, install = commands[:3]
+    assert retry[0] == "/usr/bin/git"  # nosec B101
+    assert retry[1:-1] == first[1:-1]  # nosec B101
+    assert "dev" in retry and retry[-1] != first[-1]  # nosec B101
+    assert install[-1] == retry[-1]  # nosec B101
+    assert "Retrying" in progress[0]  # nosec B101
+
+
+@pytest.mark.parametrize("inside,output,retries", [
+    (False, "Could not resolve host: github.com", 0),
+    (True, "Could not resolve proxy: proxy.example", 0),
+    (True, "SSL certificate problem", 0),
+    (True, "Authentication failed", 0),
+    (True, "Could not resolve host: github.com", 1),
+])
+def test_update_fallback_is_specific_to_desktop_github_dns(
+    monkeypatch, inside, output, retries,
+):
+    _fake_posix(monkeypatch)
+    monkeypatch.setattr(updater.macapp, "inside", lambda: inside)
+    monkeypatch.setattr(
+        updater.macapp, "alternate_git", lambda _: iter(("/usr/bin/git",))
+    )
+    commands = []
+
+    def stream(cmd, _output=None):
+        commands.append(cmd)
+        return 128, output
+
+    monkeypatch.setattr(updater, "_stream", stream)
+    ok, message = perform_update(branch="dev")
+
+    assert not ok and output in message  # nosec B101
+    assert len(commands) == 1 + retries  # nosec B101
+    assert ("Terminal" in message) == bool(retries)  # nosec B101

@@ -2630,9 +2630,10 @@ def is_bundle(target: str) -> bool:
 
 def _github_dns_failure(result: subprocess.CompletedProcess) -> bool:
     """Git could not resolve GitHub itself (not its proxy or credentials)."""
-    return bool(result.returncode and re.search(
-        r"Could not resolve host: github\.com(?:\s|$)",
-        result.stderr or result.stdout or "", re.IGNORECASE,
+    from . import macapp
+
+    return bool(result.returncode and macapp.github_dns_failed(
+        result.stderr or result.stdout or "",
     ))
 
 
@@ -2668,12 +2669,7 @@ def _git(args: list[str]) -> subprocess.CompletedProcess:
         if (macapp.inside() and _github_dns_failure(result)
                 and any(arg.startswith("https://github.com/")
                         for arg in args)):
-            tried = {os.path.realpath(git)}
-            for candidate in ("/usr/bin/git", "/opt/homebrew/bin/git",
-                              "/usr/local/bin/git"):
-                other = shutil.which(candidate)
-                if not other or os.path.realpath(other) in tried:
-                    continue
+            for other in macapp.alternate_git(git):
                 remaining = CLONE_TIMEOUT_SECONDS - (
                     time.monotonic() - started)
                 if remaining <= 0:
@@ -2685,7 +2681,6 @@ def _git(args: list[str]) -> subprocess.CompletedProcess:
                     continue
                 if not _github_dns_failure(result):
                     return result
-                tried.add(os.path.realpath(other))
         return result
     except subprocess.TimeoutExpired:
         raise ExtensionError(

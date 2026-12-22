@@ -10,7 +10,10 @@ like when Flash runs in one. Flash.app says so with FLASH_MAC_APP.
 from __future__ import annotations
 
 import os
+import re
+import shutil
 import sys
+from collections.abc import Iterator
 
 ENV = "FLASH_MAC_APP"
 
@@ -28,6 +31,27 @@ def path() -> str:
 
 def inside() -> bool:
     return bool(path())
+
+
+def github_dns_failed(output: str) -> bool:
+    """Git could not resolve GitHub itself, not a proxy or another host."""
+    return bool(re.search(
+        r"Could not resolve host: github\.com(?:\s|$)",
+        output, re.IGNORECASE,
+    ))
+
+
+def alternate_git(primary: str) -> Iterator[str]:
+    """Other installed Mac Git builds, under the same app and environment."""
+    seen = {os.path.realpath(primary)}
+    for candidate in ("/usr/bin/git", "/opt/homebrew/bin/git",
+                      "/usr/local/bin/git"):
+        other = shutil.which(candidate)
+        if other:
+            identity = os.path.realpath(other)
+            if identity not in seen:
+                seen.add(identity)
+                yield other
 
 
 def holder() -> str:

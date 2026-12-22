@@ -20,6 +20,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Optional
 
+from . import macapp
 from .version import (
     INSTALL_SCRIPT_PS1_URL,
     INSTALL_SCRIPT_URL,
@@ -785,7 +786,8 @@ def perform_update(
         if on_step is not None:
             on_step(label)
 
-    if not _which("git"):
+    git = _which("git")
+    if not git:
         return False, "git is required to update but was not found."
 
     pipx = pipx_command()
@@ -808,15 +810,27 @@ def perform_update(
     try:
         step("Downloading the latest version")
         branch = branch or channel()
-        code, output = _stream(
-            ["git", "clone", "--depth", "1", "--branch", branch, REPO_URL,
-             tmp_dir],
-            on_output,
-        )
-        if code != 0:
-            return False, _failed(
-                "Could not download the update", code, output
-            )
+        clone = ["clone", "--depth", "1", "--branch", branch, REPO_URL]
+        code, output = _stream(["git", *clone, tmp_dir], on_output)
+        if code and macapp.inside() and macapp.github_dns_failed(output):
+            # Same download, branch and app permissions, but a different
+            # Git build may use a different DNS resolver.
+            for other in macapp.alternate_git(git):
+                shutil.rmtree(tmp_dir, ignore_errors=True)
+                tmp_dir = tempfile.mkdtemp(prefix="flash-update-")
+                if on_output is not None:
+                    on_output(f"GitHub lookup failed. Retrying with {other}.")
+                try:
+                    code, output = _stream([other, *clone, tmp_dir], on_output)
+                except (FileNotFoundError, PermissionError):
+                    continue
+                if not code or not macapp.github_dns_failed(output):
+                    break
+        if code:
+            message = _failed("Could not download the update", code, output)
+            if macapp.inside() and macapp.github_dns_failed(output):
+                message += "\n\nTry running the update from Terminal."
+            return False, message
         commit = _cloned_commit(tmp_dir)
         got = label(branch, _cloned_version(tmp_dir), commit)
 
