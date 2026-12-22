@@ -3,15 +3,22 @@
 import base64
 import json
 import os
+import ssl
+from contextlib import nullcontext
 from urllib.parse import urlsplit
 
 import httpx
+
+from . import vault
 
 MAX_PCM = 120 * 16_000 * 2
 MAX_TEXT = 2_000
 MAX_REPLY = 16 * 1024 * 1024
 HEAR_PATH = "/v1/speech/hear"
 SAY_PATH = "/v1/speech/say"
+CHECK_PATH = "/v1/speech/check"
+PRIVATE_OWNER = "flash-remote-speech"
+CODE_PREFIX = "flash-speech:"
 
 # Reuse HTTPS connections for sentence-by-sentence speech.
 _client = httpx.Client(
@@ -27,25 +34,99 @@ def enabled(kind: str) -> bool:
     }
 
 
-def _settings() -> tuple[str, str]:
-    url = os.environ.get("FLASH_REMOTE_SPEECH_URL", "").strip().rstrip("/")
-    key = os.environ.get("FLASH_REMOTE_SPEECH_KEY", "").strip()
+def validate(url: str, key: str) -> tuple[str, str]:
+    url, key = url.strip().rstrip("/"), key.strip()
     found = urlsplit(url)
     found.port  # Validate an explicit port before making a request.
     if (found.scheme != "https" or not found.hostname
             or found.username is not None or found.password is not None
-            or found.path
-            or found.query or found.fragment):
+            or found.path or found.query or found.fragment
+            or any(c.isspace() for c in url)):
         raise ValueError("Set FLASH_REMOTE_SPEECH_URL to an HTTPS origin.")
     if len(key) < 32 or not key.isascii() or not key.isprintable():
         raise ValueError("Set FLASH_REMOTE_SPEECH_KEY to the worker's key.")
     return url, key
 
 
-def _post(path: str, data: dict) -> dict:
-    url, key = _settings()
+def _settings() -> tuple[str, str]:
+    url = os.environ.get("FLASH_REMOTE_SPEECH_URL", "")
+    key = (os.environ.get("FLASH_REMOTE_SPEECH_KEY")
+           or vault.kept(PRIVATE_OWNER, "client") or "")
+    return validate(url, key)
+
+
+def encode_code(url: str, key: str, cert: str = "") -> str:
     try:
-        with _client.stream(
+        url, key = validate(url, key)
+    except ValueError:
+        raise ValueError("Enter a private HTTPS address for this Flash.") from None
+    data = {"url": url, "key": key}
+    if cert:
+        _tls_context(cert)
+        data["cert"] = cert
+    payload = json.dumps(data).encode()
+    return CODE_PREFIX + base64.urlsafe_b64encode(payload).decode()
+
+
+def decode_code(code: str) -> tuple[str, str]:
+    url, key, _ = decode_connection(code)
+    return url, key
+
+
+def decode_connection(code: str) -> tuple[str, str, str]:
+    code = code.strip()
+    if len(code) > 8192 or not code.startswith(CODE_PREFIX):
+        raise ValueError("Paste the connection code from the other Flash.")
+    try:
+        value = json.loads(base64.b64decode(
+            code[len(CODE_PREFIX):], altchars=b"-_", validate=True))
+        if set(value) not in ({"url", "key"}, {"url", "key", "cert"}):
+            raise ValueError
+        url, key = validate(value["url"], value["key"])
+        cert = value.get("cert", "")
+        if not isinstance(cert, str):
+            raise ValueError
+        if cert:
+            _tls_context(cert)
+        return url, key, cert
+    except (ValueError, TypeError, AttributeError, KeyError):
+        raise ValueError("That speech connection code is invalid.") from None
+
+
+def check(url: str, key: str, cert: str = "") -> dict:
+    """Test only readiness, never sending recordings or reply text."""
+    result = _post(CHECK_PATH, {}, settings=validate(url, key), cert=cert)
+    if (result.get("speech") != 1
+            or type(result.get("stt")) is not bool
+            or type(result.get("tts")) is not bool):
+        raise ValueError("That address is not a Flash speech worker.")
+    return {"stt": result["stt"], "tts": result["tts"]}
+
+
+def _tls_context(cert: str) -> ssl.SSLContext:
+    if not isinstance(cert, str) or len(cert) > 5000:
+        raise ValueError("Invalid speech certificate.")
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
+    try:
+        context.load_verify_locations(cadata=cert)
+    except (ssl.SSLError, ValueError):
+        raise ValueError("Invalid speech certificate.") from None
+    return context
+
+
+def _post(path: str, data: dict, *, settings=None, cert=None) -> dict:
+    url, key = settings or _settings()
+    if cert is None:
+        cert = ("" if os.environ.get("FLASH_REMOTE_SPEECH_KEY") else
+                vault.kept(PRIVATE_OWNER, "client-cert") or "")
+    # A directly paired server uses the certificate carried in its code.
+    # Never disable TLS validation or trust it for other services.
+    connection = (httpx.Client(verify=_tls_context(cert), trust_env=False,
+                               follow_redirects=False, timeout=30)
+                  if cert else nullcontext(_client))
+    try:
+        with connection as client, client.stream(
             "POST", url + path, json=data,
             headers={"Authorization": f"Bearer {key}"},
         ) as response:

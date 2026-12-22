@@ -608,6 +608,123 @@ def request(srv, method, path, body=None, headers=None, token=True):
     return response.status, data
 
 
+def test_remote_speech_settings_share_connect_and_revoke(server, monkeypatch):
+    import httpx
+    from flash import remote_speech, speechworker, vault, voice
+
+    secrets = {}
+    monkeypatch.setattr(vault, "kept",
+                        lambda owner, name: secrets.get((owner, name)))
+    monkeypatch.setattr(vault, "keep",
+                        lambda owner, name, value: secrets.update(
+                            {(owner, name): value}))
+    monkeypatch.setattr(vault, "unkeep",
+                        lambda owner, name: secrets.pop((owner, name), None))
+    monkeypatch.setattr(speechworker, "readiness",
+                        lambda: {"speech": 1, "stt": True, "tts": True})
+    monkeypatch.setattr(web, "tailnet_names", lambda: ["worker.test.ts.net"])
+    monkeypatch.setattr(web, "own_addresses", list)
+    monkeypatch.setattr(voice, "web_missing", lambda **kw: [])
+    monkeypatch.setattr(voice, "transcribe", lambda pcm: ("heard", ""))
+    wav = b"RIFF" + b"0000" + b"WAVE"
+    monkeypatch.setattr(voice, "synthesize", lambda text: (wav, ""))
+    for name in ("FLASH_REMOTE_SPEECH_KEY", "FLASH_REMOTE_SPEECH_URL",
+                 "FLASH_REMOTE_STT", "FLASH_REMOTE_TTS"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(ai, "set_config_var", monkeypatch.setenv)
+    monkeypatch.setattr(ai, "unset_config_var",
+                        lambda name: monkeypatch.delenv(name, raising=False))
+
+    def action(arg="", **extra):
+        status, data = request(server, "POST", "/api/command",
+                               {"name": "remote-speech", "arg": arg, **extra})
+        return status, json.loads(data)
+
+    assert action()[1]["sharing"] is False
+    assert request(server, "POST", remote_speech.CHECK_PATH, {},
+                   token=False)[0] == 404
+    status, began = action("share")
+    assert status == 200 and began["sharing"]
+    assert began["addresses"] == ["https://worker.test.ts.net"]
+    status, shared = action("code", url=began["addresses"][0])
+    assert status == 200
+    code = shared["code"]
+    url, key = remote_speech.decode_code(code)
+    assert key and key not in json.dumps(began)
+    headers = {"Authorization": f"Bearer {key}"}
+    assert request(server, "POST", "/api/command", {"name": "remote-speech"},
+                   headers=headers, token=False)[0] in (401, 403)
+    assert request(server, "POST", remote_speech.CHECK_PATH, {},
+                   headers=headers, token=False)[0] == 200
+    assert request(server, "POST", remote_speech.CHECK_PATH, {},
+                   headers={**headers, "Origin": "https://elsewhere.example"},
+                   token=False)[0] == 401
+    assert request(server, "POST", remote_speech.SAY_PATH,
+                   {"text": "hello", "history": ["secret"]},
+                   headers=headers, token=False)[0] == 400
+    seen = []
+
+    def bridge(req):
+        assert str(req.url).startswith(url)
+        data = json.loads(req.content)
+        seen.append((req.url.path, data))
+        status, reply = request(server, "POST", req.url.path, data,
+                                headers={"Authorization": req.headers[
+                                    "Authorization"]}, token=False)
+        return httpx.Response(status, content=reply)
+
+    with httpx.Client(transport=httpx.MockTransport(bridge)) as client:
+        monkeypatch.setattr(remote_speech, "_client", client)
+        assert action("connect", code=code, stt=True, tts=False)[0] == 400
+        assert not seen
+        fields = {"code": code, "trusted": True, "stt": True, "tts": False}
+        assert action("test", **fields)[0] == 200
+        assert not remote_speech.enabled("stt")
+        assert action("connect", **fields)[0] == 200
+        assert remote_speech.enabled("stt")
+        assert not remote_speech.enabled("tts")
+        assert os.environ.get("FLASH_REMOTE_SPEECH_KEY") is None
+        assert remote_speech.transcribe(b"\0\0") == ("heard", "")
+        assert seen == [(remote_speech.CHECK_PATH, {}),
+                        (remote_speech.CHECK_PATH, {}),
+                        (remote_speech.HEAR_PATH, {"audio": "AAA="})]
+        assert action("connect", trusted=True, stt=False, tts=True)[0] == 200
+        assert remote_speech.enabled("tts")
+        assert not remote_speech.enabled("stt")
+        assert remote_speech.synthesize("hello") == (wav, "")
+        assert action("new-code")[0] == 200
+        assert remote_speech.synthesize("hello")[1] == "Remote speech denied the key."
+        assert action("disconnect")[0] == 200
+        assert not remote_speech.enabled("tts")
+        assert action("stop-sharing")[1]["sharing"] is False
+        assert request(server, "POST", remote_speech.CHECK_PATH, {},
+                       headers=headers, token=False)[0] == 404
+
+
+    # The GUI's automatic private link uses real TLS, no proxy or config file.
+    from flash import speechdirect
+    monkeypatch.setattr(web, "tailnet_addresses", lambda: ["127.0.0.1"])
+    monkeypatch.setattr(web, "lan_addresses", list)
+    try:
+        status, direct = action("direct", address="127.0.0.1")
+        assert status == 200 and direct["direct_url"].startswith("https://127.0.0.1:")
+        assert request(server, "POST", remote_speech.CHECK_PATH, {},
+                       token=False)[0] == 404
+        status, paired = action("code", url=direct["direct_url"])
+        assert status == 200
+        assert remote_speech.decode_connection(paired["code"])[2]
+        assert action("connect", code=paired["code"], trusted=True,
+                      stt=True, tts=True)[0] == 200
+        assert remote_speech.enabled("stt") and remote_speech.enabled("tts")
+        assert remote_speech.synthesize("hello") == (wav, "")
+        assert secrets[(remote_speech.PRIVATE_OWNER, "client-cert")]
+        assert action("disconnect")[0] == 200
+        assert not remote_speech.enabled("tts")
+    finally:
+        action("stop-sharing")
+        speechdirect.stop()
+
+
 def test_web_voice_uses_remote_speech_only_when_enabled(server, monkeypatch):
     from flash import remote_speech
 

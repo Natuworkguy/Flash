@@ -239,6 +239,31 @@ read, which may contain personal information. The server can see or retain
 that material even though the connection uses HTTPS. Flash does not send
 chat history, attachments, login tokens, or speaker profiles to the worker.
 
+### Set up in Flash (no terminal or config files)
+
+On the faster computer, open **Settings → General → Remote speech**. Set up
+local voice models if needed, choose **Local network** or **Tailscale**, then
+select **Start sharing**. Flash creates a private TLS speech-only listener on
+the chosen interface and fills its address automatically. Choose **Copy
+connection code**; it includes the separate, revocable key and the certificate
+that the client verifies. You can also enter an existing private HTTPS address
+that already reaches the Flash host. Sharing does not create a public tunnel
+or change your network, including firewall settings.
+
+On the main computer, open the same Remote speech settings, paste the
+connection code under **Use another Flash**, select Listening and/or Speaking,
+and confirm you trust the other computer. **Test connection** checks the key,
+HTTPS and whether the models are ready without sending speech. **Connect**
+saves the settings and applies them immediately. **Disconnect** returns to
+local speech; **Stop sharing** (on the other computer) revokes its key.
+
+Both computers must be on the same local network or connected to the same
+Tailscale network with permission to reach each other. Keep the faster
+computer's Flash host running. A firewall may ask you to allow the private
+connection; Flash does not change it or expose your chat server publicly.
+
+### Standalone worker (advanced)
+
 1. On the faster computer, install this version of Flash's voice dependencies
    and choose its speech models using the usual Flash settings. If those
    models aren't downloaded yet, run `python -m flash.speechworker --setup`.

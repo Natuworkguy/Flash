@@ -86,3 +86,59 @@ def test_stt_and_tts_can_be_selected_independently(monkeypatch):
     monkeypatch.delenv("FLASH_REMOTE_TTS", raising=False)
     assert remote_speech.enabled("stt")
     assert not remote_speech.enabled("tts")
+
+
+def test_private_link_pairs_with_certificate_and_revokes(monkeypatch):
+    from flash import speechdirect, vault
+
+    secrets = {}
+    monkeypatch.setattr(vault, "kept",
+                        lambda owner, name: secrets.get((owner, name)))
+    monkeypatch.setattr(vault, "keep",
+                        lambda owner, name, value: secrets.update(
+                            {(owner, name): value}))
+    monkeypatch.setattr(vault, "unkeep",
+                        lambda owner, name: secrets.pop((owner, name), None))
+    monkeypatch.setattr(speechworker, "readiness",
+                        lambda: {"speech": 1, "stt": True, "tts": True})
+    monkeypatch.setattr(voice, "transcribe", lambda pcm: ("heard", ""))
+    monkeypatch.setattr(voice, "synthesize", lambda text: (WAV, ""))
+    speechworker.share(True)
+    try:
+        started = speechdirect.start("127.0.0.1")
+        url = started["url"]
+        key = speechworker.share_key()
+        code = remote_speech.encode_code(url, key, started["cert"])
+        paired = remote_speech.decode_connection(code)
+        assert paired == (url, key, started["cert"])
+        assert remote_speech.check(*paired) == {"stt": True, "tts": True}
+        with pytest.raises(ValueError, match="Could not reach"):
+            remote_speech.check(url, key)  # not publicly trusted
+        wrong_cert, _ = speechdirect._certificate("127.0.0.1")
+        with pytest.raises(ValueError, match="Could not reach"):
+            remote_speech.check(url, key, wrong_cert)
+        with httpx.Client(verify=remote_speech._tls_context(started["cert"]),
+                          trust_env=False) as client:
+            headers = {"Authorization": f"Bearer {key}"}
+            assert client.post(url + "/api/command", headers=headers,
+                               json={"name": "model"}).status_code == 404
+            assert client.post(url + remote_speech.SAY_PATH, headers=headers,
+                               json={"text": "hello"}).status_code == 200
+        speechdirect._close()  # Like a restart: saved key, port and cert remain.
+        speechdirect.resume()
+        assert speechdirect.status()["url"] == url
+        assert remote_speech.check(*paired) == {"stt": True, "tts": True}
+        speechworker.share(True, rotate=True)
+        with pytest.raises(ValueError, match="denied the key"):
+            remote_speech.check(*paired)
+    finally:
+        speechworker.share(False)
+        speechdirect.stop()
+
+
+@pytest.mark.parametrize("address", ["8.8.8.8", "0.0.0.0", "224.0.0.1"])
+def test_private_link_never_binds_public_or_wildcard_addresses(address):
+    from flash import speechdirect
+    assert not speechdirect.private_ip(address)
+    with pytest.raises(ValueError, match="private"):
+        speechdirect.start(address)

@@ -1885,7 +1885,16 @@ body.spark-calling #on-call:not([hidden]) { display: flex; animation: rise-far 0
 @media (prefers-reduced-motion: reduce) { .face, .face * { animation: none !important; } }
 
 /* Settings, voice models. */
-.voice-models { max-width: 620px; }
+.voice-models, .remote-speech-box { max-width: 620px; }
+.speech-card { display: grid; gap: 10px; padding: 14px; border: 1px solid var(--border); background: var(--surface); border-radius: 14px; margin-bottom: 10px; }
+.speech-card h3 { margin: 0; font-size: 15px; color: var(--text); }
+.speech-card p { margin: 0; }
+.speech-card input[type=text], .speech-card input[type=password] { width: 100%; min-width: 0; border: 1px solid var(--border-strong); border-radius: 9px; padding: 9px 10px; background: var(--bg); color: var(--text); font: inherit; }
+.speech-card .speech-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.speech-card .speech-status { font-size: 13px; color: var(--text-3); }
+.speech-card .speech-warning { color: var(--warn); font-size: 13px; line-height: 1.45; }
+.speech-card .speech-check { display: flex; gap: 9px; align-items: flex-start; font-size: 14px; }
+.speech-card .speech-check input { flex: none; margin-top: 3px; }
 .vm-missing { font: 12.5px var(--mono); color: var(--warn); margin: 0 0 12px; }
 .vm-head { display: flex; align-items: baseline; gap: 10px; margin: 16px 0 8px; }
 .vm-head:first-child, .vm-missing + .vm-head { margin-top: 0; }
@@ -13183,7 +13192,9 @@ function drawGeneral(body) {
   body.appendChild(greetRow);
   body.appendChild(greetTextRow);
 
-  body.insertAdjacentHTML("beforeend", `<h2 class="settings-section settings-gap">Voice models</h2><p class="settings-sub">What voice mode listens and speaks with. Both run on this computer, so pick lighter ones for a weaker machine.</p><div class="voice-models"></div>`);
+  body.insertAdjacentHTML("beforeend", `<h2 class="settings-section settings-gap">Remote speech</h2><p class="settings-sub">Use another Flash computer to do the speech processing while your conversations stay here.</p><div class="remote-speech-box"></div>`);
+  drawRemoteSpeech(body.querySelector(".remote-speech-box"));
+  body.insertAdjacentHTML("beforeend", `<h2 class="settings-section settings-gap">Voice models</h2><p class="settings-sub">Local listening and speaking models for this computer. They also power speech you share with another Flash.</p><div class="voice-models"></div>`);
   drawVoiceModels(body.querySelector(".voice-models"));
 
   body.insertAdjacentHTML("beforeend", `<h2 class="settings-section settings-gap">Network</h2><p class="settings-sub">Who can reach Flash. A browser still has to open the link, with its random token, to get in.</p><div class="lan-box"></div>`);
@@ -19586,6 +19597,139 @@ const VOICE_GROUPS = [["listening", "Listening", "Turns what you say into text."
 function remoteSpeechWarning(info) {
   const shared = [info.remote_stt && "your voice recordings", info.remote_tts && "the text Flash reads aloud"].filter(Boolean);
   return shared.length ? `Remote speech is on. The server can receive and retain ${shared.join(" and ")}. Use only a server you trust, and avoid sharing sensitive information.` : "";
+}
+
+async function drawRemoteSpeech(box) {
+  if (!box) return;
+  let r;
+  try { r = await command("remote-speech", "", null); }
+  catch (_) { return; } // Only the owner/admin can set this up.
+  if (!box.isConnected) return;
+  box.innerHTML = `
+    <div class="speech-card speech-server">
+      <h3>Share this computer's speech</h3>
+      <p class="settings-sub">Other Flash computers can use these models. They receive a speech-only key, not access to your chats or tools. Flash can make a secure connection on your local network or Tailscale without a tunnel or public link.</p>
+      <p class="speech-status" data-local></p>
+      <div data-private-network hidden>
+        <label class="field"><span>Share over</span><select data-interface aria-label="Private network"></select><small>Both computers need to be on this network. Choose Tailscale for remote access.</small></label>
+      </div>
+      <div class="speech-actions"><button type="button" class="btn" data-prepare>Set up local voice models</button><button type="button" class="btn" data-share></button><button type="button" class="btn" data-relink hidden>Start new private link</button></div>
+      <div data-share-fields hidden>
+        <label class="field"><span>Connection address</span><input type="text" data-address placeholder="https://your-computer.ts.net" spellcheck="false" autocomplete="off"><small>Flash fills this automatically. You can also use an existing private HTTPS address that reaches this Flash.</small></label>
+        <div class="speech-actions"><button type="button" class="btn primary" data-code>Copy connection code</button><button type="button" class="btn" data-rotate>Reset code</button></div>
+        <p class="settings-sub">Transfer this code privately to your other computer. Resetting or stopping sharing revokes previously copied codes.</p>
+        <input type="text" readonly data-copy-fallback aria-label="Connection code" hidden>
+      </div>
+    </div>
+    <div class="speech-card speech-client">
+      <h3>Use another Flash</h3>
+      <p class="speech-status" data-connection></p>
+      <label class="field"><span>Connection code</span><input type="password" data-pair autocomplete="off" spellcheck="false" placeholder="Paste the other Flash's code"><small>Leave empty to test or change your current connection.</small></label>
+      <label class="speech-check"><input type="checkbox" data-stt> Listening (speech to text)</label>
+      <label class="speech-check"><input type="checkbox" data-tts> Speaking (text to speech)</label>
+      <p class="speech-warning">The other computer can hear your recordings or read the text Flash speaks, including personal information. HTTPS protects the connection, not against the server operator. Your chat history stays here.</p>
+      <label class="speech-check"><input type="checkbox" data-trust> I trust this computer to process my speech.</label>
+      <div class="speech-actions"><button type="button" class="btn" data-test>Test connection</button><button type="button" class="btn primary" data-connect>Connect</button><button type="button" class="btn" data-disconnect>Disconnect</button></div>
+      <p class="speech-status" role="status" data-result></p>
+    </div>`;
+  const find = (sel) => box.querySelector(sel);
+  const local = find("[data-local]"), preparing = find("[data-prepare]"), share = find("[data-share]");
+  const address = find("[data-address]"), result = find("[data-result]");
+  address.value = r.direct_url || r.addresses[0] || "";
+  const interfaces = find("[data-interface]");
+  for (const network of r.private_addresses || []) {
+    const option = el("option");
+    option.value = network.address;
+    option.textContent = `${network.label} (${network.address})`;
+    interfaces.appendChild(option);
+  }
+  find("[data-private-network]").hidden = !interfaces.options.length;
+  const update = (next) => {
+    r = next;
+    local.textContent = `Listening: ${r.local_stt ? "Ready" : "Needs setup"} · Speaking: ${r.local_tts ? "Ready" : "Needs setup"}`;
+    if (r.preparing) local.textContent += " · Downloading voice models…";
+    preparing.disabled = r.preparing || (r.local_stt && r.local_tts);
+    share.textContent = r.sharing ? "Stop sharing" : "Start sharing";
+    find("[data-share-fields]").hidden = !r.sharing;
+    find("[data-relink]").hidden = !r.sharing || !interfaces.options.length;
+    if (r.direct_error) local.textContent += " · " + r.direct_error;
+    find("[data-connection]").textContent = r.url && (r.remote_stt || r.remote_tts) ? `Configured to use ${r.url}` : "Using this computer";
+    find("[data-disconnect]").hidden = !r.url;
+    info.remote_stt = r.remote_stt; info.remote_tts = r.remote_tts;
+  };
+  const run = async (button, action, extra = {}, after) => {
+    const controls = [...button.closest(".speech-card").querySelectorAll("button")];
+    const disabled = controls.map((b) => b.disabled);
+    controls.forEach((b) => { b.disabled = true; });
+    try {
+      const next = await command("remote-speech", action, null, extra);
+      if (!box.isConnected) return;
+      if (after) await after(next);
+      else update(next);
+    } catch (error) { result.textContent = error.message || String(error); }
+    finally {
+      controls.forEach((b, i) => { b.disabled = disabled[i]; });
+      preparing.disabled = r.preparing || (r.local_stt && r.local_tts);
+    }
+  };
+  const watchSetup = () => {
+    if (!r.preparing || !box.isConnected) return;
+    setTimeout(async () => {
+      if (!box.isConnected) return;
+      try {
+        update(await command("remote-speech", "", null));
+        if (r.preparing) watchSetup(); else drawVoiceModels();
+      } catch (error) { result.textContent = error.message || String(error); }
+    }, 1000);
+  };
+  preparing.onclick = () => {
+    if (r.missing.length) {
+      const slot = find(".speech-server");
+      if (!slot.querySelector(".speech-install")) {
+        const holder = slot.appendChild(el("div", "speech-install"));
+        holder.appendChild(installWidget(r.missing, r.install, () => drawRemoteSpeech(box)));
+      }
+      return;
+    }
+    run(preparing, "prepare", {}, (next) => { update(next); watchSetup(); });
+  };
+  const shared = (next) => {
+    update(next); find("[data-copy-fallback]").hidden = true;
+    find("[data-copy-fallback]").value = "";
+    if (next.direct_url) address.value = next.direct_url;
+  };
+  share.onclick = () => run(share, r.sharing ? "stop-sharing" : interfaces.value ? "direct" : "share",
+    {address: interfaces.value}, shared);
+  find("[data-relink]").onclick = () => run(find("[data-relink]"), "direct",
+    {address: interfaces.value}, shared);
+  find("[data-code]").onclick = () => run(find("[data-code]"), "code", {url: address.value}, async (next) => {
+    const fallback = find("[data-copy-fallback]");
+    try {
+      await navigator.clipboard.writeText(next.code);
+      toast("Speech connection code copied. Paste it on your other Flash.");
+    } catch (_) {
+      fallback.hidden = false; fallback.value = next.code; fallback.select();
+    }
+  });
+  find("[data-rotate]").onclick = () => run(find("[data-rotate]"), "new-code", {}, (next) => {
+    update(next); find("[data-copy-fallback]").value = ""; find("[data-copy-fallback]").hidden = true;
+    toast("Old speech codes revoked. Copy a new one.");
+  });
+  find("[data-stt]").checked = r.url ? r.remote_stt : true;
+  find("[data-tts]").checked = r.url ? r.remote_tts : true;
+  const fields = () => ({code: find("[data-pair]").value, stt: find("[data-stt]").checked,
+    tts: find("[data-tts]").checked, trusted: find("[data-trust]").checked});
+  find("[data-test]").onclick = () => run(find("[data-test]"), "test", fields(), () => {
+    result.textContent = "Connection works. The other computer is ready for the selected speech directions.";
+  });
+  find("[data-connect]").onclick = () => run(find("[data-connect]"), "connect", fields(), (next) => {
+    update(next); find("[data-pair]").value = ""; result.textContent = "Connected. Speech will use the other Flash now."; drawVoiceModels();
+  });
+  find("[data-disconnect]").onclick = () => run(find("[data-disconnect]"), "disconnect", {}, (next) => {
+    update(next); find("[data-pair]").value = ""; find("[data-trust]").checked = false; result.textContent = "Disconnected. Speech runs locally again."; drawVoiceModels();
+  });
+  update(r);
+  watchSetup();
 }
 
 async function drawVoiceModels(box = document.querySelector(".voice-models")) {

@@ -107,6 +107,8 @@ from . import (
     skilltrials,
     sparkcalls,
     sparks,
+    speechdirect,
+    speechworker,
     systemone,
     teambrief,
     teamchat,
@@ -2993,7 +2995,7 @@ class Session:
 
     # Voice ---------------------------------------------------------
 
-    def set_up_voice(self) -> None:
+    def set_up_voice(self, *, local: bool = False) -> None:
         """Download the voice models, once, telling every page how far
         along it is."""
 
@@ -3018,7 +3020,7 @@ class Session:
             try:
                 why = voice.ensure_models(
                     progress, self.voice_stop,
-                    **_speech_model_options(_remote_speech_options()),
+                    **({} if local else _speech_model_options(_remote_speech_options())),
                 )
             finally:
                 with self._lock:
@@ -10090,6 +10092,122 @@ def command(session: Session, body: dict, browser: str = "") -> dict:
         return {"signed_out": len(gone),
                 "you": bool(browser) and _hashed(browser) in gone}
 
+    if name == "remote-speech":
+        from . import vault
+
+        if not people.is_admin():
+            raise ValueError("Only the owner or an admin can set up speech.")
+        try:
+            if arg == "share":
+                speechworker.share(True, web=True)
+            elif arg == "direct":
+                address = str(body.get("address") or "")
+                if address not in tailnet_addresses() + lan_addresses():
+                    raise ValueError("Choose one of this computer's private addresses.")
+                was_sharing = bool(speechworker.share_key())
+                speechworker.share(True)
+                try:
+                    speechdirect.start(address)
+                except ValueError:
+                    if not was_sharing:
+                        speechworker.share(False)
+                    raise
+            elif arg == "stop-sharing":
+                speechworker.share(False)
+                speechdirect.stop()
+            elif arg == "new-code":
+                speechworker.share(True, rotate=True)
+            elif arg == "code":
+                key = speechworker.share_key()
+                if not key:
+                    raise ValueError("Start sharing speech first.")
+                url = str(body.get("url") or "")
+                direct = speechdirect.status()
+                pinned = url.strip().rstrip("/") == direct["url"] and bool(url)
+                code = remote_speech.encode_code(
+                    url, key, direct.get("cert", "") if pinned else "")
+                if not pinned:
+                    # An explicit choice of an existing HTTPS address.
+                    speechworker.share(True, web=True)
+                return {"code": code}
+            elif arg == "prepare":
+                if voice.web_missing():
+                    raise ValueError("Install the local voice packages below first.")
+                session.set_up_voice(local=True)
+            elif arg in ("connect", "test"):
+                if body.get("trusted") is not True:
+                    raise ValueError("Confirm that you trust this speech server.")
+                code = str(body.get("code") or "")
+                if code:
+                    url, key, cert = remote_speech.decode_connection(code)
+                else:
+                    url, key = remote_speech._settings()
+                    cert = ("" if os.environ.get("FLASH_REMOTE_SPEECH_KEY")
+                            else vault.kept(remote_speech.PRIVATE_OWNER,
+                                            "client-cert") or "")
+                stt = body.get("stt") is True
+                tts = body.get("tts") is True
+                if not (stt or tts):
+                    raise ValueError("Choose listening, speaking, or both.")
+                ready = remote_speech.check(url, key, cert)
+                if (stt and not ready["stt"]) or (tts and not ready["tts"]):
+                    raise ValueError("The other Flash needs to finish setting "
+                                     "up the selected speech models.")
+                if arg == "test":
+                    return {"ok": True, **ready}
+                # A successful check is required before enabling either route.
+                # Store the secret privately, not in a chat or the env file.
+                vault.keep(remote_speech.PRIVATE_OWNER, "client", key)
+                if cert:
+                    vault.keep(remote_speech.PRIVATE_OWNER, "client-cert", cert)
+                else:
+                    vault.unkeep(remote_speech.PRIVATE_OWNER, "client-cert")
+                if os.environ.get("FLASH_REMOTE_SPEECH_KEY"):
+                    ai.unset_config_var("FLASH_REMOTE_SPEECH_KEY")
+                ai.set_config_var("FLASH_REMOTE_SPEECH_URL", url)
+                ai.set_config_var("FLASH_REMOTE_STT", "1" if stt else "0")
+                ai.set_config_var("FLASH_REMOTE_TTS", "1" if tts else "0")
+                session.hub.publish({"type": "status"})
+            elif arg == "disconnect":
+                ai.set_config_var("FLASH_REMOTE_STT", "0")
+                ai.set_config_var("FLASH_REMOTE_TTS", "0")
+                ai.unset_config_var("FLASH_REMOTE_SPEECH_URL")
+                ai.unset_config_var("FLASH_REMOTE_SPEECH_KEY")
+                vault.unkeep(remote_speech.PRIVATE_OWNER, "client")
+                vault.unkeep(remote_speech.PRIVATE_OWNER, "client-cert")
+                session.hub.publish({"type": "status"})
+            elif arg:
+                raise ValueError("Unknown remote speech action.")
+            ready = speechworker.readiness()
+            # Only suggest HTTPS addresses. The client validates the actual
+            # TLS route and key before it sends speech.
+            choices = [url for url in own_addresses()
+                       if url.startswith("https://")]
+            for host in tailnet_names():
+                if host.endswith(".ts.net") and "https://" + host not in choices:
+                    choices.append("https://" + host)
+            direct = speechdirect.status()
+            ips = [{"address": ip, "label": "Tailscale"} for ip in
+                   tailnet_addresses() if speechdirect.private_ip(ip)]
+            ips += [{"address": ip, "label": "Local network"} for ip in
+                    lan_addresses() if speechdirect.private_ip(ip)
+                    and ip != "127.0.0.1" and not any(
+                        item["address"] == ip for item in ips)]
+            return {"sharing": bool(speechworker.share_key()),
+                    "private_addresses": ips,
+                    "direct_url": direct["url"],
+                    "direct_error": direct.get("error", ""),
+                    "local_stt": ready["stt"], "local_tts": ready["tts"],
+                    "preparing": bool(session.voice_setup),
+                    "missing": voice.web_missing(),
+                    "install": voice.install_hint(),
+                    "addresses": choices,
+                    "url": os.environ.get("FLASH_REMOTE_SPEECH_URL", ""),
+                    **_remote_speech_options()}
+        except vault.VaultError:
+            raise ValueError("Flash could not store the speech connection "
+                             "securely. Check its vault.") from None
+
     if name == "voice-status":
         remote = _remote_speech_options()
         return {
@@ -12647,6 +12765,12 @@ class Handler(BaseHTTPRequestHandler):
         self._body_read = False
 
         people.set_acting(None)
+        # A deliberately independent, narrowly scoped speech bearer.
+        # It cannot authenticate to any chat, device or command endpoint.
+        if url.path in speechworker.PATHS:
+            self.browser = ""
+            self._shared_speech(url)
+            return
         # Pairing is how a device gets its key, so it cannot have one
         # yet: the code it sends is what lets it in. Nor can a person on
         # a team signing in or joining.
@@ -12699,6 +12823,41 @@ class Handler(BaseHTTPRequestHandler):
             self._json({"error": "not found"}, HTTPStatus.NOT_FOUND)
         except (ValueError, calls.CallError) as exc:
             self._json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+
+    def _shared_speech(self, url) -> None:
+        def reply(status, data):
+            self._send(status, json.dumps(data).encode(), "application/json")
+
+        # No browser-origin calls, no cookies, no query credentials, no
+        # Flash device or session token accepted here.
+        key = speechworker.web_key()
+        if not key:
+            reply(404, {"error": "speech sharing is off"})
+            return
+        if (url.query or self.headers.get("Origin") is not None or
+                not speechworker.authorized(
+                    key, self.headers.get("Authorization", ""))):
+            reply(401, {"error": "speech connection key required"})
+            return
+        if (self.headers.get_content_type() != "application/json"
+                or self.headers.get("Transfer-Encoding")):
+            reply(415, {"error": "expected a sized JSON request"})
+            return
+        try:
+            length = int(self.headers.get("Content-Length", ""))
+        except ValueError:
+            length = -1
+        if not 0 < length <= speechworker.body_limit(url.path):
+            reply(413, {"error": "invalid request size"})
+            return
+        try:
+            data = json.loads(self.rfile.read(length))
+            self._body_read = True
+        except (TypeError, ValueError):
+            reply(400, {"error": "invalid speech input"})
+            return
+        status, result = speechworker.process(url.path, data)
+        reply(status, result)
 
     def _team_sign_in(self, path: str) -> None:
         """Sign a person on a team in, by name and password or with an
@@ -13372,6 +13531,8 @@ class Server(ThreadingHTTPServer):
             session.access = Access.kept()
             session.keep_extensions_updated()
         self.session = session
+        # A link the owner explicitly shared is available after restart.
+        speechdirect.resume()
         self.session.lan = lan
         self.lan = lan
         # Extensions' models asked for now, in the background, so the model
