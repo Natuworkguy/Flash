@@ -366,6 +366,13 @@ def play_spotify(query: str) -> str:
 
 
 def play_apple_music(query: str) -> str:
+    from . import media
+
+    with media._music_lock:
+        return _play_apple_music(query)
+
+
+def _play_apple_music(query: str) -> str:
     if sys.platform != "darwin":
         raise MusicError("Apple Music is played on a Mac. Try YouTube.")
     words = _quoted(query)

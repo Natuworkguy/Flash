@@ -134,18 +134,21 @@ def _mac_library(query: str) -> Optional[dict]:
     if sys.platform != "darwin":
         return None
     q = '"' + query.replace("\\", "\\\\").replace('"', '\\"') + '"'
+    from . import media
+
     try:
-        said = _osa(
-            'tell application "Music"\n'
-            f'set found to (search playlist "Library" for {q})\n'
-            "repeat with t in found\n"
-            "try\n"
-            "if class of t is file track then\n"
-            "set loc to location of t\n"
-            "if loc is not missing value then return (POSIX path of loc) "
-            '& tab & (name of t) & " by " & (artist of t)\n'
-            "end if\nend try\nend repeat\n"
-            'return ""\nend tell')
+        with media.music_probe():
+            said = _osa(
+                'tell application "Music"\n'
+                f'set found to (search playlist "Library" for {q})\n'
+                "repeat with t in found\n"
+                "try\n"
+                "if class of t is file track then\n"
+                "set loc to location of t\n"
+                "if loc is not missing value then return (POSIX path of loc) "
+                '& tab & (name of t) & " by " & (artist of t)\n'
+                "end if\nend try\nend repeat\n"
+                'return ""\nend tell')
     except Exception:  # noqa: BLE001 -- no library, no answer
         return None
     path, _, title = said.partition("\t")
@@ -353,8 +356,10 @@ def app_playing() -> str:
         if not app_pids(service):
             continue
         with contextlib.suppress(Exception):
-            state = _osa(f'tell application "{APPS[service]}" to return '
-                         "player state as text")
+            app = APPS[service]
+            state = _osa(f'if application "{app}" is running then\n'
+                         f'tell application "{app}" to return '
+                         "player state as text\nend if")
             if state.strip() == "playing":
                 return service
     return ""
@@ -414,7 +419,10 @@ def app_track(service: str) -> dict:
             app=APPS[service], ms=" / 1000" if service == "spotify" else "",
             art=" & tab & (artwork url of t)" if service == "spotify" else "")
         with contextlib.suppress(Exception):
-            parts = _osa(script).strip("\r\n").split("\t")
+            # A poll that raced a quit must not relaunch the app.
+            guarded = (f'if application "{APPS[service]}" is running then\n'
+                       + script + '\nend if')
+            parts = _osa(guarded).strip("\r\n").split("\t")
             if len(parts) >= 7 and parts[0]:
                 art = parts[7].strip() if len(parts) > 7 else ""
                 seen = {"title": parts[0], "artist": parts[1],
@@ -638,7 +646,7 @@ def outputs() -> list[dict]:
     if sys.platform == "darwin":
         from . import media
 
-        with contextlib.suppress(Exception):
+        with contextlib.suppress(Exception), media.music_probe():
             names = media.airplay_devices()
             local = set(media.music_devices("computer"))
             bluetooth = set(media.music_devices("Bluetooth device"))
@@ -925,27 +933,35 @@ def _app_start() -> None:
         _now["waiting"] = False
         # This ffmpeg can't play to the speakers: the Music app does.
     if sys.platform == "darwin":
-        from . import media
-
-        media.set_airplay(["Computer"])
-        _music_app()
+        if _now.get("avoid_music_app"):
+            raise PlayerError("Local playback unavailable; use YouTube Music.")
+        _music_app(["Computer"])
         return
     raise PlayerError("This computer plays it through mpv or ffplay: "
                       "install mpv (brew install mpv, winget install mpv, "
                       "or apt install mpv).")
 
 
-def _music_app() -> None:
+def _music_app(speakers: list[str]) -> None:
     from . import media
 
-    _now["music_app"] = True
-    media.mac_play_stream(_base() + stream_path("mp3"), _now["title"])
-    if _now.get("volume") is not None:
-        with contextlib.suppress(Exception):
-            _osa(f'tell application "Music" to set sound volume to '
-                 f'{int(_now["volume"])}')
-    _name_stream(_now.get("key", ""), _now["title"], _now.get("artist", ""),
-                 _now.get("art", ""))
+    with media._music_lock:
+        owned = media.music_running() is False
+        try:
+            media.set_airplay(speakers)
+            media.mac_play_stream(_base() + stream_path("mp3"), _now["title"])
+        except Exception:
+            if owned:
+                media.quit_idle_music()
+            raise
+        _now["music_app"] = True
+        _now["music_app_owned"] = owned
+        if _now.get("volume") is not None:
+            with contextlib.suppress(Exception):
+                _osa(f'tell application "Music" to set sound volume to '
+                     f'{int(_now["volume"])}')
+        _name_stream(_now.get("key", ""), _now["title"],
+                     _now.get("artist", ""), _now.get("art", ""))
 
 
 def _quoted(text: str) -> str:
@@ -982,8 +998,14 @@ def _name_stream(key: str, title: str, artist: str, art: str) -> None:
         script = 'tell application "Music"\nset t to current track\n' + \
             "".join(f"try\n{line}\nend try\n" for line in sets) + \
             "end tell"
-        with contextlib.suppress(Exception):
-            _osa(script)
+        from . import media
+
+        with _lock, media._music_lock, contextlib.suppress(Exception):
+            # Cover lookup can outlive the song: don't reopen Music after it
+            # was stopped, or rename a different song.
+            if _now.get("key") == key and _now.get("music_app") and \
+                    media.music_running() is True:
+                _osa(script)
         if cover:
             with contextlib.suppress(OSError):
                 os.remove(cover)
@@ -1017,10 +1039,7 @@ def _start() -> None:
             data["volume"] = _now["volume"]
         _signal("music", **data)
     elif out == "airplay":
-        from . import media
-
-        media.set_airplay(_now.get("speakers") or ["Computer"])
-        _music_app()
+        _music_app(_now.get("speakers") or ["Computer"])
     else:
         _app_start()
 
@@ -1037,8 +1056,15 @@ def _halt() -> None:
             app.terminate()
     _now.pop("sock", None)
     if _now.pop("music_app", False):
-        with contextlib.suppress(Exception):
-            _osa('tell application "Music" to stop')
+        from . import media
+
+        owned = _now.pop("music_app_owned", False)
+        with media._music_lock, contextlib.suppress(Exception):
+            # If Music was closed manually, stopping must not reopen it.
+            if media.music_running() is True:
+                _osa('tell application "Music" to stop')
+                if owned:
+                    media.quit_idle_music()
     if _now.get("out") == "device":
         with contextlib.suppress(PlayerError):
             _signal("music-stop")
@@ -1192,6 +1218,8 @@ def play(found: dict, out: str, device: str = "",
         _now.update(title=found["title"], src=found["src"],
                     live=bool(found.get("live")), offset=0.0)
         _now.update({k: found[k] for k in SHOWN if found.get(k)})
+        if found.get("avoid_music_app"):
+            _now["avoid_music_app"] = True
         if found.get("app"):
             _now["from_app"] = found["app"]
         if volume is not None:
@@ -1487,7 +1515,8 @@ SHOWN = ("id", "artist", "duration", "art", "mix")
 # The songs played before this one (by previous and next), newest last.
 _history: list[dict] = []
 # Kept about where it plays, from one song to the next.
-_PLACE = ("out", "device", "ext", "device_name", "speakers", "volume")
+_PLACE = ("out", "device", "ext", "device_name", "speakers", "volume",
+          "avoid_music_app")
 
 
 def next_song() -> str:

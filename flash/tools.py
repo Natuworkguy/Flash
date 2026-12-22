@@ -8602,7 +8602,7 @@ def _music_target(text: str) -> Optional[tuple]:
         return ("device", text, None)
     if media.on_mac():
         names = [n for n in re.split(r"\s*(?:,| and )\s*", text) if n]
-        with contextlib.suppress(Exception):
+        with contextlib.suppress(Exception), media.music_probe():
             have = media.airplay_devices()
             if all(media._match(n, have) for n in names):
                 return ("airplay", "", names)
@@ -8768,7 +8768,10 @@ def _music_more(action: str, query: str, service: str) -> str:
     if action == "find":
         if not query:
             raise ValueError("Name the song to look for.")
-        kind = "youtube" if service in ("youtube", "youtube_music") else ""
+        from . import music
+
+        kind = "youtube" if (service or music.default_service()) in (
+            "youtube", "youtube_music") else ""
         found = player.find(query, kind)
         length = int(float(found.get("duration") or 0))
         said = found["title"] + (f" by {found['artist']}" if found.get(
@@ -8883,7 +8886,9 @@ def _play_on(target: Optional[tuple], query: str, service: str,
         # Flash plays it itself: no window, its own controls, and it can
         # move to a paired device.
         try:
-            return player.play(player.find(query, "youtube"), "computer")
+            found = player.find(query, "youtube")
+            found["avoid_music_app"] = True
+            return player.play(found, "computer")
         except (player.PlayerError, music.MusicError):
             pass  # the signed-in player in the browser, as before
     if service in music.WEB:

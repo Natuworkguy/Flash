@@ -29,6 +29,7 @@ import re
 import shutil
 import subprocess  # nosec B404
 import sys
+import threading
 import time
 from typing import Optional
 
@@ -292,6 +293,46 @@ def on_mac() -> bool:
     return sys.platform == "darwin"
 
 
+# Serialize probes and Music's playback setup: a discovery request must
+# not quit Music just as another Flash request is starting a song.
+_music_lock = threading.RLock()
+
+
+def music_running() -> Optional[bool]:
+    """Check without sending Music an event that starts it. Unknown is None."""
+    if not on_mac():
+        return None
+    try:
+        answer = _osa('return application id "com.apple.Music" is running')
+        return {"true": True, "false": False}.get(answer.lower())
+    except Exception:  # noqa: BLE001 -- never assume a failed check is closed
+        return None
+
+
+def quit_idle_music() -> None:
+    """Don't launch Music to quit it, or quit a playing/paused song."""
+    with contextlib.suppress(Exception):
+        _osa(
+            'if application id "com.apple.Music" is running then\n'
+            'tell application id "com.apple.Music"\n'
+            'if player state is stopped then quit\n'
+            'end tell\nend if'
+        )
+
+
+@contextlib.contextmanager
+def music_probe():
+    """A read-only library/speaker lookup may open Music; close only that
+    instance if it is idle, leaving already-open Music alone."""
+    with _music_lock:
+        was_running = music_running()
+        try:
+            yield
+        finally:
+            if was_running is False:
+                quit_idle_music()
+
+
 def airplay_devices() -> list[str]:
     if not on_mac():
         return []
@@ -462,6 +503,11 @@ def _terminal_stream(url: str, title: str) -> str:
 
 
 def play(what: str, device: str = "", service: str = "radio") -> str:
+    with _music_lock:
+        return _play(what, device, service)
+
+
+def _play(what: str, device: str = "", service: str = "radio") -> str:
     """Play WHAT (a station, or a song with SERVICE "apple_music") on DEVICE (a
     Home Assistant speaker, or an AirPlay speaker on a Mac), or where it plays
     when none is named.
@@ -528,9 +574,10 @@ def move(device: str, source: str = "") -> str:
             if not on_mac():
                 raise
     if on_mac():
-        out = set_airplay(
-            [d for d in re.split(r"\s*(?:,| and )\s*", device) if d]
-        )
+        with music_probe():
+            out = set_airplay(
+                [d for d in re.split(r"\s*(?:,| and )\s*", device) if d]
+            )
         return f"Music is playing on {out} now."
     raise MediaError(
         "To move music between speakers, connect Home Assistant "
@@ -544,6 +591,6 @@ def speaker_names() -> list[str]:
         sh = _ha()
         out += [sh._name(e) for e in speakers()]
     if on_mac():
-        with contextlib.suppress(Exception):
+        with contextlib.suppress(Exception), music_probe():
             out += [f"{n} (AirPlay)" for n in airplay_devices()]
     return out
