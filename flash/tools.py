@@ -4955,8 +4955,12 @@ def whiteboard_tool(**args: Any) -> str:
     owner = current_owner()
     chat, hand = owner, ""
     if owner.startswith("spark:"):
-        # A spark writes on its team's board, in its own hand.
+        # A spark writes on its team's board, or on its own during a call
+        # with you, in its own hand.
         chat, hand = _spark_board(owner.split(":", 1)[1])
+        if not chat:
+            tool_result(hand, style=ERROR)
+            return hand
     if action == "print":
         try:
             with whiteboard.using(chat, hand):
@@ -4975,18 +4979,34 @@ def whiteboard_tool(**args: Any) -> str:
     return result
 
 
-def _spark_board(spark_id: str) -> tuple[str, str]:
-    """A spark's board and hand: its team's board ("team-<team>"), or the
-    one in its chat with you ("team-dm-<spark>"), in its name's hand."""
+SPARK_BOARD_CLOSED = (
+    "Error: your own whiteboard with the user is only there during a "
+    "call with them. If drawing it out would help, say so, and they can "
+    "call you.")
 
-    from . import sparks, whiteboard
+
+def _spark_board(spark_id: str) -> tuple[str, str]:
+    """A spark's board and hand, in its name's hand: in a team's chat,
+    that team's board ("team-<team>"); in its private chat with you, or
+    outside any chat when it is on no team, its own ("dm-<spark>"), which
+    is there only during a call with you. ("", why) when there is none."""
+
+    from . import sparks, teamchat, whiteboard
 
     spark = sparks.find(spark_id)
-    if spark is None:
-        return whiteboard.team_board(f"dm-{spark_id}"), spark_id
-    team = getattr(spark, "team", "") or ""
-    board = whiteboard.team_board(team if team else f"dm-{spark.id}")
-    return board, getattr(spark, "name", "") or spark.id
+    hand = (getattr(spark, "name", "") or spark_id) if spark else spark_id
+    room, on_call = teamchat.answering()
+    own = teamchat.dm_id(spark_id)
+    if room and room != own:
+        # A team's chat (its own team, or one it joined as a guest).
+        return whiteboard.team_board(room), hand
+    team = (getattr(spark, "team", "") or "") if spark else ""
+    if not room and team:
+        # A shift: the team's board, as before.
+        return whiteboard.team_board(team), hand
+    if on_call or teamchat.open_call_in(own) is not None:
+        return whiteboard.spark_board(spark_id), hand
+    return "", SPARK_BOARD_CLOSED
 
 
 def _whiteboard_elsewhere(whiteboard, action: str, chat: str, args: dict) -> str:

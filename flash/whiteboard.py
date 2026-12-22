@@ -8,6 +8,8 @@ of letter-size sheets, so what is written can be printed or saved as a PDF.
 
 Each chat has its own board, kept in FLASH_DIR/whiteboards/<chat>.json;
 work outside any chat uses one shared board, FLASH_DIR/whiteboard.json.
+A team's board is "team-<team>"; a spark's own, in its private chat with
+you, is "dm-<spark>" and opens only while you are on a call with it.
 Which board a call means is set with using(chat). Each change bumps "rev"
 and tells every listener (the web page, the phone), with the chat, and they
 ask for what is new and draw each new item's strokes at pen speed.
@@ -77,10 +79,57 @@ def using(chat: Any, hand: str = ""):
 
 
 def team_board(team: str) -> str:
-    """The board a team's sparks and its people share: "team-<id>"; a
-    spark on no team shares one with you in its own chat, "team-dm-<id>"."""
+    """The board a team's sparks and its people share: "team-<id>"."""
 
     return _clean(f"team-{team}")
+
+
+# A spark's own board, in its private chat with you: "dm-<spark>", the
+# same key as that chat. It is no team's, and it is open only while you
+# are on a call with the spark (teamchat keeps the calls).
+SPARK_PREFIX = "dm-"
+# Where those boards were kept before, as if they were a team's.
+_OLD_SPARK_PREFIX = "team-dm-"
+
+
+def spark_board(spark_id: str) -> str:
+    """The board of your private chat with the spark SPARK_ID."""
+
+    return _clean(f"{SPARK_PREFIX}{spark_id}")
+
+
+def board_kind(chat: Any) -> str:
+    """What a board is, for the screens that list or show one: "team"
+    (a team's), "spark" (a spark's, in its chat with you), "chat" (a
+    chat's) or "shared" (outside any chat)."""
+
+    key = _clean(chat)
+    if not key:
+        return "shared"
+    if key.startswith(SPARK_PREFIX):
+        return "spark"
+    if key.startswith("team-"):
+        return "team"
+    return "chat"
+
+
+_moved: set[str] = set()
+
+
+def _move_old_spark_boards() -> None:
+    """Boards made as "team-dm-<spark>" become "dm-<spark>", once: they
+    were never a team's."""
+
+    folder = str(_folder())
+    if folder in _moved:
+        return
+    _moved.add(folder)
+    with contextlib.suppress(OSError):
+        for old in _folder().glob(f"{_OLD_SPARK_PREFIX}*.json"):
+            new = old.with_name(old.name[len("team-"):])
+            if not new.exists():
+                with contextlib.suppress(OSError):
+                    old.rename(new)
 
 
 def current() -> str:
@@ -109,6 +158,7 @@ def _load() -> dict:
     key = _chat.get()
     board = _boards.get(key)
     if board is None:
+        _move_old_spark_boards()
         try:
             board = json.loads(_file().read_text(encoding="utf-8"))
             if not isinstance(board, dict) or "items" not in board:
@@ -154,6 +204,7 @@ def undo(by: str = "flash") -> str:
 def exists(chat: Any = None) -> bool:
     """Whether CHAT (or the board in use) has a board yet."""
 
+    _move_old_spark_boards()
     key = _chat.get() if chat is None else _clean(chat)
     return key in _boards or _file(key).is_file()
 
@@ -162,6 +213,7 @@ def boards() -> list[dict]:
     """The chats that have a board: each {"chat", "title", "rev"}."""
 
     found: dict[str, dict] = {}
+    _move_old_spark_boards()
     with contextlib.suppress(OSError):
         for path in _folder().glob("*.json"):
             found[path.stem] = {}
@@ -178,7 +230,8 @@ def boards() -> list[dict]:
                 continue
         if isinstance(board, dict):
             listed.append({"chat": key, "title": str(board.get("title") or ""),
-                           "rev": int(board.get("rev") or 0)})
+                           "rev": int(board.get("rev") or 0),
+                           "kind": board_kind(key)})
     return listed
 
 
@@ -201,7 +254,8 @@ def _save(remember: bool = True) -> None:
         part.replace(target)
     news = {"type": "whiteboard", "rev": board["rev"],
             "chat": _chat.get(), "open": bool(board.get("open")),
-            "opened_by": board.get("opened_by", "")}
+            "opened_by": board.get("opened_by", ""),
+            "kind": board_kind(_chat.get())}
     for fn in list(_listeners):
         with contextlib.suppress(Exception):
             fn(news)
@@ -233,7 +287,8 @@ def state(since: int = 0) -> dict:
                 "page": {"w": PAGE_W, "h": PAGE_H, "gap": PAGE_GAP},
                 "pages": pages(), "items": newer,
                 "ids": [i["id"] for i in items], "since": since,
-                "notes": notes_list(), "opened_by": board.get("opened_by", "")}
+                "notes": notes_list(), "opened_by": board.get("opened_by", ""),
+                "kind": board_kind(_chat.get())}
 
 
 def notes_list() -> list[dict]:

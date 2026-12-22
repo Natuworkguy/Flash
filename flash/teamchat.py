@@ -18,6 +18,7 @@ running elsewhere can post its news while an open Flash shows it.
 from __future__ import annotations
 
 import contextlib
+import contextvars
 import json
 import os
 import threading
@@ -927,7 +928,49 @@ def call_step(team_key: str, call_id: str, step: str,
         # Once a real conversation is over, it is summed up in the chat.
         threading.Thread(target=_recap, args=(team.id, call_id),
                          daemon=True).start()
+    if step in ("end", "cancel", "decline") and entry is not None \
+            and _state(entry) not in OPEN_STATES:
+        _close_spark_board(team.id)
     return entry
+
+
+def _close_spark_board(team_id: str) -> None:
+    """A call in a spark's private chat is over: its board, which is
+    only there during a call, closes on every screen."""
+
+    if not is_dm(team_id) or open_call_in(team_id) is not None:
+        return
+    from . import whiteboard  # deferred: only a call's end needs it
+
+    with contextlib.suppress(Exception):
+        with whiteboard.using(team_id):
+            if whiteboard.exists() and whiteboard.state().get("open"):
+                whiteboard.close_board(by="call")
+
+
+def open_call_in(team_id: str) -> Optional[dict]:
+    """The call ringing or going on in TEAM_ID's chat now, or None; no
+    error for a chat that is not there."""
+
+    with contextlib.suppress(Exception):
+        data = _settled(team_id)
+        return next((e for e in reversed(data["entries"])
+                     if e.get("kind") == CALL
+                     and _state(e) in OPEN_STATES), None)
+    return None
+
+
+# The chat a spark answers in on this thread, and whether that is on a
+# call: ("", False) outside one, as in a shift. The whiteboard tool reads
+# it, as a spark's own board is there only during a call with it.
+_answering: contextvars.ContextVar[tuple[str, bool]] = contextvars.ContextVar(
+    "answering", default=("", False))
+
+
+def answering() -> tuple[str, bool]:
+    """(the chat a spark is answering in on this thread, on a call)."""
+
+    return _answering.get()
 
 
 def end_call(team_key: str, call_id: str) -> Optional[dict]:
@@ -2351,10 +2394,21 @@ def _reply(
     CALL: the user is on a voice call with it, which it can end; the
     call's id, its messages are kept as the call's."""
 
+    call_id = call if isinstance(call, str) else ""
+    answering_now = _answering.set((team.id, bool(call)))
+    try:
+        return _reply_in(team, spark, client, call, thread, call_id)
+    finally:
+        _answering.reset(answering_now)
+
+
+def _reply_in(team: sparks.Team, spark: sparks.Spark, client, call,
+              thread: int, call_id: str) -> list[dict]:
+    """_reply's work, with the chat it answers in known."""
+
     from . import agent as subagents
     from . import tools as flash_tools  # deferred: avoids a module cycle
 
-    call_id = call if isinstance(call, str) else ""
     steps: list[str] = []
     kit = sparks.ChatKit(spark)
     sent: list[dict] = []

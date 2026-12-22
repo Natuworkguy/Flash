@@ -8344,6 +8344,11 @@ def command(session: Session, body: dict, browser: str = "") -> dict:
         since = int(body.get("since") or 0)
         if arg == "boards":
             return {"boards": whiteboard.boards()}
+        if arg == "open" and whiteboard.board_kind(chat_id) == "spark":
+            # A spark's own board is there only during a call with it.
+            if teamchat.open_call_in(chat_id) is None:
+                raise ValueError("A spark's whiteboard opens during a call "
+                                 "with it. Call it first.")
         try:
             with whiteboard.using(chat_id):
                 return _whiteboard_act(whiteboard, printers, base64, arg,

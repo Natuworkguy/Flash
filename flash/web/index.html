@@ -2328,7 +2328,7 @@ html.theme-switch::view-transition-new(root) { animation: theme-sweep 0.8s cubic
 /* A pop-up open: the page behind draws back, smaller, rounded and dimmer, on a dark ground, as a sheet does on a
    phone. On a phone the pop-up itself is a sheet, up from the bottom edge. */
 body { transition: background-color 0.45s var(--apple); }
-#app { transform-origin: 50% 40%; transition: transform 0.45s var(--apple), border-radius 0.45s var(--apple), filter 0.45s var(--apple); }
+#app { transform-origin: 50% 40%; transition: transform 0.45s var(--apple), border-radius 0.45s var(--apple), filter 0.45s var(--apple), margin-right 0.36s var(--apple); }
 body.receded { background-color: #050506; }
 body.receded #app { transform: scale(0.95); border-radius: 18px; overflow: hidden; background: var(--bg); filter: brightness(0.9); }
 @media (max-width: 640px) {
@@ -4038,6 +4038,24 @@ button.flow-node:hover { border-color: color-mix(in srgb, var(--c, var(--accent)
 .sc-wrap.mini .sc-btns { margin: 0; gap: 6px; }
 .sc-wrap.mini .sc-btns .icon-btn { width: 32px; height: 32px; }
 .sc-wrap.mini .sc-btns .icon-btn svg { width: 15px; height: 15px; }
+.sc-board[aria-pressed="true"] { background: var(--text); color: var(--surface); }
+/* Over a whiteboard: a small card above it, dragged anywhere, so the
+   board stays in view while the call goes on. */
+.sc-wrap.float { inset: auto; left: var(--fx, auto); top: var(--fy, auto); right: auto; bottom: auto; display: block; z-index: 95; transform: none; }
+.sc-wrap.float .tc-scrim, .sc-wrap.float .sc-mini, .sc-wrap.float #voice, .sc-wrap.float .voice-cam, .sc-wrap.float .sc-screen-view { display: none; }
+.sc-wrap.float .sc { width: 248px; max-width: calc(100vw - 16px); gap: 6px; padding: 16px 16px 14px; cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; animation: none; box-shadow: 0 18px 44px rgba(0, 0, 0, 0.24); }
+.sc-wrap.float.dragging .sc { cursor: grabbing; }
+.sc-wrap.float .sc-face { padding: 3px; }
+.sc-wrap.float .sc-face .spark-av { --s: 44px !important; }
+.sc-wrap.float .sc-face .tc-badge { width: 44px; height: 44px; font-size: 18px; }
+.sc-wrap.float .sc-name { font-size: 15px; margin-top: 2px; }
+.sc-wrap.float .sc-status { font-size: 12px; }
+.sc-wrap.float .sc-caption { font-size: 12px; -webkit-line-clamp: 2; }
+.sc-wrap.float .sc-btns { margin-top: 8px; gap: 10px; }
+.sc-wrap.float .sc-btns .icon-btn { width: 38px; height: 38px; }
+.sc-wrap.float .sc-btns .icon-btn svg { width: 16px; height: 16px; }
+.sc-wrap.float .sc-answer { gap: 28px; margin-top: 8px; }
+.sc-wrap.float .sc-answer .icon-btn { width: 44px; height: 44px; }
 @media (max-width: 600px) { .tc-full { display: none; } }
 .tc-wrap { --t: var(--accent); }
 .tc-wrap.open .tc { transform: none; }
@@ -5548,6 +5566,26 @@ html.mac-app:not(.mac-full) :is(#call-elsewhere, #public-banner, .sc-wrap.mini .
 html.mac-app:not(.mac-full) #board .board-top { min-height: calc(var(--title-bar) * var(--mu)); padding: calc(10px * var(--mu)) 24px calc(14px * var(--mu)) calc(var(--lights-end) * var(--mu)); }
 #board .board-canvas { flex: 1; width: 100%; min-height: 0; touch-action: none; cursor: grab; }
 #board.drawing .board-canvas { cursor: crosshair; }
+/* At the side: docked at the right like the other panels, the chat
+   (or a team's chat) still there beside it. */
+#board.side { inset: 0 0 0 auto; width: var(--board-w, min(42vw, 620px)); border-left: 1px solid var(--border); animation: board-side 0.32s var(--apple) both; }
+@keyframes board-side { from { transform: translateX(32px); opacity: 0; } }
+#board.side .board-top { padding: 14px 20px; gap: 10px 16px; }
+#board.side .board-title { font-size: 19px; }
+#board .board-resize { display: none; }
+#board.side .board-resize { display: block; position: absolute; top: 0; bottom: 0; left: 0; z-index: 2; width: 10px; cursor: col-resize; touch-action: none; outline: 0; }
+#board.side .board-resize::after { content: ""; position: absolute; top: 0; bottom: 0; left: 0; width: 2px; background: var(--accent); opacity: 0; transition: opacity 0.15s var(--ease); }
+#board.side .board-resize:hover::after, #board.side .board-resize:focus-visible::after, #board.resizing .board-resize::after { opacity: 1; }
+#board.resizing { animation: none; }
+body.board-side-open #app { margin-right: var(--board-w, min(42vw, 620px)); }
+body.board-side-open .tc-wrap { right: var(--board-w, min(42vw, 620px)); }
+html.mac-app:not(.mac-full) #board.side .board-top { padding-left: 20px; }
+@media (max-width: 800px) {
+  #board.side { width: 100%; border-left: 0; }
+  body.board-side-open #app { margin-right: 0; }
+  body.board-side-open .tc-wrap { right: 0; }
+  #board [data-b-side] { display: none; }
+}
 </style>
 </head>
 <body class="empty">
@@ -5742,7 +5780,7 @@ html.mac-app:not(.mac-full) #board .board-top { min-height: calc(var(--title-bar
 <div id="toast" role="status"></div>
 <div id="clock-ring" role="alertdialog" aria-label="Ringing" hidden></div>
 <div id="briefing" role="dialog" aria-modal="true" aria-label="Briefing" hidden><div class="bf-sheet"><div class="bf-top"><span class="bf-name">Briefing</span><span class="bf-count" aria-live="polite"></span><span class="grow"></span><button type="button" class="pill bf-brief" data-tip="Flash reads it to you in a chat, and marks it read">Brief me</button><button type="button" class="icon-btn bf-refresh" aria-label="Refresh" data-tip="Refresh"></button><button type="button" class="icon-btn bf-close" aria-label="Close" data-tip="Close" data-keys="Esc"></button></div><div class="bf-feed" tabindex="-1"></div></div></div>
-<div id="spark-call" class="sc-wrap" hidden><div class="tc-scrim"></div><section class="sc" role="dialog" aria-modal="true" aria-labelledby="sc-name"><button type="button" class="icon-btn sc-mini" aria-label="Minimise" data-tip="Keep the call going in a small bar"></button><span class="sc-face"></span><b id="sc-name" class="sc-name"></b><span class="sc-status" aria-live="polite"></span><p class="sc-caption" aria-live="polite"></p><div class="sc-btns"><button type="button" class="icon-btn sc-mute" aria-pressed="false" aria-label="Mute" data-tip="Mute"></button><button type="button" class="icon-btn sc-hang" aria-label="Hang up" data-tip="Hang up"></button><button type="button" class="icon-btn sc-screen" aria-pressed="false" aria-label="Share your screen" data-tip="Share your screen"></button></div><div class="sc-answer" hidden><button type="button" class="icon-btn sc-decline" aria-label="Decline" data-tip="Decline"></button><button type="button" class="icon-btn sc-pick" aria-label="Answer" data-tip="Answer"></button></div><video class="sc-screen-view" muted playsinline hidden></video></section></div>
+<div id="spark-call" class="sc-wrap" hidden><div class="tc-scrim"></div><section class="sc" role="dialog" aria-modal="true" aria-labelledby="sc-name"><button type="button" class="icon-btn sc-mini" aria-label="Minimise" data-tip="Keep the call going in a small bar"></button><span class="sc-face"></span><b id="sc-name" class="sc-name"></b><span class="sc-status" aria-live="polite"></span><p class="sc-caption" aria-live="polite"></p><div class="sc-btns"><button type="button" class="icon-btn sc-mute" aria-pressed="false" aria-label="Mute" data-tip="Mute"></button><button type="button" class="icon-btn sc-hang" aria-label="Hang up" data-tip="Hang up"></button><button type="button" class="icon-btn sc-board" aria-pressed="false" aria-label="Whiteboard" data-tip="Whiteboard"></button><button type="button" class="icon-btn sc-screen" aria-pressed="false" aria-label="Share your screen" data-tip="Share your screen"></button></div><div class="sc-answer" hidden><button type="button" class="icon-btn sc-decline" aria-label="Decline" data-tip="Decline"></button><button type="button" class="icon-btn sc-pick" aria-label="Answer" data-tip="Answer"></button></div><video class="sc-screen-view" muted playsinline hidden></video></section></div>
 <div id="team-chat" class="tc-wrap" hidden><div class="tc-scrim" data-close></div><section class="tc" role="dialog" aria-modal="true" aria-labelledby="tc-name"><header class="tc-head"><span class="tc-badge"><span class="letter"></span></span><span class="tc-who"><b id="tc-name"></b><span class="tc-sub"></span></span><span class="tc-faces"></span><button type="button" class="icon-btn tc-board" aria-label="Team whiteboard" data-tip="Team whiteboard"></button><button type="button" class="icon-btn tc-call" aria-label="Voice call" data-tip="Voice call"></button><button type="button" class="icon-btn tc-full" aria-label="Full screen" data-tip="Full screen"></button><button type="button" class="icon-btn tc-close" data-close aria-label="Close"></button></header><div class="tc-log" aria-live="polite"></div><div class="tc-thread" hidden><div class="tc-thread-head"><button type="button" class="icon-btn tc-thread-back" aria-label="Back to the chat" data-tip="Back to the chat"></button><span class="tc-thread-title"><b>Thread</b><span class="sub"></span></span></div><div class="tc-thread-log" aria-live="polite"></div></div><div class="tc-typing" hidden></div><form class="tc-compose"><div class="tc-chips"></div><div class="tc-replying" hidden><span class="words"><b></b><span></span></span><button type="button" class="icon-btn tc-unreply" aria-label="Cancel the reply" data-tip="Cancel the reply"></button></div><div class="tc-tray" hidden></div><div class="tc-box"><button type="button" class="icon-btn tc-attach" aria-label="Attach files" data-tip="Attach files"></button><textarea rows="1" placeholder="Message the team" aria-label="Message the team"></textarea><button type="submit" class="tc-send" aria-label="Send"></button></div><div class="setup-note" hidden><button type="button" data-setup-open data-tip="Finish setting up Flash"><span class="dot"></span>Onboarding isn't finished</button></div><div class="tc-mention" role="listbox" hidden></div></form></section></div>
 
 <script src="/static/katex/katex.min.js" id="katex" async></script>
@@ -14824,10 +14862,16 @@ async function openTeamChat(teamId) {
   wrap.querySelector(".tc-close").innerHTML = icon("x");
   // A voice call with the spark: voice mode, its words sent to this DM
   // and the spark's answers read out.
-  // The team's board: every spark on it writes there in its own hand.
+  // The team's board: every spark on it writes there in its own hand. A
+  // spark's own chat has its own board, no team's, there only on a call.
   const pad = wrap.querySelector(".tc-board");
   pad.innerHTML = icon("edit");
-  pad.onclick = () => boardOpen("team-" + teamId);
+  pad.onclick = () => {
+    const key = tcBoardKey(teamId);
+    if (boardUp() && board.chat === key) boardClose(true);
+    else boardOpen(key);
+  };
+  tcBoardButton();
   const call = wrap.querySelector(".tc-call");
   call.innerHTML = icon("handset");
   const group = !teamId.startsWith("dm-");
@@ -14853,6 +14897,24 @@ async function openTeamChat(teamId) {
   await tcFetch(true);
   tcWireComposer();
   wrap.querySelector("textarea").focus({ preventScroll: true });
+}
+
+// The board of a spark's chat or a team's: a spark's own is "dm-<spark>",
+// the chat's own key; a team's is "team-<team>".
+function tcBoardKey(teamId) {
+  return tcDmSpark(teamId) ? teamId : "team-" + teamId;
+}
+
+// The chat's board button: a team's board any time; a spark's only while
+// you are on a call with it, as that board is only there then.
+function tcBoardButton() {
+  const pad = $("#team-chat .tc-board");
+  if (!pad || !teamChat.id) return;
+  const dm = !!tcDmSpark(teamChat.id);
+  pad.hidden = dm && !(sparkCall.on && sparkCall.team === teamChat.id);
+  const label = dm ? "Whiteboard for this call" : "Team whiteboard";
+  if (pad.dataset.tip !== label) pad.dataset.tip = pad.ariaLabel = label;
+  pad.setAttribute("aria-pressed", String(boardUp() && board.chat === tcBoardKey(teamChat.id)));
 }
 
 // Full screen or a sheet at the side, as last chosen in this browser.
@@ -25227,8 +25289,10 @@ function callScreen(party, state, status) {
   wrap.querySelector(".sc-status").textContent = status;
   wrap.querySelector(".sc-caption").textContent = "";
   wrap.dataset.state = state;
-  wrap.classList.remove("mini");
+  wrap.classList.remove("mini", "float");
   wrap.hidden = false;
+  // A board already up: the call comes as the small card over it.
+  if (boardUp()) setCallFloat(true);
   return wrap;
 }
 
@@ -25253,6 +25317,16 @@ function callButtons(wrap) {
   press(screen, false, "Stop sharing your screen", "Share your screen");
   screen.hidden = !navigator.mediaDevices?.getDisplayMedia;
   screen.onclick = (e) => { e.stopPropagation(); toggleCallScreen(); };
+  const pad = wrap.querySelector(".sc-board");
+  pad.innerHTML = icon("edit");
+  pad.onclick = (e) => {
+    e.stopPropagation();
+    const key = callBoardKey();
+    if (!key) return;
+    if (boardUp() && board.chat === key) boardClose(true);
+    else boardOpen(key);
+  };
+  callBoardButton();
   const mini = wrap.querySelector(".sc-mini");
   mini.innerHTML = icon("shrink");
   mini.onclick = (e) => { e.stopPropagation(); setCallMini(true); };
@@ -25265,6 +25339,9 @@ function callButtons(wrap) {
 // contents fading across, the dimmed page behind fading with it.
 function setCallMini(on) {
   const wrap = $("#spark-call"), card = wrap.querySelector(".sc"), scrim = wrap.querySelector(".tc-scrim");
+  // Over a board it stays the small card; this is what it is once the
+  // board goes.
+  if (!wrap.hidden && wrap.classList.contains("float")) { sparkCall.unfloat = on ? "mini" : "full"; return; }
   if (wrap.hidden || wrap.classList.contains("mini") === on) return;
   const from = card.getBoundingClientRect();
   wrap.classList.add("flip");
@@ -25282,9 +25359,97 @@ function setCallMini(on) {
   glide.finished.catch(() => {}).then(() => wrap.classList.remove("flip"));
 }
 
+// The board that goes with the call: the spark's own, or the team's.
+function callBoardKey() {
+  if (!sparkCall.on || !sparkCall.team) return "";
+  return tcBoardKey(sparkCall.team);
+}
+
+function callBoardButton() {
+  const pad = $("#spark-call .sc-board");
+  if (!pad) return;
+  const on = boardUp() && !!callBoardKey() && board.chat === callBoardKey();
+  pad.setAttribute("aria-pressed", String(on));
+  const label = on ? "Close the whiteboard" : sparkCall.group ? "Team whiteboard" : "Whiteboard";
+  if (pad.dataset.tip !== label) pad.dataset.tip = pad.ariaLabel = label;
+}
+
+// While a board is up the call is a small card on top of it, dragged
+// anywhere and kept where it was put; once the board goes it is what it
+// was before (the call screen, or the bar).
+function setCallFloat(on) {
+  const wrap = $("#spark-call");
+  if (wrap.hidden || wrap.classList.contains("float") === on) return;
+  if (on) {
+    sparkCall.unfloat = wrap.classList.contains("mini") ? "mini" : "full";
+    wrap.classList.remove("mini", "flip");
+    wrap.classList.add("float");
+    placeCallFloat();
+  } else {
+    wrap.classList.remove("float", "dragging");
+    if (sparkCall.unfloat === "mini") wrap.classList.add("mini");
+  }
+}
+
+// Put the card at X, Y (its top left), kept inside the window; with none,
+// where it was last put, or the bottom right corner.
+function placeCallFloat(x, y) {
+  const wrap = $("#spark-call"), card = wrap.querySelector(".sc");
+  if (!wrap.classList.contains("float")) return;
+  if (x === undefined) {
+    let kept = null;
+    try { kept = JSON.parse(pref("call-float", "null")); } catch (_) { kept = null; }
+    const r = card.getBoundingClientRect();
+    if (kept && Number.isFinite(kept.x) && Number.isFinite(kept.y)) {
+      x = kept.x * innerWidth;
+      y = kept.y * innerHeight;
+    } else {
+      x = innerWidth - r.width - 24;
+      y = innerHeight - r.height - 24;
+    }
+  }
+  const r = card.getBoundingClientRect();
+  const left = Math.round(Math.min(Math.max(8, x), Math.max(8, innerWidth - r.width - 8)));
+  const top = Math.round(Math.min(Math.max(8, y), Math.max(8, innerHeight - r.height - 8)));
+  wrap.style.setProperty("--fx", `${left}px`);
+  wrap.style.setProperty("--fy", `${top}px`);
+  return { left, top };
+}
+
+(function dragCallFloat() {
+  const wrap = $("#spark-call"), card = wrap.querySelector(".sc");
+  card.addEventListener("pointerdown", (e) => {
+    if (!wrap.classList.contains("float") || e.button !== 0 || e.target.closest("button, a, input, textarea, video")) return;
+    e.preventDefault();
+    const r = card.getBoundingClientRect();
+    const dx = e.clientX - r.left, dy = e.clientY - r.top;
+    card.setPointerCapture(e.pointerId);
+    wrap.classList.add("dragging");
+    let at = { left: r.left, top: r.top }, over = false;
+    const move = (ev) => {
+      if (!(ev.buttons & 1)) { done(); return; }
+      at = placeCallFloat(ev.clientX - dx, ev.clientY - dy) || at;
+    };
+    const done = () => {
+      if (over) return;
+      over = true;
+      card.removeEventListener("pointermove", move);
+      for (const kind of ["pointerup", "pointercancel", "lostpointercapture"]) card.removeEventListener(kind, done);
+      if (card.hasPointerCapture(e.pointerId)) card.releasePointerCapture(e.pointerId);
+      wrap.classList.remove("dragging");
+      savePref("call-float", JSON.stringify({ x: at.left / innerWidth, y: at.top / innerHeight }));
+    };
+    card.addEventListener("pointermove", move);
+    for (const kind of ["pointerup", "pointercancel", "lostpointercapture"]) card.addEventListener(kind, done);
+  });
+  addEventListener("resize", () => { if (wrap.classList.contains("float")) placeCallFloat(); });
+})();
+
 // The bar under the greeting while a call goes on: who with, and for how long.
 function drawOnCall() {
   drawCallElsewhere();
+  tcBoardButton();
+  callBoardButton();
   const bar = $("#on-call");
   document.body.classList.toggle("spark-calling", sparkCall.on);
   bar.hidden = !sparkCall.on;
@@ -25416,7 +25581,9 @@ function endSparkCall(how = "end") {
   sparkFillerStop(); sparkCall.fillers = null; sparkCall.rounds = 0; // FILLERS hook
   const wrap = $("#spark-call");
   wrap.hidden = true;
-  wrap.classList.remove("mini");
+  wrap.classList.remove("mini", "float", "dragging");
+  // A spark's own board is only there on a call: it goes with it.
+  if (tcDmSpark(team) && boardUp() && board.chat === team) boardClose(false);
   drawOnCall();
   sparkCallChime();
 }
@@ -34870,7 +35037,105 @@ input.focus();
 // or on letter-size paper. Strokes come as points and are drawn at pen
 // speed, so notes look written, not typed. Drag to move, scroll to zoom,
 // Draw to use the pen.
-const board = { chat: "", chats: new Set(), listed: false, el: null, canvas: null, rev: 0, items: [], open: false, paper: false, pages: 1, page: { w: 612, h: 792, gap: 40 }, cam: { x: 380, y: 300, zoom: 1 }, goal: null, pen: false, color: "ink", stroke: null, raf: 0, last: 0, title: "", drag: null };
+const board = { chat: "", chats: new Set(), listed: false, el: null, canvas: null, rev: 0, items: [], open: false, paper: false, pages: 1, page: { w: 612, h: 792, gap: 40 }, cam: { x: 380, y: 300, zoom: 1 }, goal: null, pen: false, color: "ink", stroke: null, raf: 0, last: 0, title: "", drag: null, kind: "", side: pref("board-side", "") === "1" };
+
+// Whether a board is on screen. Safe to ask before the board is set up.
+function boardUp() {
+  try { return !!(board.el && !board.el.hidden); } catch (_) { return false; }
+}
+
+// A board came or went: the side panel makes room for it, a call on now
+// floats over it (or goes back), and the buttons that open it say so.
+function boardUpChanged() {
+  const up = boardUp();
+  document.body.classList.toggle("board-side-open", up && board.side);
+  if (sparkCall.on) setCallFloat(up);
+  tcBoardButton();
+  callBoardButton();
+}
+
+// What the board is, by its key, for its name and the line under it.
+function boardKindOf(chat) {
+  if (!chat) return "shared";
+  if (chat.startsWith("dm-")) return "spark";
+  if (chat.startsWith("team-")) return "team";
+  return "chat";
+}
+
+function boardLabels() {
+  const kind = board.kind || boardKindOf(board.chat);
+  if (kind === "spark") {
+    const party = callParty(board.chat);
+    const name = party ? party.name : "The spark";
+    return { title: "Whiteboard", said: `${name} and you, on this call` };
+  }
+  if (kind === "team") {
+    const party = callParty(board.chat.slice(5));
+    return { title: "Team whiteboard", said: party ? `${party.name} writes here, each in their own hand` : "The team writes here, each in their own hand" };
+  }
+  return { title: board.paper ? "Paper" : "Board", said: "Flash writes here as you talk" };
+}
+
+function boardNameDraw() {
+  if (!board.el) return;
+  const names = boardLabels();
+  board.el.querySelector(".board-title").textContent = board.title || names.title;
+  board.el.querySelector(".board-said").textContent = names.said;
+}
+
+// Full screen, or docked at the side like the other panels, as last
+// chosen in this browser; the width it was last dragged to.
+function boardSide(on) {
+  board.side = !!on;
+  savePref("board-side", board.side ? "1" : "");
+  if (!board.el) return;
+  board.el.classList.toggle("side", board.side);
+  const b = board.el.querySelector("[data-b-side]");
+  b.textContent = board.side ? "Full screen" : "Side";
+  b.dataset.tip = board.side ? "Fill the window" : "Dock it at the side, beside the chat";
+  b.setAttribute("aria-pressed", String(board.side));
+  boardUpChanged();
+  boardDraw();
+}
+
+const BOARD_MIN = 320;
+function setBoardWidth(px) {
+  const width = Math.round(Math.min(Math.max(BOARD_MIN, innerWidth - 360), Math.max(BOARD_MIN, px)));
+  document.documentElement.style.setProperty("--board-w", `${width}px`);
+  return width;
+}
+if (+pref("board-width", 0)) setBoardWidth(+pref("board-width", 0));
+
+function boardResizable(box) {
+  const handle = box.querySelector(".board-resize");
+  handle.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    handle.setPointerCapture(e.pointerId);
+    box.classList.add("resizing");
+    let width = box.getBoundingClientRect().width, over = false;
+    const move = (ev) => {
+      if (!(ev.buttons & 1)) { done(); return; }
+      width = setBoardWidth(innerWidth - ev.clientX);
+    };
+    const done = () => {
+      if (over) return;
+      over = true;
+      handle.removeEventListener("pointermove", move);
+      for (const kind of ["pointerup", "pointercancel", "lostpointercapture"]) handle.removeEventListener(kind, done);
+      if (handle.hasPointerCapture(e.pointerId)) handle.releasePointerCapture(e.pointerId);
+      box.classList.remove("resizing");
+      savePref("board-width", width);
+      if (sparkCall.on) placeCallFloat();
+    };
+    handle.addEventListener("pointermove", move);
+    for (const kind of ["pointerup", "pointercancel", "lostpointercapture"]) handle.addEventListener(kind, done);
+  });
+  handle.ondblclick = () => {
+    document.documentElement.style.removeProperty("--board-w");
+    savePref("board-width", "");
+  };
+}
 const BOARD_INK = { ink: "--text", clay: "--accent", gray: "--text-3", blue: "#2f5d9e", green: "#3a7a4d", red: "#b8382e" };
 const BOARD_SPEED = 520; // points of stroke a second, at actual size
 
@@ -34887,7 +35152,7 @@ function boardLength(item) {
 
 function boardBuild() {
   if (board.el) return board.el;
-  const box = el("div", "", `<div class="board-top"><span class="board-name"><b class="board-title">Board</b><small class="board-said">Flash writes here as you talk</small></span><span class="board-tools"><button type="button" class="btn small" data-b-pen aria-pressed="false">Draw</button><button type="button" class="btn small" data-b-undo>Undo</button><button type="button" class="btn small" data-b-paper aria-pressed="false">Paper</button><button type="button" class="btn small" data-b-fit>Fit</button><button type="button" class="btn small" data-b-pdf>Save PDF</button><button type="button" class="btn small" data-b-print>Print</button><button type="button" class="btn small" data-b-clear>Clear</button><button type="button" class="btn small primary" data-b-close>Close</button></span></div><canvas class="board-canvas" aria-label="The whiteboard"></canvas>`);
+  const box = el("div", "", `<div class="board-top"><span class="board-name"><b class="board-title">Board</b><small class="board-said">Flash writes here as you talk</small></span><span class="board-tools"><button type="button" class="btn small" data-b-pen aria-pressed="false">Draw</button><button type="button" class="btn small" data-b-undo>Undo</button><button type="button" class="btn small" data-b-paper aria-pressed="false">Paper</button><button type="button" class="btn small" data-b-fit>Fit</button><button type="button" class="btn small" data-b-pdf>Save PDF</button><button type="button" class="btn small" data-b-print>Print</button><button type="button" class="btn small" data-b-clear>Clear</button><button type="button" class="btn small" data-b-side aria-pressed="false">Side</button><button type="button" class="btn small primary" data-b-close>Close</button></span></div><canvas class="board-canvas" aria-label="The whiteboard"></canvas><div class="board-resize" role="separator" aria-orientation="vertical" aria-label="Resize the board" tabindex="0" data-tip="Drag to resize, double-click to reset"></div>`);
   box.id = "board";
   box.hidden = true;
   box.setAttribute("role", "dialog");
@@ -34903,6 +35168,8 @@ function boardBuild() {
   const clear = box.querySelector("[data-b-clear]");
   clear.onclick = async () => { if (await confirmPop(clear, { title: "Clear the board?", text: "Everything on it goes, Flash's and yours.", yes: "Clear" })) boardAct("clear").catch(() => {}); };
   box.querySelector("[data-b-close]").onclick = () => boardClose(true);
+  box.querySelector("[data-b-side]").onclick = () => boardSide(!board.side);
+  boardResizable(box);
   box.querySelector("[data-b-pdf]").onclick = boardPdf;
   box.querySelector("[data-b-print]").onclick = async () => {
     try { const r = await command("whiteboard", "print", board.chat); toast(`Sent to ${r.printed}`); } catch (error) { showFailure(error); }
@@ -34944,6 +35211,7 @@ function boardBuild() {
   }, { passive: false });
   box.addEventListener("keydown", (e) => { if (e.key === "Escape") boardClose(true); });
   new ResizeObserver(() => boardDraw()).observe(c);
+  boardSide(board.side);
   return box;
 }
 
@@ -34997,10 +35265,11 @@ function boardTake(r, fresh = false) {
   board.pages = r.pages || 1;
   if (r.page) board.page = r.page;
   board.title = r.title || "";
+  if (r.kind) board.kind = r.kind;
   board.goal = fresh ? null : { ...r.camera };
   if (fresh && r.camera) board.cam = { ...r.camera };
   if (board.el) {
-    board.el.querySelector(".board-title").textContent = board.title || (board.paper ? "Paper" : "Board");
+    boardNameDraw();
     board.el.querySelector("[data-b-paper]").setAttribute("aria-pressed", String(board.paper));
   }
   boardRun();
@@ -35138,6 +35407,7 @@ function boardReset(chat) {
   board.rev = 0;
   board.open = false;
   board.title = "";
+  board.kind = boardKindOf(chat);
 }
 
 async function boardShow(chat, raised = false) {
@@ -35145,6 +35415,8 @@ async function boardShow(chat, raised = false) {
   const box = boardBuild();
   if (!box.hidden && !raised) return;
   box.hidden = false;
+  boardNameDraw();
+  boardUpChanged();
   boardBar();
   try { boardTake(await command("whiteboard", "", board.chat, { since: 0 }), true); } catch (error) { showFailure(error); }
   box.querySelector("[data-b-close]").focus({ preventScroll: true });
@@ -35171,11 +35443,18 @@ async function boardOpen(chat) {
     board.el.hidden = false;
     chat = await boardChat();
   }
-  if (chat === null) { board.el.hidden = true; return; }
+  if (chat === null) { board.el.hidden = true; boardUpChanged(); return; }
   if (!raised && board.el && !board.el.hidden && board.chat !== chat) boardClose(false);
   boardReset(chat);
   await boardShow(undefined, raised);
-  try { if (!board.open) boardTake(await command("whiteboard", "open", board.chat, { since: board.rev })); } catch (_) { /* the board shows anyway */ }
+  if (!board.open) {
+    try { boardTake(await command("whiteboard", "open", board.chat, { since: board.rev })); }
+    catch (error) {
+      // A spark's board, with no call on any more: it is not there.
+      if (boardKindOf(board.chat) === "spark") { showFailure(error); boardClose(false); return; }
+      /* the board shows anyway */
+    }
+  }
   board.open = true;
   if (chat) board.chats.add(chat);
   boardBar();
@@ -35185,6 +35464,7 @@ async function boardClose(mine) {
   if (!board.el || board.el.hidden) return;
   board.el.hidden = true;
   board.open = false;
+  boardUpChanged();
   boardBar();
   if (mine) { try { await command("whiteboard", "close", board.chat); } catch (_) { /* already hidden */ } }
 }
@@ -35196,7 +35476,9 @@ async function boardEvent(event) {
   if (chat) board.chats.add(chat);
   boardBar();
   const showing = board.el && !board.el.hidden;
-  if (event.opened_by !== "you" && event.open && !showing && chat === (current || "")) {
+  // The board of the chat on screen, or of the call going on.
+  const here = chat === (current || "") || (sparkCall.on && chat === callBoardKey());
+  if (event.opened_by !== "you" && event.open && !showing && here) {
     boardReset(chat);
     board.open = true;
     await boardShow();
