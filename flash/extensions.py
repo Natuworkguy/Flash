@@ -2862,12 +2862,16 @@ def fetch(spec: str) -> Path:
             else where
         shown = f"github.com/{where}" if kind == "github" else where
         if is_commit(branch):
-            return _fetch_commit(url, branch, shown, checkout)
+            return _fetch_commit(url, branch, shown, checkout,
+                                 where if kind == "github" else "")
         result = _git([
             "clone", "--depth", "1", "--quiet",
             *(["--branch", branch] if branch else []),
             "--", url, str(checkout),
         ])
+        if result.returncode and kind == "github" and _over_https(
+                result, where, branch, checkout):
+            return checkout
         if result.returncode:
             why = _last_line(result)
             raise ExtensionError(
@@ -2883,8 +2887,35 @@ def fetch(spec: str) -> Path:
         raise
 
 
-def _fetch_commit(url: str, commit: str, shown: str, checkout: Path) -> Path:
-    """The one commit COMMIT of the repository at URL, put in CHECKOUT."""
+def _over_https(result: subprocess.CompletedProcess, repo: str, ref: str,
+                checkout: Path) -> bool:
+    """When git could not look GitHub up at all (as when Flash.app starts
+    it), the same files from GitHub over Flash's own connection, in
+    CHECKOUT. True when they came; RESULT gets why they did not."""
+
+    from . import githubget
+
+    said = result.stderr or result.stdout or ""
+    if not githubget.git_lookup_failed(said):
+        return False
+    _remove_tree(checkout)
+    try:
+        githubget.download(repo, ref, checkout)
+        return True
+    except githubget.DownloadError as exc:
+        _remove_tree(checkout)
+        note = f"\nFlash's own download failed too: {exc}."
+        if result.stderr:
+            result.stderr += note
+        else:
+            result.stdout = (result.stdout or "") + note
+        return False
+
+
+def _fetch_commit(url: str, commit: str, shown: str, checkout: Path,
+                  repo: str = "") -> Path:
+    """The one commit COMMIT of the repository at URL, put in CHECKOUT.
+    REPO is its owner/name when it is on GitHub."""
 
     checkout.mkdir(parents=True)
     steps = (["init", "--quiet", str(checkout)],
@@ -2894,6 +2925,9 @@ def _fetch_commit(url: str, commit: str, shown: str, checkout: Path) -> Path:
               "checkout", "--quiet", "FETCH_HEAD"])
     for args in steps:
         result = _git(args)
+        if result.returncode and repo and _over_https(
+                result, repo, commit, checkout):
+            return checkout
         if result.returncode:
             why = _last_line(result)
             raise ExtensionError(

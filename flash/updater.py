@@ -20,7 +20,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Optional
 
-from . import macapp
+from . import githubget, macapp
 from .version import (
     INSTALL_SCRIPT_PS1_URL,
     INSTALL_SCRIPT_URL,
@@ -826,12 +826,29 @@ def perform_update(
                     continue
                 if not code or not macapp.github_dns_failed(output):
                     break
+        commit = ""
+        if code and githubget.git_lookup_failed(output):
+            # git could not find GitHub at all, as when Flash.app starts
+            # it, while Flash itself is online: the same branch comes
+            # over Flash's own connection instead.
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+            tmp_dir = tempfile.mkdtemp(prefix="flash-update-")
+            if on_output is not None:
+                on_output("git could not look GitHub up. Downloading over "
+                          "Flash's own connection instead.")
+            try:
+                commit = githubget.commit(REPO, branch)
+                githubget.download(REPO, commit, Path(tmp_dir))
+                code = 0
+            except githubget.DownloadError as exc:
+                commit = ""
+                output += f"\nFlash's own download failed too: {exc}."
         if code:
             message = _failed("Could not download the update", code, output)
             if macapp.inside() and macapp.github_dns_failed(output):
                 message += "\n\nTry running the update from Terminal."
             return False, message
-        commit = _cloned_commit(tmp_dir)
+        commit = commit or _cloned_commit(tmp_dir)
         got = label(branch, _cloned_version(tmp_dir), commit)
 
         # Windows locks every running executable, and reinstalling means

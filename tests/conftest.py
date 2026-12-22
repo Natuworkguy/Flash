@@ -75,6 +75,15 @@ def no_store_or_branch_reads(monkeypatch, tmp_path_factory):
     monkeypatch.setattr(updater, "remote_branches", lambda: ["main", "dev"])
     store.forget()
 
+    # Nor for a repository's archive, when a test's git could not look
+    # GitHub up: githubget's own tests stand in for GitHub's answers.
+    from flash import githubget  # pylint: disable=import-outside-toplevel
+
+    def no_archive(url, accept):
+        raise OSError("offline in tests")
+
+    monkeypatch.setattr(githubget, "_open", no_archive)
+
 
 @pytest.fixture(autouse=True)
 def no_developer_settings(monkeypatch):
