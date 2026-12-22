@@ -2446,6 +2446,24 @@ body.page-projects #dock, body.page-settings #dock, body.page-tool #dock { displ
 .link-btn { font-size: 12.5px; color: var(--text-3); padding: 3px 8px; border-radius: 7px; }
 .link-btn:hover { color: var(--text); background: var(--hover); }
 .section-label { font-size: 12px; font-weight: 500; color: var(--text-3); margin: 0 0 8px; }
+/* A project's page: sections that fold away under their heading. */
+.proj-sec { margin-bottom: 22px; }
+.proj-sec-head { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; }
+.proj-sec.folded .proj-sec-head { margin-bottom: 0; }
+.proj-sec-head .link-btn { margin-left: auto; }
+.proj-sec-toggle { display: inline-flex; align-items: center; gap: 4px; margin-left: -8px; padding: 4px 8px; border-radius: 8px; font-size: 12px; font-weight: 500; color: var(--text-3); transition: background 0.14s, color 0.14s; }
+.proj-sec-toggle:hover, .proj-sec-toggle:focus-visible { background: var(--hover); color: var(--text-2); }
+.proj-sec-toggle .gcount { font-size: 11px; color: var(--text-3); font-variant-numeric: tabular-nums; opacity: 0; transition: opacity 0.14s; }
+.proj-sec-toggle .gcount:empty { display: none; }
+.proj-sec-toggle i { display: inline-flex; opacity: 0.6; transition: transform 0.2s var(--ease), opacity 0.14s; }
+.proj-sec-toggle i svg { width: 12px; height: 12px; }
+.proj-sec-toggle:hover i, .proj-sec-toggle:focus-visible i { opacity: 1; }
+.proj-sec.folded .proj-sec-toggle i { transform: rotate(-90deg); }
+.proj-sec.folded .proj-sec-toggle .gcount { opacity: 1; }
+.proj-sec.folded .proj-sec-body { display: none; }
+.proj-sec-body > .panel, .proj-sec-body > .project-memory, .proj-sec-body > .project-sparks, .proj-sec-body > .page-empty { margin-bottom: 0; }
+.proj-sec-body.unfolding { animation: unfold 0.26s var(--ease) backwards; }
+@media (prefers-reduced-motion: reduce) { .proj-sec-body.unfolding, .proj-sec-toggle i { animation: none; transition: none; } }
 
 /* Settings */
 .tabs { position: relative; display: inline-flex; max-width: 100%; overflow-x: auto; scrollbar-width: none; padding: 3px; border-radius: 11px; background: var(--hover); margin: -6px 0 22px; }
@@ -11625,19 +11643,25 @@ function drawProject() {
   head.appendChild(button("icon-btn", "more", "Edit project", "", () => projectForm(p)));
   page.appendChild(head);
 
-  const panel = el("div", "panel");
+  // Each section folds away under its heading, and stays as it was left
+  // on every project's page in this browser.
+  const notes = projectSection("instructions", "Instructions");
+  const panel = notes.body.appendChild(el("div", "panel"));
+  const edit = el("button", "link-btn");
+  edit.type = "button";
+  edit.onclick = () => { notes.open(); editNotes(); };
+  notes.head.appendChild(edit);
   const drawNotes = () => {
-    panel.innerHTML = `<div class="label"><span>Instructions</span></div><div class="text"></div>`;
+    panel.innerHTML = `<div class="text"></div>`;
     const text = panel.querySelector(".text");
     if (p.instructions) text.textContent = p.instructions;
     else { text.textContent = "Tell Flash how to work in this project: conventions, commands to run, what to avoid."; text.classList.add("placeholder"); }
-    const edit = el("button", "link-btn", p.instructions ? "Edit" : "Add");
-    edit.type = "button";
-    edit.onclick = editNotes;
-    panel.querySelector(".label").appendChild(edit);
+    edit.textContent = p.instructions ? "Edit" : "Add";
+    edit.hidden = false;
   };
   const editNotes = () => {
-    panel.innerHTML = `<div class="label"><span>Instructions</span></div><textarea></textarea><div class="actions-row"><button type="button" class="btn">Cancel</button><button type="button" class="btn primary">Save</button></div>`;
+    edit.hidden = true;
+    panel.innerHTML = `<textarea aria-label="Instructions"></textarea><div class="actions-row"><button type="button" class="btn">Cancel</button><button type="button" class="btn primary">Save</button></div>`;
     const area = panel.querySelector("textarea");
     area.value = p.instructions;
     area.focus();
@@ -11659,29 +11683,29 @@ function drawProject() {
     };
   };
   drawNotes();
-  page.appendChild(panel);
+  page.appendChild(notes.box);
 
   // What Flash remembers about the project: every chat in it starts
   // with this, and Flash adds to it as it works there.
-  const memHead = el("div", "section-label", "Memory");
   const memHost = el("div", "mem-list project-memory");
+  const mem = projectSection("memory", "Memory", () => (memHost.entries || []).length);
   memHost.project = p.id;
   const addMem = el("button", "link-btn", "Add");
   addMem.type = "button";
-  addMem.onclick = () => addMemory(memHost);
-  memHead.appendChild(addMem);
-  page.append(memHead, memHost);
-  command("memory", "", null, { project: p.id }).then((m) => { if (memHost.isConnected) renderMemories(memHost, m.entries); }).catch(showFailure);
+  addMem.onclick = () => { mem.open(); addMemory(memHost); };
+  mem.head.appendChild(addMem);
+  mem.body.appendChild(memHost);
+  page.appendChild(mem.box);
+  command("memory", "", null, { project: p.id }).then((m) => { if (memHost.isConnected) { renderMemories(memHost, m.entries); mem.recount(); } }).catch(showFailure);
 
   // The sparks working on it: each opens its window, and a new one can
   // be made here, already given the project.
   const itsSparks = sparkList.filter((sp) => sp.project === p.id || (sp.project_ids || []).includes(p.id));
-  const sparkHead = el("div", "section-label", "Sparks");
+  const sparks = projectSection("sparks", "Sparks", () => itsSparks.length);
   const addSpark = el("button", "link-btn", "New spark");
   addSpark.type = "button";
   addSpark.onclick = () => sparkForm(null, p.id);
-  sparkHead.appendChild(addSpark);
-  page.appendChild(sparkHead);
+  sparks.head.appendChild(addSpark);
   if (itsSparks.length) {
     const listEl = el("div", "chat-list project-sparks");
     itsSparks.forEach((sp, i) => {
@@ -11692,14 +11716,15 @@ function drawProject() {
       row.onclick = () => openSpark(sp.id);
       listEl.appendChild(row);
     });
-    page.appendChild(listEl);
+    sparks.body.appendChild(listEl);
   } else {
-    page.appendChild(el("p", "page-empty", "No sparks work on this project yet. A spark keeps at one goal here on a schedule, like checking the build every morning."));
+    sparks.body.appendChild(el("p", "page-empty", "No sparks work on this project yet. A spark keeps at one goal here on a schedule, like checking the build every morning."));
   }
+  page.appendChild(sparks.box);
 
   const inProject = [...chats.values()].filter((c) => inProjectOf(c, p.id) && c.log.length).sort(byRecent);
+  const chatsSec = projectSection("chats", "Chats", () => inProject.length);
   if (inProject.length) {
-    page.appendChild(el("div", "section-label", "Chats"));
     const listEl = el("div", "chat-list");
     for (const c of inProject) {
       const row = el("button", "", `<span></span><span class="when">${ago(c.updated || c.created || 0)}</span>`);
@@ -11708,11 +11733,50 @@ function drawProject() {
       row.onclick = () => switchTo(c.id, "forward");
       listEl.appendChild(row);
     }
-    page.appendChild(listEl);
+    chatsSec.body.appendChild(listEl);
   } else {
-    page.appendChild(el("p", "page-empty", "No chats yet. Anything you send below starts one, working in this folder."));
+    chatsSec.body.appendChild(el("p", "page-empty", "No chats yet. Anything you send below starts one, working in this folder."));
   }
+  page.appendChild(chatsSec.box);
   messagesEl.appendChild(page);
+}
+
+// One section of a project's page: a heading that folds its body away,
+// with room on the right for the section's own button. Whether it is
+// folded is kept in this browser, the same for every project.
+function projectSection(key, title, count) {
+  const prefKey = "project-" + key;
+  const box = el("section", "proj-sec");
+  box.dataset.section = key;
+  const head = el("div", "proj-sec-head");
+  const toggle = el("button", "proj-sec-toggle", `<span></span><span class="gcount"></span><i>${icon("chevDown")}</i>`);
+  toggle.type = "button";
+  toggle.firstChild.textContent = title;
+  head.appendChild(toggle);
+  const body = el("div", "proj-sec-body");
+  body.id = `proj-sec-${key}`;
+  toggle.setAttribute("aria-controls", body.id);
+  box.append(head, body);
+  const recount = () => {
+    const n = count ? count() : 0;
+    toggle.querySelector(".gcount").textContent = n ? n : "";
+  };
+  const show = (folded, moving) => {
+    box.classList.toggle("folded", folded);
+    toggle.setAttribute("aria-expanded", String(!folded));
+    toggle.dataset.tip = folded ? `Show ${title.toLowerCase()}` : `Hide ${title.toLowerCase()}`;
+    if (folded) recount();
+    body.classList.toggle("unfolding", !folded && !!moving);
+  };
+  const set = (folded) => {
+    if (box.classList.contains("folded") === folded) return;
+    savePref(prefKey, folded ? "folded" : "open");
+    show(folded, true);
+  };
+  toggle.onclick = () => set(!box.classList.contains("folded"));
+  body.addEventListener("animationend", () => body.classList.remove("unfolding"));
+  show(pref(prefKey, "open") === "folded", false);
+  return { box, head, body, recount, open: () => set(false) };
 }
 
 function showProjects(nav) {
