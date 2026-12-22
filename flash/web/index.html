@@ -5959,7 +5959,8 @@ async function api(path, body) {
   if (!response.ok) throw new Error(data.error || response.statusText);
   return data;
 }
-const command = (name, arg, chat = current, extra = {}) => api("/api/command", { name, arg, chat, ...extra });
+const command = (name, arg, chat = current, extra = {}) => api("/api/command", { name, arg, chat, ...extra })
+  .then((r) => { if (name === "model" && r && r.accounts) learnAccounts(r.accounts); return r; });
 
 // ---------------------------------------------------------------------------
 // State
@@ -27547,6 +27548,7 @@ function renderModelButtons() {
   const local = !info.host_name || info.host_name === "This computer";
   const full = chatModel();
   const account = modelAccount(full);
+  askAccountsOnce(full);
   const html = `<span class="name">${local ? "" : `<span class="host">${esc(info.host_name)} · </span>`}${esc(full === "auto" ? "Auto" : shortModel(full) || "No model")}</span>` +
     (account ? `<span class="account-badge">${esc(account.label)}</span>` : "") +
     (info.system_one && info.system_one_model ? `<span class="s1">${esc(shortModel(info.system_one_model))}</span>` : "") + icon("chevDown");
@@ -31081,10 +31083,29 @@ const providerOf = (m) => (String(m).startsWith("@") && m.includes("/") ? m.slic
 // Account variants share a visual provider, never a transport identifier.
 // Chat, defaults, pins, and fallbacks continue to send the exact route
 // the person picked; merely browsing another account never switches billing.
-const MODEL_ACCOUNTS = [
-  { group: "claude", provider: "claude-plan", label: "Personal", detail: "Claude subscription" },
-  { group: "claude", provider: "claude", label: "API", detail: "Claude Console billing" },
-];
+// Which providers are accounts of one service comes from Flash itself:
+// each extension's provider can say so in its manifest ("account"), and
+// every "model" answer carries them as accounts, by provider.
+let MODEL_ACCOUNTS = [];
+let accountsLearned = false, accountsAsked = false;
+function learnAccounts(accounts) {
+  if (!accounts || typeof accounts !== "object") return;
+  const next = Object.entries(accounts)
+    .filter(([provider, a]) => provider && a && a.group && a.label)
+    .map(([provider, a]) => ({ provider, group: String(a.group), label: String(a.label), detail: String(a.detail || "") }));
+  const changed = JSON.stringify(next) !== JSON.stringify(MODEL_ACCOUNTS);
+  MODEL_ACCOUNTS = next;
+  accountsLearned = true;
+  // The model button's badge, drawn before Flash said which are accounts.
+  if (changed) try { renderModelButtons(); } catch (_) { /* not drawn yet */ }
+}
+// Once a page shows a provider's model, ask Flash (without waiting on the
+// host) which providers are accounts, for the button's badge.
+function askAccountsOnce(model) {
+  if (accountsLearned || accountsAsked || !providerOf(model)) return;
+  accountsAsked = true;
+  command("model", null, current, { source: "extensions" }).catch(() => { accountsAsked = false; });
+}
 function modelAccount(m) {
   return MODEL_ACCOUNTS.find((a) => a.provider === providerOf(m));
 }

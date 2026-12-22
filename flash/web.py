@@ -10363,6 +10363,7 @@ def command(session: Session, body: dict, browser: str = "") -> dict:
                     "loading": providers.loading(),
                     "notes": providers.notes(),
                     "problems": providers.problems(),
+                    "accounts": providers.accounts(),
                     "favorites": workspace.favorite_models(ai.Config.host)}
         models = list_models(ai)
         from . import hardware
@@ -10386,6 +10387,9 @@ def command(session: Session, body: dict, browser: str = "") -> dict:
                 "notes": providers.notes(),
                 # Why a provider listed nothing, when it failed to.
                 "problems": providers.problems(),
+                # Providers that are accounts of one service, for the
+                # pickers' account badge (providers.accounts()).
+                "accounts": providers.accounts(),
                 "favorites": workspace.favorite_models(ai.Config.host),
                 **_spark_default(models)}
 

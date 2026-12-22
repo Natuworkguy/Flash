@@ -34,10 +34,10 @@ def test_model_account_picker_is_one_provider_and_keeps_exact_route(tree):
         errors = []
         page.on("pageerror", lambda e: errors.append(str(e)))
         page.add_script_tag(content="""
-            const info={model:"@claude-plan/sonnet",host_url:"http://local"};
+            const info={model:"@example-plan/sonnet",host_url:"http://local"};
             let using=info.model;
-            const models=["@claude-plan/sonnet","@claude-plan/opus",
-                          "@claude/claude-sonnet-5","@apple/on-device"];
+            const models=["@example-plan/sonnet","@example-plan/opus",
+                          "@example/example-big-5","@apple/on-device"];
             const favorites=[], modelNotes={"@apple/on-device":{platform:"macos"}}, modelFits={},
                   modelsPending=[], modelProblems={}, modelsReachable=true,
                   modelsLoading=false, hosts=[], systemOne={}, machineSaid="";
@@ -55,31 +55,31 @@ def test_model_account_picker_is_one_provider_and_keeps_exact_route(tree):
             const el=(tag,cls,body)=>{const e=document.createElement(tag); e.className=cls;if(body)e.innerHTML=body;return e;};
             const reveal=()=>{}, closeMenu=()=>{menuEl?.remove();menuEl=null;};
             const acts=[]; async function setModel(m){acts.push(m);using=m;renderModelButtons();}
-        """ + fns)
+        """ + fns + '\nlearnAccounts({"example-plan": {group: "example", label: "Personal", detail: "Subscription"}, "example": {group: "example", label: "API", detail: "Billed by use"}});\n')
         page.evaluate("drawModelMenu(false,false)")
-        badge = page.get_by_role("button", name="@claude, Personal account")
+        badge = page.get_by_role("button", name="@example, Personal account")
         assert badge.count() == 1
-        assert page.get_by_text("@claude-plan", exact=True).count() == 0
+        assert page.get_by_text("@example-plan", exact=True).count() == 0
         assert page.locator(".tree-leaf").get_by_text("sonnet", exact=True).is_visible()
-        assert page.locator(".tree-leaf").get_by_text("claude-sonnet-5", exact=True).count() == 0
+        assert page.locator(".tree-leaf").get_by_text("example-big-5", exact=True).count() == 0
         badge.click()
         page.get_by_text("API", exact=True).click()
         assert page.evaluate("acts") == []
-        assert page.get_by_role("button", name="@claude, API account").count() == 1
+        assert page.get_by_role("button", name="@example, API account").count() == 1
         assert page.get_by_text("Pick a model below to switch accounts.").is_visible()
-        page.locator(".tree-leaf").get_by_text("claude-sonnet-5", exact=True).click()
-        assert page.evaluate("acts") == ["@claude/claude-sonnet-5"]
+        page.locator(".tree-leaf").get_by_text("example-big-5", exact=True).click()
+        assert page.evaluate("acts") == ["@example/example-big-5"]
         assert page.locator("#model-btn .account-badge").inner_text() == "API"
         # Active route drives the initial badge when opening again.
         page.evaluate("accountBrowsed=new Map(); drawModelMenu(false,false)")
-        assert page.get_by_role("button", name="@claude, API account").count() == 1
-        page.get_by_role("button", name="@claude, API account").click()
+        assert page.get_by_role("button", name="@example, API account").count() == 1
+        page.get_by_role("button", name="@example, API account").click()
         page.get_by_text("Personal", exact=True).click()
         page.locator(".tree-leaf").get_by_text("opus", exact=True).click()
-        assert page.evaluate("acts") == ["@claude/claude-sonnet-5", "@claude-plan/opus"]
+        assert page.evaluate("acts") == ["@example/example-big-5", "@example-plan/opus"]
         assert page.locator("#model-btn .account-badge").inner_text() == "Personal"
-        page.evaluate('favorites.push("@claude/claude-sonnet-5");accountBrowsed=new Map();drawModelMenu(false,false)')
-        assert page.get_by_role("button", name="@claude, Personal account").count() == 1
-        assert page.locator(".item").filter(has=page.locator(".own", has_text="claude-sonnet-5")).locator(".mac-tag").inner_text() == "API"
+        page.evaluate('favorites.push("@example/example-big-5");accountBrowsed=new Map();drawModelMenu(false,false)')
+        assert page.get_by_role("button", name="@example, Personal account").count() == 1
+        assert page.locator(".item").filter(has=page.locator(".own", has_text="example-big-5")).locator(".mac-tag").inner_text() == "API"
         assert not errors
         browser.close()

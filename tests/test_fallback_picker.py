@@ -32,10 +32,10 @@ def test_fallback_picker_accounts_and_order(spark):
         errors = []
         page.on("pageerror", lambda e: errors.append(str(e)))
         page.add_script_tag(content="""
-            const models = ["@claude-plan/sonnet","@claude-plan/opus","@claude/sonnet",
+            const models = ["@example-plan/sonnet","@example-plan/opus","@example/sonnet",
                             "@apple/on-device","local:4b","auto"];
             const modelNotes = {"@apple/on-device":{"platform":"macos"}};
-            const own = "@claude-plan/sonnet";
+            const own = "@example-plan/sonnet";
             const esc = s => String(s).replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll('"',"&quot;");
             const icon = n => "<i>"+n+"</i>";
             const el = (tag, cls="", body="") => {const e=document.createElement(tag);e.className=cls;e.innerHTML=body;return e;};
@@ -54,7 +54,7 @@ def test_fallback_picker_accounts_and_order(spark):
               form.querySelector('[type=submit]').onclick=()=>submit();
               return form;
             }
-        """ + code)
+        """ + code + '\nlearnAccounts({"example-plan": {group: "example", label: "Personal", detail: "Subscription"}, "example": {group: "example", label: "API", detail: "Billed by use"}});\n')
         if spark:
             page.evaluate("""() => {
                 document.querySelector("#form").innerHTML='<div class="spark-fallbacks"></div>';
@@ -66,20 +66,20 @@ def test_fallback_picker_accounts_and_order(spark):
         trigger = page.get_by_role("button", name="Add a fallback…")
         trigger.click()
         assert page.locator("select").count() == 0
-        assert page.get_by_role("button", name="@claude, Personal account").count() == 1
+        assert page.get_by_role("button", name="@example, Personal account").count() == 1
         assert page.locator(".tree-leaf .own").get_by_text("sonnet", exact=True).count() == 0
-        assert page.get_by_text("@claude-plan", exact=True).count() == 0
+        assert page.get_by_text("@example-plan", exact=True).count() == 0
         assert page.locator(".fallback-add-menu .mac-tag").inner_text() == "macOS"
-        page.get_by_role("button", name="@claude, Personal account").click()
-        page.get_by_role("button", name="API Claude Console billing").click()
+        page.get_by_role("button", name="@example, Personal account").click()
+        page.get_by_role("button", name="API Billed by use").click()
         assert page.locator(".fallback-list .account-badge").count() == 0
-        assert page.get_by_role("button", name="@claude, API account").count() == 1
+        assert page.get_by_role("button", name="@example, API account").count() == 1
         page.locator(".tree-leaf .own").get_by_text("sonnet", exact=True).click()
         assert page.locator(".fallback-list .account-badge").inner_text() == "API"
         assert not page.locator(".fallback-add-menu").is_visible()
         trigger.click()
         # The already-added API route is excluded; the other account still works.
-        assert page.get_by_role("button", name="@claude, Personal account").count() == 1
+        assert page.get_by_role("button", name="@example, Personal account").count() == 1
         page.locator(".tree-leaf .own").get_by_text("opus", exact=True).click()
         assert page.locator(".fallback-list .account-badge").all_inner_texts() == ["API", "Personal"]
         page.get_by_role("button", name="Try sooner").nth(1).click()
@@ -87,7 +87,7 @@ def test_fallback_picker_accounts_and_order(spark):
         trigger.click()
         if spark:
             page.get_by_role("button", name="Global fallbacks Use its model's own list here").click()
-            assert page.evaluate("chain") == ["@claude-plan/opus", "@claude/sonnet", "@global"]
+            assert page.evaluate("chain") == ["@example-plan/opus", "@example/sonnet", "@global"]
             trigger.click()
             page.locator(".fallback-add-menu .own").get_by_text("local", exact=True).click()
             assert page.get_by_role("button", name="That's the most it takes").is_disabled()
@@ -99,8 +99,8 @@ def test_fallback_picker_accounts_and_order(spark):
             assert not page.locator(".fallback-add-menu").is_visible()
             page.get_by_role("button", name="Save").click()
             assert page.evaluate("saved") == [{
-                "model": "@claude-plan/sonnet",
-                "chain": ["@claude-plan/opus", "@claude/sonnet"],
+                "model": "@example-plan/sonnet",
+                "chain": ["@example-plan/opus", "@example/sonnet"],
             }]
         assert not errors
         browser.close()

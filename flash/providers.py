@@ -472,6 +472,20 @@ def notes() -> dict[str, dict]:
     return found
 
 
+def accounts() -> dict[str, dict]:
+    """Each provider that says which account of a service it reaches, by
+    its name: {"group", "label", "detail"}. Pickers show a group's
+    providers as one, with the account as a badge; the model's own name
+    (@provider/model) is still what is picked and sent."""
+
+    try:
+        found = _all()
+    except Exception:  # noqa: BLE001  (a broken extension lists nothing)
+        return {}
+    return {f.name: dict(f.account) for _, f in found
+            if getattr(f, "account", None)}
+
+
 def problems() -> dict[str, str]:
     """Why a provider's models could not be listed, by its name, for each
     whose last try failed: the menu says so beside its models, or in

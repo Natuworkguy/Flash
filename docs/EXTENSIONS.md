@@ -1109,6 +1109,23 @@ Each provider has a `name` (lowercase letters, digits, `-` and `_`,
 unique among installed extensions), an optional `description`, a `run`
 program, and a `timeout` in seconds for one answer (default 300).
 
+When two or more providers reach the same service through different
+accounts (say a plan and a key billed by use), give each an `account`:
+
+```json
+{"name": "example-plan", "run": ["python", "./plan.py"],
+ "account": {"group": "example", "label": "Personal", "detail": "Your plan"}}
+```
+
+`group` (a provider-style name) is what the providers share, `label`
+(up to 24 characters) is the account's short name, and `detail` is one
+line about it. Every model picker, on the page and on paired devices,
+then shows the group once with the account as a small badge, and an
+account menu that only filters the list. The model picked is still the
+provider's own `@example-plan/model`, so looking at another account
+never moves a chat onto it. The `model` command's answer carries these
+as `accounts`, by provider name.
+
 Flash runs the program once per request, with a JSON request on stdin,
 and reads JSON from stdout. There are two requests.
 

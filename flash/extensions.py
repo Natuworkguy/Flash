@@ -339,6 +339,10 @@ class Provider:
     description: str
     run: list[str]
     timeout: int = DEFAULT_PROVIDER_TIMEOUT
+    # Which account of a service its models are, when more than one
+    # provider reaches the same service: {"group", "label", "detail"}.
+    # Model pickers show them under one name with an account badge.
+    account: Optional[dict] = None
 
 
 @dataclass
@@ -928,7 +932,36 @@ def _provider(entry: Any, root: Path, index: int) -> Provider:
         description=_text(entry.get("description"), f"{where}.description"),
         run=_argv(entry.get("run"), root, where),
         timeout=timeout,
+        account=_account(entry.get("account"), where),
     )
+
+
+ACCOUNT_LABEL_CHARS = 24
+ACCOUNT_DETAIL_CHARS = 80
+
+
+def _account(entry: Any, where: str) -> Optional[dict]:
+    """A provider's "account": which service it reaches (group), the
+    account's short name for its badge (label), and a line about it
+    (detail). None when it declares none."""
+
+    if entry is None:
+        return None
+    where = f"{where}.account"
+    if not isinstance(entry, dict):
+        raise ExtensionError(f"{where} has to be an object")
+    group = _text(entry.get("group"), f"{where}.group", required=True).lower()
+    if not NAME_RE.match(group):
+        raise ExtensionError(
+            f"{where}: {group!r} is not a group name (lowercase letters, "
+            "digits, - and _)")
+    label = _text(entry.get("label"), f"{where}.label", required=True)
+    detail = _text(entry.get("detail"), f"{where}.detail")
+    if len(label) > ACCOUNT_LABEL_CHARS:
+        raise ExtensionError(
+            f"{where}.label: at most {ACCOUNT_LABEL_CHARS} characters")
+    return {"group": group, "label": label,
+            "detail": detail[:ACCOUNT_DETAIL_CHARS]}
 
 
 def _events(entry: Any, root: Path) -> Events:
