@@ -9591,6 +9591,18 @@ def command(session: Session, body: dict, browser: str = "") -> dict:
         _discard_staged(session)
         return {}
 
+    if name == "extension-choices":
+        ext = extensions.find(arg)
+        if ext is None:
+            raise ValueError(f"No extension called {arg!r}.")
+        setting = str(body.get("id") or "")
+        try:
+            choices = extensions.setting_choices(ext, setting)
+        except extensions.ExtensionError as exc:
+            raise ValueError(str(exc)) from None
+        return {"choices": choices,
+                "value": extensions.shown_values(ext).get(setting, "")}
+
     if name == "extension-setting":
         # One of an extension's own settings, from its panel.
         ext = extensions.find(arg)

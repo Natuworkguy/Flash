@@ -267,6 +267,11 @@ class Setting:
     button: str = ""
     run: Optional[list[str]] = None
     timeout: int = BUTTON_TIMEOUT
+    # A text setting may discover the saved account names at panel-open time.
+    # Keeping it a text setting also lets older Flash versions use it.
+    choices_run: Optional[list[str]] = None
+    choices_custom: bool = False
+    advanced: bool = False
 
     def check(self, value: Any) -> Any:
         """VALUE as this setting keeps it, or ExtensionError."""
@@ -312,8 +317,11 @@ class Setting:
             "options": self.options, "min": self.minimum,
             "max": self.maximum, "secret": self.secret,
             "hidden": self.hidden,
+            **({"advanced": True} if self.advanced else {}),
             **({"default": ""} if self.secret else {}),
             **({"button": self.button} if self.type == "button" else {}),
+            **({"dynamic_choices": True, "choices_custom": self.choices_custom}
+               if self.choices_run else {}),
         }
 
 
@@ -1255,9 +1263,16 @@ def _setting(entry: Any, index: int, root: Path) -> Setting:
         maximum=bounds[1] if kind == "number" else None,
         secret=kind == "text" and entry.get("secret") is True,
         hidden=entry.get("hidden") is True,
+        advanced=entry.get("advanced") is True,
         chars=(min(SETTING_CHARS_MOST, max(1, int(bounds[1])))
                if kind == "text" and bounds[1] is not None else SETTING_CHARS),
     )
+    if "choices_run" in entry:
+        if kind != "text" or setting.secret or setting.hidden:
+            raise ExtensionError(
+                f"{where}: choices_run needs a visible, non-secret text setting")
+        setting.choices_run = _argv(entry["choices_run"], root, where)
+        setting.choices_custom = entry.get("choices_custom") is True
     if kind == "button":
         setting.button = (_text(entry.get("button"), f"{where} button")
                           or setting.label)[:40]
@@ -1942,6 +1957,50 @@ def settings_values(extension: Extension) -> dict[str, Any]:
         except ExtensionError:
             values[setting.id] = setting.default
     return values
+
+
+def setting_choices(extension: Extension, setting_id: str) -> list[dict]:
+    """List safe display choices on demand, never credentials or logs."""
+    setting = next((s for s in extension.settings if s.id == setting_id), None)
+    if setting is None or not setting.choices_run:
+        raise ExtensionError("That setting has no saved choices.")
+    # Only local account names are needed. Don't pass provider tokens,
+    # user secrets or the Flash control token to this display helper.
+    allowed = {"HOME", "PATH", "USERPROFILE", "APPDATA", "LOCALAPPDATA",
+               "SYSTEMROOT", "WINDIR", "XDG_CONFIG_HOME", "GH_CONFIG_DIR"}
+    env = {key: value for key, value in os.environ.items()
+           if key.upper() in allowed}
+    key = "FLASH_SETTING_" + setting.id.upper()
+    env[key] = str(settings_values(extension).get(setting.id) or "")
+    env["FLASH_EXTENSION_DIR"] = str(extension.path)
+    try:
+        result = subprocess.run(  # nosec B603 -- installed extension program
+            argv(extension, setting.choices_run), input=b"",
+            capture_output=True, timeout=10, check=False,
+            env=env, cwd=extension.path)
+        if result.returncode or len(result.stdout) > 65536:
+            raise ValueError
+        raw = json.loads(result.stdout)
+        if not isinstance(raw, list) or len(raw) > 128:
+            raise ValueError
+        choices, seen = [], set()
+        for item in raw:
+            if not isinstance(item, dict) or set(item) != {"value", "label"}:
+                raise ValueError
+            value, label = item["value"], item["label"]
+            if (not isinstance(value, str) or not isinstance(label, str)
+                    or setting.check(value) != value
+                    or not label.strip() or len(label) > 160
+                    or any(ord(c) < 32 or ord(c) == 127 for c in value + label)
+                    or value in seen):
+                raise ValueError
+            seen.add(value)
+            choices.append({"value": value, "label": label})
+        return choices
+    except (OSError, ValueError, subprocess.TimeoutExpired, ExtensionError):
+        # The selector only accepts exact display metadata, never the
+        # script's raw stdout or stderr (which could include credentials).
+        raise ExtensionError("Couldn't read the saved choices. Try again.") from None
 
 
 def set_setting(extension: Extension, setting_id: str,
@@ -2985,6 +3044,8 @@ def asks(extension: Extension) -> set[str]:
                      ("network", extension.network)):
         if on:
             wants.add(flag)
+    wants |= {f"setting-choices:{s.id}" for s in extension.settings
+              if s.choices_run}
     return wants
 
 

@@ -116,3 +116,55 @@ def test_panel_shows_links_from_the_press():
     assert said["links"] == [LINK]
     assert said["shown"] is True
     assert LINK in said["log"]
+
+
+@pytest.mark.parametrize("code,pressed,connected", [
+    (0, True, True),
+    (1, True, False),
+    (0, False, False),
+])
+def test_signin_only_animates_after_successful_press(code, pressed, connected):
+    said = run(f"""
+      const wrap = extensionButton({{ name: "claude" }},
+        {{ id: "plan_login", label: "Claude Plan", button: "Connect", help: "" }});
+      await new Promise((r) => setTimeout(r, 0));
+      pressState = {{ running: false, code: {code}, output: "", links: [] }};
+      if ({json.dumps(pressed)}) await wrap.querySelector("button").click();
+      await new Promise((r) => setTimeout(r, 5));
+      const badge = wrap.querySelector(".ext-signin-success");
+      console.log(JSON.stringify({{ connected: badge?.textContent === "Connected",
+        live: badge?.getAttribute("role") || null }}));
+    """)
+    assert said == {"connected": connected,
+                    "live": "status" if connected else None}
+
+
+def test_signin_waits_for_account_setting_to_save():
+    said = run("""
+      let saved;
+      const setting = new Promise(resolve => { saved = resolve; });
+      const wrap = extensionButton({ name: "claude" },
+        { id: "plan_login", label: "Claude Plan", help: "" }, () => setting);
+      const pressing = wrap.querySelector("button").click();
+      const before = said.commands.filter(c => c.name === "extension-press").length;
+      saved(true);
+      await pressing;
+      console.log(JSON.stringify({ before,
+        after: said.commands.filter(c => c.name === "extension-press").length }));
+    """)
+    assert said == {"before": 0, "after": 1}
+
+
+def test_github_displays_a_copyable_device_code_only_while_waiting():
+    said = run(r"""
+      const link = "https://github.com/login/device";
+      pressState = {running: true, code: null, output: "One-time code: ABCD-1234\n", links: [link]};
+      const wrap = extensionButton({name: "ghc"}, {id: "login", label: "Connect"});
+      const other = extensionButton({name: "other"}, {id: "login", label: "Connect"});
+      await new Promise((r) => setTimeout(r, 0));
+      const code = wrap.querySelector(".ext-device-code");
+      console.log(JSON.stringify({ text: code.querySelector("code")?.textContent,
+        copy: code.querySelector("button")?.textContent,
+        other: other.querySelector(".ext-device-code").hidden }));
+    """)
+    assert said == {"text": "ABCD-1234", "copy": "Copy code", "other": True}

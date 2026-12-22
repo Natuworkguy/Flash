@@ -1438,6 +1438,35 @@ body.course-open { overflow: hidden; }
 .doctor-list .doctor-summary[hidden] { display: none; }
 /* Settings, Health check, in the Mac app: what macOS lets Flash.app do, and asking for the rest. */
 .ext-button-wrap { display: flex; flex-direction: column; gap: 8px; }
+.ext-advanced { margin-top: 8px; }
+.ext-advanced summary { cursor: pointer; padding: 12px; font-weight: 650; }
+.ext-advanced[open] summary { margin-bottom: 6px; }
+.ext-device-code { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; padding: 10px 12px; background: var(--code-bg, rgba(127,127,127,.1)); border-radius: 10px; font-size: 12px; }
+.ext-device-code[hidden] { display: none; }
+.ext-device-code code { font-size: 16px; font-weight: 650; letter-spacing: .08em; user-select: all; }
+.ext-signin-success {
+  display: inline-flex; align-items: center; align-self: flex-end; gap: 8px;
+  color: var(--text); font-size: 12px; font-weight: 650; margin: 0 10px 2px;
+}
+.ext-signin-success .seal {
+  width: 25px; height: 25px; border-radius: 50%; display: grid; place-items: center;
+  background: color-mix(in srgb, #36c990 22%, transparent); color: #36c990;
+  animation: ext-signin-glow .85s cubic-bezier(.18,.8,.2,1) both;
+}
+.ext-signin-success svg { width: 15px; height: 15px; }
+.ext-signin-success path {
+  stroke-dasharray: 25; stroke-dashoffset: 0;
+  animation: ext-signin-draw .42s .16s ease-out both;
+}
+@keyframes ext-signin-glow {
+  0% { transform: scale(.65); opacity: .4; box-shadow: 0 0 0 0 #36c99088; }
+  45% { transform: scale(1.18); opacity: 1; }
+  100% { transform: scale(1); opacity: 1; box-shadow: 0 0 0 13px #36c99000; }
+}
+@keyframes ext-signin-draw { from { stroke-dashoffset: 25; } to { stroke-dashoffset: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .ext-signin-success .seal, .ext-signin-success path { animation: none; }
+}
 .ext-button-log { margin: 0 0 8px; padding: 10px 12px; max-height: 220px; overflow: auto; white-space: pre-wrap; word-break: break-word; font-size: 12px; line-height: 1.45; border-radius: 10px; background: var(--code-bg, rgba(127,127,127,.1)); user-select: text; -webkit-user-select: text; cursor: text; }
 .ext-links { display: flex; flex-direction: column; gap: 10px; margin: 0 0 8px; }
 .ext-link { display: flex; flex-direction: column; gap: 10px; padding: 12px; border: 1px solid var(--border); border-radius: 10px; }
@@ -18656,6 +18685,7 @@ async function drawExtensions(body) {
         panel.classList.toggle("open", shown);
         panel.inert = !shown;
         open.setAttribute("aria-expanded", shown);
+        if (shown) panel.refreshChoices?.();
       };
       row.appendChild(open);
     }
@@ -18719,15 +18749,51 @@ function drawShared(body, shared) {
 function extensionPanel(ext) {
   const shell = el("div", "ext-settings", `<div class="clip"><div class="rows"></div></div>`);
   const panel = shell.querySelector(".rows");
-  const save = async (id, value, undo) => {
-    try {
-      ext.values = (await command("extension-setting", ext.name, null, { id, value })).values;
-      toast(`Saved for ${ext.name}`);
-    } catch (error) { undo(); showFailure(error); }
+  const refreshers = [], ready = [];
+  let pending = Promise.resolve(true), generation = 0;
+  shell.refreshChoices = () => {
+    if (shell.isConnected && !shell.inert) refreshers.forEach(fn => fn());
+  };
+  const save = (id, value, undo) => {
+    ++generation;
+    // An account edit must finish before a following Log in click. Queue
+    // settings writes rather than letting two requests race.
+    pending = pending.then(async () => {
+      try {
+        ext.values = (await command("extension-setting", ext.name, null, { id, value })).values;
+        toast(`Saved for ${ext.name}`);
+        shell.refreshChoices();
+        return true;
+      } catch (error) { undo(); showFailure(error); return false; }
+    });
+    return pending;
+  };
+  let advanced = null;
+  const advancedPanel = () => {
+    if (!advanced) {
+      const section = el("details", "ext-advanced", '<summary>Advanced settings</summary><div class="rows"></div>');
+      panel.appendChild(section);
+      advanced = section.querySelector(".rows");
+    }
+    return advanced;
   };
   for (const s of ext.settings) {
     if (s.hidden) continue;  // kept by the extension's own page
-    if (s.type === "button") { panel.appendChild(extensionButton(ext, s)); continue; }
+    const rows = s.advanced ? advancedPanel() : panel;
+    if (s.type === "button") {
+      rows.appendChild(extensionButton(ext, s, async () => {
+        const saved = await pending;
+        return saved && ready.every(fn => fn());
+      }, shell.refreshChoices));
+      continue;
+    }
+    if (s.dynamic_choices) {
+      const field = extensionChoices(ext, s, save, () => generation);
+      refreshers.push(field.refresh);
+      ready.push(field.ready);
+      rows.appendChild(field.row);
+      continue;
+    }
     const value = ext.values[s.id];
     if (s.type === "switch") {
       const row = el("button", "setting-row", `<span class="what"><b></b><span></span></span><span class="switch" aria-hidden="true"></span>`);
@@ -18741,7 +18807,7 @@ function extensionPanel(ext) {
         row.setAttribute("aria-checked", on);
         save(s.id, on, () => row.setAttribute("aria-checked", !on));
       };
-      panel.appendChild(row);
+      rows.appendChild(row);
       continue;
     }
     const row = el("div", "setting-row static", `<span class="what"><b></b><span></span></span><span class="side"></span>`);
@@ -18781,7 +18847,7 @@ function extensionPanel(ext) {
       clear.onclick = async () => { await save(s.id, "", () => {}); mark(); };
       control.setAttribute("aria-label", s.label);
       row.querySelector(".side").append(pick.chip, control, pick.select, clear);
-      panel.appendChild(row);
+      rows.appendChild(row);
       continue;
     } else {
       control = el("input");
@@ -18810,10 +18876,104 @@ function extensionPanel(ext) {
       pick.changed();
       row.querySelector(".side").append(pick.chip, pick.select);
     }
-    panel.appendChild(row);
+    rows.appendChild(row);
   }
   for (const t of ext.tool_permissions || []) panel.appendChild(toolPermissionRow(ext, t));
   return shell;
+}
+
+// A saved account/connection list from an extension. Labels are text,
+// never HTML or credentials. A missing account stays selected as missing;
+// it must not silently switch to another login.
+function extensionChoices(ext, setting, save, generation) {
+  const row = el("div", "setting-row static", '<span class="what"><b></b><span></span></span><span class="side"></span>');
+  row.querySelector("b").textContent = setting.label;
+  row.querySelector(".what span").textContent = setting.help;
+  const side = row.querySelector(".side");
+  const picker = el("select"), typed = el("input"), retry = el("button", "btn small", "Refresh");
+  retry.type = "button";
+  picker.setAttribute("aria-label", setting.label);
+  typed.type = "text"; typed.spellcheck = false; typed.autocomplete = "off";
+  typed.setAttribute("aria-label", `New ${setting.label.toLowerCase()} name`);
+  const note = el("span", "settings-sub");
+  note.setAttribute("role", "status");
+  side.append(picker, typed, retry, note);
+  let items = [], revision = 0, editing = false, draftName = "", value = String(ext.values[setting.id] ?? "");
+  function option(label, token, unavailable = false) {
+    const item = el("option");
+    item.textContent = label; item.value = token; item.disabled = unavailable;
+    picker.appendChild(item);
+  }
+  function paint() {
+    picker.replaceChildren();
+    const found = items.findIndex(x => x.value === value);
+    items.forEach((x, i) => option(x.label, String(i)));
+    if (found < 0 && !editing)
+      option(value ? `Saved: ${value} (not listed)` : "No account selected", "missing", true);
+    if (setting.choices_custom) option("Add another account…", "new");
+    picker.value = editing ? "new" : found < 0 ? "missing" : String(found);
+    typed.hidden = !editing;
+    if (document.activeElement !== typed) typed.value = editing ? draftName : value;
+  }
+  async function refresh() {
+    const local = ++revision, started = generation();
+    retry.disabled = true;
+    try {
+      const answer = await command("extension-choices", ext.name, null, { id: setting.id });
+      if (!row.isConnected || local !== revision || started !== generation()) return;
+      items = Array.isArray(answer.choices) ? answer.choices : [];
+      if (!editing) {
+        value = String(answer.value ?? ext.values[setting.id] ?? "");
+        ext.values[setting.id] = value;
+      }
+      note.textContent = "";
+      // A new name is still editable until login has actually saved it.
+      if (editing && draftName.trim() === value && value
+          && items.some(x => x.value === value) && document.activeElement !== typed)
+        editing = false;
+      paint();
+    } catch (_) {
+      if (local !== revision || !row.isConnected) return;
+      note.textContent = "Couldn't load saved accounts.";
+      if (setting.choices_custom && !items.length) { editing = true; paint(); }
+    } finally { if (local === revision) retry.disabled = false; }
+  }
+  async function change(next) {
+    const before = value; value = next;
+    const ok = await save(setting.id, next, () => { value = before; paint(); });
+    if (ok) {
+      value = String(ext.values[setting.id] ?? next);
+      if (editing) draftName = value;
+    }
+    paint();
+  }
+  picker.onchange = () => {
+    if (picker.value === "new") {
+      editing = true; draftName = ""; paint(); typed.value = ""; typed.focus(); return;
+    }
+    const found = items[Number(picker.value)];
+    if (!found) return;
+    editing = false; change(found.value);
+  };
+  typed.oninput = () => { draftName = typed.value; };
+  typed.onchange = () => {
+    const name = typed.value.trim();
+    if (name) change(name);
+    else note.textContent = "Enter a name or choose a saved account.";
+  };
+  typed.onkeydown = (event) => {
+    if (event.key === "Enter") { event.preventDefault(); typed.blur(); }
+  };
+  retry.onclick = refresh;
+  paint();
+  return {row, refresh, ready: () => {
+    if (editing && !typed.value.trim()) {
+      note.textContent = "Enter a name for this account first.";
+      typed.focus();
+      return false;
+    }
+    return true;
+  }};
 }
 
 // How much each of an extension's tools asks first: as the extension says, or
@@ -18861,7 +19021,7 @@ function toolPermissionRow(ext, tool) {
 // Copy. When the press asked for a sign-in and the browser did not come
 // forward on its own (this page still in front a moment later), Flash
 // opens the link itself.
-function extensionButton(ext, s) {
+function extensionButton(ext, s, beforePress = () => Promise.resolve(true), afterPress = () => {}) {
   const row = el("div", "setting-row static ext-button", `<span class="what"><b></b><span></span></span><span class="side"></span>`);
   row.querySelector("b").textContent = s.label;
   row.querySelector(".what span").textContent = s.help;
@@ -18874,7 +19034,10 @@ function extensionButton(ext, s) {
   const links = el("div", "ext-links");
   links.hidden = true;
   const wrap = el("div", "ext-button-wrap");
-  wrap.append(row, log, links);
+  const codeCard = el("div", "ext-device-code");
+  codeCard.hidden = true;
+  wrap.append(row, codeCard, links, log);
+  let connected = null, shownCode = "";
   let shownOutput = null, shownLinks = "";
   const opened = new Set();
   const show = (state) => {
@@ -18892,6 +19055,23 @@ function extensionButton(ext, s) {
       links.textContent = "";
       links.hidden = !found.length;
       for (const link of found) links.appendChild(extensionLink(link));
+    }
+    const deviceCode = ext.name === "ghc" && s.id === "login" && state.running
+      && found.includes("https://github.com/login/device")
+      ? (state.output || "").match(/^One-time code: ([A-Z0-9]{4}-[A-Z0-9]{4})$/m)?.[1] || "" : "";
+    if (deviceCode !== shownCode) {
+      shownCode = deviceCode;
+      codeCard.textContent = "";
+      codeCard.hidden = !deviceCode;
+      if (deviceCode) {
+        const label = el("span", "", "GitHub one-time code");
+        const code = el("code", "", "");
+        code.textContent = deviceCode;
+        const copy = el("button", "btn small", "Copy code");
+        copy.type = "button";
+        copy.onclick = () => copyLink(deviceCode, "Code");
+        codeCard.append(label, code, copy);
+      }
     }
     go.disabled = !!state.running;
     go.textContent = state.running ? "Running\u2026" : (s.button || s.label);
@@ -18916,7 +19096,13 @@ function extensionButton(ext, s) {
       delete wrap.dataset.pressed;
       toast(state.code === 0 ? `${s.button || s.label}: done` : `${s.button || s.label} ended with code ${state.code}`);
       if (state.code === 0) {
+        if (s.id === "login" || s.id.endsWith("_login")) {
+          connected = el("div", "ext-signin-success", '<span class="seal" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.7" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></span><span>Connected</span>');
+          connected.setAttribute("role", "status");
+          row.after(connected);
+        }
         // Signed in: the models, status lines and the rest it gives.
+        afterPress();
         refreshLite();
         try { info.extension_status = (await command("ext-status", "", null)).status; renderExtStatus(); } catch { /* next time */ }
       }
@@ -18924,10 +19110,17 @@ function extensionButton(ext, s) {
   };
   go.onclick = async () => {
     go.disabled = true;
+    if (!await beforePress()) { go.disabled = false; return; }
+    if (connected) { connected.remove(); connected = null; }
     wrap.dataset.pressed = "1";
     opened.clear();
     try { show(await command("extension-press", ext.name, null, { id: s.id })); }
-    catch (error) { go.disabled = false; showFailure(error); return; }
+    catch (error) {
+      delete wrap.dataset.pressed;
+      go.disabled = false;
+      showFailure(error);
+      return;
+    }
     follow();
   };
   follow();
@@ -18956,8 +19149,8 @@ function openOutside(link, quiet) {
   return false;
 }
 
-async function copyLink(link) {
-  try { await navigator.clipboard.writeText(link); toast("Link copied"); return; } catch { /* below */ }
+async function copyLink(link, kind = "Link") {
+  try { await navigator.clipboard.writeText(link); toast(`${kind} copied`); return; } catch { /* below */ }
   // No clipboard for the page (an address that isn't secure): the old way.
   const box = document.body.appendChild(el("textarea", "copy-fallback"));
   box.value = link;
@@ -18965,7 +19158,7 @@ async function copyLink(link) {
   let ok = false;
   try { ok = document.execCommand("copy"); } catch { ok = false; }
   box.remove();
-  toast(ok ? "Link copied" : "Could not copy. Select the link and copy it instead.");
+  toast(ok ? `${kind} copied` : `Could not copy. Select the ${kind.toLowerCase()} and copy it instead.`);
 }
 
 // One link a button's program printed: the whole of it as text that can

@@ -353,6 +353,17 @@ lists them and `/extension set <name> <setting> <value>` changes one.
 | `button`, `run`, `timeout` | A button's words, the program it runs, and how long it may take (default and maximum 600 seconds). |
 | `secret` | `true` for a text setting that is a secret, such as an API key. It shows as bullets in the panel, with a Clear button, and is never sent back to the page or printed in the terminal, only whether it is set. Its file can only be read by you. |
 
+For account selectors whose choices come from a locally installed tool or
+saved profiles, add `"choices_run": ["python", "./list_accounts.py"]` to a
+visible, non-secret **text** setting. The program prints a JSON array such
+as `[{"value":"","label":"Default account"},{"value":"work","label":"Work"}]`.
+Flash reads it when the settings panel opens and refreshes it after a
+setting change or a button finishes. Only emit display metadata, never
+credentials. Set `"choices_custom": true` to allow typing another profile
+name; existing Flash versions still show a normal text field. If a saved
+account disappears, Flash does not select another one. The provider must
+validate selected credentials before use.
+
 A button holds no value. Pressing it runs its program in the background,
 handed the other settings as usual, and the panel shows what it prints
 as it goes; `/extension press <name> <id>` runs it in the terminal
@@ -1388,3 +1399,7 @@ already shown too.
 
 A script and a panel run as part of the page, with everything it can
 do, so the install preview says plainly when an extension has one.
+
+Use `"advanced": true` on an extension setting to put it in the collapsed
+Advanced settings section. A composer-only setting can declare
+`"hidden": true` and still back a prompt-bar dropdown.
