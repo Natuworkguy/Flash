@@ -20,7 +20,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Optional
 
-from . import githubget, macapp
+from . import githubget, macapp, netenv
 from .version import (
     INSTALL_SCRIPT_PS1_URL,
     INSTALL_SCRIPT_URL,
@@ -583,6 +583,7 @@ def _failed(what: str, code: int, output: str) -> str:
 def _stream(
     command: list[str],
     on_output: Optional[Callable[[str], None]] = None,
+    env: Optional[dict] = None,
 ) -> tuple[int, str]:
     """Run `command`, handing each line it prints to `on_output`.
 
@@ -605,7 +606,7 @@ def _stream(
         # default encoding will not decode.
         encoding="utf-8",
         errors="replace",
-        env=_child_env(),
+        env=env or _child_env(),
     ) as running:
         for raw in running.stdout or ():
             line = raw.rstrip()
@@ -827,6 +828,19 @@ def perform_update(
                 if not code or not macapp.github_dns_failed(output):
                     break
         commit = ""
+        terminal = (netenv.like_terminal(_child_env())
+                    if code and githubget.git_lookup_failed(output)
+                    else None)
+        if terminal is not None:
+            # Flash.app has none of what the login shell sets up (a
+            # proxy, say), which is why the same clone works in Terminal.
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+            tmp_dir = tempfile.mkdtemp(prefix="flash-update-")
+            if on_output is not None:
+                on_output("GitHub lookup failed. Retrying with your "
+                          "shell's network settings.")
+            code, output = _stream(["git", *clone, tmp_dir], on_output,
+                                   env=terminal)
         if code and githubget.git_lookup_failed(output):
             # git could not find GitHub at all, as when Flash.app starts
             # it, while Flash itself is online: the same branch comes
@@ -842,7 +856,8 @@ def perform_update(
                 code = 0
             except githubget.DownloadError as exc:
                 commit = ""
-                output += f"\nFlash's own download failed too: {exc}."
+                output += (f"\nFlash's own download failed too: {exc}. "
+                           + netenv.report())
         if code:
             message = _failed("Could not download the update", code, output)
             if macapp.inside() and macapp.github_dns_failed(output):

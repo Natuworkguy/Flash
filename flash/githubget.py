@@ -22,7 +22,6 @@ import tempfile
 import urllib.error
 import urllib.request
 from pathlib import Path, PurePosixPath
-from typing import Optional
 
 API = "https://api.github.com/repos"
 # Hosts an archive may come from: GitHub's API answers with a redirect to
@@ -73,7 +72,15 @@ class _GitHubOnly(urllib.request.HTTPRedirectHandler):
 def _open(url: str, accept: str):
     request = urllib.request.Request(  # nosec B310 -- https to GitHub only
         url, headers={"Accept": accept, "User-Agent": USER_AGENT})
-    opener = urllib.request.build_opener(_GitHubOnly)
+    from . import netenv
+
+    # The proxies a terminal would use (Flash's own, the login shell's,
+    # else the Mac's), since Flash.app has none of the shell's.
+    found = netenv.proxies()
+    handlers = [_GitHubOnly()]
+    if found:
+        handlers.append(urllib.request.ProxyHandler(found))
+    opener = urllib.request.build_opener(*handlers)
     return opener.open(request, timeout=TIMEOUT_SECONDS)
 
 

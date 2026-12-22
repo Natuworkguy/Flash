@@ -2741,6 +2741,20 @@ def _git(args: list[str]) -> subprocess.CompletedProcess:
                     continue
                 if not _github_dns_failure(result):
                     return result
+        if (_github_dns_failure(result)
+                and any(arg.startswith("https://github.com/")
+                        for arg in args)):
+            from . import netenv
+
+            # What the login shell sets up (a proxy, say), which Flash.app
+            # lacks and Terminal has.
+            terminal = netenv.like_terminal(env)
+            remaining = CLONE_TIMEOUT_SECONDS - (time.monotonic() - started)
+            if terminal is not None and remaining > 0:
+                env = terminal
+                retry = run(git, remaining)
+                if not _github_dns_failure(retry):
+                    return retry
         return result
     except subprocess.TimeoutExpired:
         raise ExtensionError(
@@ -2904,7 +2918,9 @@ def _over_https(result: subprocess.CompletedProcess, repo: str, ref: str,
         return True
     except githubget.DownloadError as exc:
         _remove_tree(checkout)
-        note = f"\nFlash's own download failed too: {exc}."
+        from . import netenv
+
+        note = f"\nFlash's own download failed too: {exc}. {netenv.report()}"
         if result.stderr:
             result.stderr += note
         else:

@@ -246,3 +246,127 @@ def test_an_extension_failing_both_ways_says_both(monkeypatch):
         extensions.fetch("github@o/r")
     # The last line said is Flash's own download's.
     assert "Flash's own download failed too" in str(failed.value)
+
+
+# --- what Terminal has and Flash.app lacks: the login shell's settings ---
+
+from flash import netenv  # noqa: E402  pylint: disable=wrong-import-position
+
+PROXY = "http://127.0.0.1:7890"
+# The real ones, before conftest stands in for them.
+REAL_READ_SHELL = netenv._read_shell  # pylint: disable=protected-access
+REAL_OPEN = githubget._open  # pylint: disable=protected-access
+
+
+@pytest.fixture(autouse=True)
+def _no_proxy_of_this_machines(monkeypatch):
+    for name in netenv.NAMES:
+        monkeypatch.delenv(name, raising=False)
+
+
+def test_the_login_shell_is_read_for_its_network_settings(monkeypatch,
+                                                          tmp_path):
+    fake = tmp_path / "fakesh"
+    # A shell whose rc prints noise, then runs what it is asked to.
+    fake.write_text("#!/bin/sh\necho 'welcome back'\n"
+                    f"export HTTPS_PROXY={PROXY}\nexport UNRELATED=1\n"
+                    'shift 3\nexec /bin/sh -c "$1"\n')
+    fake.chmod(0o755)
+    monkeypatch.setenv("SHELL", str(fake))
+    monkeypatch.delenv("HTTPS_PROXY", raising=False)
+    monkeypatch.setattr(netenv, "_read_shell", REAL_READ_SHELL)
+    assert netenv.from_shell() == {"HTTPS_PROXY": PROXY}
+
+
+def test_terminal_settings_are_added_only_where_missing(monkeypatch):
+    monkeypatch.setattr(netenv, "_shell_cache", {"HTTPS_PROXY": PROXY})
+    env = netenv.like_terminal({"PATH": "/bin"})
+    assert env == {"PATH": "/bin", "HTTPS_PROXY": PROXY}
+    assert netenv.like_terminal({"HTTPS_PROXY": PROXY}) is None
+    monkeypatch.setattr(netenv, "_shell_cache", {})
+    assert netenv.like_terminal({"PATH": "/bin"}) is None
+
+
+def test_the_macs_own_proxy_is_used_when_the_shell_has_none(monkeypatch):
+    monkeypatch.setattr(netenv, "_shell_cache", {})
+    monkeypatch.setattr(netenv.sys, "platform", "darwin")
+    monkeypatch.setattr(netenv.urllib.request, "getproxies_macosx_sysconf",
+                        lambda: {"https": PROXY}, raising=False)
+    env = netenv.like_terminal({"PATH": "/bin"})
+    assert env["HTTPS_PROXY"] == env["https_proxy"] == PROXY
+    assert netenv.proxies({}) == {"https": PROXY}
+
+
+def test_flash_update_retries_with_the_shells_proxy(monkeypatch):
+    monkeypatch.setattr(updater.macapp, "inside", lambda: True)
+    monkeypatch.setattr(netenv, "_shell_cache", {"HTTPS_PROXY": PROXY})
+    _fake_update(monkeypatch, LOOKUP)
+    clones = []
+
+    def stream(cmd, _output=None, env=None):
+        if cmd[1] == "clone":
+            clones.append(env)
+            if env and env.get("HTTPS_PROXY") == PROXY:
+                return 0, ""
+            return 128, LOOKUP
+        return 0, ""
+
+    monkeypatch.setattr(updater, "_stream", stream)
+    monkeypatch.setattr(updater, "_cloned_commit", lambda _: "c" * 40)
+    ok, message = updater.perform_update(branch="dev")
+    assert ok, message
+    assert len(clones) == 2 and clones[0] is None
+    assert clones[1]["HTTPS_PROXY"] == PROXY
+
+
+def test_github_extensions_retry_with_the_shells_proxy(monkeypatch):
+    from flash import macapp
+
+    monkeypatch.setattr(macapp, "alternate_git", lambda _: iter(()))
+    monkeypatch.setattr(netenv, "_shell_cache", {"HTTPS_PROXY": PROXY})
+    seen = []
+
+    def run(args, **kwargs):
+        seen.append(kwargs["env"].get("HTTPS_PROXY"))
+        if kwargs["env"].get("HTTPS_PROXY") == PROXY:
+            (__import__("pathlib").Path(args[-1])).mkdir(parents=True)
+            (__import__("pathlib").Path(args[-1]) / "prompt.md").write_text(
+                "hi")
+            return subprocess.CompletedProcess(args, 0, "", "")
+        return subprocess.CompletedProcess(
+            args, 128, "", "fatal: Could not resolve host: github.com")
+
+    monkeypatch.setattr(extensions.subprocess, "run", run)
+    checkout = extensions.fetch("github@o/r")
+    try:
+        assert (checkout / "prompt.md").read_text() == "hi"
+        assert seen == [None, PROXY]
+    finally:
+        extensions.discard(checkout)
+
+
+def test_the_download_goes_through_the_proxy_a_terminal_would_use(
+        monkeypatch):
+    monkeypatch.setattr(netenv, "_shell_cache", {"HTTPS_PROXY": PROXY})
+    built = []
+    real = githubget.urllib.request.build_opener
+
+    def build(*handlers):
+        built.extend(handlers)
+        return real(*handlers)
+
+    monkeypatch.setattr(githubget.urllib.request, "build_opener", build)
+
+    class Refused(Exception):
+        pass
+
+    def no_network(*_a, **_k):
+        raise Refused
+
+    monkeypatch.setattr(githubget.urllib.request.OpenerDirector, "open",
+                        no_network)
+    with pytest.raises(Refused):
+        REAL_OPEN("https://api.github.com/x", "a")
+    proxied = [h for h in built
+               if isinstance(h, githubget.urllib.request.ProxyHandler)]
+    assert proxied and proxied[0].proxies == {"https": PROXY}

@@ -83,6 +83,11 @@ def no_store_or_branch_reads(monkeypatch, tmp_path_factory):
         raise OSError("offline in tests")
 
     monkeypatch.setattr(githubget, "_open", no_archive)
+    # Nor run the developer's own login shell for its network settings.
+    from flash import netenv  # pylint: disable=import-outside-toplevel
+
+    monkeypatch.setattr(netenv, "_read_shell", dict)
+    monkeypatch.setattr(netenv, "_shell_cache", None)
 
 
 @pytest.fixture(autouse=True)
