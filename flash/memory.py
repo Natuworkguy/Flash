@@ -423,6 +423,49 @@ def current_project() -> str:
     return getattr(_in_project, "id", "")
 
 
+def merge_into(source: Path, target: Path) -> int:
+    """Move every entry kept at SOURCE into TARGET, after what TARGET
+    has, with when each was added and how often it was recalled. One
+    both have is kept once, with the history of both. SOURCE is gone
+    after. How many entries TARGET gained."""
+
+    moved = list_memory(source)
+    if not moved:
+        for gone in (source, _meta_file(source)):
+            gone.unlink(missing_ok=True)
+        return 0
+    kept = list_memory(target)
+    their_meta, our_meta = _meta(source), _meta(target)
+    known = {_key(entry) for entry in kept}
+    added = 0
+    for entry in moved:
+        key = _key(entry)
+        theirs = their_meta.get(key)
+        if key not in known:
+            kept.append(entry)
+            known.add(key)
+            added += 1
+            if theirs:
+                our_meta[key] = theirs
+        elif theirs:
+            ours = our_meta.get(key) or {}
+            our_meta[key] = {
+                "added": min(float(ours.get("added") or theirs.get("added")
+                                   or time.time()),
+                             float(theirs.get("added") or time.time())),
+                "recalled": int(ours.get("recalled") or 0)
+                + int(theirs.get("recalled") or 0),
+                "last": max(float(ours.get("last") or 0),
+                            float(theirs.get("last") or 0)),
+            }
+    # Written before the old one goes, so a crash between leaves both.
+    _write(target, kept)
+    _save_meta(target, our_meta)
+    for gone in (source, _meta_file(source)):
+        gone.unlink(missing_ok=True)
+    return added
+
+
 # --- A folder's memory, for the terminal ------------------------------------
 #
 # The terminal works in a folder, not in one of the web page's projects. A

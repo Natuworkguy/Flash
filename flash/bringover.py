@@ -1302,6 +1302,21 @@ def _keep_ledger(data: dict) -> None:
     os.replace(temp, path)
 
 
+def move_project(source: str, target: str) -> None:
+    """What was brought over as project SOURCE now lives in TARGET, as
+    when SOURCE is merged into TARGET: bringing the same export over
+    again adds it there, not as SOURCE made anew."""
+
+    if not source or not target or source == target:
+        return
+    ledger = _ledger()
+    if source not in ledger["projects"].values():
+        return
+    ledger["projects"] = {key: target if made == source else made
+                          for key, made in ledger["projects"].items()}
+    _keep_ledger(ledger)
+
+
 _UNSAFE = re.compile(r"[^\w .,()+-]+")
 
 

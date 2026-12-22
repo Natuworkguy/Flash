@@ -1254,6 +1254,94 @@ def set_chat_projects(session: "Session", chat: Chat, ids: Any) -> dict:
     return {"project": chat.project, "projects": chat.projects()}
 
 
+def _changeable(found: "workspace.Project") -> bool:
+    """Whether whoever this thread works for may change project FOUND:
+    their own, or a shared one when they are an admin."""
+
+    mine = (found.owner or people.OWNER) == (people.current() or people.OWNER)
+    return mine or (found.shared and people.is_admin())
+
+
+def merge_projects(session: "Session", source: "workspace.Project",
+                   into: str, preview: bool = False) -> dict:
+    """Merge project SOURCE into the project INTO names, so it is one
+    project: SOURCE's chats, sparks, teams and scheduled tasks are in it
+    after, with SOURCE's folders, instructions and memory, and SOURCE is
+    no longer listed. Nothing is deleted: no chat, no file, no folder.
+    PREVIEW only says what would move. Raises ValueError for a merge
+    that cannot be made, before anything changes."""
+
+    target = _project(into)
+    if target is None:
+        raise ValueError("Pick the project to merge it into.")
+    if not _changeable(target):
+        raise ValueError("Only the person who made that project can "
+                         "merge into it.")
+    try:
+        merged = workspace.merged_project(source.id, target.id)
+    except workspace.WorkspaceError as exc:
+        raise ValueError(str(exc)) from None
+
+    with people.acting(None):
+        moving = [c for c in session.chats.values()
+                  if source.id in c.projects()]
+    their_sparks = [s for s in sparks.all_sparks()
+                    if source.id in (s.project, *s.more_projects)]
+    from . import workbench  # deferred: the page's tasks, not every turn
+
+    their_tasks = [t for t in workbench.tasks()
+                   if t.get("project") == source.id]
+    try:
+        remembered = len(memory.list_memory(memory.project_path(source.id)))
+    except ValueError:
+        remembered = 0
+    said = {
+        "from": {"id": source.id, "name": source.name},
+        "into": {"id": target.id, "name": target.name},
+        "chats": sum(1 for c in moving if c.log),
+        "sparks": len(their_sparks),
+        "tasks": len(their_tasks),
+        "memories": remembered,
+        "folders": merged.folders,
+        "instructions": merged.instructions != target.instructions,
+        # A team member could see SOURCE and cannot see TARGET.
+        "private_now": source.shared and not target.shared,
+    }
+    if preview:
+        return said
+
+    # Everything that names SOURCE moves first, while both are listed:
+    # a merge stopped halfway leaves SOURCE there, smaller, never a chat
+    # in a project that is gone.
+    for chat in moving:
+        now: list[str] = []
+        for project_id in chat.projects():
+            project_id = target.id if project_id == source.id else project_id
+            if project_id not in now:
+                now.append(project_id)
+        # A worktree stays: it was made from a folder TARGET takes in now.
+        chat.project, chat.also = now[0], now[1:]
+        # Not session.save: moved is not changed, and the list keeps
+        # its order.
+        if chat.log and not chat.incognito:
+            workspace.save_chat(chat.saved())
+    sparks.move_project(source.id, target.id)
+    workbench.move_project(source.id, target.id)
+    from . import bringover  # deferred: only an import needs it
+
+    with contextlib.suppress(OSError):
+        bringover.move_project(source.id, target.id)
+    try:
+        made = workspace.merge_projects(source.id, target.id)
+    except workspace.WorkspaceError as exc:
+        raise ValueError(str(exc)) from None
+
+    session.hub.publish({"type": "projects",
+                         "merged": {"from": source.id, "into": target.id}})
+    session.hub.publish({"type": "chats"})
+    return {**said, "project": asdict(made)}
+
+
 def _int(value: Any, default: int = 0) -> int:
     try:
         return int(value)
@@ -10515,7 +10603,8 @@ def command(session: Session, body: dict, browser: str = "") -> dict:
         session.hub.publish({"type": "projects"})
         return asdict(made)
 
-    if name in ("project-update", "project-delete", "project-share"):
+    if name in ("project-update", "project-delete", "project-share",
+                "project-merge"):
         # On a Flash shared by a team: a project there is for this person,
         # theirs to change, or a shared one an admin may change.
         found = _project(arg)
@@ -10526,6 +10615,10 @@ def command(session: Session, body: dict, browser: str = "") -> dict:
         if not mine and not (found.shared and people.is_admin()):
             raise ValueError("Only the person who made that project can "
                              "change it.")
+        if name == "project-merge":
+            return merge_projects(session, found,
+                                  str(body.get("into") or ""),
+                                  preview=arg_on(body.get("preview")))
         if name == "project-share":
             if not mine:
                 raise ValueError("Only the person who made that project "
@@ -11018,7 +11111,8 @@ MEMBER_COMMANDS = {
     "browsers", "sign-out", "page-prefs", "usage", "memory", "profile",
     "profile-save", "memory-preview", "memory-import", "memory-add",
     "memory-edit", "memory-forget", "context", "chat-json", "project-new",
-    "project-update", "project-delete", "project-share", "dirs",
+    "project-update", "project-delete", "project-share", "project-merge",
+    "dirs",
 }
 MEMBER_PREFIXES = ("course",)
 # Asked with nothing more than their name, these only read, for the page

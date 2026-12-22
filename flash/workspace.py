@@ -508,6 +508,70 @@ def delete_project(project_id: str) -> bool:
     return True
 
 
+def merged_project(source_id: str, target_id: str) -> Project:
+    """What TARGET becomes with SOURCE merged into it, saved nowhere:
+    its folders take in SOURCE's main folder and every one it took in,
+    and SOURCE's instructions follow its own under SOURCE's name. Raises
+    WorkspaceError when they cannot be one project, before anything is
+    changed."""
+
+    if source_id == target_id:
+        raise WorkspaceError("pick another project to merge it into")
+    source, target = project(source_id), project(target_id)
+    if source is None or target is None:
+        raise WorkspaceError("no such project")
+
+    # Folders taken as they are kept: one that is gone from this
+    # computer for now (a drive not plugged in) is still not dropped.
+    folders: list[str] = []
+    for folder in [*target.folders, source.path, *source.folders]:
+        if folder and folder != target.path and folder not in folders:
+            folders.append(folder)
+    if len(folders) > MAX_FOLDERS:
+        raise WorkspaceError(
+            f"together they take in {len(folders)} folders besides "
+            f"{Path(target.path).name}, and a project can take in at most "
+            f"{MAX_FOLDERS}: take some out of one of them first"
+        )
+
+    ours, theirs = target.instructions.strip(), source.instructions.strip()
+    if theirs and theirs != ours and theirs not in ours:
+        joined = f"From {source.name}:\n{theirs}"
+        instructions = f"{ours}\n\n{joined}" if ours else joined
+    else:
+        instructions = ours
+    if len(instructions) > MAX_INSTRUCTIONS:
+        raise WorkspaceError(
+            "together their instructions run past "
+            f"{MAX_INSTRUCTIONS} characters, which are sent on every turn: "
+            "shorten one of them first"
+        )
+    return Project(**{**asdict(target), "folders": folders,
+                      "instructions": instructions})
+
+
+def merge_projects(source_id: str, target_id: str) -> Project:
+    """Merge project SOURCE into TARGET: TARGET gets SOURCE's folders and
+    instructions (merged_project) and its memory, and SOURCE is no longer
+    listed. Its folders are not touched. Whatever names SOURCE elsewhere
+    (chats, sparks, tasks) is the caller's to move first. Raises
+    WorkspaceError, changing nothing, when they cannot be one project."""
+
+    from . import memory  # deferred: memory builds on this module
+
+    with _lock:
+        merged = merged_project(source_id, target_id)
+        try:
+            memory.merge_into(memory.project_path(source_id),
+                              memory.project_path(target_id))
+        except ValueError:
+            pass  # an id that cannot name a memory file has none
+        listed = [merged if p.id == target_id else p
+                  for p in projects() if p.id != source_id]
+        _save_projects(listed)
+    return merged
+
+
 def folder_suggestions(typed: str) -> list[str]:
     """Folders that complete TYPED, for the new project form.
 

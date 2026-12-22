@@ -3902,6 +3902,16 @@ button.flow-node:hover { border-color: color-mix(in srgb, var(--c, var(--accent)
 .suggest-row.sel svg { color: var(--accent); }
 .suggest-row.sel .name { color: var(--text); }
 .dialog-buttons .spacer { flex: 1; }
+/* Merging one project into another: which one, then what moves. */
+.merge-targets { display: flex; flex-direction: column; gap: 8px; max-height: 280px; overflow-y: auto; }
+.merge-target { display: flex; flex-direction: column; gap: 2px; width: 100%; padding: 10px 14px; text-align: left; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); transition: border-color 0.2s var(--ease), background 0.2s var(--ease); }
+.merge-target:hover { background: var(--hover); }
+.merge-target.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 7%, var(--surface)); }
+.merge-target b { font-weight: 500; font-size: 14px; }
+.merge-target span { font-size: 12.5px; color: var(--text-3); font-family: var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.merge-what { display: flex; flex-direction: column; gap: 6px; margin: 0 0 14px; }
+.merge-what[hidden] { display: none; }
+.merge-what div { padding: 8px 12px; border-radius: 10px; background: var(--hover); font-size: 13.5px; line-height: 1.45; }
 .btn.danger { color: var(--del); }
 
 .menu .head-row { padding: 8px 10px 4px; font-size: 11.5px; font-weight: 500; color: var(--text-3); }
@@ -23549,7 +23559,7 @@ function projectForm(p) {
     <label class="field"><span>Folder</span><input name="path" class="mono" autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-expanded="false"><small>A folder on the computer Flash runs on. Tab takes a suggestion and shows what is inside it.</small></label>
     <div class="field more-folders"><span>More folders</span><div class="folder-rows"></div><button type="button" class="link-btn add-folder">${icon("plus")}Add a folder</button><small>Optional. Folders the project also takes in, like a backend beside its frontend. Chats start in the folder above and reach these by their full paths.</small></div>
     <label class="field"><span>Instructions</span><textarea name="instructions" rows="4" placeholder="Optional. Conventions, commands to run, what to avoid."></textarea></label>
-    <div class="dialog-buttons">${editing ? '<button type="button" class="btn danger" data-delete>Delete</button><span class="spacer"></span>' : ""}
+    <div class="dialog-buttons">${editing ? '<button type="button" class="btn danger" data-delete>Delete</button>' + (projects.length > 1 ? '<button type="button" class="btn" data-merge>Merge into…</button>' : "") + '<span class="spacer"></span>' : ""}
       <button type="button" class="btn" data-cancel>Cancel</button><button type="submit" class="btn primary">${editing ? "Save" : "Create project"}</button></div>`,
     async (data) => {
       const folders = [...form.querySelectorAll(".folder-rows input")].map((f) => f.value.trim()).filter(Boolean);
@@ -23588,8 +23598,100 @@ function projectForm(p) {
     showProjects();
     toast("Project removed. Its folder and chats are untouched.");
   };
+  if (editing && form.querySelector("[data-merge]")) form.querySelector("[data-merge]").onclick = () => mergeForm(p);
   suggestFolders(form.path);
   if (!editing) { form.label.focus(); }
+}
+
+// Merge project P into another: pick which, see what moves, then merge.
+// Its chats, sparks, scheduled tasks, memory, instructions and folders
+// go to the one picked, and P is no longer listed. Nothing is deleted.
+function mergeForm(p) {
+  const others = projects.filter((x) => x.id !== p.id);
+  const form = openForm(`
+    <h2></h2>
+    <p class="sub">Pick the project it joins. Its chats, sparks, scheduled tasks, memory, instructions and folders move there, and this one is no longer listed. No chat, file or folder is deleted.</p>
+    <div class="field"><span>Merge into</span><div class="merge-targets" role="radiogroup" aria-label="Merge into"></div></div>
+    <div class="merge-what" hidden></div>
+    <div class="dialog-buttons"><button type="button" class="btn" data-cancel>Cancel</button><button type="submit" class="btn primary" disabled>Merge</button></div>`,
+    async () => {
+      if (!picked) return false;
+      const into = others.find((x) => x.id === picked);
+      const done = await command("project-merge", p.id, null, { into: picked });
+      projects = projects.filter((x) => x.id !== p.id);
+      const kept = projects.find((x) => x.id === picked);
+      if (kept && done.project) Object.assign(kept, done.project);
+      closeForm();
+      openProject(picked, "forward");
+      toast(`Merged ${p.name} into ${into ? into.name : "the project"}`);
+      return false;
+    });
+  form.querySelector("h2").textContent = `Merge ${p.name}`;
+  const list = form.querySelector(".merge-targets");
+  const what = form.querySelector(".merge-what");
+  const go = form.querySelector("[type=submit]");
+  let picked = "", asked = 0;
+  const line = (text) => { const row = el("div"); row.textContent = text; return row; };
+  const plural = (n, one) => `${n} ${one}${n === 1 ? "" : "s"}`;
+  const pick = async (target, row) => {
+    picked = target.id;
+    list.querySelectorAll(".merge-target").forEach((r) => { r.classList.toggle("on", r === row); r.setAttribute("aria-checked", r === row ? "true" : "false"); });
+    go.textContent = `Merge into ${target.name}`;
+    go.disabled = true;
+    richText(form.querySelector(".form-error"), "");
+    const mine = ++asked;
+    try {
+      const said = await command("project-merge", p.id, null, { into: target.id, preview: true });
+      if (mine !== asked) return;
+      what.textContent = "";
+      const moves = [plural(said.chats, "chat"), plural(said.sparks, "spark"), plural(said.tasks, "scheduled task"), plural(said.memories, "memory")];
+      what.appendChild(line(`Moves ${moves.slice(0, -1).join(", ")} and ${moves.at(-1)} into ${target.name}.`));
+      what.appendChild(line(`${target.name} keeps its own folder, ${shortPath(target.path)}, and takes in ${shortPath(p.path)}${(p.folders || []).length ? ` and ${plural(p.folders.length, "more folder")}` : ""}. Chats from ${p.name} start in ${shortPath(target.path)} from now on and reach the others by their full paths.`));
+      if (said.instructions) what.appendChild(line(`${p.name}'s instructions are added under ${target.name}'s.`));
+      if (said.private_now) what.appendChild(line(`${p.name} was shared with your team and ${target.name} is not: share ${target.name} for them to see it.`));
+      what.hidden = false;
+      go.disabled = false;
+    } catch (error) {
+      if (mine !== asked) return;
+      what.hidden = true;
+      richText(form.querySelector(".form-error"), error.message || String(error));
+    }
+  };
+  for (const target of others) {
+    const row = el("button", "merge-target", "<b></b><span></span>");
+    row.type = "button";
+    row.setAttribute("role", "radio");
+    row.setAttribute("aria-checked", "false");
+    row.querySelector("b").textContent = target.name;
+    row.querySelector("span").textContent = shortPath(target.path);
+    row.onclick = () => pick(target, row);
+    list.appendChild(row);
+  }
+  form.querySelector("[data-cancel]").onclick = closeForm;
+  list.querySelector(".merge-target")?.focus();
+}
+
+// /merge: the project open now, or the current chat's, or one picked.
+function mergeStart() {
+  if (projects.length < 2) { toast("Merging needs two projects. There is only one so far."); return; }
+  const here = (view === "project" && projectOf(viewProject)) || projectOf(chats.get(current)?.project || "");
+  if (here) { mergeForm(here); return; }
+  const form = openForm(`
+    <h2>Merge projects</h2>
+    <p class="sub">Pick the project to merge into another. You pick which one it joins next.</p>
+    <div class="field"><span>Merge</span><div class="merge-targets" role="list"></div></div>
+    <div class="dialog-buttons"><button type="button" class="btn" data-cancel>Cancel</button></div>`, () => false);
+  const list = form.querySelector(".merge-targets");
+  for (const p of projects) {
+    const row = el("button", "merge-target", "<b></b><span></span>");
+    row.type = "button";
+    row.querySelector("b").textContent = p.name;
+    row.querySelector("span").textContent = shortPath(p.path);
+    row.onclick = () => mergeForm(p);
+    list.appendChild(row);
+  }
+  form.querySelector("[data-cancel]").onclick = closeForm;
+  list.querySelector(".merge-target")?.focus();
 }
 
 function hostForm() {
@@ -33203,6 +33305,7 @@ const ACTIONS = [
   { label: "Search chats", keys: "Alt F", slash: "/search", run: () => openSearch() },
   { label: "Show or hide the file panel", keys: "Alt V", slash: "/file", run: toggleViewer },
   { label: "New project", keys: "", slash: "/project", run: () => projectForm() },
+  { label: "Merge projects", keys: "", slash: "/merge", run: () => mergeStart() },
   { label: "Toggle autonomous mode", keys: "Shift Tab", slash: "/auto", run: toggleAuto },
   { label: "Retry last message", keys: "Alt R", slash: "/retry", run: retry },
   { label: "Edit last message", keys: "Alt E", slash: "/edit", run: () => editLast() },

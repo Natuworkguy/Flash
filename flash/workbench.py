@@ -401,6 +401,22 @@ def task_save(body: dict, task_id: str = "") -> dict:
         return {"task": _with_next(found), **task_list()}
 
 
+def move_project(source: str, target: str) -> int:
+    """Run every scheduled task made for project SOURCE in TARGET
+    instead, as when SOURCE is merged into TARGET. How many moved."""
+
+    if not source or not target or source == target:
+        return 0
+    with _lock:
+        every = tasks()
+        moved = [t for t in every if t.get("project") == source]
+        for task in moved:
+            task["project"] = target
+        if moved:
+            _write("tasks.json", every)
+    return len(moved)
+
+
 def task_delete(task_id: str) -> dict:
     with _lock:
         _write("tasks.json", [t for t in tasks() if t.get("id") != task_id])

@@ -2763,6 +2763,41 @@ def projects_of(spark: Spark) -> list:
     return found
 
 
+def move_project(source: str, target: str) -> list[Spark]:
+    """Put every spark and team on project SOURCE on TARGET instead, as
+    when SOURCE is merged into TARGET: a spark on both keeps TARGET once,
+    as its main project if either was. The sparks moved."""
+
+    if not source or not target or source == target:
+        return []
+    moved: list[Spark] = []
+    with _held():
+        found = _read_teams()
+        if any(team.project == source for team in found):
+            for team in found:
+                if team.project == source:
+                    team.project = target
+            _write_teams(found)
+        for spark in all_sparks():
+            have = [spark.project, *spark.more_projects]
+            if source not in have:
+                continue
+            now: list[str] = []
+            for project_id in have:
+                project_id = target if project_id == source else project_id
+                if project_id and project_id not in now:
+                    now.append(project_id)
+            spark.project = now[0] if spark.project else ""
+            spark.more_projects = [p for p in now if p != spark.project]
+            _save(spark)
+            moved.append(spark)
+    for spark in moved:
+        log(spark.id, "project", merged_from=source, project=target)
+    if moved:
+        _changed()
+    return moved
+
+
 def resolve_projects(keys) -> list[str]:
     """The IDs of the projects KEYS names: a list, or names separated by
     commas or new lines, by ID or by name. Repeats and "none" left out."""
