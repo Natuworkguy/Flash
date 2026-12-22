@@ -160,7 +160,7 @@ GREETING_MODES = ("default", "custom", "own")
 PICK_UP_SECONDS = 45.0
 # The longest Flash waits for the Mac's "Call" prompt to be answered
 # (by Flash, or by you) before it gives up.
-CONFIRM_SECONDS = 30.0
+CONFIRM_SECONDS = 60.0
 # The longest one look at the call's windows may take: a slow look is
 # skipped, so a wait never outlasts its deadline by much. A look takes
 # about 2 to 6 seconds on macOS 27 with FaceTime and Phone open.
@@ -217,7 +217,7 @@ CALLS_DIR = FLASH_DIR / "calls"
 # each process, its levels as [spec, rows], a row {role, subrole, name,
 # value} per element there.
 _LEVELS = r"""
-function levels(se, proc, enough) {
+function levels(se, proc, enough, root) {
   const flat = (a) => Array.isArray(a) ? a.flatMap(flat) : [a];
   const got = (spec, what, n) => {
     try { return flat(spec[what]()); } catch (e) { return Array(n).fill(""); }
@@ -228,33 +228,71 @@ function levels(se, proc, enough) {
   // Events to give up; the list of running ones costs under 0.1 s.
   if (!se.processes.name().includes(proc)) return out;
   let spec;
-  try { spec = se.processes.byName(proc).windows; spec.name(); }
+  try { spec = root || se.processes.byName(proc).windows; }
   catch (e) { return out; }
+  // Include the window itself: newer call alerts expose their actions there.
   for (let depth = 0; depth < 20; depth++) {
-    spec = spec.uiElements;
     let roles;
-    try { roles = flat(spec.role()); } catch (e) { break; }
+    try { roles = flat(spec.role()); } catch (e) {
+      if (depth === 0) { spec = spec.uiElements; continue; }
+      break;
+    }
     if (!roles.length) break;
     const n = roles.length, none = Array(n).fill("");
     // Only what is used is asked: each request costs a few ms a level.
     const names = got(spec, "name", n);
-    const banners = proc === "NotificationCenter";
-    const subs = banners ? got(spec, "subrole", n) : none;
+    const subs = proc === "NotificationCenter" ?
+      got(spec, "subrole", n) : none;
     const texts = roles.includes("AXStaticText");
     const values = texts ? got(spec, "value", n) : none;
-    const descs = names.some((x) => !x) ? got(spec, "description", n) : none;
+    // A generic name such as "button" can coexist with the useful description.
+    const descs = got(spec, "description", n);
+    const titles = roles.includes("AXButton") ? got(spec, "title", n) : none;
     out.push([spec, roles.map((role, i) => ({
       role: role, subrole: String(subs[i] || ""),
       name: String(names[i] || descs[i] || ""),
+      description: String(descs[i] || ""),
+      title: String(titles[i] || ""),
       value: String(values[i] || ""),
     }))]);
     // Found what was wanted: the levels below need no reading.
     if (enough && enough(out[out.length - 1][1])) break;
+    spec = spec.uiElements;
   }
   return out;
 }
 const PROCS = ["NotificationCenter", "FaceTime", "Phone"];
-const BANNER = /Notification/;
+const BANNER = /Notification/i;
+const clean = (s) => String(s || "").trim().toLowerCase()
+  .replace(/[.…]+$/, "").replace(/\s+/g, " ");
+const aliases = (s) => {
+  const label = clean(s);
+  // Exact call-control labels only; don't match contacts or history entries.
+  const end = /^(end|hang up)( (phone|facetime( audio| video)?)?\s*call)?$/;
+  if (end.test(label) ||
+      /^(end|hang up) facetime (audio|video)$/.test(label) ||
+      /^end call with .+|^disconnect call$/.test(label)) return "end";
+  return label;
+};
+const matches = (label, names) =>
+  names.some((n) => aliases(n) === aliases(label));
+const labels = (x) => [x.name, x.description, x.title].filter(Boolean);
+const hasButton = (x, names) => x.role === "AXButton" &&
+  labels(x).some((label) => matches(label, names));
+const whoMatches = (rows, want) => {
+  const words = rows.filter((x) => x.role !== "AXButton")
+    .flatMap((x) => [x.value, ...labels(x)]).filter(Boolean);
+  const spoken = words.join(" ").toLowerCase();
+  return want.split("\n").some((target) => {
+    if (!target.trim()) return false;
+    if (/^[+\d() .-]+$/.test(target)) {
+      const digits = target.replace(/\D/g, "");
+      return digits.length >= 7 && words.some(
+        (word) => word.replace(/\D/g, "").includes(digits));
+    }
+    return spoken.includes(target);
+  });
+};
 const actionName = (a) => {
   let raw = "";
   try { raw = String(a.description() || a.name() || ""); } catch (e) {}
@@ -275,49 +313,65 @@ _PRESS = _LEVELS + r"""
 function run(argv) {
   const names = JSON.parse(argv[0]);
   const want = (argv[1] || "").toLowerCase();
+  const confirming = names.length === 1 && names[0] === "Call";
   const se = Application("System Events");
   const flat = (a) => Array.isArray(a) ? a.flatMap(flat) : [a];
   for (const proc of PROCS) {
-    // Pressing only (no WANT to read): stop at the level the button is on.
-    const all = levels(se, proc, want ? null : (rows) => rows.some(
-      (x) => x.role === "AXButton" && names.includes(x.name)));
-    if (want) {
-      const said = all.flatMap(([, rows]) => rows)
-        .filter((x) => x.role === "AXStaticText")
-        .map((x) => x.value || x.name).join(" ");
-      if (!said.toLowerCase().includes(want)) continue;
+    // Outgoing Call must be the exact prompt for the requested recipient, not
+    // a Call button in Contacts, recent calls or another notification.
+    if (confirming && (proc !== "NotificationCenter" || !want)) continue;
+    let roots = [null];
+    if (confirming) {
+      try {
+        if (!se.processes.name().includes(proc)) continue;
+        roots = flat(se.processes.byName(proc).windows());
+      } catch (e) { continue; }
     }
-    for (const [spec, rows] of all) {
-      for (const x of rows) {
-        if (x.role !== "AXButton" || !names.includes(x.name)) continue;
-        for (const key of ["description", "name"]) {
-          let hit = [];
-          const by = {role: "AXButton"};
-          by[key] = x.name;
-          try { hit = flat(spec.whose(by)()); } catch (e) {}
-          for (const b of hit) {
-            try { b.actions.byName("AXPress").perform(); return x.name; }
+    for (const root of roots) {
+      const all = levels(se, proc, want ? null : (rows) =>
+        rows.some((x) => hasButton(x, names)), root);
+      const rows = all.flatMap(([, r]) => r);
+      if (want && !whoMatches(rows, want)) continue;
+      // Do not guess between multiple call buttons in this window.
+      if (confirming && rows.filter((x) => hasButton(x, names)).length > 1)
+        continue;
+      const actions = [];
+      for (const [spec, r] of all) {
+        for (const x of r) {
+          if (!hasButton(x, names)) continue;
+          for (const key of ["name", "description", "title"]) {
+            const label = x[key];
+            if (!matches(label, names)) continue;
+            let hit = [];
+            try { hit = flat(spec.whose({role: "AXButton", [key]: label})()); }
             catch (e) {}
-          }
-        }
-      }
-    }
-    for (const [spec, rows] of all) {
-      const subs = [...new Set(rows.map((x) => x.subrole)
-        .filter((sub) => BANNER.test(sub)))];
-      for (const sub of subs) {
-        let hit = [];
-        try { hit = flat(spec.whose({subrole: sub})()); } catch (e) {}
-        for (const x of hit) {
-          let acts = [];
-          try { acts = x.actions(); } catch (e) {}
-          for (const a of acts) {
-            const name = actionName(a);
-            if (names.includes(name)) {
-              try { a.perform(); return name; } catch (e) {}
+            for (const b of hit) {
+              try { b.actions.byName("AXPress").perform(); return label; }
+              catch (e) {}
             }
           }
         }
+        const subs = [...new Set(r.map((x) => x.subrole)
+          .filter((sub) => BANNER.test(sub)))];
+        for (const sub of subs) {
+          let hit = [];
+          try { hit = flat(spec.whose({subrole: sub})()); } catch (e) {
+            // A single notification window can itself carry the actions.
+            if (root && spec === root) hit = [root];
+          }
+          for (const x of hit) {
+            let acts = [];
+            try { acts = x.actions(); } catch (e) {}
+            for (const a of acts) {
+              const name = actionName(a);
+              if (matches(name, names)) actions.push([a, name]);
+            }
+          }
+        }
+      }
+      if (confirming && actions.length !== 1) continue;
+      for (const [action, name] of actions) {
+        try { action.perform(); return name; } catch (e) {}
       }
     }
   }
@@ -337,7 +391,7 @@ function run() {
     const all = levels(se, proc, null);
     const rows = all.flatMap(([, r]) => r);
     let ringing = rows.some(
-      (x) => x.role === "AXButton" && names.includes(x.name));
+      (x) => hasButton(x, names));
     for (const [spec, r] of all) {
       if (ringing) break;
       for (const sub of new Set(r.map((x) => x.subrole)
@@ -347,7 +401,7 @@ function run() {
         for (const x of hit) {
           let acts = [];
           try { acts = x.actions(); } catch (e) {}
-          if (acts.some((a) => names.includes(actionName(a)))) ringing = true;
+          if (acts.some((a) => matches(actionName(a), names))) ringing = true;
         }
       }
     }
@@ -370,32 +424,32 @@ function run() {
   const ends = ["End", "End Call", "Hang Up"];
   let live = false, connected = false, ringing = false;
   const seen = [];
-  // While it rings the call's banner reads "FaceTime Audio…" (or
-  // "Calling…"); once answered that text goes, timer or not.
-  const RINGS = /(…|\.\.\.)$|^(calling|ringing)\b/i;
+  const RINGS = /^(calling|ringing|connecting)\b/i;
+  const FT_RING = /^facetime (audio|video)(…|\.\.\.)$/i;
+  const TIMER = /(^|\s)\d{1,2}:\d{2}(:\d{2})?$/;
   for (const proc of PROCS) {
-    // Both seen: the levels below can tell nothing more.
+    // Each process must show its own call controls before timers count.
+    let procLive = false, procConnected = false, procRinging = false;
     const sure = (rows) => {
       for (const x of rows) {
-        if (x.role === "AXButton" && ends.includes(x.name)) live = true;
-        if (x.role === "AXStaticText" && /(^|\s)\d{1,2}:\d{2}(:\d{2})?$/.test(
-          (x.value || x.name).trim())) connected = true;
+        if (hasButton(x, ends)) procLive = true;
+        const shown = (x.value || x.name || x.description).trim();
+        if (x.role === "AXStaticText") {
+          if (TIMER.test(shown) || /^call connected$/i.test(shown))
+            procConnected = true;
+          if (RINGS.test(shown) || FT_RING.test(shown)) procRinging = true;
+        }
       }
-      return live && connected;
+      return procLive && (procConnected || procRinging);
     };
     for (const [spec, rows] of levels(se, proc, sure)) {
       for (const x of rows) {
-        if (x.role === "AXButton" && ends.includes(x.name)) live = true;
-        const shown = (x.value || x.name).trim();
-        if (x.role === "AXStaticText" &&
-            /(^|\s)\d{1,2}:\d{2}(:\d{2})?$/.test(shown)) connected = true;
-        if (x.role === "AXStaticText" && proc !== "Phone" &&
-            RINGS.test(shown)) ringing = true;
+        const shown = (x.value || x.name || x.description).trim();
         if (seen.length < 60 && shown && shown !== "button" &&
             (x.role === "AXButton" || x.role === "AXStaticText"))
           seen.push(`${proc}:${x.role.slice(2)}:${shown.slice(0, 30)}`);
       }
-      if (live) continue;
+      if (procLive) continue;
       const subs = [...new Set(rows.map((x) => x.subrole)
         .filter((sub) => BANNER.test(sub)))];
       for (const sub of subs) {
@@ -404,13 +458,20 @@ function run() {
         for (const x of hit) {
           let acts = [];
           try { acts = x.actions(); } catch (e) {}
-          if (acts.some((a) => ends.includes(actionName(a)))) live = true;
+          if (acts.some((a) => matches(actionName(a), ends))) procLive = true;
         }
       }
     }
+    if (procLive) {
+      live = true;
+      connected = connected || (procConnected && !procRinging);
+      ringing = ringing || procRinging;
+      // Once the call is seen, don't lose it to a slow unrelated app.
+      break;
+    }
   }
-  return JSON.stringify({live: live, connected: connected && live,
-                         ringing: ringing && live, seen: seen});
+  return JSON.stringify({live: live, connected: connected,
+                         ringing: ringing && !connected, seen: seen});
 }
 """
 
@@ -989,6 +1050,17 @@ _NO_ACCESS = ("Flash isn't allowed to press Call: give the app that runs "
               "Security, Accessibility, then restart it and try again.")
 
 
+def _automation_denied(exc: Exception) -> bool:
+    said = str(exc).lower()
+    return "could not run" not in said and (
+        "-1743" in said or "not authorized to send apple events" in said)
+
+
+_NO_AUTOMATION = ("macOS denied Flash's control of System Events. In System "
+                  "Settings, Privacy & Security, Automation, allow System "
+                  "Events for the app running Flash, then reopen it.")
+
+
 def _press(names: list[str], want: str = "") -> str:
     try:
         return computer._run(["osascript", "-l", "JavaScript", "-e", _PRESS,
@@ -997,6 +1069,8 @@ def _press(names: list[str], want: str = "") -> str:
     except computer.ComputerError as exc:
         if _no_access(exc):
             raise CallError(_NO_ACCESS) from None
+        if _automation_denied(exc):
+            raise CallError(_NO_AUTOMATION) from None
         return ""
 
 
@@ -1024,13 +1098,16 @@ def _state() -> dict:
         if _no_access(exc):
             # Without it no call can be seen at all: say so, not "no call".
             raise CallError(_NO_ACCESS) from None
-        return {"live": False, "connected": False}
+        if _automation_denied(exc):
+            raise CallError(_NO_AUTOMATION) from None
+        return {"live": False, "connected": False, "observed": False}
     except ValueError:
-        return {"live": False, "connected": False}
+        return {"live": False, "connected": False, "observed": False}
     return {"live": bool(got.get("live")),
             "connected": bool(got.get("connected")),
             "ringing": bool(got.get("ringing")),
-            "seen": list(got.get("seen") or [])}
+            "seen": list(got.get("seen") or []),
+            "observed": "live" in got}
 
 
 def _facetime_devices() -> None:
@@ -1040,18 +1117,24 @@ def _facetime_devices() -> None:
                       timeout=20)
 
 
-def _confirmed(stopping: Callable[[], bool]) -> bool:
-    """Waits for the Mac's "Call" prompt to be answered, pressing Call
-    on it. True once Flash pressed it or the call is live (you may have
-    clicked it yourself); False when stopped or out of time."""
+def _confirmed(stopping: Callable[[], bool], want: str = "") -> bool:
+    """Observe the call go live, including after the user confirms it.
 
+    AXPress success is not proof a call started; never press again after a
+    successful action. Check state before attempting a press so a user's own
+    confirmation doesn't trigger another call.
+    """
     deadline = time.monotonic() + CONFIRM_SECONDS
+    pressed = False
     while time.monotonic() < deadline and not stopping():
-        if _press(["Call"]) or _state()["live"]:
+        now = _state()
+        if now["live"]:
             return True
-        time.sleep(0.5)
+        if (not pressed and now.get("observed", True)
+                and not stopping() and time.monotonic() < deadline):
+            pressed = bool(_press(["Call"], want=want))
+        time.sleep(0.25)
     return False
-
 
 def _picked_up(call: Call, stopping: Callable[[], bool]) -> bool:
     """Waits for the call Flash placed to be picked up. False, with why in
@@ -1087,7 +1170,7 @@ def _picked_up(call: Call, stopping: Callable[[], bool]) -> bool:
         if now["live"]:
             seen_live = True
             gone = 0
-        elif seen_live:
+        elif seen_live and now.get("observed", True):
             gone += 1
             if gone >= GONE_LOOKS:
                 call.ended = "they didn't pick up"
@@ -1095,10 +1178,12 @@ def _picked_up(call: Call, stopping: Callable[[], bool]) -> bool:
         # Looking takes seconds already (the Phone app's window is deep):
         # no long wait on top of it, or the pick-up is noticed late.
         time.sleep(0.1)
-    if seen_live:
-        # Still ringing, or a Mac that shows no timer: talk anyway; a
-        # quiet line ends it.
+    if seen_live and not rang:
+        # A Mac that shows a call without a timer or ringing marker.
         return True
+    if seen_live:
+        call.ended = "they didn't pick up"
+        return False
     call.ended = (f"Flash couldn't see the call start on this Mac within "
                   f"{PICK_UP_SECONDS:.0f} seconds, so it stopped")
     return False
@@ -1122,7 +1207,13 @@ class _StillOn:
     def _watch(self, every: float, look: Callable[[], dict]) -> None:
         gone = 0
         while not self._over.wait(every):
-            gone = 0 if look()["live"] else gone + 1
+            try:
+                now = look()
+            except CallError:
+                continue
+            if not now.get("observed", True):
+                continue
+            gone = 0 if now["live"] else gone + 1
             if gone >= GONE_LOOKS:
                 self.why = "they hung up"
                 return
@@ -1154,8 +1245,8 @@ FACETIME = "facetime_audio"
 
 def _dial(handle: str, via: str) -> None:
     scheme = "facetime-audio" if via == FACETIME else "tel"
+    # Keep the system confirmation visible until the call is actually live.
     computer._run(["open", f"{scheme}:{handle}"])
-    _hide_call_app()
 
 
 # Hidden, not minimized: a hidden app's windows still answer the
@@ -2061,22 +2152,30 @@ def place(who: str, goal: str, user: str,
         return call
     tell(f"Calling {shown}…")
     with _holding(owner, shown), _routed():
+        before = _state()
+        if before.get("live"):
+            raise CallError("There's already a call on this Mac. End it "
+                            "or ask Flash to join it.")
         _dial(number, via)
         _mark(f"dialled {shown}", began)
+        confirmed = False
         try:
-            # The Mac asks before it dials, in a notification: Flash says
-            # yes, unless you click Call first.
-            if not _confirmed(stopping):
+            tell(f"Waiting for the Mac to start the call to {shown}. "
+                 "If it asks, click Call.")
+            # The Mac asks before it dials. Observe the actual call, whether
+            # Flash pressed the matching prompt or the user did.
+            confirmed = _confirmed(stopping, want=f"{shown}\n{number}")
+            if not confirmed:
                 if stopping():
                     call.ended = "you stopped it"
                     return call
                 raise CallError(
-                    "The computer asked to confirm the call and it wasn't "
-                    f"started within {CONFIRM_SECONDS:.0f} seconds. Click "
-                    "Call on the notification, or give the app that runs "
-                    "Flash Accessibility access (System Settings, Privacy "
-                    "& Security, Accessibility) so Flash can press Call, "
-                    "and try again.")
+                    f"Flash couldn't verify that the call started within "
+                    f"{CONFIRM_SECONDS:.0f} seconds. If you pressed Call "
+                    "and the call is active, Flash has not hung it up. "
+                    "Otherwise confirm the macOS call prompt. An enabled "
+                    "Accessibility setting doesn't guarantee the call "
+                    "controls can be read on every macOS version.")
             _mark("call confirmed", began)
             _hide_call_app()
             _facetime_devices()
@@ -2092,7 +2191,9 @@ def place(who: str, goal: str, user: str,
                 finally:
                     on.close()
         finally:
-            _hang_up()
+            # Never end a call just because its status was unreadable.
+            if confirmed:
+                _hang_up()
     return call
 
 

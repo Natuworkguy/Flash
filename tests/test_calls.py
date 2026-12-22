@@ -185,8 +185,8 @@ def test_facetime_audio_dials_its_own_way(monkeypatch):
     assert [a for a in ran if a[0] == "open"] == [
         ["open", "facetime-audio:+15550102000"],
         ["open", "tel:+15550102000"]]
-    # And the app it brings up is hidden again each time.
-    assert [a[0] for a in ran] == ["open", "osascript"] * 2
+    # Leave the app up so its confirmation stays visible.
+    assert [a[0] for a in ran] == ["open", "open"]
 
 
 def test_the_transcript_is_kept(tmp_path, monkeypatch):
@@ -237,7 +237,8 @@ def test_an_unconfirmed_call_says_why_and_never_talks(monkeypatch):
     monkeypatch.setattr(calls, "_press", lambda names, want="": "")
     monkeypatch.setattr(calls, "_state", lambda: {"live": False,
                                                   "connected": False})
-    monkeypatch.setattr(calls, "_hang_up", lambda: None)
+    monkeypatch.setattr(calls, "_hang_up", lambda: pytest.fail(
+        "unverified calls must not be hung up"))
     monkeypatch.setattr(calls.time, "sleep", lambda s: None)
     ticks = iter(range(0, 1000, 5))
     monkeypatch.setattr(calls.time, "monotonic", lambda: next(ticks))
@@ -246,7 +247,7 @@ def test_an_unconfirmed_call_says_why_and_never_talks(monkeypatch):
         raise AssertionError("it listened on a call that never started")
 
     monkeypatch.setattr(calls, "Line", no_line)
-    with pytest.raises(calls.CallError, match="press Call"):
+    with pytest.raises(calls.CallError, match="couldn't verify that the call"):
         calls.place("John", "say hi", "Sam", lambda m: "x")
 
 
@@ -812,7 +813,8 @@ def test_a_slow_look_is_not_taken_for_no_accessibility(monkeypatch):
         raise calls.computer.ComputerError(
             f"osascript could not run: Command {argv} timed out")
     monkeypatch.setattr(calls.computer, "_run", slow)
-    assert calls._state() == {"live": False, "connected": False}
+    assert calls._state() == {"live": False, "connected": False,
+                              "observed": False}
     assert calls._press(["Call"]) == ""
 
 
@@ -843,8 +845,9 @@ def test_both_kinds_of_call_get_confirmed_and_seen_live(monkeypatch, via,
         return "Call" if who_confirms == "flash" and "Call" in names else ""
     monkeypatch.setattr(calls, "_press", press)
     # You clicking Call shows only as the call going live.
+    idle = [{"live": False, "connected": False}]
     ringing = [{"live": True, "connected": False}]
-    states = iter(ringing * (who_confirms == "you")
+    states = iter(idle + idle * (who_confirms == "flash") + ringing
                   + [{"live": True, "connected": True}] * 50)
     monkeypatch.setattr(calls, "_state", lambda: next(states))
     monkeypatch.setattr(calls, "_facetime_devices", lambda: None)
@@ -858,7 +861,8 @@ def test_both_kinds_of_call_get_confirmed_and_seen_live(monkeypatch, via,
     monkeypatch.setattr(calls, "_picked_up", picked_up)
     call = calls.place("John", "say hi", "Sam", lambda m: "x", via=via)
     assert dialed == [("+15550102000", via)]
-    assert ["Call"] in pressed and seen == [True]
+    assert (["Call"] in pressed) == (who_confirms == "flash")
+    assert seen == [True]
     assert call.ended == "test over"
 
 
@@ -1290,3 +1294,27 @@ def test_cut_off_flash_answers_what_they_said_not_a_goodbye():
     assert call.lines[1][0] == calls.NOTE
     assert call.lines[2] == ("Ann", "Sorry, who?")
     assert call.ended == "the call was done"
+
+
+def test_automation_denial_is_not_an_accessibility_timeout(monkeypatch):
+    def denied(*args, **kwargs):
+        raise calls.computer.ComputerError(
+            "osascript failed: Not authorized to send Apple events (-1743)")
+    monkeypatch.setattr(calls.computer, "_run", denied)
+    with pytest.raises(calls.CallError, match="Automation"):
+        calls._state()
+    with pytest.raises(calls.CallError, match="Automation"):
+        calls._press(["Call"])
+
+
+def test_confirm_does_not_press_again_while_state_is_unavailable(monkeypatch):
+    states = iter([{"live": False, "observed": True},
+                   {"live": False, "observed": False},
+                   {"live": True, "connected": True}])
+    presses = []
+    monkeypatch.setattr(calls, "_state", lambda: next(states))
+    monkeypatch.setattr(calls, "_press", lambda names, want: presses.append(
+        (names, want)) or "Call")
+    monkeypatch.setattr(calls.time, "sleep", lambda s: None)
+    assert calls._confirmed(lambda: False, want="Ann")
+    assert presses == [(["Call"], "Ann")]
