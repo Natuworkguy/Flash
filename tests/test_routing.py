@@ -68,6 +68,29 @@ def test_a_preset_brings_its_model_prompt_options_and_fallbacks(monkeypatch):
     assert first["options"] == {"temperature": 0.2}
 
 
+def test_a_preset_with_no_system_prompt_keeps_the_default(monkeypatch):
+    c = client(monkeypatch)
+    routing.save_preset("plain", {"model": "alpha:8b", "system": "  "})
+    assert "system" not in routing.presets()["plain"]
+    flash_prompt = {"role": "system", "content": "Flash's own prompt."}
+    c.chat(model="@plain", messages=[flash_prompt, *HI])
+    sent = c._inner.asked[0]["messages"]
+    assert sent == [flash_prompt, *HI]
+
+
+def test_a_preset_is_asked_about_its_own_models_prompt(monkeypatch):
+    from flash import sysprompt
+
+    routing.save_preset("writer", {"model": "alpha:8b"})
+    asked = []
+    monkeypatch.setattr(sysprompt, "_show", lambda host, model: (
+        asked.append(model) or {"system": "I am alpha."}))
+    assert sysprompt.get_model_system_prompt("h", "@writer") == "I am alpha."
+    assert asked == ["alpha:8b"]
+    assert routing.preset_model("@nope") == "@nope"
+    assert routing.preset_model("beta:8b") == "beta:8b"
+
+
 def test_presets_check_what_they_are_given():
     for bad in ({}, {"model": "@other"}, {"model": "m", "options": [1]},
                 {"model": "m", "options": {"Bad Key": 1}}):

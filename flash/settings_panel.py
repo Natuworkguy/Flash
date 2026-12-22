@@ -1328,7 +1328,8 @@ USAGE = Page("usage", "Usage", [
                 fields=(Field("name", "Name"), Field("model", "Model"),
                         Field("fallbacks", "Fall back on (comma separated)",
                               required=False),
-                        Field("system", "System prompt", required=False))),
+                        Field("system", "System prompt (blank: Flash's default)",
+                              required=False))),
     ], rows=_presets),
 ])
 

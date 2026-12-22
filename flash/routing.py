@@ -193,6 +193,17 @@ def is_preset(model: Any) -> bool:
     return bool(PRESET_RE.match(str(model or "").strip().lower()))
 
 
+def preset_model(model: Any) -> str:
+    """The model MODEL runs on: a saved preset's own model, or MODEL as
+    it is (a shortcut or an unknown preset included)."""
+
+    model = str(model or "").strip()
+    if not is_preset(model):
+        return model
+    preset = presets().get(model.lower()[1:])
+    return str(preset["model"]) if preset and preset.get("model") else model
+
+
 # --- Shortcuts -----------------------------------------------------------
 
 
@@ -294,6 +305,8 @@ def prepare(client: Any, model: str, kwargs: dict,
             raise ValueError(f"There is no preset called {model}.")
         model = preset["model"]
         fallbacks = list(preset.get("fallbacks") or [])
+        # A preset with no system prompt of its own keeps Flash's
+        # default one, already in the messages; one with its own adds it.
         if preset.get("system"):
             messages = list(kwargs.get("messages") or [])
             kwargs["messages"] = [{"role": "system",

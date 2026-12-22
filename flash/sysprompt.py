@@ -113,9 +113,14 @@ def get_model_system_prompt(host: str, model: str) -> str:
     Returns an empty string when the model defines none, or when Ollama
     cannot be reached; the caller falls back to Flash's prompt alone.
     Ollama's typed client drops the `system` field, so read it from
-    /api/show directly.
+    /api/show directly. A preset ("@name") is asked about the model it
+    runs on, so a preset with no system prompt of its own still gets
+    the default one: its model's, with Flash's.
     """
 
+    from . import routing  # deferred: routing reads the workspace
+
+    model = routing.preset_model(model)
     return str(_show(host, model).get("system") or "").strip()
 
 

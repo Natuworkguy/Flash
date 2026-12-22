@@ -20510,28 +20510,53 @@ async function drawRouting(body, given) {
 
   box.insertAdjacentHTML("beforeend", `<h2 class="settings-section settings-gap">Presets</h2><p class="settings-sub">A model with its fallbacks, a system prompt and options, saved under a name. Pick it anywhere a model goes as <code>@name</code>, so changing the preset changes every chat and spark that uses it.</p>`);
   const list = el("div", "preset-list");
-  const edit = async (name = "", p = {}) => {
-    const got = await extDialog({
-      title: name ? `@${name}` : "New preset", ok: "Save",
-      fields: [
-        { name: "name", label: "Name", value: name, placeholder: "writer" },
-        { name: "model", label: "Model", value: p.model || info.model || "", placeholder: "qwen3:8b" },
-        { name: "fallbacks", label: "Fallbacks, comma between", value: (p.fallbacks || []).join(", ") },
-        { name: "system", label: "System prompt", type: "textarea", value: p.system || "" },
-        { name: "temperature", label: "Temperature (blank for the model's own)", value: p.options?.temperature ?? "" },
-      ],
+  // A preset's form: its model from the models there are, its fallbacks
+  // from the same picker as everywhere else, and a system prompt that,
+  // left blank, is Flash's default one.
+  const edit = (name = "", p = {}) => {
+    const chain = [...(p.fallbacks || [])];
+    const temp = p.options?.temperature ?? "";
+    const form = openForm(`
+      <h2>${name ? `Edit @${esc(name)}` : "New preset"}</h2>
+      <p class="sub">Pick it anywhere a model goes as <code>@name</code>.</p>
+      <label class="field"><span>Name</span><input name="presetname" maxlength="40" placeholder="writer" autocomplete="off" spellcheck="false" required></label>
+      <label class="field"><span>Model</span><select name="model" required><option value="">Loading the models…</option></select></label>
+      <div class="field"><span>Fallbacks <em class="count">optional</em></span><div class="preset-fallbacks"></div><small>When its model fails (down, refused, out of quota), it carries on with these, in order, up to 6. Then the model's own fallbacks.</small></div>
+      <label class="field"><span>System prompt <em class="count">optional</em></span><textarea name="system" rows="5" placeholder="Left blank, it uses Flash's default system prompt."></textarea><small>Blank: Flash's default system prompt, with its model's own. Anything written here is added to it.</small></label>
+      <label class="field"><span>Temperature <em class="count">optional</em></span><input name="temperature" inputmode="decimal" autocomplete="off" placeholder="The model's own"></label>
+      <div class="dialog-buttons"><button type="button" class="btn" data-cancel>Cancel</button><button type="submit" class="btn primary">Save</button></div>`,
+      async (data) => {
+        const typed = String(data.presetname || "").trim().replace(/^@/, "");
+        if (!typed) throw new Error("Give it a name.");
+        const model = String(data.model || "").trim();
+        if (!model) throw new Error("Pick a model.");
+        const options = { ...(p.options || {}) };
+        const t = String(data.temperature ?? "").trim();
+        if (t === "") delete options.temperature;
+        else if (Number.isFinite(Number(t))) options.temperature = Number(t);
+        else throw new Error("Temperature is a number, like 0.7.");
+        const value = { model, system: String(data.system || "").trim(), options, fallbacks: chain.filter((m) => !sameModel(m, model)) };
+        const saved = await command("routing", "save-preset", null, { preset: typed, value });
+        const renamed = name && typed.toLowerCase() !== name;
+        await drawRouting(body, renamed ? await command("routing", "remove-preset", null, { preset: name }) : saved);
+      });
+    // The model box can turn from a list into a typed name, so look it up each time.
+    const field = (n) => form.elements.namedItem(n);
+    field("presetname").value = name;
+    field("system").value = p.system || "";
+    field("temperature").value = temp;
+    form.querySelector("[data-cancel]").onclick = closeForm;
+    const falls = fallbackPicker(form.querySelector(".preset-fallbacks"), chain, { own: () => field("model")?.value || "", most: 6, empty: "None: it uses its model's global fallbacks." });
+    fillModelField(form, p.model || info.model || "").then(() => {
+      falls.draw();
+      field("model")?.addEventListener("change", falls.draw);
+      field("model")?.addEventListener("input", falls.draw);
     });
-    if (!got) return;
-    const options = { ...(p.options || {}) };
-    if (String(got.temperature).trim() === "") delete options.temperature; else options.temperature = Number(got.temperature);
-    const value = { model: got.model, system: got.system, options, fallbacks: String(got.fallbacks || "").split(",").map((x) => x.trim()).filter(Boolean) };
-    if (name && got.name.trim().replace(/^@/, "").toLowerCase() !== name) await command("routing", "remove-preset", null, { preset: name });
-    await again("save-preset", { preset: got.name, value });
   };
   for (const [name, p] of Object.entries(r.presets || {})) {
     const row = el("div", "setting-row static preset-row", `<span class="what"><b class="mono"></b><span></span></span><span class="side"></span>`);
     row.querySelector("b").textContent = `@${name}`;
-    row.querySelector(".what span").textContent = [p.model, (p.fallbacks || []).length ? `then ${p.fallbacks.join(", ")}` : "", p.system ? "own system prompt" : ""].filter(Boolean).join(" · ");
+    row.querySelector(".what span").textContent = [p.model, (p.fallbacks || []).length ? `then ${p.fallbacks.join(", ")}` : "", p.system ? "own system prompt" : "default system prompt"].filter(Boolean).join(" · ");
     const side = row.querySelector(".side");
     const e = side.appendChild(el("button", "btn", "Edit")); e.type = "button"; e.onclick = () => edit(name, p);
     const d = side.appendChild(el("button", "btn danger", "Remove")); d.type = "button"; d.onclick = () => again("remove-preset", { preset: name });

@@ -1351,7 +1351,11 @@ def _session_system_prompt(heard: bool = False) -> str:
     answer only changes when the model does.
     """
 
-    model = Config.model or ""
+    from . import routing  # deferred: it reads the workspace
+
+    # A preset is cached under the model it runs on, so changing the
+    # preset's model changes the prompt too.
+    model = routing.preset_model(Config.model or "")
 
     if model not in _model_system_prompts:
         _model_system_prompts[model] = get_model_system_prompt(
@@ -2037,8 +2041,8 @@ def _preset_command(arg: str) -> None:
             if preset.get("fallbacks"):
                 line.append(f", then {', '.join(preset['fallbacks'])}",
                             style=DIM)
-            if preset.get("system"):
-                line.append("  (own system prompt)", style=DIM)
+            line.append("  (own system prompt)" if preset.get("system")
+                        else "  (default system prompt)", style=DIM)
             console.print(line)
         return
     if words[0] == "remove" and len(words) > 1:
