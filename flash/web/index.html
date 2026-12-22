@@ -4898,6 +4898,16 @@ body.resizing-viewer iframe { pointer-events: none; }
 /* Apple's models run only on a Mac: a yellow macOS tag. */
 .menu .default-tag.mac-tag { color: #d4a72c; border-color: color-mix(in srgb, #d4a72c 50%, transparent); background: color-mix(in srgb, #d4a72c 12%, transparent); }
 .menu .default-tag + .fav { margin-left: 6px; }
+.menu .account-badge, .model-pick .account-badge {
+  color: #d4a72c; border: 1px solid color-mix(in srgb, #d4a72c 50%, transparent);
+  background: color-mix(in srgb, #d4a72c 12%, transparent);
+  border-radius: 999px; padding: 2px 8px; font-size: 11px;
+  display: inline-flex; align-items: center; gap: 4px; flex: none;
+}
+.menu .account-badge { margin-left: auto; }
+.menu .item.account-provider .account-badge svg { width: 12px; height: 12px; transform: none; }
+.menu .item.account-choice { padding-left: 42px; font-size: 13px; }
+.menu .item.account-provider .picked { display: block; margin-left: 0; }
 /* The model picker as a tree: each extension a branch, its models under it. */
 .menu .item.tree-leaf { padding-left: 30px; }
 .menu .item.tree-branch { padding-left: 16px; }
@@ -27529,7 +27539,9 @@ function renderModelButtons() {
   try { renderExtStatus(); renderExtDrops(); } catch (_) { /* not loaded yet */ }
   const local = !info.host_name || info.host_name === "This computer";
   const full = chatModel();
+  const account = modelAccount(full);
   const html = `<span class="name">${local ? "" : `<span class="host">${esc(info.host_name)} · </span>`}${esc(full === "auto" ? "Auto" : shortModel(full) || "No model")}</span>` +
+    (account ? `<span class="account-badge">${esc(account.label)}</span>` : "") +
     (info.system_one && info.system_one_model ? `<span class="s1">${esc(shortModel(info.system_one_model))}</span>` : "") + icon("chevDown");
   // The name slides in when it changes, not on every redraw.
   const shown = `${info.host_name || ""}|${full}`;
@@ -30959,6 +30971,44 @@ const hiddenModels = () => { try { const v = JSON.parse(pref("hidden-models", "[
 const saveHiddenModels = (list) => savePref("hidden-models", JSON.stringify([...new Set(list)]));
 let showHiddenModels = false;   // the menu's "Show hidden" for now, until it closes
 const providerOf = (m) => (String(m).startsWith("@") && m.includes("/") ? m.slice(1, m.indexOf("/")) : "");
+// Account variants share a visual provider, never a transport identifier.
+// Chat, defaults, pins, and fallbacks continue to send the exact route
+// the person picked; merely browsing another account never switches billing.
+const MODEL_ACCOUNTS = [
+  { group: "claude", provider: "claude-plan", label: "Personal", detail: "Claude subscription" },
+  { group: "claude", provider: "claude", label: "API", detail: "Claude Console billing" },
+];
+function modelAccount(m) {
+  return MODEL_ACCOUNTS.find((a) => a.provider === providerOf(m));
+}
+function accountGroups(list) {
+  const groups = new Map();
+  for (const m of list) {
+    const account = modelAccount(m);
+    if (!account) continue;
+    if (!groups.has(account.group)) groups.set(account.group, []);
+    groups.get(account.group).push(m);
+  }
+  return groups;
+}
+function accountVariants(group, list) {
+  const providers = new Set(list.map(providerOf));
+  return MODEL_ACCOUNTS.filter((a) => a.group === group && providers.has(a.provider));
+}
+function accountForPicker(variants, using, chosen) {
+  return variants.find((a) => a.provider === chosen) ||
+    variants.find((a) => a.provider === providerOf(using)) || variants[0];
+}
+function accountModelLabel(m) {
+  const a = modelAccount(m);
+  return a ? `${shortModel(m)} · ${a.label}` : shortModel(m);
+}
+function providerLabel(provider) {
+  const a = MODEL_ACCOUNTS.find((v) => v.provider === provider);
+  return a ? `@${a.group} · ${a.label}` : `@${provider}`;
+}
+let accountBrowsed = new Map(), accountMenu = "";
+
 let machineSaid = "";
 
 function chatModel() {
@@ -31540,6 +31590,10 @@ function openMenu(anchor, rows, pick, emptyText, alignLeft) {
       const item = el("button", "item" + (row.cls ? " " + row.cls : "") + (i === menuSel ? " sel" : ""));
       items[i] = item;
       item.type = "button";
+      if (row.accountGroup) {
+        item.setAttribute("aria-expanded", String(!!row.accountExpanded));
+        item.setAttribute("aria-label", row.accountLabel);
+      }
       item.innerHTML = row.html + (row.current ? `<span class="check">${icon("check")}</span>` : "");
       item.onmousemove = () => { if (menuSel !== i) { menuSel = i; mark(false); } };
       item.onmousedown = (e) => e.preventDefault();
@@ -31599,6 +31653,8 @@ const modelsShown = (r) => JSON.stringify([r.models || [], r.favorites || [], r.
 async function openModels(focusHosts = false) {
   slashOpen = false;
   showHiddenModels = false;
+  accountBrowsed = new Map();
+  accountMenu = "";
   modelsLoading = true;
   // Asked for the hosts, they are opened to.
   if (focusHosts) folded.host = false;
@@ -31698,7 +31754,7 @@ function drawModelMenu(focusHosts, keepSelection) {
     rows.push({ html: `${icon("plus")}<span class="label">Add host…</span>`, add: true, cls: "add" });
   }
   const using = chatModel();
-  rows.push(sectionRow("model", "Model", shortModel(using) || "None", true));
+  rows.push(sectionRow("model", "Model", accountModelLabel(using) || "None", true));
   if (!folded.model) {
     if (modelsLoading && !models.length) rows.push({ header: true, html: '<span class="menu-note">Loading models…</span>' });
     else if (!modelsReachable && !modelsLoading && activeHost && activeHost.refused) rows.push({ header: true, html: '<span class="menu-note">This host wants an API key. Add it again with its key under Add host.</span>' });
@@ -31717,6 +31773,7 @@ function drawModelMenu(focusHosts, keepSelection) {
       const pinnedAt = (m) => favorites.findIndex((f) => sameModel(f, m));
       const pinned = chatty.filter((m) => pinnedAt(m) >= 0).sort((a, b) => pinnedAt(a) - pinnedAt(b));
       const rest = chatty.filter((m) => pinnedAt(m) < 0);
+      const ordinary = rest.filter((m) => !modelAccount(m));
       // Auto: System One picks for each message.
       rows.push({ html: `${icon("spark")}<span class="label">Auto</span><span class="desc">System One picks for each message</span>`, value: "auto", current: using === "auto" });
       const modelRow = (m, on, extra = {}) => {
@@ -31727,14 +31784,37 @@ function drawModelMenu(focusHosts, keepSelection) {
         const offTag = note.available === false ? `<span class="default-tag fit-big" data-tip="${esc(note.why || "Not available on this Mac")}">Not available</span>` : "";
         const hidTag = isHidden(m) ? '<span class="default-tag" data-tip="Hidden in Settings, Model picker">Hidden</span>' : "";
         const tag = (sameModel(m, info.model) ? '<span class="default-tag">Default</span>' : "") + macTag + offTag + fitTag + hidTag;
-        const { bare, ...more } = extra;
-        return { html: modelParts(m, bare) + tag + star, value: m, current: m === using, ...more };
+        const { bare, accountLeaf, ...more } = extra;
+        const account = modelAccount(m);
+        const shown = account ? `@${account.group}/${m.slice(m.indexOf("/") + 1)}` : m;
+        const accountTag = account && !accountLeaf ? `<span class="default-tag mac-tag">${esc(account.label)}</span>` : "";
+        return { html: modelParts(shown, bare) + accountTag + tag + star, value: m, current: m === using, ...more };
       };
       pinned.forEach((m, i) => rows.push(modelRow(m, true)));
+      // A single provider header with an account chooser works in both the
+      // flat and tree picker. Pinned routes keep their explicit account tag.
+      for (const [group, list] of accountGroups(chatty)) {
+        const variants = accountVariants(group, list);
+        const selected = accountForPicker(variants, using, accountBrowsed.get(group));
+        const visible = list.filter((m) => providerOf(m) === selected.provider && pinnedAt(m) < 0);
+        const expanded = accountMenu === group && variants.length > 1;
+        rows.push({ accountGroup: group, accountExpanded: expanded,
+          accountLabel: `@${group}, ${selected.label} account`, keep: true,
+          cls: "section open tree-branch account-provider",
+          html: `<span>@${esc(group)}</span><span class="account-badge" data-tip="Choose which account’s models to show">${esc(selected.label)}${variants.length > 1 ? icon("chevDown") : ""}</span><span class="picked">${visible.length}</span>` });
+        if (expanded) for (const a of variants) rows.push({
+          accountChoice: a, keep: true, cls: "account-choice", current: a.provider === selected.provider,
+          html: `<span class="stack"><span class="label">${esc(a.label)}</span><span class="sub">${esc(a.detail)}</span></span>`
+        });
+        if (variants.length > 1 && accountBrowsed.has(group) && modelAccount(using)?.group === group && providerOf(using) !== selected.provider) {
+          rows.push({ header: true, html: '<span class="menu-note">Pick a model below to switch accounts.</span>' });
+        }
+        for (const m of visible) rows.push(modelRow(m, false, { cls: "tree-leaf", bare: treeBare(), accountLeaf: true }));
+      }
       if (modelTree()) {
         // Extensions' models as a tree: each extension a branch that folds, then the host's own models.
         const groups = new Map();
-        for (const m of rest) {
+        for (const m of ordinary) {
           const p = providerOf(m);
           if (!p) continue;
           if (!groups.has(p)) groups.set(p, []);
@@ -31749,16 +31829,18 @@ function drawModelMenu(focusHosts, keepSelection) {
           first = false;
           if (!shut) for (const m of list) rows.push(modelRow(m, false, { cls: "tree-leaf", bare: treeBare() }));
         }
-        rest.filter((m) => !providerOf(m)).forEach((m, i) => rows.push(modelRow(m, false, { rule: i === 0 && (groups.size > 0 || pinned.length > 0) })));
+        ordinary.filter((m) => !providerOf(m)).forEach((m, i) => rows.push(modelRow(m, false, { rule: i === 0 && (groups.size > 0 || pinned.length > 0) })));
       } else {
-        rest.forEach((m, i) => rows.push(modelRow(m, false, { rule: pinned.length > 0 && i === 0 })));
+        ordinary.forEach((m, i) => rows.push(modelRow(m, false, { rule: pinned.length > 0 && i === 0 })));
       }
       if (hiddenCount) rows.push({ toggleHidden: true, keep: true, cls: "add", html: `${icon(showHiddenModels ? "eyeOff" : "eye")}<span class="label">${showHiddenModels ? "Hide them again" : `Show ${hiddenCount} hidden model${hiddenCount === 1 ? "" : "s"}`}</span>` });
-      for (const p of modelsPending) rows.push({ header: true, html: `<span class="menu-note ext-loading"><span class="ext-spin"></span>@${esc(p.provider)}: ${p.first ? "loading its models…" : "checking for new models…"}</span>` });
+      for (const p of modelsPending) rows.push({ header: true, html: `<span class="menu-note ext-loading"><span class="ext-spin"></span>${esc(providerLabel(p.provider))}: ${p.first ? "loading its models…" : "checking for new models…"}</span>` });
       // One that listed nothing says why, in place of its models.
       for (const [p, why] of Object.entries(modelProblems)) {
         if (modelsPending.some((q) => q.provider === p) || models.some((m) => providerOf(m) === p)) continue;
-        rows.push({ header: true, html: `<span class="menu-note">${esc(why.startsWith("@") ? why : `@${p}: ${why}`)}</span>` });
+        const label = providerLabel(p);
+        const problem = why.startsWith("@" + p) ? label + why.slice(p.length + 1) : `${label}: ${why}`;
+        rows.push({ header: true, html: `<span class="menu-note">${esc(problem)}</span>` });
       }
       if (modelsLoading) rows.push({ header: true, html: '<span class="menu-note ext-loading"><span class="ext-spin"></span>Loading this host\'s models…</span>' });
       if (!chatty.length && !modelsPending.length && modelsReachable && !modelsLoading) rows.push({ header: true, html: '<span class="menu-note">No models on this host</span>' });
@@ -31813,6 +31895,17 @@ function normalHost(url) {
 }
 
 async function pickModelRow(row) {
+  if (row.accountGroup) {
+    accountMenu = accountMenu === row.accountGroup ? "" : row.accountGroup;
+    drawModelMenu(false, true);
+    return;
+  }
+  if (row.accountChoice) {
+    accountBrowsed.set(row.accountChoice.group, row.accountChoice.provider);
+    accountMenu = "";
+    drawModelMenu(false, true);
+    return;
+  }
   if (row.section) {
     folded[row.section] = !folded[row.section];
     savePref("fold-" + row.section, folded[row.section] ? "1" : "0");
