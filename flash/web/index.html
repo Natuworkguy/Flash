@@ -10690,7 +10690,7 @@ function replyActions(text, entry) {
   row.append(
     button("icon-btn", "copy", "Copy", "Alt C", (b) => copy(row.dataset.text, "reply", b)),
     readButton(`reply:${text}`, () => blocks().map((b) => b && b.querySelector(".assistant")).filter(Boolean)),
-    button("icon-btn", "retry", "Retry", "Alt R", retry),
+    button("icon-btn reply-retry", "retry", "Retry", "Alt R", retry),
     button("icon-btn", "fork", "Fork from here", "", () => forkFrom(row)),
   );
   if (entry) {
@@ -11396,11 +11396,19 @@ async function retryFailed() {
 }
 
 // The newest reply keeps its actions showing, as chat apps do.
+// Retry answers the last message again, so only the latest response
+// offers it: a reply with a message after it shows none.
 function markLatest() {
   placeActions();
   messagesEl.querySelectorAll(".actions.keep").forEach((n) => n.classList.remove("keep"));
   const replies = messagesEl.querySelectorAll("[data-reply] .actions:not(.gone)");
-  if (replies.length) replies[replies.length - 1].classList.add("keep");
+  const latest = replies.length ? replies[replies.length - 1] : null;
+  if (latest) latest.classList.add("keep");
+  const asked = [...messagesEl.querySelectorAll(".user-wrap")].pop();
+  const answered = latest && !(asked && (asked.compareDocumentPosition(latest) & Node.DOCUMENT_POSITION_PRECEDING));
+  messagesEl.querySelectorAll(".actions .reply-retry").forEach((b) => {
+    b.hidden = !(answered && b.closest(".actions") === latest);
+  });
 }
 
 let drawCtx = {};
@@ -26613,7 +26621,7 @@ function apply(event) {
         if (streamNode) { streamNode.remove(); streamNode = null; }
         drawCtx.index = chat.log.length - 1;
         drawEntry(entry, drawCtx);
-        if (entry.type === "assistant") { placeActions(); markSeen(); }
+        if (entry.type === "assistant") { markLatest(); markSeen(); }
         markRetry();
         drawStreaming();
         updateSend();
