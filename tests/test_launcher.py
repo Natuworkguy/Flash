@@ -69,6 +69,7 @@ def test_a_mac_gets_an_app_that_opens_flash_and_flash_links(
 
 def test_linux_gets_an_applications_menu_entry(monkeypatch, tmp_path):
     monkeypatch.setattr(launcher, "_host", lambda: "linux")
+    monkeypatch.setattr(launcher, "FLASH_DIR", tmp_path / ".flash")
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
 
     launcher.install()
@@ -83,6 +84,8 @@ def test_linux_gets_an_applications_menu_entry(monkeypatch, tmp_path):
 
 def test_windows_makes_a_start_menu_shortcut(monkeypatch, tmp_path):
     monkeypatch.setattr(launcher, "_host", lambda: "windows")
+    monkeypatch.setattr(launcher, "_known_programs", lambda: None)
+    monkeypatch.setattr(launcher, "FLASH_DIR", tmp_path / ".flash")
     monkeypatch.setenv("APPDATA", str(tmp_path))
     ran = {}
 
@@ -98,6 +101,21 @@ def test_windows_makes_a_start_menu_shortcut(monkeypatch, tmp_path):
         str(Path("Start Menu") / "Programs" / "Flash.lnk"))
     assert "flash://open" in ran["FLASH_ARGS"]
     assert ran["FLASH_ICON"].endswith("flash.ico")
+    # Flash's own script, not python -m flash: the home folder it starts in
+    # can hold a folder named flash
+    assert "open-flash.pyw" in ran["FLASH_ARGS"]
+    assert "-m flash" not in ran["FLASH_ARGS"]
+    assert (tmp_path / ".flash" / "open-flash.pyw").is_file()
+    assert (tmp_path / ".flash" / "shortcut.stamp").is_file()
+    assert launcher.remove().startswith("Removed")
+    assert not (tmp_path / ".flash" / "open-flash.pyw").exists()
+
+
+def test_windows_asks_where_its_start_menu_is(monkeypatch, tmp_path):
+    monkeypatch.setattr(launcher, "_host", lambda: "windows")
+    monkeypatch.setattr(launcher, "_known_programs",
+                        lambda: tmp_path / "Moved" / "Programs")
+    assert launcher.place() == tmp_path / "Moved" / "Programs" / "Flash.lnk"
 
 
 def test_the_flag_adds_and_removes():
@@ -247,3 +265,124 @@ def test_what_the_shortcuts_run_starts_flash_when_none_is_running(
     with pytest.raises(SystemExit):
         ai.main()
     assert printed  # nosec B101
+
+
+def test_desktop_entries_quote_as_the_spec_says():
+    arg = launcher._desktop_arg  # pylint: disable=protected-access
+    assert arg("/usr/bin/python3") == "/usr/bin/python3"
+    assert arg("/home/a b/x.pyw") == '"/home/a b/x.pyw"'
+    assert arg("100%") == "100%%"
+    assert arg('/a "b"') == '"/a \\\\"b\\\\""'
+    assert arg("/a$b") == '"/a\\\\$b"'
+
+
+def test_the_shortcut_is_made_again_when_out_of_date(monkeypatch, tmp_path):
+    monkeypatch.setattr(launcher, "_host", lambda: "linux")
+    monkeypatch.setattr(launcher, "FLASH_DIR", tmp_path / ".flash")
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
+    # none made: nothing to do
+    assert launcher.refresh() is False
+    launcher.install()
+    assert launcher.refresh() is False  # current
+    # one made by an older Flash, which ran python -m flash
+    (tmp_path / ".flash" / "shortcut.stamp").unlink()
+    assert launcher.refresh() is True
+    assert "open-flash.pyw" in (
+        tmp_path / "applications" / "flash.desktop").read_text("utf-8")
+    assert launcher.refresh() is False
+
+
+def _entry(monkeypatch, tmp_path, checkout="None"):
+    monkeypatch.setattr(launcher, "FLASH_DIR", tmp_path / ".flash")
+    text = launcher.ENTRY.format(
+        checkout=checkout,
+        log=repr(str(tmp_path / ".flash" / "background.log")))
+    script = tmp_path / ".flash" / "open-flash.pyw"
+    script.parent.mkdir(parents=True, exist_ok=True)
+    script.write_text(text, encoding="utf-8")
+    return script
+
+
+def test_the_script_finds_flash_from_a_folder_with_one_named_flash(
+        monkeypatch, tmp_path):
+    import subprocess
+
+    repo = Path(launcher.__file__).resolve().parent.parent
+    script = _entry(monkeypatch, tmp_path, repr(str(repo)))
+    home = tmp_path / "home"
+    home.mkdir()
+    # what python -m flash, started here, took for Flash
+    (home / "flash.py").write_text("raise SystemExit(7)\n", encoding="utf-8")
+    done = subprocess.run(
+        [sys.executable, str(script), "--version"], cwd=home,
+        capture_output=True, text=True, timeout=120, check=False,
+        env={**__import__("os").environ, "HOME": str(home),
+             "USERPROFILE": str(home)})
+    assert done.returncode == 0, done.stderr
+    said = (tmp_path / ".flash" / "background.log").read_text("utf-8")
+    assert "Flash" in said
+    taken = subprocess.run([sys.executable, "-m", "flash"], cwd=home,
+                           capture_output=True, timeout=60, check=False)
+    assert taken.returncode == 7  # as the old shortcut did
+
+
+def test_the_script_says_why_when_flash_cant_start(monkeypatch, tmp_path):
+    import types
+
+    script = _entry(monkeypatch, tmp_path)
+    space = {"__name__": "entry", "__file__": str(script)}
+    exec(compile(script.read_text("utf-8"), str(script), "exec"),  # nosec B102
+         space)
+    said = []
+    space["_say"] = lambda title, words: said.append((title, words))
+    monkeypatch.setattr(sys, "path", list(sys.path))
+    monkeypatch.setattr(sys, "argv", ["open-flash.pyw", "--uri", "x"])
+    monkeypatch.setattr(sys, "stdout", sys.stdout)
+    monkeypatch.setattr(sys, "stderr", sys.stderr)
+
+    def stops():
+        print("could not listen on port 7433")
+        raise SystemExit(1)
+
+    monkeypatch.setitem(sys.modules, "flash.__main__",
+                        types.SimpleNamespace(main=stops))
+    assert space["main"]() == 1
+    sys.stdout.flush()
+    assert said and said[0][0] == "Flash stopped as it started"
+    assert "port 7433" in said[0][1] and "background.log" in said[0][1]
+    # a Flash that ran and stopped as asked says nothing
+    said.clear()
+    monkeypatch.setitem(sys.modules, "flash.__main__",
+                        types.SimpleNamespace(main=lambda: None))
+    assert space["main"]() == 0 and not said
+
+
+def test_the_shortcut_opens_flash_as_its_own_app_by_default(monkeypatch):
+    from flash import web
+
+    monkeypatch.delenv(web.WINDOW_SETTING, raising=False)
+    assert web.opens_in_window()
+    monkeypatch.setenv(web.WINDOW_SETTING, "0")
+    assert not web.opens_in_window()
+
+
+def test_a_second_press_opens_the_flash_the_first_is_starting(monkeypatch):
+    from flash import macapp, web
+
+    def taken(**_kw):
+        raise OSError("could not listen on port 7433")
+
+    answers = iter([None, None, "http://127.0.0.1:7433/?t=x"])
+    opened = []
+    monkeypatch.setattr(web, "running_url", lambda: next(answers, None))
+    monkeypatch.setattr(web, "serve", taken)
+    monkeypatch.setattr(web.time, "sleep", lambda _s: None)
+    monkeypatch.setattr(web, "open_page", opened.append)
+    monkeypatch.setattr(macapp, "window_shows_page", lambda: False)
+    web.open_ui()
+    assert opened == ["http://127.0.0.1:7433/?t=x"]
+
+    monkeypatch.setattr(web, "running_url", lambda: None)
+    monkeypatch.setattr(web, "_await_running", lambda _s: None)
+    with pytest.raises(OSError):
+        web.open_ui()

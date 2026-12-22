@@ -20,8 +20,11 @@ def _repair(error: ModuleNotFoundError) -> None:
     if os.environ.get(REPAIRED) or not installer.repair(error):
         raise error
     again = {**os.environ, REPAIRED: "1"}
+    # -P where Python has it: not the folder it runs in first, where a
+    # flash.py would be taken for Flash.
+    safe = ["-P"] if sys.version_info >= (3, 11) else []
     sys.exit(subprocess.call(  # nosec B603  (this Python, Flash, its args)
-        [sys.executable, "-m", "flash", *sys.argv[1:]], env=again))
+        [sys.executable, *safe, "-m", "flash", *sys.argv[1:]], env=again))
 
 
 def _no_console() -> None:
@@ -29,6 +32,9 @@ def _no_console() -> None:
     Python has nowhere to print, and printing would fail: what Flash says
     goes to ~/.flash/background.log instead."""
 
+    if sys.stdin is None:
+        # nothing to read: what asks reads nothing, rather than failing
+        sys.stdin = open(os.devnull, encoding="utf-8")
     if sys.stdout is not None and sys.stderr is not None:
         return
     from pathlib import Path

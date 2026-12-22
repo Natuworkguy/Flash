@@ -3125,8 +3125,8 @@ class TestUpdates:
             server.server_close()
 
         port = str(server.port)
-        assert ran["argv"][1:] == ["-m", "flash", "--web", "--port", port,
-                                   "--no-open"]
+        assert ran["argv"][1:] == [*web._safe_path(), "-m", "flash",
+                                   "--web", "--port", port, "--no-open"]
         assert os.environ.pop(web.TOKEN_ENV) == server.token
 
     def test_a_flash_the_mac_app_started_comes_back(self, monkeypatch):
@@ -3148,7 +3148,7 @@ class TestUpdates:
             server.server_close()
             os.environ.pop(web.TOKEN_ENV, None)
 
-        args = ran["argv"][3:]
+        args = ran["argv"][3 + len(web._safe_path()):]
         assert "--uri" not in args
         assert args == ["--web", "--port", str(server.port), "--no-open"]
         # Flash's own parser takes them, so the new Flash listens.
@@ -3176,7 +3176,8 @@ class TestUpdates:
             os.environ.pop(web.TOKEN_ENV, None)
 
         # This same Flash again, rather than none.
-        assert ran[1][:3] == [web.sys.executable, "-m", "flash"]
+        assert ran[1] == [web.sys.executable, *web._safe_path(), "-m",
+                          "flash", *ran[1][len(web._safe_path()) + 3:]]
 
 
 def test_the_loader_words_are_the_terminals():
@@ -4045,8 +4046,8 @@ class TestSwitchingLan:
             server.server_close()
             os.environ.pop(web.TOKEN_ENV, None)
 
-        assert ran["argv"][3:] == ["--web", "--port", str(server.port),
-                                   "--no-open", "--lan"]
+        assert ran["argv"][3 + len(web._safe_path()):] == [
+            "--web", "--port", str(server.port), "--no-open", "--lan"]
 
 
 class TestSlowHosts:

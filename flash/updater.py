@@ -748,7 +748,8 @@ def _remake_app(pipx: "list[str] | str",
             capture_output=True, text=True, timeout=30, check=False,
             env=_child_env())
         folder = done.stdout.strip() if done.returncode == 0 else ""
-        flash = Path(folder or Path.home() / ".local" / "bin") / "flash"
+        flash = Path(folder or Path.home() / ".local" / "bin") / (
+            "flash.exe" if os.name == "nt" else "flash")
         if not flash.is_file():
             return False
         if on_step is not None:

@@ -71,13 +71,17 @@ does the same later, and so does Settings, Connectors, Smart home, Set up for
 me; `flash setup models` fetches the speech models again. `--dev` (`-Dev` on
 Windows) installs the dev branch, where changes land first. It also adds a Flash shortcut (the Start menu on
 Windows, ~/Applications on a Mac, the applications menu on Linux) that
-opens the web UI in your browser, starting it out of sight if it is not
+opens Flash as an app of its own, starting it out of sight if it is not
 running; `flash --shortcut` makes it again, `flash --shortcut remove`
 takes it away. On a Mac with Apple's Command Line Tools
 (`xcode-select --install`), the Flash app opens Flash in a window of its
-own instead of a browser tab, with its own Dock icon, menus, microphone
-for voice mode, uploads and downloads; `FLASH_WINDOW=0 flash --shortcut`
-keeps it in the browser.
+own, with its own Dock icon, menus, microphone for voice mode, uploads
+and downloads. On Windows and Linux it is a window of its own from Edge,
+Chrome, Brave or Chromium, with no tabs or address bar (a browser tab
+when none of them is there). Settings, General, Flash shortcut, or
+`FLASH_WINDOW=0 flash --shortcut`, keeps it in the browser. When Flash
+can't start from the shortcut, it says why on screen; what it said is in
+`~/.flash/background.log`.
 
 To take Flash off a machine, run `flash uninstall`. It turns off the
 sparks and Hey Flash services that start at login, removes the flash://

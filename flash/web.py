@@ -13802,7 +13802,7 @@ def _restart(
     # After an update, the global Flash it installed, even when this one
     # runs from a clone; otherwise this same Flash again.
     again = (updater.restart_command() if installed
-             else [sys.executable, "-m", "flash"])
+             else [sys.executable, *_safe_path(), "-m", "flash"])
     try:
         os.execv(  # nosec B606 -- this Python or the installed Flash
             again[0], [*again, *args]
@@ -13811,7 +13811,15 @@ def _restart(
         # The installed one can't be run: this same Flash again, rather
         # than no Flash at all.
         os.execv(  # nosec B606 -- this Python
-            sys.executable, [sys.executable, "-m", "flash", *args])
+            sys.executable,
+            [sys.executable, *_safe_path(), "-m", "flash", *args])
+
+
+def _safe_path() -> list[str]:
+    """-P where Python has it (3.11 on): the folder Flash runs in is not
+    looked in first, where a folder named flash would be taken for it."""
+
+    return ["-P"] if sys.version_info >= (3, 11) else []
 
 
 def restart_args(port: int, lan: bool) -> list[str]:
@@ -14261,9 +14269,12 @@ WINDOW_SETTING = "FLASH_WINDOW"
 APP_BROWSERS = {
     "windows": [r"%ProgramFiles(x86)%\Microsoft\Edge\Application\msedge.exe",
                 r"%ProgramFiles%\Microsoft\Edge\Application\msedge.exe",
+                r"%LocalAppData%\Microsoft\Edge\Application\msedge.exe",
                 r"%ProgramFiles%\Google\Chrome\Application\chrome.exe",
+                r"%ProgramFiles(x86)%\Google\Chrome\Application\chrome.exe",
                 r"%LocalAppData%\Google\Chrome\Application\chrome.exe",
-                r"%ProgramFiles%\BraveSoftware\Brave-Browser\Application\brave.exe"],
+                r"%ProgramFiles%\BraveSoftware\Brave-Browser\Application\brave.exe",
+                r"%LocalAppData%\BraveSoftware\Brave-Browser\Application\brave.exe"],
     "linux": ["google-chrome", "google-chrome-stable", "chromium",
               "chromium-browser", "microsoft-edge",
               "brave-browser"],
@@ -14274,10 +14285,9 @@ def opens_in_window() -> bool:
     """Whether the Flash shortcut opens Flash as an app of its own (the
     setting), not a browser tab."""
 
-    # A Mac has the Flash app for it; elsewhere a browser's app window, when
-    # asked for.
-    default = "1" if sys.platform == "darwin" else "0"
-    return (os.environ.get(WINDOW_SETTING) or default).strip() != "0"
+    # Flash's own app unless the browser is asked for: the Flash app on a
+    # Mac, a browser's app window elsewhere (a tab when there is none).
+    return (os.environ.get(WINDOW_SETTING) or "1").strip() != "0"
 
 
 def _app_window(url: str) -> bool:
@@ -14367,8 +14377,28 @@ def open_ui(port: int = DEFAULT_PORT, lan: bool = False,
         if not macapp.window_shows_page():
             open_page(url + tail)
         return
-    serve(port=port, open_browser=True, lan=lan, opener=open_page,
-          **({"tail": tail} if tail else {}))
+    try:
+        serve(port=port, open_browser=True, lan=lan, opener=open_page,
+              **({"tail": tail} if tail else {}))
+    except OSError:
+        # A second press of the shortcut while the first is still starting
+        # finds the port taken: the first one's page, once it answers.
+        url = _await_running(10.0)
+        if not url:
+            raise
+        if not macapp.window_shows_page():
+            open_page(url + tail)
+
+
+def _await_running(seconds: float) -> Optional[str]:
+    """The link of a web UI that starts here within SECONDS, or None."""
+
+    until = time.time() + seconds
+    while True:
+        url = running_url()
+        if url or time.time() >= until:
+            return url
+        time.sleep(0.25)
 
 
 def serve(

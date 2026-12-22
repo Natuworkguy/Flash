@@ -690,8 +690,8 @@ try {
     }
 
     # --- 10. Links and the Start menu -----------------------------------------------
-    # The flash:// URL handler, and a Start menu shortcut, "Flash": the web UI in
-    # the browser, started out of sight if it is not running. Neither ever fails
+    # The flash:// URL handler, and a Start menu shortcut, "Flash": Flash as an app
+    # of its own, started out of sight if it is not running. Neither ever fails
     # the install.
     Start-Step "flash:// links and the Start menu"
     $linksOk = (Invoke-Quietly { & $FlashExe --register-url-scheme })

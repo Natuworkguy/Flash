@@ -34,7 +34,10 @@ def test_a_missing_requirement_is_installed_and_flash_starts_again(
     assert ran[0][:4] == [sys.executable, "-m", "pip", "install"]
     assert "segno" in ran[0] and "rich" in ran[0]
     command, env = started[0]
-    assert command == [sys.executable, "-m", "flash", "--web", "--lan"]
+    # -P where Python has it: not the folder Flash runs in first
+    safe = ["-P"] if sys.version_info >= (3, 11) else []
+    assert command == [sys.executable, *safe, "-m", "flash", "--web",
+                       "--lan"]
     assert env[entry.REPAIRED] == "1"
 
 

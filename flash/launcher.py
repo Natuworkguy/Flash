@@ -7,6 +7,15 @@ console window opens), ~/Applications on a Mac, and the applications
 menu on Linux (a .desktop entry). `flash --shortcut remove` takes it
 away again. The installers do both.
 
+On Windows and Linux the shortcut runs a small script of Flash's own,
+~/.flash/open-flash.pyw (ENTRY), not `python -m flash`: Python looks for
+Flash in the folder it starts in first, and the shortcut starts in the
+home folder, so a flash.py there (or a folder named flash that is a
+Python package; Windows matches either whatever its case) was taken for
+Flash and nothing opened. The script leaves that folder out, gives Flash
+somewhere to read from and write to with no console, and when Flash
+can't start it says why on screen instead of nothing.
+
 On a Mac it is a real app, an AppleScript applet, so it can also be what
 opens flash:// links: macOS hands an app a link as an Apple event, which
 only an app can answer, not a script. Opened, it starts Flash's web UI
@@ -47,9 +56,12 @@ def _host() -> str:
 
 def command() -> list[str]:
     """What the shortcut runs: this Python (pythonw on Windows, which
-    opens no console), this Flash, flash://open."""
+    opens no console), this Flash, flash://open. On Windows and Linux,
+    Flash through its own script (ENTRY)."""
 
-    return [*base_command(), *OPEN]
+    if _host() == "mac":
+        return [*base_command(), *OPEN]
+    return [base_command()[0], str(entry()), *OPEN]
 
 
 def base_command() -> list[str]:
@@ -67,11 +79,45 @@ def base_command() -> list[str]:
     return [str(python), *flash]
 
 
+def _known_programs() -> Optional[Path]:
+    """The Start menu's Programs folder as Windows itself says it is,
+    which follows a profile or Start menu moved elsewhere; None where it
+    can't be asked."""
+
+    if os.name != "nt":
+        return None
+    try:
+        import ctypes
+
+        class GUID(ctypes.Structure):  # pylint: disable=R0903
+            _fields_ = [("Data1", ctypes.c_uint32), ("Data2", ctypes.c_uint16),
+                        ("Data3", ctypes.c_uint16),
+                        ("Data4", ctypes.c_ubyte * 8)]
+
+        # FOLDERID_Programs
+        programs = GUID(0xA77F5D77, 0x2E2B, 0x44C3, (ctypes.c_ubyte * 8)(
+            0xA6, 0xA2, 0xAB, 0xA6, 0x01, 0x05, 0x4A, 0x51))
+        found = ctypes.c_wchar_p()
+        windll = getattr(ctypes, "windll")
+        if windll.shell32.SHGetKnownFolderPath(
+                ctypes.byref(programs), 0, None, ctypes.byref(found)) != 0:
+            return None
+        try:
+            return Path(found.value) if found.value else None
+        finally:
+            windll.ole32.CoTaskMemFree(found)
+    except Exception:  # noqa: BLE001 -- the usual place, then
+        return None
+
+
 def place() -> Path:
     """Where the shortcut goes on this system."""
 
     host = _host()
     if host == "windows":
+        known = _known_programs()
+        if known is not None:
+            return known / f"{NAME}.lnk"
         programs = Path(os.environ.get("APPDATA") or Path.home())
         return programs / "Microsoft" / "Windows" / "Start Menu" \
             / "Programs" / f"{NAME}.lnk"
@@ -90,6 +136,177 @@ def _icon(name: str) -> Path:
     kept.parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(WEB / name, kept)
     return kept
+
+
+ENTRY_NAME = "open-flash.pyw"
+SHORTCUT_STAMP = "shortcut.stamp"
+
+
+def entry() -> Path:
+    """The script the Windows and Linux shortcuts run."""
+
+    return FLASH_DIR / ENTRY_NAME
+
+
+def _entry_text() -> str:
+    from . import keepalive
+
+    script = keepalive._checkout_script()  # pylint: disable=W0212
+    checkout = repr(str(script.parent)) if script is not None else "None"
+    return ENTRY.format(checkout=checkout,
+                        log=repr(str(FLASH_DIR / "background.log")))
+
+
+def _write_entry() -> None:
+    path = entry()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    text = _entry_text()
+    try:
+        if path.read_text(encoding="utf-8") == text:
+            return
+    except OSError:
+        pass
+    path.write_text(text, encoding="utf-8")
+
+
+def _shortcut_stamp() -> str:
+    """What the Windows or Linux shortcut is made of: where it is, what it
+    runs, and the script it runs."""
+
+    return hashlib.sha256(json.dumps(
+        [str(place()), command(), _entry_text()]).encode()).hexdigest()
+
+
+# The script the shortcut runs on Windows and Linux: see the module's
+# docstring. Its own words, kept to the standard library: it runs before
+# Flash is found.
+ENTRY = '''"""What the Flash shortcut runs, made by flash --shortcut (made
+again when it is out of date). Flash, with nothing in the folder the
+shortcut starts in taken for Flash, and a word on screen when it can't
+start."""
+
+import os
+import sys
+
+CHECKOUT = {checkout}
+LOG = {log}
+
+
+def _paths():
+    # Python looks in the folder it starts in, and in this script's, before
+    # Flash's own: a flash.py there would be taken for Flash.
+    here = set()
+    for folder in (os.getcwd, lambda: os.path.dirname(os.path.abspath(
+            __file__))):
+        try:
+            here.add(os.path.normcase(os.path.abspath(folder())))
+        except OSError:
+            pass
+    sys.path[:] = [
+        p for p in sys.path
+        if os.path.normcase(os.path.abspath(p or os.curdir)) not in here]
+    if CHECKOUT:
+        sys.path.insert(0, CHECKOUT)
+
+
+def _quiet():
+    # Opened from a menu there is no terminal: what Flash says goes to the
+    # log, where it can be shown if Flash stops, and nothing is read.
+    if sys.stdin is None:
+        try:
+            sys.stdin = open(os.devnull, encoding="utf-8")
+        except OSError:
+            pass
+    try:
+        if sys.stdout is not None and sys.stdout.isatty():
+            return
+    except (AttributeError, ValueError, OSError):
+        pass
+    try:
+        os.makedirs(os.path.dirname(LOG), exist_ok=True)
+        out = open(LOG, "a", encoding="utf-8", buffering=1)
+    except OSError:
+        return
+    sys.stdout = sys.stderr = out
+
+
+def _since(start):
+    try:
+        with open(LOG, "rb") as f:
+            f.seek(start)
+            said = f.read().decode("utf-8", "replace")
+    except OSError:
+        return ""
+    return "\\n".join(said.strip().splitlines()[-12:])
+
+
+def _say(title, words):
+    if os.name == "nt":
+        try:
+            import ctypes
+            # an error's icon, in front
+            ctypes.windll.user32.MessageBoxW(None, words, title, 0x10010)
+            return
+        except Exception:  # pylint: disable=W0718
+            pass
+    import shutil
+    import subprocess
+    for tool in (["zenity", "--error", "--no-markup", "--title", title,
+                  "--text", words],
+                 ["kdialog", "--title", title, "--error", words],
+                 ["notify-send", title, words]):
+        if shutil.which(tool[0]):
+            try:
+                subprocess.run(tool, timeout=900, check=False)
+                return
+            except Exception:  # pylint: disable=W0718
+                pass
+
+
+def main():
+    try:
+        _paths()
+    except Exception:  # pylint: disable=W0718
+        pass
+    _quiet()
+    sys.argv[0] = "flash"
+    try:
+        start = os.path.getsize(LOG)
+    except OSError:
+        start = 0
+    try:
+        from flash.__main__ import main as flash
+    except Exception as exc:  # pylint: disable=W0718
+        _say("Flash can't start",
+             "This shortcut's Python can't find Flash (%s): Flash was moved "
+             "or reinstalled. Open a terminal and run flash --shortcut to "
+             "make the shortcut again." % exc)
+        return 1
+    try:
+        flash()
+        return 0
+    except SystemExit as stop:
+        if stop.code in (None, 0):
+            return 0
+        if not isinstance(stop.code, int):
+            print(stop.code, file=sys.stderr)
+    except BaseException:  # pylint: disable=W0718
+        import traceback
+        traceback.print_exc()
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.flush()
+        except Exception:  # pylint: disable=W0718
+            pass
+    said = _since(start) or "It didn't say why."
+    _say("Flash stopped as it started",
+         said + "\\n\\n(All of it is in " + LOG + ".)")
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
+'''
 
 
 def _windows(target: Path, argv: list[str]) -> None:
@@ -480,13 +697,26 @@ def _mac(target: Path, argv: list[str]) -> None:
 
 
 def refresh() -> bool:
-    """On a Mac, make the Flash app again when what it would run has
-    changed (a newer applet, or Flash moved), so a fix to the app reaches
-    it without anyone running --shortcut. Quiet, and never in the way:
-    True when it was made again."""
+    """Make the shortcut again when what it would run has changed (a
+    newer applet or script, or Flash moved), so a fix to it reaches it
+    without anyone running --shortcut. Quiet, and never in the way: True
+    when it was made again."""
 
-    if _host() != "mac" or not place().exists():
+    if not place().exists():
         return False
+    if _host() != "mac":
+        try:
+            stamp = (FLASH_DIR / SHORTCUT_STAMP).read_text(encoding="utf-8")
+        except OSError:
+            stamp = ""
+        try:
+            if stamp == _shortcut_stamp() and entry().exists():
+                return False
+            install()
+        # a shortcut is never worth failing over
+        except Exception:  # noqa: BLE001
+            return False
+        return True
     source = FLASH_DIR / "launcher.applescript"
     base = base_command()
     try:
@@ -513,9 +743,22 @@ def refresh() -> bool:
     return True
 
 
+def _desktop_arg(arg: str) -> str:
+    """ARG as a .desktop file's Exec line takes it: quoted when it has to
+    be, with what is special inside quotes escaped, and % doubled."""
+
+    arg = arg.replace("%", "%%")
+    if arg and not any(c in arg for c in ' \t\n"\'\\><~|&;$*?#()`'):
+        return arg
+    for special in ("\\", '"', "`", "$"):
+        arg = arg.replace(special, "\\" + special)
+    # The file's own escapes come first: a backslash is written twice again.
+    return '"' + arg.replace("\\", "\\\\") + '"'
+
+
 def _linux(target: Path, argv: list[str]) -> None:
     target.parent.mkdir(parents=True, exist_ok=True)
-    quoted = " ".join(f'"{a}"' if " " in a else a for a in argv)
+    quoted = " ".join(_desktop_arg(a) for a in argv)
     target.write_text(
         "[Desktop Entry]\nType=Application\n"
         f"Name={NAME}\nComment=Open Flash\n"
@@ -529,8 +772,14 @@ def install() -> str:
     """Make the shortcut, or make it again. What was done, said."""
 
     target, argv = place(), command()
+    if _host() != "mac":
+        _write_entry()
     {"windows": _windows, "mac": _mac, "linux": _linux}[_host()](
         target, argv)
+    if _host() != "mac":
+        FLASH_DIR.mkdir(parents=True, exist_ok=True)
+        (FLASH_DIR / SHORTCUT_STAMP).write_text(_shortcut_stamp(),
+                                                encoding="utf-8")
     where = {"windows": "in the Start menu", "mac": "in ~/Applications",
              "linux": "in your applications menu"}[_host()]
     links = " It also opens flash:// links." if _host() == "mac" else ""
@@ -558,4 +807,6 @@ def remove() -> str:
         shutil.rmtree(target)
     else:
         target.unlink()
+    for left in (entry(), FLASH_DIR / SHORTCUT_STAMP):
+        left.unlink(missing_ok=True)
     return f"Removed the {NAME} shortcut."

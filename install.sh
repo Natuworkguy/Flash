@@ -969,7 +969,7 @@ fi
 step "flash:// links and a Flash shortcut"
 # The flash:// URL handler (unsupported on macOS, and harmless to skip
 # anywhere else), and a Flash shortcut (an app in ~/Applications on a Mac,
-# an applications menu entry on Linux): the web UI in the browser, started
+# an applications menu entry on Linux): Flash as an app of its own, started
 # if it is not running. Neither ever fails the install.
 links_ok=1
 quietly "$FLASH_BIN" --register-url-scheme || links_ok=""
