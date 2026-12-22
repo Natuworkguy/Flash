@@ -516,3 +516,33 @@ def test_import_json_takes_a_config_or_one_server(tmp_path, monkeypatch):
             raise AssertionError(bad)
         except connectors.ConnectorError:
             pass
+
+
+def test_a_read_only_connector_offers_only_its_looking_tools(fake,
+                                                             monkeypatch):
+    connectors.set_access("fake", "read")
+    names = [t["function"]["name"] for t in connectors.tool_schemas()]
+    assert "fake__add" in names  # nosec B101
+    assert "fake__note" not in names  # nosec B101
+    # Asked for anyway, it is refused, even in autonomous mode.
+    monkeypatch.setattr(tools, "NO_COMMAND_CONFIRMATION", True)
+    said = tools.run_tool(("fake__note", {"text": "hi"}))
+    assert said.startswith("Error: the fake connector is set to read only")  # nosec
+    assert connectors.listing()[0]["access"] == "read"  # nosec B101
+
+
+def test_a_trusted_connector_acts_without_asking(fake, monkeypatch):
+    def asked(question):
+        raise AssertionError(f"asked: {question}")
+
+    monkeypatch.setattr(tools, "remote_answer", asked)
+    connectors.set_access("fake", "auto")
+    assert "noted" in tools.run_tool(("fake__note", {"text": "hi"}))  # nosec
+    # Kept through an edit, and back to asking with "ask".
+    spec = connectors.read_config()["fake"]
+    connectors.edit("fake", f'"{spec["command"]}" "{spec["args"][0]}"')
+    assert connectors.read_config()["fake"]["access"] == "auto"  # nosec
+    connectors.set_access("fake", "ask")
+    assert "access" not in connectors.read_config()["fake"]  # nosec B101
+    with pytest.raises(connectors.ConnectorError):
+        connectors.set_access("fake", "everything")

@@ -14,6 +14,9 @@ which tools they offer, not in the rules, so the rules live here:
 - A reply with neither words nor a tool call is asked for again, twice.
 - Code changed and not checked is sent back, once, to run the project's
   checks (verify.Watch), wherever the change was made.
+- A step that fails the same way again and again is called out, and an
+  answer that says "done" over a step still failing is sent back, once
+  (focus.Watch).
 - Each tool's output is cut to the output limit (tools.trim_tool_output),
   which the model can raise with more_output when a long log matters.
 
@@ -127,14 +130,16 @@ def run(
     with and says what to fix, or "": the answer is sent back once with
     that, as an unchecked code change is."""
 
+    from . import focus, verify
     from . import tools as flash_tools
-    from . import verify
 
     if rounds == -1:
         rounds = max_rounds()
     trim = trim or flash_tools.trim_tool_output
     flash_tools.reset_output_limit()
     watch = verify.Watch() if check_code else None
+    # A wall hit again and again, or "done" said over a failed step.
+    persist = focus.Watch()
     result = Result(reply=first or ask_until_said(ask, messages, True, retries,
                                                   on_retry=on_retry))
 
@@ -146,6 +151,8 @@ def run(
             # About to end with code changed and not checked: sent back,
             # once, to run the project's checks.
             nudge = watch.nudge() if watch is not None else ""
+            if not nudge:
+                nudge = persist.done_nudge(reply.content)
             if not nudge and review is not None:
                 nudge = review(reply.content)
                 review = None       # once: a second answer stands
@@ -170,6 +177,7 @@ def run(
             "tool_calls": [{"function": {"name": n, "arguments": a}}
                            for n, a in reply.calls],
         })
+        told: list[str] = []
         for name, args in reply.calls:
             if stopping is not None and stopping():
                 output = "Stopped by the user before this ran."
@@ -180,9 +188,14 @@ def run(
                     result.used.append(name)
             if watch is not None:
                 watch.saw(name, args, output)
+            said = persist.saw(name, args, output)
+            if said:
+                told.append(said)
             messages.append({"role": "tool",
                              "content": trim(str(output), name),
                              "tool_name": name})
+        for said in told:
+            messages.append({"role": "system", "content": said})
         if after_round is not None:
             after_round(messages, reply.calls)
         if stopping is not None and stopping():

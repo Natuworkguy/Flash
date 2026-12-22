@@ -24,6 +24,13 @@ own, named <server>__<tool>. A tool its server marks read-only runs
 straight away; any other asks first, as a shell command does, unless
 autonomous mode is on.
 
+How much each connector may do is the user's to say, one server at a
+time ("access" in its entry): "read" offers only the tools its server
+marks read-only, so it can look but never change, send or delete
+anything; "ask", the default, runs those and asks before any other;
+"auto" runs all of its tools without asking, for a server the user
+trusts with everything it can do.
+
 Servers start in the background the first time tools are wanted, so a
 slow one (npx fetching a package) never holds up Flash starting, and
 each is stopped when Flash exits.
@@ -65,6 +72,17 @@ KEPT_LINES = 40
 RESULT_CHARS = 60_000
 _SERVER_NAME = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
 _UNSAFE = re.compile(r"[^A-Za-z0-9_-]")
+
+# How much a connector may do: look only, ask before acting, or act.
+READ = "read"
+ASK = "ask"
+AUTO = "auto"
+ACCESS = (READ, ASK, AUTO)
+ACCESS_WORDS = {
+    READ: "Read only: looks, never changes anything",
+    ASK: "Asks before acting",
+    AUTO: "Acts without asking",
+}
 
 # How a server stands, for /mcp and Settings.
 OFF = "off"
@@ -801,9 +819,46 @@ def _ready() -> list[Server]:
         return [s for s in _servers.values() if s.state == READY]
 
 
+def access_of(spec: dict) -> str:
+    """What a server's entry lets it do: READ, ASK (the default) or AUTO."""
+
+    given = str((spec or {}).get("access") or "").strip().lower()
+    return given if given in ACCESS else ASK
+
+
+def set_access(name: str, level: str) -> None:
+    """Let connector NAME look only ("read"), ask first ("ask") or act
+    without asking ("auto")."""
+
+    level = str(level or "").strip().lower()
+    if level in ("read-only", "readonly", "look"):
+        level = READ
+    if level not in ACCESS:
+        raise ConnectorError("Access is read, ask or auto.")
+    found = read_config()
+    if name not in found:
+        raise ConnectorError(f"No connector called {name!r}.")
+    if level == ASK:
+        found[name].pop("access", None)
+    else:
+        found[name]["access"] = level
+    write_config(found)
+    for server in servers():
+        if server.name == name:
+            server.spec = found[name]
+
+
+def allowed(server: "Server", tool: dict) -> bool:
+    """Whether TOOL may be offered at all: a read-only connector's
+    tools that change things are not."""
+
+    return access_of(server.spec) != READ or read_only(tool)
+
+
 def tool_schemas(taken: frozenset = frozenset()) -> list[dict]:
     """The connected servers' tools, in the shape Flash offers its own,
-    leaving out any whose name is TAKEN."""
+    leaving out any whose name is TAKEN, and any a read-only connector
+    may not use."""
 
     _wait_first()
     offered = []
@@ -811,7 +866,7 @@ def tool_schemas(taken: frozenset = frozenset()) -> list[dict]:
     for server in _ready():
         for tool in server.tools:
             name = tool_name(server.name, str(tool["name"]))
-            if name in seen:
+            if name in seen or not allowed(server, tool):
                 continue
             seen.add(name)
             schema = tool.get("inputSchema")
@@ -909,6 +964,7 @@ def listing() -> list[dict]:
             "why": server.why,
             "said": server.problem() if server.state == FAILED else "",
             "title": server.title,
+            "access": access_of(spec),
             "secrets": sorted(spec.get("env") or spec.get("headers") or {}),
             "tools": [
                 {"name": str(t["name"]),
@@ -997,6 +1053,8 @@ def edit(name: str, target: str, env: Optional[dict] = None,
     spec = spec_from(target, kept, begin)
     if old.get("disabled"):
         spec["disabled"] = True
+    if old.get("access"):
+        spec["access"] = old["access"]
     new = check_name(rename) if rename else name
     if new != name and new in found:
         raise ConnectorError(f"There is a connector called {new!r} already.")

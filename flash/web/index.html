@@ -2570,6 +2570,8 @@ body.voice-on #music-bar { margin-top: 8px; }
 .conn-dot.failed { background: var(--del); }
 .conn-dot.starting { background: var(--warn); animation: pulse 1.2s ease-in-out infinite; }
 .conn-said { font: 12px/1.45 var(--mono); color: var(--text-3); white-space: pre-wrap; overflow-wrap: anywhere; margin: 4px 0 0; max-height: 120px; overflow: auto; }
+.conn-access { display: flex; align-items: center; gap: 10px; margin-top: 10px; font-size: 13px; color: var(--text-2); }
+.conn-access select { min-width: 0; font: 13px var(--sans); color: var(--text); background: var(--bg); border: 1px solid var(--border-strong); border-radius: 9px; padding: 6px 10px; outline: 0; }
 .conn-tools summary { cursor: pointer; font-size: 13px; color: var(--text-2); margin-top: 4px; }
 .conn-tools ul { list-style: none; margin: 6px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 .conn-tools li { font-size: 13px; color: var(--text-3); }
@@ -21905,6 +21907,17 @@ function connectorCard(body, server) {
     }
     card.querySelector(".what").appendChild(tools);
   }
+  // How much it may do: look only, ask before acting, or act on its own.
+  const access = el("label", "conn-access", `<span>Access</span><select><option value="read">Read only</option><option value="ask">Ask before acting</option><option value="auto">Act without asking</option></select>`);
+  const pick = access.querySelector("select");
+  pick.value = server.access || "ask";
+  pick.dataset.tip = "Read only offers just the tools that look. Ask before acting runs those and asks before the rest. Act without asking runs them all.";
+  pick.onchange = async () => {
+    pick.disabled = true;
+    try { drawConnectors(body, await command("connector-access", server.name, null, { access: pick.value })); }
+    catch (error) { showFailure(error); pick.disabled = false; pick.value = server.access || "ask"; }
+  };
+  card.querySelector(".what").appendChild(access);
   const toggle = card.querySelector(".switch");
   toggle.setAttribute("aria-checked", !!server.on);
   toggle.dataset.tip = server.on ? "Turn off" : "Turn on";
@@ -27906,16 +27919,25 @@ thinkBtn.innerHTML = icon("think");
 thinkBtn.classList.add("think-badge");
 thinkBtn.setAttribute("aria-label", "Think harder is on. Click to turn it off");
 thinkBtn.dataset.tip = "Think harder is on. Click to skip it.";
-function setThink(on) {
+// Contemplate, from the same menu: the next message gets several takes at
+// once, each from its own angle, weighed into one answer. The same pill
+// shows it, with its own icon.
+function setThink(on, how = "think") {
+  const contemplating = on && how === "contemplate";
   thinkBtn.setAttribute("aria-pressed", on);
+  thinkBtn.dataset.how = contemplating ? "contemplate" : "think";
+  thinkBtn.innerHTML = icon(contemplating ? "users" : "think");
+  thinkBtn.setAttribute("aria-label", contemplating ? "Contemplate is on. Click to turn it off" : "Think harder is on. Click to turn it off");
+  thinkBtn.dataset.tip = contemplating ? "Contemplate is on: several takes at once, weighed into one answer. Click to skip it." : "Think harder is on. Click to skip it.";
   thinkBtn.hidden = !on;
   input.focus();
 }
 thinkBtn.onclick = () => setThink(false);
 function takeThink() {
   const on = thinkBtn.getAttribute("aria-pressed") === "true";
+  const how = thinkBtn.dataset.how;
   if (on) setThink(false);
-  return on;
+  return on && how === "contemplate" ? "contemplate" : on;
 }
 
 // While a turn runs, a message waits: MODE "steer" (Enter) reaches the
@@ -29769,8 +29791,11 @@ function openPlus() {
   rows.push({ html: `${icon("edit")}<span class="label">Whiteboard</span><span class="desc">${current && board.chats.has(current) ? "open this chat's board" : "a board for this chat"}</span>`, act: () => boardOpen() });
   rows.push({ html: `${icon("branch")}<span class="label">Work in a worktree</span><span class="desc">a branch of its own, local only</span>`, act: () => openWorktrees($("#plus-btn")) });
   rows.push({ header: true, rule: true, html: "" });
-  const thinking = thinkBtn.getAttribute("aria-pressed") === "true";
+  const thinkOn = thinkBtn.getAttribute("aria-pressed") === "true";
+  const thinking = thinkOn && thinkBtn.dataset.how !== "contemplate";
+  const contemplating = thinkOn && thinkBtn.dataset.how === "contemplate";
   rows.push({ html: `${icon("think")}<span class="label">${thinking ? "Skip the harder think" : "Think harder"}</span><span class="desc">${thinking ? "" : "on the next message"}</span>`, act: () => setThink(!thinking) });
+  rows.push({ html: `${icon("users")}<span class="label">${contemplating ? "Skip contemplating" : "Contemplate"}</span><span class="desc">${contemplating ? "" : "several takes at once"}</span>`, act: () => setThink(!contemplating, "contemplate") });
   for (const d of extDocks()) rows.push({ html: `${icon(ICON[d.icon] ? d.icon : "puzzle")}<span class="label">${dockOpen === d.key ? `Hide ${esc(d.label)}` : esc(d.label)}</span><span class="desc">${dockOpen === d.key ? "" : "beside the chat"}</span>`, act: () => (dockOpen === d.key ? closeDock() : openDock(d.key)) });
   for (const b of extButtonsAt("composer")) rows.push({ html: `${icon(ICON[b.icon] ? b.icon : "puzzle")}<span class="label">${esc(b.label)}</span><span class="desc">${esc(b.extension || "")}</span>`, act: () => pressExt(b, input.value.trim()) });
   rows.push({ html: `${icon("chat")}<span class="label">Ask on the side</span><span class="desc">/btw, without interrupting</span>`, act: () => { input.value = "/btw " + input.value.replace(/^\/btw\s*/, ""); autosize(); updateSend(); input.focus(); input.setSelectionRange(input.value.length, input.value.length); } });
@@ -32769,6 +32794,7 @@ const ACTIONS = [
   { label: "Edit last message", keys: "Alt E", slash: "/edit", run: () => editLast() },
   { label: "Side question, without interrupting", keys: "", slash: "/btw", run: () => { input.value = "/btw "; autosize(); input.focus(); } },
   { label: "Argue a question out: two sides, then a summary", keys: "", slash: "/debate", run: () => debateForm() },
+  { label: "Contemplate: several takes at once, weighed into one answer", keys: "", slash: "/contemplate", run: () => { setThink(true, "contemplate"); input.focus(); } },
   { label: "Two models answer blind; you pick the better", keys: "", slash: "/compare", run: () => { input.value = "/compare "; autosize(); input.focus(); } },
   { label: "Undo the last turn's file changes", keys: "Alt Z", slash: "/undo", run: undo },
   { label: "Time machine: go back to before any turn", keys: "", slash: "/history", run: openTimeMachine },
@@ -32868,6 +32894,12 @@ function runSlash(text) {
     if (!arg) { toast("Ask something after /btw, like /btw what does this function return?"); return true; }
     clearInput();
     askOnTheSide(arg);
+    return true;
+  }
+  if (word === "/contemplate") {
+    clearInput();
+    setThink(true, "contemplate");
+    if (arg) send(arg); else toast("Your next message gets several takes at once.");
     return true;
   }
   if (word === "/compare") { clearInput(); startCompare(arg); return true; }

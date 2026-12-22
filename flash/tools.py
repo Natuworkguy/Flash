@@ -3385,7 +3385,15 @@ def _connector_tool(name: str, args: dict) -> Optional[str]:
     shown = json.dumps(args, ensure_ascii=False)
     tool_line(f"{name}({shown[:300]})")
 
+    access = connectors.access_of(server.spec)
+    if not connectors.allowed(server, tool):
+        said = (f"Error: the {server.name} connector is set to read only, "
+                f"so {tool['name']} is not run: it changes things. The "
+                "user can let it ask first in Settings, Connectors.")
+        tool_result(said, style=ERROR)
+        return said
     if not connectors.read_only(tool) and not auto_mode() \
+            and access != connectors.AUTO \
             and not _user_allows(
                 f"Let the {server.name} connector run {tool['name']}?"
             ):

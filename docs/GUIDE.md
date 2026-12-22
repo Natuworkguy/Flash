@@ -334,6 +334,13 @@ python run.py
   when they run, `/dream now` runs one straight away, and `/dream
   forget` clears the lessons and the ratings kept for them. See
   Learning.
+- `/contemplate <question>`: Several takes on it at once, each from its
+  own angle (from first principles, against the obvious answer, another
+  way in), none seeing the others, then one answer from the chat's
+  model that weighs them, keeps what holds up and checks with its tools
+  what they could only guess. It takes about as long as one take. Three
+  takes unless `CONTEMPLATE_TAKES` says otherwise (2 to 6). In the web
+  UI, Contemplate in the + menu does the same for the next message.
 - `/debate <question>`: Two sides argue it out, two turns each: the
   first argues the answer it finds strongest, the second the best case
   against, each answering the other. Then a summary: where they agree
@@ -1616,6 +1623,14 @@ extension adds.
 A tool its server marks read-only runs straight away. Any other asks
 first, as a shell command does, unless autonomous mode is on, where
 [System One](#system-one) looks it over instead.
+
+How much each connector may do is yours to set, under Access on its
+card in Settings, Connectors, or with `/mcp access <name> read|ask|auto`:
+**Read only** offers just the tools its server marks read-only, so it
+can look but never change, send or delete anything, even in autonomous
+mode; **Ask before acting**, the default, is as above; **Act without
+asking** runs all of its tools without asking, for a server you trust
+with everything it can do.
 
 Sparks have the connectors' tools too, in their shifts and in a chat
 with them, asked about the same way: a shift that reaches for one that

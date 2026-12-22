@@ -3049,7 +3049,8 @@ def _ask_spark_model() -> str:
 MCP_USAGE = (
     "Usage: /mcp [add <name> <command or URL> [--start <command>] | "
     "edit <name> <command or URL> [--start <command>] | env <name> "
-    "KEY=VALUE | remove <name> | on <name> | off <name> | tools <name> | "
+    "KEY=VALUE | remove <name> | on <name> | off <name> | access <name> "
+    "read|ask|auto | tools <name> | "
     "reload]"
 )
 
@@ -3151,6 +3152,13 @@ def _mcp_command(arg: str) -> None:
         elif what in ("on", "off") and len(words) == 2:
             connectors.switch(words[1], what == "on")
             _settled_connector(words[1])
+        elif what == "access" and len(words) == 3:
+            connectors.set_access(words[1], words[2])
+            level = connectors.access_of(
+                connectors.read_config().get(words[1]) or {})
+            console.print(Text(f"{words[1]}: "
+                               f"{connectors.ACCESS_WORDS[level]}.",
+                               style=DIM))
         elif what == "reload" and len(words) == 1:
             connectors.reload()
             _settled_connector("", 15.0)
@@ -6024,6 +6032,30 @@ def _dream_command(arg: str) -> None:
     console.print(Text("\n".join(lines), style=DIM))
 
 
+def _contemplate_takes(client, question: str, history: list) -> str:
+    """/contemplate: several takes on QUESTION at once, each from its own
+    angle, shown dimmed as they come in; the note the turn's model weighs
+    them from, or "" when none came back."""
+
+    from . import contemplate
+
+    wanted = contemplate.takes_wanted()
+    console.print(Text(f"Contemplating: {wanted} takes at once, each from "
+                       "its own angle.", style=DIM))
+
+    def heard(_i: int, angle: str, said: str) -> None:
+        console.print(Text(f"{angle}:", style=f"bold {DIM}"))
+        console.print(Text(said, style=DIM))
+
+    try:
+        takes = contemplate.run(question, history, client,
+                                Config.model or "", n=wanted, on_take=heard)
+    except KeyboardInterrupt:
+        takes = []
+    console.print(Text(contemplate.summary(takes, wanted), style=DIM))
+    return contemplate.note(takes)
+
+
 # The last debate here, for /debate more to keep going.
 _last_debate: dict = {}
 
@@ -8226,6 +8258,8 @@ def _main() -> None:
         try:
             pending_images: Optional[list[str]] = None
             heard = False
+            # /contemplate: several takes ride in front of this message.
+            contemplating = False
 
             woken = False
 
@@ -8484,6 +8518,19 @@ def _main() -> None:
             if uin == "/debate" or uin.startswith("/debate "):
                 _debate_command(uin, messages)
                 continue
+
+            if isinstance(uin, str):
+                from . import contemplate
+
+                asked = contemplate.question_of(uin)
+                if asked is not None:
+                    if not asked:
+                        warn(contemplate.USAGE)
+                        continue
+                    # Answered as the question itself, with the takes
+                    # riding in front of it.
+                    uin = asked
+                    contemplating = True
 
             if uin == "/fork" or uin.startswith("/fork "):
                 _fork_command(uin[len("/fork"):].strip(), messages)
@@ -9015,9 +9062,13 @@ def _main() -> None:
                 recalled, read = lookback.context_for(uin, "terminal")
                 if read:
                     console.print(Text(read, style=DIM))
+            pondered = ""
+            if contemplating and isinstance(uin, str):
+                contemplating = False
+                pondered = _contemplate_takes(client, uin, messages)
             content = "\n\n".join(
                 part for part in (user_runs(), ran, agent_news, recalled,
-                                  uin) if part
+                                  pondered, uin) if part
             )
 
             messages.append(_message("user", content, pending_images))

@@ -82,6 +82,8 @@ COMMANDS = [
     ("/dream", "learn overnight from your ratings and corrections, "
                "without retraining (on|off, at <time>, now, forget); "
                "alone, what it learned"),
+    ("/contemplate", "several takes on a question at once, each from "
+                     "its own angle, weighed into one answer"),
     ("/debate", "two sides argue a question out, then a summary "
                 "(/debate a vs b; rounds 4; question picks models and how "
                 "long; /debate more [steer] keeps it going)"),

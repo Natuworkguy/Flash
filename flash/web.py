@@ -444,7 +444,6 @@ def with_design_kit(page: bytes) -> bytes:
 # pop-ups, all without the same-origin grant that would let it act as
 # Flash.
 HTML_SANDBOX = "sandbox allow-scripts allow-forms allow-popups allow-modals"
-
 # The addresses the page answers to. Each serves the same page, which
 # opens whatever the address names: a chat, a project, a settings tab.
 PAGE_PATHS = re.compile(
@@ -3672,7 +3671,7 @@ class Session:
                     "mode": "steer" if mode == "steer" else "queue",
                     "files": attached,
                     # Only when asked, so a plain one stays as it was.
-                    **({"deep": True} if deep else {}),
+                    **({"deep": deep} if deep else {}),
                 }
                 # Where it was asked from, kept beside it (not shown).
                 extensions.turn_from[f"{chat.id}:{item['id']}"] = {
@@ -4520,7 +4519,7 @@ class Session:
                 chat.queued = False
                 chat.busy = True
                 chat.quiet = following.get("quiet") or ""
-                chat.deep = bool(following.get("deep"))
+                chat.deep = _deep_of(following.get("deep"))
                 self.emit(chat, {"type": "busy", "busy": True})
                 # Followed by any extension that asked to be.
                 progress.begin("web", chat.id, chat.title, text)
@@ -5443,6 +5442,40 @@ def end_voice(session: "Session", chat: Chat) -> str:
     chat.voice_ended = True
     session.hub.publish({"type": "voice-end", "chat": chat.id})
     return "Voice mode ends once your reply is said. Say a short goodbye."
+
+
+def _contemplate(session: "Session", chat: "Chat", client: Any, text: Any,
+                 model: str) -> list:
+    """Asked to contemplate: several takes on the message at once, each
+    from its own angle, shown as they come in, and handed to the turn's
+    model as a note to weigh. None when no take comes back."""
+
+    from . import contemplate
+
+    asked = text if isinstance(text, str) else str(text or "")
+    wanted = contemplate.takes_wanted()
+    session.emit(chat, {"type": "thought", "text":
+                        f"Contemplating: {wanted} takes at once, each "
+                        "from its own angle."})
+
+    def heard(_i: int, angle: str, said: str) -> None:
+        session.emit(chat, {"type": "thought",
+                            "text": f"{angle}: {said}"})
+
+    takes = contemplate.run(asked, chat.messages[:-1], client, model,
+                            n=wanted, on_take=heard,
+                            stopped=chat.stop.is_set)
+    session.emit(chat, {"type": "thought",
+                        "text": contemplate.summary(takes, wanted)})
+    said = contemplate.note(takes)
+    return [{"role": "system", "content": said}] if said else []
+
+
+def _deep_of(value: Any) -> Any:
+    """What the page sent as "deep": "contemplate" for Contemplate, else
+    whether to think harder."""
+
+    return "contemplate" if value == "contemplate" else bool(value)
 
 
 # Asked to think harder: what the model is told, on top of reasoning
@@ -6728,6 +6761,9 @@ def _respond(
             }]
         else:
             convo = [system, *chat.messages]
+            if first and chat.deep == "contemplate":
+                convo += _contemplate(session, chat, client, text,
+                                      model or ai.Config.model or "")
         keep_from = len(convo)
         tool_count = 0
 
@@ -10049,7 +10085,8 @@ def command(session: Session, body: dict, browser: str = "") -> dict:
 
     if name in ("connectors", "connector-add", "connector-edit",
                 "connector-remove", "connector-import",
-                "connector-switch", "connector-reload"):
+                "connector-switch", "connector-reload",
+                "connector-access"):
         return _connector_command(name, arg, body)
 
     if name == "bg-stop":
@@ -11162,6 +11199,8 @@ def _connector_command(name: str, arg: str, body: dict) -> dict:
             connectors.remove(arg)
         elif name == "connector-switch":
             connectors.switch(arg, bool(body.get("on")))
+        elif name == "connector-access":
+            connectors.set_access(arg, str(body.get("access") or ""))
         elif name == "connector-reload":
             connectors.reload()
         else:
@@ -12560,7 +12599,7 @@ class Handler(BaseHTTPRequestHandler):
                 mode=str(body.get("mode") or ""),
                 files=[str(f) for f in body.get("files") or []],
                 heard=bool(body.get("voice")),
-                deep=bool(body.get("deep")),
+                deep=_deep_of(body.get("deep")),
                 asked_from={
                     "from": "robot" if kind == "robot" else
                     "voice" if body.get("voice") else "typed",
