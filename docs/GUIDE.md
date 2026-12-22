@@ -2017,6 +2017,93 @@ are skipped, so running it twice adds nothing. It exits 0 when it saved
 or found something, so a script installing Flash can run it last. In a
 chat, `/import-memories <file>` does the same.
 
+### Importing from another agent
+
+Memories are only part of what another agent keeps. Flash can bring over
+the rest too: chats, projects with their instructions, files and memory,
+custom instructions, skills, characters (an agent's own sub-agents, kept
+as skills that say to take that role on), saved prompts, scheduled
+tasks, tool servers, and which commands it could run without asking.
+
+In the web UI, open Settings, Memory, **Import everything**. Pick one of
+the agents' folders Flash found on this computer, choose an export file
+(up to 20 MB from the page), or type the path of a file or folder here.
+Flash shows what it found, kind by kind, and you tick what comes over.
+On the phone it is Settings, Import from an agent, and in Settings in
+the terminal, Memory, From another agent. From the terminal:
+
+```bash
+flash --import                          # the agents' folders found here
+flash --import ~/Downloads/export.zip   # an app's data export
+flash --import ~/.someagent             # an agent's own folder
+flash --import session.jsonl --only chats
+flash --import ~/.someagent --only all  # rules for commands too
+```
+
+`/import <file or folder>` does the same in a chat. What it reads:
+
+- **An app's data export**, as a .zip or unpacked: its conversations,
+  in either shape chat apps write them (a tree of messages per chat, of
+  which the branch you left it on comes over, or a list of messages),
+  pictures attached to them, the text of attached files, the custom
+  instructions kept in the export, projects with their instructions and
+  documents, and the memory it kept about you and each project. An
+  account data download's activity list comes over one chat a day.
+- **An agent's own folder** on this computer: the instructions file named
+  in capitals at its top (`NOTES.md`, say), a `.<name>rules` file or
+  `rules/*.md`, `skills/<name>/SKILL.md` with the files beside it,
+  `agents/*.md`, saved prompts in `commands/` or `prompts/` (Markdown or
+  TOML), tool servers from any JSON with `"mcpServers"` or TOML with
+  `[mcp_servers.<name>]`, `"permissions"` lists of shell commands, a
+  `memory/` folder, and saved sessions as JSON Lines (a session started in
+  a folder joins the Flash project with that folder). Caches, logs and
+  what plugins brought are skipped. A project folder's own notes for
+  agents stay with it, where Flash reads them.
+- **Chats** in the plain shape most tools write: `{"title", "messages":
+  [{"role", "content"}]}`, one or a list.
+- **Anything else** that is text: facts, one a line, into memory.
+
+Each kind goes where Flash keeps it: chats in the chat list, projects
+under `~/.flash/brought-over/<name>` with their files, skills in
+`~/.flash/skills` (one whose name you already use comes over as
+`name-2`), tool servers in `~/.flash/mcp.json` (yours of the same name
+is kept), instructions after your own (past 4000 characters they become
+a skill). Nothing is sent anywhere and nothing is reworded. Bringing the
+same source over again adds nothing twice. Rules for commands are left
+unticked unless you pick them, since they let a command run without
+asking; Flash still asks before the commands it always asks about.
+
+#### The import bundle
+
+Any script or program can hand Flash what it gathered as one JSON file,
+and `flash --import bundle.json` brings it over. Every key but the first
+is optional:
+
+```json
+{
+  "flash_import": 1,
+  "memories": ["Prefers metric units"],
+  "instructions": "Answer briefly.",
+  "chats": [{"title": "Trip", "project": "p1", "created": 1767312000,
+             "messages": [{"role": "user", "text": "Plan a trip"},
+                          {"role": "assistant", "text": "Here's a plan."}]}],
+  "projects": [{"id": "p1", "name": "Travel", "instructions": "Prices in euros.",
+                "memory": ["Likes trains"],
+                "files": [{"name": "budget.md", "text": "..."},
+                          {"name": "map.png", "data": "<base64>"}]}],
+  "skills": [{"name": "deploy", "description": "Ship the site",
+              "content": "1. Build ...", "files": [{"name": "check.sh", "text": "..."}]}],
+  "tasks": [{"name": "Morning", "prompt": "Brief me", "schedule": "weekdays 8:00"}],
+  "connectors": {"mcpServers": {"notes": {"command": "notes-mcp"}}},
+  "rules": [{"kind": "command", "match": "npm test", "verdict": "allow"}]
+}
+```
+
+A chat's `project` is a project's `id` in the same bundle. Times are Unix
+seconds or ISO dates. An extension can read a source of its own and
+answer with a bundle (docs/EXTENSIONS.md, Importers), and Python code can
+add a reader with `bringover.register(reader)`.
+
 ### Learning
 
 Flash learns from its own work.

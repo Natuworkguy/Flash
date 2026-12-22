@@ -430,6 +430,20 @@ class VideoCallEngine:
 
 
 @dataclass
+class Importer:
+    """What reads another agent's things for Flash to bring over: run
+    with {"path"} as JSON on stdin (a file or folder the user picked),
+    it writes one JSON line, {"ok": true, "bundle": {...}} in the shape
+    bringover.py reads, an empty bundle for a source that is not its
+    own, or {"ok": false, "error"}."""
+
+    name: str
+    label: str
+    run: list[str]
+    timeout: int = 60
+
+
+@dataclass
 class Jingle:
     """A sound an alarm or timer can play, chosen in Settings beside
     Flash's own: a .wav, .mp3, .m4a, .aiff or .caf file in the
@@ -589,6 +603,7 @@ class Extension:
     mail: list[MailProvider] = field(default_factory=list)
     video_calls: list[VideoCallEngine] = field(default_factory=list)
     jingles: list[Jingle] = field(default_factory=list)
+    importers: list[Importer] = field(default_factory=list)
     services: list[Service] = field(default_factory=list)
     # A folder of guides for the knowledge base (skills.knowledge).
     knowledge: Optional[Path] = None
@@ -1149,6 +1164,27 @@ def _video_call(entry: Any, root: Path, index: int) -> VideoCallEngine:
     )
 
 
+def _importer(entry: Any, root: Path, index: int) -> Importer:
+    where = f"importers[{index}]"
+    if not isinstance(entry, dict):
+        raise ExtensionError(f"{where} has to be an object")
+    name = _text(entry.get("name"), f"{where}.name", required=True).lower()
+    if not NAME_RE.match(name):
+        raise ExtensionError(
+            f"{where}: {name!r} is not an importer name (lowercase "
+            "letters, digits, - and _)")
+    where = f"importer {name}"
+    timeout = 60
+    if entry.get("timeout") is not None:
+        timeout = _timeout(entry.get("timeout"), where)
+    return Importer(
+        name=name,
+        label=_text(entry.get("label"), f"{where}.label") or name,
+        run=_argv(entry.get("run"), root, where),
+        timeout=timeout,
+    )
+
+
 def _jingle(entry: Any, root: Path, index: int) -> Jingle:
     where = f"jingles[{index}]"
     if not isinstance(entry, dict):
@@ -1477,6 +1513,11 @@ def load(root: Path) -> Extension:
         raise ExtensionError(
             f'"jingles": {len(jingles)} jingles; the most is {MOST_JINGLES}')
     _unique([j.name for j in jingles], "jingle")
+    importers = [
+        _importer(entry, root, index)
+        for index, entry in enumerate(_entries(manifest, "importers"))
+    ]
+    _unique([i.name for i in importers], "importer")
 
     ui = None
     if manifest.get("ui") is not None:
@@ -1492,12 +1533,14 @@ def load(root: Path) -> Extension:
     if not (commands or tools or prompt or backgrounds or providers
             or themes or loaders or events or voice or ui or speech
             or system_one or tunnels or briefing or inbox or knowledge
-            or services or device or mail or video_calls or jingles):
+            or services or device or mail or video_calls or jingles
+            or importers):
         raise ExtensionError(
             f"{MANIFEST} declares nothing: no commands, tools, prompt, "
             "backgrounds, providers, themes, loaders, events, voice, "
             "speech, system_one, tunnels, briefing, inbox, mail, "
-            "video_calls, jingles, ui, knowledge, services or device"
+            "video_calls, jingles, importers, ui, knowledge, services or "
+            "device"
         )
 
     try:
@@ -1532,6 +1575,7 @@ def load(root: Path) -> Extension:
         mail=mail,
         video_calls=video_calls,
         jingles=jingles,
+        importers=importers,
         services=services,
         network=_network(manifest.get("network", False)),
         device=device,
@@ -2500,6 +2544,22 @@ def video_call_engines() -> list[tuple[Extension, VideoCallEngine]]:
                 taken.add(engine.name)
                 found.append((extension, engine))
     return found
+
+
+def importers() -> list[tuple[Extension, Importer]]:
+    """Every installed extension's importers, for bringing over what
+    another agent kept (bringover.py)."""
+
+    return [(e, i) for e in installed() for i in e.importers]
+
+
+def call_importer(extension: Extension, importer: Importer,
+                  request: dict) -> dict:
+    """IMPORTER's answer to REQUEST ({"path"}): {"ok": True, "bundle"},
+    or {"ok": False, "error"} however it went wrong."""
+
+    return _ask_program(extension, importer.run, importer.label,
+                        importer.timeout, request)
 
 
 def jingles() -> list[tuple[Extension, Jingle]]:

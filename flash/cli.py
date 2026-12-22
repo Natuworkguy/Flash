@@ -263,6 +263,33 @@ def build_parser() -> argparse.ArgumentParser:
     )
 
     parser.add_argument(
+        "--import",
+        dest="bring_over",
+        metavar="PATH",
+        nargs="?",
+        const="",
+        help=(
+            "bring over what another agent kept, and exit: chats, projects "
+            "and their files, memories, custom instructions, skills, "
+            "characters, saved prompts, scheduled tasks and tool servers, "
+            "from an app's data export (a .zip or its folder), an agent's "
+            "own folder, a saved session or Flash's import bundle. With no "
+            "PATH, lists the agents' folders found on this computer"
+        ),
+    )
+
+    parser.add_argument(
+        "--only",
+        metavar="KINDS",
+        help=(
+            "with --import, bring over only these, comma separated: "
+            "memories, instructions, chats, projects, skills, tasks, "
+            "connectors, rules (commands it could run without asking, "
+            "left out unless named), or all"
+        ),
+    )
+
+    parser.add_argument(
         "--memory-prompt",
         action="store_true",
         help=(

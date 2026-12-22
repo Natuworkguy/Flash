@@ -1356,6 +1356,28 @@ def _memories(panel: Panel) -> list[Setting]:
     return rows
 
 
+def _agents_found(panel: Panel) -> list[Setting]:
+    """A row for each other agent's folder found on this computer, to
+    bring over what it keeps (bringover.py)."""
+
+    found = panel.read("bringover-scan")
+    labels = found.get("labels") or {}
+    rows = []
+    for agent in found.get("agents") or []:
+        counts = agent.get("counts") or {}
+        about = ", ".join(f"{n} {str(labels.get(k, k)).lower()}"
+                          for k, n in counts.items() if n)
+        name = str(agent.get("name") or "")
+        rows.append(Setting(
+            f"memory.bring-over.{_slug(name)}", f"Bring over {name}",
+            f"{agent.get('path')}: {about}.", kind="action",
+            write=lambda p, _v, a=str(agent.get("path")): p.run(
+                "bringover", path=a),
+            confirm=f"Bring over what {name} keeps? Rules for commands "
+                    "stay out unless you pick them on the web page."))
+    return rows
+
+
 def _recall_sources(panel: Panel) -> list[Setting]:
     rows = []
     for source in panel.read("recall-status").get("sources") or []:
@@ -1419,6 +1441,15 @@ MEMORY = Page("memory", "Memory", [
                 kind="form", fields=(Field("text", "Memories"),),
                 write=lambda p, f: p.run("memory-import", text=f["text"])),
     ], rows=_memories),
+    Section("From another agent", [
+        Setting("memory.bring-over", "Bring over a file or folder",
+                "Chats, projects and their files, instructions, skills, "
+                "saved prompts, tasks and tool servers: from an app's data "
+                "export (.zip or its folder), an agent's folder or a saved "
+                "session on this computer.",
+                kind="form", fields=(Field("path", "File or folder"),),
+                write=lambda p, f: p.run("bringover", path=f["path"])),
+    ], rows=_agents_found),
     Section("Recall", [
         Setting("memory.recall", "Recall",
                 "Flash can look back through your messages, mail and more.",

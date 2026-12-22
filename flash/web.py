@@ -10835,6 +10835,9 @@ def command(session: Session, body: dict, browser: str = "") -> dict:
         return {"added": added, "skipped": skipped,
                 "entries": memory.list_memory()}
 
+    if name in ("bringover-scan", "bringover-preview", "bringover"):
+        return _bringover_command(session, name, body)
+
     if name in ("memory-add", "memory-edit"):
         # One line each: the file holds one fact per line.
         text = " ".join(str(body.get("text") or "").split())
@@ -10868,6 +10871,56 @@ def command(session: Session, body: dict, browser: str = "") -> dict:
         return context_use(ai, session.chat(chat_id))
 
     raise ValueError(f"unknown command {name!r}")
+
+
+def _bringover_source(body: dict) -> tuple[str, str]:
+    """Where what to bring over is: a path on this computer, a file the
+    page or phone uploaded, or pasted text. (path, text)."""
+
+    text = str(body.get("text") or "")
+    if text.strip():
+        return "", text
+    upload = str(body.get("file") or "")
+    if upload:
+        kept = workspace.upload_path(upload)
+        if kept is None:
+            raise ValueError("That upload is not here any more. Pick the "
+                             "file again.")
+        return str(kept), ""
+    path = str(body.get("path") or "").strip()
+    if not path:
+        raise ValueError("Pick a file or folder to bring over.")
+    return path, ""
+
+
+def _bringover_command(session: "Session", name: str, body: dict) -> dict:
+    """Bringing over what another agent kept (bringover.py): the agent
+    folders on this computer, what a source holds, and keeping it."""
+
+    from . import bringover  # deferred: only the import dialog needs it
+
+    if name == "bringover-scan":
+        return {"agents": bringover.agents_here(),
+                "labels": bringover.LABELS, "kinds": list(bringover.KINDS),
+                "default": list(bringover.DEFAULT_KINDS)}
+    path, text = _bringover_source(body)
+    try:
+        with bringover.reading(path, text) as found:
+            if name == "bringover-preview":
+                return bringover.summary(found)
+            kinds = body.get("kinds")
+            result = bringover.keep(
+                found, [str(k) for k in kinds] if isinstance(kinds, list)
+                else None, owner=_maker())
+    except OSError as exc:
+        raise ValueError(str(exc)) from None
+    # The chats made are this Flash's now: in its list straight away.
+    for saved in result.pop("chats"):
+        with session._lock:  # pylint: disable=protected-access
+            session.chats[saved["id"]] = Chat.restore(saved)
+    if result["added"]["chats"]:
+        session.hub.publish({"type": "chats"})
+    return {**result, "said": bringover.said(result)}
 
 
 # --- People sharing one Flash (people.py) -----------------------------------

@@ -3806,6 +3806,23 @@ button.flow-node:hover { border-color: color-mix(in srgb, var(--c, var(--accent)
 .import-preview .found svg { width: 15px; height: 15px; color: var(--add); }
 .import-preview ul { margin: 8px 0 0; padding: 8px 12px 8px 26px; max-height: 132px; overflow: auto; border-radius: 10px; background: var(--hover); color: var(--text-2); line-height: 1.5; }
 .import-preview li { animation: rise 0.2s var(--ease) both; }
+/* Bringing over what another agent kept: where from, then what. */
+.bo-agents { display: flex; flex-direction: column; gap: 8px; }
+.bo-agent { display: flex; align-items: center; gap: 12px; width: 100%; padding: 10px 14px; text-align: left; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); transition: border-color 0.2s var(--ease), background 0.2s var(--ease); }
+.bo-agent:hover { background: var(--hover); }
+.bo-agent.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 7%, var(--surface)); }
+.bo-agent .what { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.bo-agent .what b { font-weight: 500; font-size: 14px; }
+.bo-agent .what span { font-size: 12.5px; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bo-pick { display: flex; flex-direction: column; gap: 10px; margin-top: 12px; }
+.bo-pick .bo-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.bo-pick input[name=path] { width: 100%; }
+.bo-chosen { font-size: 13px; color: var(--text-2); }
+.bo-kinds { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
+.bo-kind { display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-radius: 10px; background: var(--hover); font-size: 13.5px; }
+.bo-kind .count { margin-left: auto; font-variant-numeric: tabular-nums; color: var(--text-3); font-size: 12.5px; }
+.bo-kind small { display: block; color: var(--text-3); font-size: 12px; margin-top: 2px; }
+.bo-notes { margin: 10px 0 0; padding-left: 18px; font-size: 12.5px; color: var(--text-3); line-height: 1.5; }
 .chat-list { border: 1px solid var(--border); border-radius: 14px; overflow: hidden; }
 .chat-list button { display: flex; justify-content: space-between; gap: 16px; width: 100%; padding: 12px 16px; text-align: left; font-size: 14.5px; border-bottom: 1px solid var(--border); }
 .chat-list button:last-child { border-bottom: 0; }
@@ -22011,8 +22028,12 @@ async function drawMemory(body) {
   const importBtn = el("button", "btn primary with-icon", `${icon("download")}<span>Import memory</span>`);
   importBtn.type = "button";
   importBtn.onclick = importMemory;
+  const bringBtn = el("button", "btn with-icon", `${icon("download")}<span>Import everything</span>`);
+  bringBtn.type = "button";
+  bringBtn.title = "Chats, projects, skills and more from another agent";
+  bringBtn.onclick = () => bringOver();
   const buttons = el("div", "buttons");
-  buttons.append(addBtn, importBtn);
+  buttons.append(addBtn, bringBtn, importBtn);
   body.querySelector(".facts-head").appendChild(buttons);
   body.querySelector(".mem-path").textContent = `Saved in ${shortPath(m.path)}`;
   renderMemories(host, m.entries);
@@ -22366,7 +22387,7 @@ async function importMemory() {
   }
   const form = openForm(`
     <h2>Import memory</h2>
-    <p class="sub">Bring over what another AI assistant already knows about you.</p>
+    <p class="sub">Bring over what another AI assistant already knows about you. Chats, projects and skills too? <a href="#" data-everything>Import everything</a>.</p>
     <div class="steps">
       <div class="step"><span class="num">1</span><div><div class="step-title">Copy this prompt into a chat with the other AI</div>
         <div class="prompt-box"><pre></pre><div class="bar"><button type="button" class="btn small with-icon" data-copy>${icon("copy")}<span>Copy prompt</span></button></div></div></div></div>
@@ -22384,6 +22405,7 @@ async function importMemory() {
   const pre = form.querySelector("pre");
   pre.textContent = memoryPrompt;
   form.querySelector("[data-cancel]").onclick = closeForm;
+  form.querySelector("[data-everything]").onclick = (e) => { e.preventDefault(); bringOver(); };
   const copyBtn = form.querySelector("[data-copy]");
   copyBtn.onclick = async () => {
     try {
@@ -22424,6 +22446,125 @@ async function importMemory() {
       for (const fact of r.new) list.appendChild(el("li")).textContent = fact;
     }, 140);
   });
+}
+
+// Bringing over what another agent kept, not only its memories: an app's
+// data export, an agent's folder on this computer or a saved session. The
+// server reads it (bringover.py) and says what it holds; the user picks
+// which kinds come over. Rules for commands are left unticked: they let a
+// command run without asking, so they are the user's to pick.
+const BRING_OVER_MAX = 20 * 1024 * 1024;
+
+async function bringOver() {
+  const form = openForm(`
+    <h2>Import from another agent</h2>
+    <p class="sub">Chats, projects and their files, memories, custom instructions, skills, characters, saved prompts, scheduled tasks and tool servers. It is read here, on this computer, and kept as it was written.</p>
+    <div class="steps">
+      <div class="step"><span class="num">1</span><div><div class="step-title">Where from</div>
+        <div class="bo-agents"></div>
+        <div class="bo-pick">
+          <div class="bo-row"><button type="button" class="btn small with-icon" data-file>${icon("download")}<span>Choose an export file</span></button><span class="bo-chosen"></span></div>
+          <input type="file" accept=".zip,.json,.jsonl,.md,.txt,.toml" hidden>
+          <input name="path" placeholder="Or a file or folder on this computer, like ~/Downloads/export.zip" spellcheck="false" autocomplete="off">
+        </div></div></div>
+      <div class="step"><span class="num">2</span><div><div class="step-title">What comes over</div>
+        <div class="bo-preview import-preview">Pick where from first.</div></div></div>
+    </div>
+    <div class="dialog-buttons sticky"><button type="button" class="btn" data-cancel>Cancel</button><button type="submit" class="btn primary" disabled>Import</button></div>`,
+    async () => {
+      if (!chosen) return false;
+      const kinds = [...form.querySelectorAll("[data-kind]")].filter((box) => box.checked).map((box) => box.dataset.kind);
+      if (!kinds.length) throw new Error("Tick at least one kind to bring over.");
+      submit.disabled = true;
+      submit.textContent = "Importing…";
+      let r;
+      try { r = await command("bringover", null, null, { ...chosen, kinds }); }
+      finally { submit.disabled = false; submit.textContent = "Import"; }
+      toast(r.said);
+      if (r.notes && r.notes.length) richText(form.querySelector(".form-error"), r.notes.slice(0, 4).join(" "));
+      if (view === "settings" && settingsTab === "memory") drawPage();
+      return !(r.notes && r.notes.length);
+    });
+  form.querySelector("[data-cancel]").onclick = closeForm;
+  const submit = form.querySelector('[type="submit"]');
+  submit.disabled = true;
+  const preview = form.querySelector(".bo-preview");
+  const agents = form.querySelector(".bo-agents");
+  const picker = form.querySelector('[type="file"]');
+  const chosenName = form.querySelector(".bo-chosen");
+  const typedPath = form.querySelector('[name="path"]');
+  let chosen = null, asked = 0, timer = 0;
+  const kindsLabel = (counts, labels) => Object.entries(counts).filter(([, n]) => n).map(([k, n]) => `${n} ${String(labels[k] || k).toLowerCase()}`).join(", ");
+
+  const look = async (source) => {
+    chosen = source;
+    const mine = ++asked;
+    submit.disabled = true;
+    preview.textContent = "Reading…";
+    let r;
+    try { r = await command("bringover-preview", null, null, source); }
+    catch (error) { if (mine === asked) { preview.textContent = error.message || String(error); chosen = null; } return; }
+    if (mine !== asked) return;
+    const total = Object.values(r.counts).reduce((a, b) => a + b, 0);
+    if (!total) { preview.textContent = "Nothing in it Flash can bring over."; chosen = null; return; }
+    preview.innerHTML = `<div class="found">${icon("check")}<span></span></div><div class="bo-kinds"></div>`;
+    preview.querySelector(".found span").textContent = r.sources.length ? `Found ${r.sources.join(", ")}` : "Found";
+    const list = preview.querySelector(".bo-kinds");
+    for (const kind of r.kinds) {
+      const n = r.counts[kind];
+      if (!n) continue;
+      const row = list.appendChild(el("label", "bo-kind", `<input type="checkbox" data-kind="${esc(kind)}"><span><span class="name"></span><small></small></span><span class="count"></span>`));
+      row.querySelector("input").checked = r.default.includes(kind);
+      row.querySelector(".name").textContent = r.labels[kind];
+      row.querySelector("small").textContent = (r.examples[kind] || []).filter(Boolean).join(" · ");
+      row.querySelector(".count").textContent = String(n);
+    }
+    if (r.notes.length) {
+      const notes = preview.appendChild(el("ul", "bo-notes"));
+      for (const note of r.notes.slice(0, 5)) notes.appendChild(el("li")).textContent = note;
+    }
+    submit.disabled = false;
+  };
+
+  form.querySelector("[data-file]").onclick = () => picker.click();
+  picker.onchange = async () => {
+    const file = picker.files && picker.files[0];
+    if (!file) return;
+    if (file.size > BRING_OVER_MAX) { chosenName.textContent = `${file.name} is over 20 MB: type its path below instead.`; return; }
+    for (const row of agents.querySelectorAll(".bo-agent")) row.classList.remove("on");
+    typedPath.value = "";
+    chosenName.textContent = `Sending ${file.name}…`;
+    try {
+      const kept = await api("/api/upload", { name: file.name, data: await readBase64(file) });
+      chosenName.textContent = file.name;
+      look({ file: kept.id });
+    } catch (error) { chosenName.textContent = error.message || String(error); }
+  };
+  typedPath.addEventListener("input", () => {
+    clearTimeout(timer);
+    for (const row of agents.querySelectorAll(".bo-agent")) row.classList.remove("on");
+    chosenName.textContent = "";
+    const typed = typedPath.value.trim();
+    if (!typed) { chosen = null; submit.disabled = true; preview.textContent = "Pick where from first."; return; }
+    timer = setTimeout(() => look({ path: typed }), 450);
+  });
+  suggestFolders(typedPath);
+
+  let found;
+  try { found = await command("bringover-scan"); } catch (_) { return; }
+  if (!form.isConnected) return;
+  for (const agent of found.agents) {
+    const row = agents.appendChild(el("button", "bo-agent", `<span class="what"><b></b><span></span></span>`));
+    row.type = "button";
+    row.querySelector("b").textContent = agent.name;
+    row.querySelector(".what span").textContent = `${shortPath(agent.path)} · ${kindsLabel(agent.counts, found.labels)}`;
+    row.onclick = () => {
+      for (const other of agents.querySelectorAll(".bo-agent")) other.classList.toggle("on", other === row);
+      typedPath.value = "";
+      chosenName.textContent = "";
+      look({ path: agent.path });
+    };
+  }
 }
 
 function markSide() {
@@ -32612,7 +32753,8 @@ const ACTIONS = [
   { label: "Extensions", keys: "", slash: "/extensions", run: () => showPage("extensions") },
   { label: "Devices", keys: "", slash: "/devices", run: () => showPage("devices") },
   { label: "Recall: look back through your messages, mail, calendar and chats", keys: "", slash: "/recall", run: () => showSettings("memory") },
-  { label: "Import memory from another AI", keys: "", slash: "/import", run: () => { showSettings("memory"); importMemory(); } },
+  { label: "Import memory from another AI", keys: "", slash: "/import-memories", run: () => { showSettings("memory"); importMemory(); } },
+  { label: "Import chats, projects and skills from another agent", keys: "", slash: "/import", run: () => { showSettings("memory"); bringOver(); } },
   { label: "Voice mode", keys: "", slash: "/voice", run: () => startVoice() },
   { label: `Listen for “${wakeName()}”, or stop`, keys: "", slash: "/wake", run: () => setWake(!wakeWanted()) },
   { label: "Signed-in browsers", keys: "", slash: "/security", run: () => showSettings("security") },

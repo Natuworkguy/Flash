@@ -7856,6 +7856,62 @@ def _import_memories(source: str) -> bool:
     return True
 
 
+def _bring_over(source: str, only: str = "") -> bool:
+    """flash --import and /import: what another agent kept, brought
+    over; with no SOURCE, the agents' folders on this computer."""
+
+    from . import bringover
+
+    if not source.strip():
+        found = bringover.agents_here()
+        if not found:
+            console.print(Text(
+                "No other agent's folder found here. Give the file or "
+                "folder to bring over: an app's data export (.zip), an "
+                "agent's folder, or a saved session.", style=DIM))
+            return False
+        for agent in found:
+            listed = ", ".join(
+                f"{n} {bringover.LABELS[k].lower()}"
+                for k, n in agent["counts"].items() if n)
+            console.print(Text(f"{agent['path']}: {listed}", style=DIM))
+        console.print(Text("Bring one over with flash --import <path>.",
+                           style=DIM))
+        return True
+    kinds = None
+    if only.strip():
+        picked = [k.strip().lower() for k in only.split(",") if k.strip()]
+        if "all" in picked:
+            kinds = list(bringover.KINDS)
+        else:
+            wrong = [k for k in picked if k not in bringover.KINDS]
+            if wrong:
+                show_error(f"Not something to bring over: {', '.join(wrong)}"
+                           f". Pick from {', '.join(bringover.KINDS)}.")
+                return False
+            kinds = picked
+    try:
+        with bringover.reading(source) as found:
+            if found.empty():
+                warn("Nothing in it to bring over.")
+                for note in found.notes:
+                    console.print(Text(note, style=DIM))
+                return False
+            result = bringover.keep(found, kinds)
+    except OSError as exc:
+        show_error(f"Could not read {source}: {exc}")
+        return False
+    console.print(Text(bringover.said(result), style=DIM))
+    if found.rules and kinds is None:
+        console.print(Text(
+            f"Left out {len(found.rules)} rules for commands it could run "
+            "without asking; add --only rules to bring them over.",
+            style=DIM))
+    for note in result["notes"]:
+        console.print(Text(note, style=DIM))
+    return True
+
+
 def _main() -> None:
     args = parse_args()
 
@@ -7917,6 +7973,10 @@ def _main() -> None:
 
     if getattr(args, "import_memories", None):
         sys.exit(0 if _import_memories(args.import_memories) else 1)
+
+    if getattr(args, "bring_over", None) is not None:
+        sys.exit(0 if _bring_over(args.bring_over,
+                                  getattr(args, "only", "") or "") else 1)
 
     if args.sparks:
         _keep_sparks()
@@ -8635,6 +8695,15 @@ def _main() -> None:
                         + memory.IMPORT_PROMPT, style=DIM))
                     continue
                 _import_memories(source)
+                continue
+
+            if uin == "/import" or uin.startswith("/import "):
+                rest = uin[len("/import"):].strip()
+                only = ""
+                if " --only " in f" {rest} ":
+                    rest, _, only = f" {rest} ".partition(" --only ")
+                    rest = rest.strip()
+                _bring_over(rest, only.strip())
                 continue
 
             if uin == "/forget" or uin.startswith("/forget "):

@@ -988,6 +988,27 @@ Placing a call asks the user first, every time, autonomous mode or not
 (UltraAuto aside), showing who and the engine's `label`. The steps after
 it on the same call do not ask again.
 
+### Importers
+
+When someone brings over what another agent kept (Settings, Memory,
+Import everything, or `flash --import`), Flash reads the usual exports
+and folders itself. An extension can read a source of its own: another
+app's export format, a database, a folder only it understands.
+
+```json
+"importers": [{"name": "notes-app", "label": "Notes app",
+               "run": ["python", "./import.py"], "timeout": 60}]
+```
+
+Flash runs the program for every file or folder picked, with `{"path":
+"/the/file/or/folder"}` on stdin. Its last line on stdout is `{"ok": true,
+"bundle": {...}}`, the bundle in the shape docs/GUIDE.md gives under
+"The import bundle" (`memories`, `instructions`, `chats`, `projects`,
+`skills`, `tasks`, `connectors`, `rules`, each optional), with an empty
+bundle for a source that is not its own, or `{"ok": false, "error":
+"..."}`. What it gives is shown with the rest before anything is kept,
+under its `label`, and comes over only as ticked.
+
 ### Jingles
 
 An extension can bring its own sounds for alarms and timers. They show

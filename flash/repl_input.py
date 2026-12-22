@@ -116,6 +116,8 @@ COMMANDS = [
                 "chats (/recall <words>; on|off, update, clear)"),
     ("/import-memories", "save the facts in a file to memory "
      "(/import-memories <file>)"),
+    ("/import", "bring over chats, projects, skills and more from "
+     "another agent (/import <file or folder>)"),
     ("/skills",
      "procedures Flash has learned (/skills show|remove|code <name>, /skills "
      "add <code>)"),
