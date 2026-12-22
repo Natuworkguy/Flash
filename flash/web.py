@@ -2135,6 +2135,10 @@ def devices_page(session: Any, browser: str) -> dict:
             "icon": device.icon,
             "usb_setup": bool(getattr(device, "usb_setup", False)),
             "panel": panels[0].id if panels else "",
+            # Every page of the extension's own, each at its address, so
+            # a phone or any other screen can open them the same way.
+            "pages": [{"id": p.id, "label": p.label, "icon": p.icon,
+                       "route": f"/x/{ext.name}/{p.id}"} for p in panels],
             "code": codes.get(ext.name),
             "devices": mine,
         })

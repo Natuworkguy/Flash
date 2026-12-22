@@ -426,6 +426,9 @@ An extension that brings a device says so, and Flash's **Devices** page
 a pairing code just for it, and the ones paired, each to rename or remove.
 Its first panel, if it has one, opens from that section ("Open its page"),
 so its panels start hidden in the sidebar; Customize sidebar shows them.
+The Devices command (`devices`) names them for any screen: each group's
+`pages` lists them with their addresses (`/x/<extension>/<id>`), so the
+phone app opens them the same way.
 
 ```json
 "device": {
