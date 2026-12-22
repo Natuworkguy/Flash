@@ -112,3 +112,40 @@ def test_tool_words():
     assert "Couldn't" in clock.tool("timer", length="soon")
     listed = clock.tool("list")
     assert "Pasta" in listed and "07:30" in listed
+
+
+def test_a_device_that_rings_them_itself_is_named():
+    assert clock.state()["ringers"] == []
+    clock.note_ringer("Nathan's iPhone", "system", now=1000.0)
+    told = clock.ringers(now=1010.0)
+    assert [r["device"] for r in told] == ["Nathan's iPhone"]
+    assert told[0]["kind"] == "system"
+    # said again, it is kept once
+    clock.note_ringer("Nathan's iPhone", "system", now=2000.0)
+    assert len(clock.ringers(now=2001.0)) == 1
+    # gone quiet for days, it no longer counts
+    assert clock.ringers(now=2000.0 + clock.RINGER_FRESH + 1) == []
+    clock.note_ringer("Nathan's iPhone", on=False, now=3000.0)
+    assert clock.ringers(now=3001.0) == []
+    with pytest.raises(clock.ClockError):
+        clock.note_ringer("  ")
+
+
+def test_the_mac_app_ringing_needs_its_process(home, monkeypatch):
+    import os
+    import sys
+
+    monkeypatch.setattr(sys, "platform", "darwin")
+    assert clock.mac_app_rings() is False
+    (home / "clock-mac.json").write_text('{"pid": %d, "allowed": true}'
+                                         % os.getpid())
+    assert clock.mac_app_rings() is True
+    (home / "clock-mac.json").write_text('{"pid": %d, "allowed": false}'
+                                         % os.getpid())
+    assert clock.mac_app_rings() is False
+    (home / "clock-mac.json").write_text('{"pid": 999999999, "allowed": true}')
+    assert clock.mac_app_rings() is False
+    monkeypatch.setattr(sys, "platform", "linux")
+    (home / "clock-mac.json").write_text('{"pid": %d, "allowed": true}'
+                                         % os.getpid())
+    assert clock.mac_app_rings() is False

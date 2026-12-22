@@ -8269,8 +8269,8 @@ def command(session: Session, body: dict, browser: str = "") -> dict:
 
     if name == "clock-act":
         # arg: timer, alarm, cancel, stop, snooze, pause, resume, add_time,
-        # on, off; the rest from the body ("length", "at", "days",
-        # "label", "id", "minutes").
+        # on, off, ringer; the rest from the body ("length", "at", "days",
+        # "label", "id", "minutes"; "device", "kind", "on" for a ringer).
         from . import clock
 
         # A timer or an alarm set by hand on a phone or watch, as Flash's
@@ -8294,6 +8294,13 @@ def command(session: Session, body: dict, browser: str = "") -> dict:
                                clock.parse_length(body.get("length") or "1m"))
             elif arg in ("on", "off"):
                 clock.toggle(str(body.get("id") or ""), arg == "on")
+            elif arg == "ringer":
+                # A device that rings them with its own system's alarms
+                # says so (or no longer does); the others read it in
+                # "ringers" and can leave the ringing to it.
+                clock.note_ringer(str(body.get("device") or ""),
+                                  str(body.get("kind") or "system"),
+                                  body.get("on", True) is not False)
             else:
                 raise ValueError(f"No clock action {arg!r}.")
         except clock.ClockError as exc:

@@ -34473,13 +34473,22 @@ async function clockRefresh() {
     clockState.skew = (st.now || Date.now() / 1000) - Date.now() / 1000;
   } catch (_) { return; }
   clockDraw();
+  clockTellApp();
 }
 function clockAct(action, extra = {}) {
   return command("clock-act", action, null, extra).then((st) => {
     clockState.items = st.items || [];
     clockState.skew = (st.now || Date.now() / 1000) - Date.now() / 1000;
     clockDraw();
+    clockTellApp();
   });
+}
+// The Flash app on a Mac rings each one as the Mac's own: a notification at its second, with Stop and Snooze, and a
+// running timer in the menu bar (window.swift, Ringer). Its Stop and Snooze come back through clockAct.
+function clockTellApp() {
+  const app = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.flashClock;
+  if (!app) return;
+  try { app.postMessage({ skew: clockState.skew, items: clockState.items }); } catch (_) { /* an older app */ }
 }
 function clockRingSvg(frac) {
   const r = 18, c = 2 * Math.PI * r;

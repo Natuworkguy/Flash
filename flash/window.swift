@@ -5,7 +5,9 @@
 // app starts it (or finds the one already running), waits for ~/.flash/web/running.json to name a link that
 // answers, and opens it. A flash:// link opens the window with the link's prompt waiting in the message box.
 // Closing the window hides it; the Dock icon brings it back. The page gets the microphone (voice mode), file
-// pickers (uploads) and downloads (to Downloads); links to other sites open in the browser.
+// pickers (uploads) and downloads (to Downloads); links to other sites open in the browser. Flash's timers and alarms
+// ring as the Mac's own: a notification at the second each comes due, with Stop and Snooze, and a running timer
+// counting down in the menu bar (Ringer, below).
 
 import Cocoa
 import WebKit
@@ -13,6 +15,7 @@ import AVFoundation
 import Speech
 import Contacts
 import ApplicationServices
+import UserNotifications
 
 struct Launch: Decodable { let command: [String]; let log: String; let status: String; let running: String }
 
@@ -42,7 +45,7 @@ let scripted = ["com.apple.systemevents", "com.apple.Music", "com.apple.MobileSM
                 "com.apple.reminders", "com.apple.AddressBook"]
 
 final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate,
-                 WKScriptMessageHandler {
+                 WKScriptMessageHandler, UNUserNotificationCenterDelegate {
     var window: NSWindow!
     var web: WKWebView!
     var base: URL?
@@ -57,6 +60,17 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
         let url = Bundle.main.url(forResource: "launch", withExtension: "json")!
         return try! JSONDecoder().decode(Launch.self, from: Data(contentsOf: url))
     }()
+    lazy var ringer = Ringer(home: URL(fileURLWithPath: launch.status).deletingLastPathComponent()) { [weak self] action, id in
+        self?.clockAct(action, id)
+    }
+
+    // Set before launch is over, so a press on a notification that opened the app reaches it.
+    func applicationWillFinishLaunching(_ note: Notification) {
+        UNUserNotificationCenter.current().delegate = self
+        ringer.setUp()
+    }
+
+    func applicationWillTerminate(_ note: Notification) { ringer.quit() }
 
     func applicationDidFinishLaunching(_ note: Notification) {
         menus()
@@ -70,6 +84,8 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
         // A link the page hands over to open in the Mac's default browser (an extension's sign-in page, say), since
         // a page cannot open one on its own except when it is pressed.
         config.userContentController.add(self, name: "flashOpen")
+        // Flash's timers and alarms, each time they change (index.html, clockTellApp): rung as the Mac's own (Ringer).
+        config.userContentController.add(self, name: "flashClock")
         web = WKWebView(frame: .zero, configuration: config)
         web.navigationDelegate = self
         web.uiDelegate = self
@@ -204,6 +220,10 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
            let text = message.body as? String, let url = URL(string: text),
            ["http", "https"].contains(url.scheme?.lowercased() ?? "") {
             NSWorkspace.shared.open(url); return
+        }
+        if message.name == "flashClock", message.frameInfo.isMainFrame, isFlash(message.frameInfo.securityOrigin),
+           let told = message.body as? [String: Any] {
+            ringer.take(told); return
         }
         if message.name == "flashWindow", message.frameInfo.isMainFrame, isFlash(message.frameInfo.securityOrigin),
            let look = message.body as? [String: Any] {
@@ -375,6 +395,38 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
             else if let prompt = prompt { pendingPrompt = prompt }
             window?.makeKeyAndOrderFront(nil)
         }
+    }
+
+    // ----- Flash's timers and alarms -----
+    // Stop, Snooze, Pause, Resume or Cancel, from a notification or the menu bar: the page asks Flash (clockAct), and
+    // the change comes back to every device, this one too.
+    func clockAct(_ action: String, _ id: String) {
+        if action == "open" { window.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true); return }
+        guard let data = try? JSONSerialization.data(withJSONObject: [action, id]),
+              let args = String(data: data, encoding: .utf8) else { return }
+        web.evaluateJavaScript("(() => { const [a, i] = \(args); if (typeof clockAct === 'function') "
+                               + "clockAct(a, { id: i }).catch(() => {}); })();", completionHandler: nil)
+    }
+
+    func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
+                                withCompletionHandler done: @escaping (UNNotificationPresentationOptions) -> Void) {
+        // Up even with Flash in front, as the Clock's are; the jingle Flash plays is the sound.
+        if #available(macOS 11.0, *) { done([.banner, .list]) } else { done([.alert]) }
+    }
+
+    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+                                withCompletionHandler done: @escaping () -> Void) {
+        let id = response.notification.request.content.userInfo["clock"] as? String ?? ""
+        switch response.actionIdentifier {
+        case Ringer.stopAction: if !id.isEmpty { clockAct("stop", id) }
+        // Closed while it rings: stopped, as the Clock's alert is. One closed later, after it stopped, is left be.
+        case UNNotificationDismissActionIdentifier: if ringer.items.contains(where: { $0.id == id && $0.ringing }) {
+            clockAct("stop", id)
+        }
+        case Ringer.snoozeAction: if !id.isEmpty { clockAct("snooze", id) }
+        default: clockAct("open", id)
+        }
+        done()
     }
 
     // ----- the window: hidden when closed, back from the Dock -----
@@ -683,6 +735,218 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
     func setZoom(_ z: CGFloat) {
         web.pageZoom = z
         web.evaluateJavaScript("window.flashAppZoom && window.flashAppZoom(\(Double(z)))", completionHandler: nil)
+    }
+}
+
+// ----- Flash's timers and alarms, rung as the Mac's own -----
+// The page hands over Flash's clock each time it changes. Each one that will ring gets a notification at its second,
+// set ahead with macOS, so it comes up on time even while Flash is busy; one stopped or snoozed anywhere (the phone,
+// the watch, the page) is taken back, and one ringing is cleared once it is stopped. While this app does this it says
+// so in clock-mac.json (its process and whether macOS lets it notify), and Flash posts no second notification of its
+// own. A running timer counts down in the menu bar, with its buttons in the menu under it.
+final class Ringer: NSObject, NSMenuDelegate {
+    static let category = "flash.clock"
+    static let stopAction = "flash.clock.stop"
+    static let snoozeAction = "flash.clock.snooze"
+    static let prefix = "flash.clock."
+    static let menuBarKey = "FlashClockInMenuBar"
+
+    struct Item {
+        let id: String, kind: String, title: String, time: String
+        let due: Date?, ends: Date?, remaining: Double, paused: Bool, ringing: Bool
+        var isTimer: Bool { kind == "timer" }
+    }
+
+    let home: URL
+    let act: (String, String) -> Void
+    var items: [Item] = []
+    var allowed = false
+    var asked = false
+    var status: NSStatusItem?
+    var ticker: Timer?
+
+    init(home: URL, act: @escaping (String, String) -> Void) {
+        self.home = home
+        self.act = act
+        super.init()
+    }
+
+    func setUp() {
+        UserDefaults.standard.register(defaults: [Self.menuBarKey: true])
+        let center = UNUserNotificationCenter.current()
+        let stop = UNNotificationAction(identifier: Self.stopAction, title: "Stop", options: [])
+        let snooze = UNNotificationAction(identifier: Self.snoozeAction, title: "Snooze", options: [])
+        center.setNotificationCategories([UNNotificationCategory(
+            identifier: Self.category, actions: [stop, snooze], intentIdentifiers: [],
+            options: [.customDismissAction])])
+        center.getNotificationSettings { settings in
+            DispatchQueue.main.async {
+                self.allowed = settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional
+                self.tellFlash()
+            }
+        }
+    }
+
+    // What clock-mac.json says: this app's process, and whether its notifications can show. Gone when it quits.
+    func tellFlash() {
+        let told: [String: Any] = ["pid": Int(ProcessInfo.processInfo.processIdentifier), "allowed": allowed,
+                                   "at": Date().timeIntervalSince1970]
+        guard let data = try? JSONSerialization.data(withJSONObject: told) else { return }
+        try? data.write(to: home.appendingPathComponent("clock-mac.json"), options: .atomic)
+    }
+
+    func quit() {
+        try? FileManager.default.removeItem(at: home.appendingPathComponent("clock-mac.json"))
+    }
+
+    // {skew, items}: Flash's own items (clock.py's describe), with times on Flash's clock; SKEW is how far Flash's
+    // clock is ahead of this Mac's, so each rings on Flash's second.
+    func take(_ told: [String: Any]) {
+        let skew = (told["skew"] as? Double) ?? 0
+        let at = { (v: Any?) -> Date? in
+            guard let secs = v as? Double, secs > 0 else { return nil }
+            return Date(timeIntervalSince1970: secs - skew)
+        }
+        items = ((told["items"] as? [[String: Any]]) ?? []).compactMap { j in
+            guard let id = j["id"] as? String, !id.isEmpty else { return nil }
+            let kind = j["kind"] as? String ?? "timer"
+            let paused = j["paused"] as? Bool ?? false
+            return Item(id: id, kind: kind, title: (j["title"] as? String) ?? (kind == "timer" ? "Timer" : "Alarm"),
+                        time: j["time"] as? String ?? "", due: at(j["due"]),
+                        ends: kind == "timer" && !paused ? at(j["ends"]) : nil,
+                        remaining: j["remaining"] as? Double ?? 0, paused: paused,
+                        ringing: !(j["ringing"] is NSNull) && j["ringing"] != nil)
+        }
+        schedule()
+        drawMenuBar()
+    }
+
+    func schedule() {
+        let center = UNUserNotificationCenter.current()
+        var wanted: [String: UNNotificationRequest] = [:]
+        for it in items where !it.ringing {
+            guard let due = it.due, due.timeIntervalSinceNow > 0.5 else { continue }
+            let content = UNMutableNotificationContent()
+            content.title = it.title
+            content.body = it.isTimer ? "Time's up." : "It's \(it.time)."
+            content.categoryIdentifier = Self.category
+            content.threadIdentifier = Self.category
+            content.userInfo = ["clock": it.id]
+            if #available(macOS 12.0, *) { content.interruptionLevel = .timeSensitive }
+            // No sound of its own: Flash plays the jingle chosen in Settings while it rings.
+            let name = Self.prefix + it.id + "." + String(Int(due.timeIntervalSince1970))
+            wanted[name] = UNNotificationRequest(
+                identifier: name, content: content,
+                trigger: UNTimeIntervalNotificationTrigger(timeInterval: due.timeIntervalSinceNow, repeats: false))
+        }
+        if !wanted.isEmpty && !asked {
+            asked = true
+            center.requestAuthorization(options: [.alert, .sound]) { yes, _ in
+                DispatchQueue.main.async { self.allowed = yes; self.tellFlash() }
+            }
+        }
+        tellFlash()
+        let ringing = Set(items.filter(\.ringing).map(\.id))
+        center.getPendingNotificationRequests { pending in
+            let have = Set(pending.map(\.identifier))
+            center.removePendingNotificationRequests(withIdentifiers: Array(have.filter {
+                $0.hasPrefix(Self.prefix) && wanted[$0] == nil
+            }))
+            for (name, request) in wanted where !have.contains(name) { center.add(request) }
+        }
+        // One rung here and stopped anywhere: off the screen and out of Notification Center.
+        center.getDeliveredNotifications { shown in
+            let done = shown.map(\.request).filter { r in
+                r.identifier.hasPrefix(Self.prefix) && !ringing.contains(r.content.userInfo["clock"] as? String ?? "")
+            }
+            center.removeDeliveredNotifications(withIdentifiers: done.map(\.identifier))
+        }
+    }
+
+    // ----- the menu bar: the timer that ends soonest, counting, or what rings -----
+    var lead: Item? {
+        items.first(where: \.ringing)
+            ?? items.filter { $0.isTimer && !$0.paused }.min { ($0.ends ?? .distantFuture) < ($1.ends ?? .distantFuture) }
+            ?? items.first { $0.isTimer }
+    }
+
+    func drawMenuBar() {
+        guard UserDefaults.standard.bool(forKey: Self.menuBarKey), let lead = lead else {
+            if let status = status { NSStatusBar.system.removeStatusItem(status); self.status = nil }
+            ticker?.invalidate(); ticker = nil
+            return
+        }
+        if status == nil {
+            let made = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+            let menu = NSMenu()
+            menu.delegate = self
+            made.menu = menu
+            status = made
+        }
+        if ticker == nil {
+            ticker = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.drawMenuBar() }
+        }
+        guard let button = status?.button else { return }
+        let symbol = lead.ringing ? "alarm.fill" : lead.paused ? "pause.circle" : "timer"
+        if #available(macOS 11.0, *) {
+            button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: lead.title)
+            button.imagePosition = .imageLeading
+        }
+        let text = lead.ringing ? lead.title : Self.clockText(left(lead))
+        button.title = " " + text
+        button.font = NSFont.monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
+        button.toolTip = lead.title
+    }
+
+    func left(_ it: Item) -> Double {
+        if it.paused { return it.remaining }
+        return max(0, (it.ends ?? it.due ?? Date()).timeIntervalSinceNow)
+    }
+
+    static func clockText(_ seconds: Double) -> String {
+        let s = max(0, Int(seconds.rounded(.up)))
+        let h = s / 3600, m = (s % 3600) / 60, sec = s % 60
+        return h > 0 ? String(format: "%d:%02d:%02d", h, m, sec) : String(format: "%d:%02d", m, sec)
+    }
+
+    // Built each time it opens, so its times are now's.
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.removeAllItems()
+        for it in items where it.isTimer || it.ringing {
+            let when = it.ringing ? (it.isTimer ? "Time's up" : "It's \(it.time)")
+                : it.paused ? "Paused, \(Self.clockText(it.remaining)) left" : "\(Self.clockText(left(it))) left"
+            let head = NSMenuItem(title: "\(it.title)  \(when)", action: nil, keyEquivalent: "")
+            head.isEnabled = false
+            menu.addItem(head)
+            if it.ringing {
+                menu.addItem(entry("Stop", "stop", it.id))
+                menu.addItem(entry("Snooze", "snooze", it.id))
+            } else {
+                menu.addItem(entry(it.paused ? "Resume" : "Pause", it.paused ? "resume" : "pause", it.id))
+                menu.addItem(entry("Cancel", "cancel", it.id))
+            }
+            menu.addItem(.separator())
+        }
+        menu.addItem(entry("Open Flash", "open", ""))
+        menu.addItem(entry("Hide timers in the menu bar", "hide", ""))
+    }
+
+    func entry(_ title: String, _ action: String, _ id: String) -> NSMenuItem {
+        let item = NSMenuItem(title: title, action: #selector(pressed(_:)), keyEquivalent: "")
+        item.target = self
+        item.representedObject = [action, id]
+        item.indentationLevel = id.isEmpty ? 0 : 1
+        return item
+    }
+
+    @objc func pressed(_ item: NSMenuItem) {
+        guard let pair = item.representedObject as? [String], pair.count == 2 else { return }
+        if pair[0] == "hide" {
+            UserDefaults.standard.set(false, forKey: Self.menuBarKey)
+            drawMenuBar()
+            return
+        }
+        act(pair[0], pair[1])
     }
 }
 

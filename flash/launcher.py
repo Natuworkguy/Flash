@@ -198,10 +198,11 @@ end launch
 
 
 WINDOW_SOURCE = Path(__file__).with_name("window.swift")
-# What window.swift is built with: the window, and what it asks macOS for
-# itself (Settings, Health check, Request permissions).
+# What window.swift is built with: the window, what it asks macOS for
+# itself (Settings, Health check, Request permissions), and the
+# notifications Flash's timers and alarms ring with.
 WINDOW_FRAMEWORKS = ("Cocoa", "WebKit", "AVFoundation", "Speech",
-                     "Contacts", "ApplicationServices")
+                     "Contacts", "ApplicationServices", "UserNotifications")
 
 # What macOS shows when it asks whether Flash may do something. Everything
 # Flash runs is started by Flash.app, so macOS asks for Flash.app and keeps

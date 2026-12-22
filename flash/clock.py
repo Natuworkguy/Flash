@@ -11,6 +11,13 @@ minutes, and is noted in the briefing as missed.
 Kept in ~/.flash/clock.json, so they survive a restart. A thread here
 watches the time to the second while anything is set; it starts the
 first time anything asks.
+
+A paired device can ring them with its own system's alarms (a phone's
+alarms and timers, a watch's alarm alert). It says so ("ringer"), and the
+state names it, so another device knows the ringing is covered and can
+leave it alone. A Mac's Flash app posts its own notifications for them;
+while it does (clock-mac.json, written by the app), no second one goes up
+from here.
 """
 
 from __future__ import annotations
@@ -29,6 +36,9 @@ from . import paths
 
 SNOOZE_MINUTES = 9
 RING_LIMIT = 10 * 60
+# A device that rings them with its own alarms counts as ringing them for
+# this long after it last said so; it says so again each time it syncs.
+RINGER_FRESH = 2 * 86400
 DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
 
 _lock = threading.RLock()
@@ -64,6 +74,77 @@ def _save(items: list[dict]) -> None:
     tmp = path.with_suffix(".tmp")
     tmp.write_text(json.dumps(items, indent=1), encoding="utf-8")
     tmp.replace(path)
+
+
+# ---------------------------------------------------------------- devices that
+# ring them with their own alarms
+
+def _ringers_file():
+    return paths.FLASH_DIR / "clock-ringers.json"
+
+
+def note_ringer(device: str, kind: str = "system", on: bool = True,
+                now: Optional[float] = None) -> list[dict]:
+    """DEVICE (its name, as it pairs) rings Flash's timers and alarms with
+    its system's own alarms (KIND), or no longer does. Nothing rings or
+    changes for it: the others only read it."""
+
+    now = time.time() if now is None else now
+    name = str(device or "").strip()[:60]
+    if not name:
+        raise ClockError("Which device?")
+    with _lock:
+        try:
+            found = json.loads(_ringers_file().read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            found = []
+        found = [r for r in found if isinstance(r, dict)
+                 and r.get("device") != name]
+        if on:
+            found.append({"device": name, "kind": str(kind or "system")[:20],
+                          "seen": now})
+        path = _ringers_file()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(found, indent=1), encoding="utf-8")
+    return ringers(now)
+
+
+def ringers(now: Optional[float] = None) -> list[dict]:
+    """The devices that ring them with their own alarms now."""
+
+    now = time.time() if now is None else now
+    try:
+        found = json.loads(_ringers_file().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    return [r for r in found if isinstance(r, dict)
+            and now - float(r.get("seen") or 0) < RINGER_FRESH]
+
+
+def mac_app_rings() -> bool:
+    """Whether the Mac's Flash app is running and posts its own
+    notifications for them (it keeps clock-mac.json, with its process)."""
+
+    import os
+    import sys
+
+    if sys.platform != "darwin":
+        return False
+    try:
+        told = json.loads((paths.FLASH_DIR / "clock-mac.json")
+                          .read_text(encoding="utf-8"))
+        pid = int(told.get("pid") or 0)
+    except (OSError, ValueError, TypeError, AttributeError):
+        return False
+    if not told.get("allowed") or pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+    return True
 
 
 # ---------------------------------------------------------------- reading what
@@ -356,7 +437,8 @@ def state(now: Optional[float] = None) -> dict:
     items.sort(key=lambda d: (d["ringing"] is None, d["due"] is None,
                               d["due"] or 0))
     return {"now": now, "items": items,
-            "ringing": [d for d in items if d["ringing"] is not None]}
+            "ringing": [d for d in items if d["ringing"] is not None],
+            "ringers": ringers(now)}
 
 
 def _length_words(seconds: float) -> str:
@@ -450,6 +532,8 @@ def tick(now: Optional[float] = None) -> list[dict]:
 
 
 def _announce(it: dict) -> None:
+    if mac_app_rings():
+        return          # the Flash app's own notification is up already
     title = describe(it)["title"]
     body = "Time's up." if it["kind"] == "timer" else ("It's "
                                                        f"{it['hour']:02d}:{it['minute']:02d}.")
