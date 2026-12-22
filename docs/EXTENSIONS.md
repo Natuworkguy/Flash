@@ -572,6 +572,12 @@ shared by one turn's events), `source` (`terminal` or `web`), `chat`,
 | `turn-end` | `ok`, `summary` (the reply's first line), `error` (why not, if not ok) and `seconds` |
 | `mention` | a spark wrote `@user`, in its report or in its team's chat, whenever that is: `spark` (its id), `name`, `handle`, `colour`, `where` (`report` or `team`), `team` and `text` (the words around it). It is no turn's, so it carries only `event` and `at` besides. |
 
+A quiet turn's events all carry `"quiet": true` too: a turn you watch
+happen as it goes, like Flash's move in a game on a board in the chat.
+Nothing needs to say it began or finished, so a program that shows
+turns can leave it out (a question it waits on, or an error, may still
+be worth showing). Progress emails leave quiet turns out.
+
 Only the turn you are waiting on is followed: a sub-agent's or a spark's
 work is not. Events go out one at a time, in order, on a thread of their
 own, so a slow program never holds a turn up; one too slow to keep up

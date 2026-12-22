@@ -2829,6 +2829,7 @@ class Session:
                     chat, following["text"], bool(following.get("note")),
                     following.get("files") or [],
                     note=following.get("note") or "",
+                    chess=following.get("chess") or "",
                 )
 
         threading.Thread(target=work, daemon=True).start()
@@ -3737,6 +3738,7 @@ class Session:
         files: Optional[list] = None, heard: bool = False,
         note: str = "", quiet: str = "", deep: bool = False,
         asked_from: Optional[dict] = None, note_card: Optional[dict] = None,
+        chess: str = "",
     ) -> dict:
         """Start a turn on a thread of its own and return at once.
 
@@ -3746,7 +3748,10 @@ class Session:
         it the next one, and anything else makes it the next turn after
         those already waiting. WAKE is a turn nobody typed: a sub-agent
         finished, and the model is woken to report back. It never waits in
-        line.
+        line. CHESS is the game a move on the board in the chat was made
+        in: the message goes to the model, but the page shows the move on
+        the board, not as a message, and the turn is a quiet one, with no
+        notice that it began or finished.
         """
 
         text = text.strip()
@@ -3778,6 +3783,7 @@ class Session:
                     "files": attached,
                     # Only when asked, so a plain one stays as it was.
                     **({"deep": deep} if deep else {}),
+                    **({"chess": chess} if chess else {}),
                 }
                 # Where it was asked from, kept beside it (not shown).
                 extensions.turn_from[f"{chat.id}:{item['id']}"] = {
@@ -3805,9 +3811,11 @@ class Session:
                 self.halt(chat)
             return {"pending": item["id"]}
 
-        self._begin(chat, text, wake, attached, note=note, note_card=note_card)
+        self._begin(chat, text, wake, attached, note=note, note_card=note_card,
+                    chess=chess)
         threading.Thread(
             target=self._run, args=(chat, text, attached, quiet, deep),
+            kwargs={"chess": chess} if chess else {},
             daemon=True,
         ).start()
         return {}
@@ -3815,11 +3823,12 @@ class Session:
     def _begin(
         self, chat: Chat, text: str, wake: bool = False,
         files: Optional[list] = None, version: Optional[dict] = None,
-        note: str = "", note_card: Optional[dict] = None,
+        note: str = "", note_card: Optional[dict] = None, chess: str = "",
     ) -> None:
         """Put a turn's message in the chat, as its turn starts. An
         edited one says which of its versions it is. One nobody typed
-        shows as NOTE, a line saying why it began."""
+        shows as NOTE, a line saying why it began. A move made on a
+        chess board says which game (CHESS): the page draws it there."""
 
         if wake:
             self.started.pop(chat.id, None)
@@ -3847,6 +3856,8 @@ class Session:
         }
         if files:
             event["files"] = files
+        if chess:
+            event["chess"] = chess
         self.emit(chat, event)
         self.started[chat.id] = len(chat.log) - 1
 
@@ -4599,6 +4610,7 @@ class Session:
     def _run(
         self, chat: Chat, text: str, files: Optional[list] = None,
         quiet: str = "", deep: bool = False, resume: bool = False,
+        chess: str = "",
     ) -> None:
         # A local backend runs one generation at a time, and this turn
         # is the one somebody is now waiting on.
@@ -4609,7 +4621,7 @@ class Session:
         # chat is not held up behind a long queue.
         following: Optional[dict] = {
             "text": text, "files": files or [], "quiet": quiet,
-            "deep": deep, "resume": resume,
+            "deep": deep, "resume": resume, "chess": chess,
         }
         while following is not None:
             text, files = following["text"], following.get("files") or []
@@ -4627,8 +4639,12 @@ class Session:
                 chat.quiet = following.get("quiet") or ""
                 chat.deep = _deep_of(following.get("deep"))
                 self.emit(chat, {"type": "busy", "busy": True})
+                # A move on a chess board is watched as it happens: a
+                # quiet turn, which nothing announces begun or finished.
+                board_move = bool(following.get("chess"))
                 # Followed by any extension that asked to be.
-                progress.begin("web", chat.id, chat.title, text)
+                progress.begin("web", chat.id, chat.title, text,
+                               quiet=board_move)
                 begun = len(chat.log)
                 try:
                     found = (
@@ -4673,7 +4689,7 @@ class Session:
                     self.asked.pop(chat.id, None)
                     self.started.pop(chat.id, None)
                     said = humanvoice.strip(_reply_since(chat, begun))
-                    if said:
+                    if said and not board_move:
                         self.hub.note("reply", chat.title, said, chat.id)
                     # Saved before it is done: whatever looks once it is
                     # done finds the reply on disk too.
@@ -4695,6 +4711,7 @@ class Session:
                     chat, following["text"], bool(following.get("note")),
                     following.get("files") or [],
                     note=following.get("note") or "",
+                    chess=following.get("chess") or "",
                 )
 
 
@@ -7951,6 +7968,20 @@ def _install_staged(session: Session, staged_id: str) -> dict:
     threading.Thread(target=_auto_pair_quietly, args=(session, ext.name),
                      daemon=True).start()
     return _extension_info(ext)
+
+
+def _chess_game_of(chat: Any, asked: Any) -> str:
+    """The id of the chess game a message sent from its board is a move
+    in (ASKED), when it is one in CHAT: "" for any other message, so a
+    stray id never hides a message."""
+
+    if not isinstance(asked, str) or not asked:
+        return ""
+    for event in chat.log:
+        if isinstance(event, dict) and event.get("type") == "chess" \
+                and event.get("mode") == "play" and event.get("id") == asked:
+            return asked
+    return ""
 
 
 def _chess_play(session: Session, chat: Any, game_id: str, move: str,
@@ -12785,6 +12816,7 @@ class Handler(BaseHTTPRequestHandler):
             sent = session.send(
                 chat, str(body.get("text", "")),
                 mode=str(body.get("mode") or ""),
+                chess=_chess_game_of(chat, body.get("chess")),
                 files=[str(f) for f in body.get("files") or []],
                 heard=bool(body.get("voice")),
                 deep=_deep_of(body.get("deep")),

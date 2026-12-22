@@ -7588,7 +7588,9 @@ def play_chess(game: str = "", move: str = "", side: str = "white",
         else:
             last = played["moves"][-1]["san"]
             tool_result(last)
-            return f"You played {last}.\n" + chess.game_summary(played)
+            return (f"You played {last}. The board shows it: end your "
+                    "turn without restating the move or saying whose "
+                    "turn it is.\n" + chess.game_summary(played))
         tool_result(result, style=ERROR)
         return result
     try:

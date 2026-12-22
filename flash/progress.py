@@ -17,6 +17,12 @@ and its program is run once for each, with the event as JSON on stdin:
      "ok": true, "summary": "All 14 pass now.", "error": "",
      "seconds": 252.4}
 
+A quiet turn carries "quiet": true in each of its events: one the user
+watches happen as it goes, like Flash's move in a game on a board in
+the chat. There is nothing to tell them it began or finished, so a
+program showing turns can leave it out; a question it waits on, or
+an error, may still be worth showing. Progress emails leave it out.
+
 "plan" carries "steps" ([{"text", "status"}]), "done", "total" and
 "change" ("set", or "done" with the step's "index"), and "ask" the
 "question" a step is waiting on the user for.
@@ -71,7 +77,7 @@ def _deliver() -> None:
 
     while True:
         event, payload = _queue.get()
-        if progress_mail.wants(event):
+        if progress_mail.wants(event) and not payload.get("quiet"):
             progress_mail.handle(payload)
         for extension in _subscribers(event):
             try:
@@ -150,16 +156,18 @@ def _queue_event(event: str, payload: dict) -> None:
             pass
 
 
-def begin(source: str, chat: str = "", title: str = "", request: str = "") \
-        -> None:
+def begin(source: str, chat: str = "", title: str = "", request: str = "",
+          quiet: bool = False) -> None:
     """A turn starts on this thread. One still open here is over: it
-    ended without saying so."""
+    ended without saying so. A QUIET one is watched as it happens (a
+    move in a game on a board): its events say so."""
 
     end(False, error="Stopped.")
     _turn.now = {
         "turn": uuid.uuid4().hex[:8], "source": source, "chat": chat,
         "title": " ".join(str(title or "").split())[:120],
         "request": str(request or "").strip()[:SUMMARY_CHARS],
+        **({"quiet": True} if quiet else {}),
     }
     _turn.started = time.monotonic()
     _turn.error = ""

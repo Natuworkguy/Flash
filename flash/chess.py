@@ -322,8 +322,11 @@ class Position:
         when there is none."""
 
         text = str(written or "").strip()
-        clean = re.sub(r"[!?+#]|e\.p\.", "", text).replace("0", "O").strip()
-        clean = re.sub(r"^(\d+\.+\s*)", "", clean)
+        clean = re.sub(r"[!?+#]|e\.p\.", "", text).strip()
+        # "12. Nf3", "12...Nc6", "...Nc6": the move, not its number (read
+        # before 0-0 becomes O-O, so move 10's 0 is left alone).
+        clean = re.sub(r"^(?:\d+\s*)?(?:\.+\s*)+", "", clean)
+        clean = clean.replace("0", "O").strip()
         moves = self.legal()
         if re.fullmatch(r"[a-h][1-8][a-h][1-8][qrbnQRBN]?", clean):
             for move in moves:

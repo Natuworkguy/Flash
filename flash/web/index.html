@@ -1196,7 +1196,20 @@ pre code { display: block; padding: 2px 16px 14px; overflow-x: auto; font-size: 
 .chess-turn b { font-size: 15px; }
 .chess-turn span { font-size: 12px; color: var(--text-3); }
 .chess-san { font-family: var(--mono); font-size: 16px; }
+.chess-say:empty { display: none; }
 .chess-say > :first-child { margin-top: 0; }
+/* The game written down, a row a move, scrolling once it is long. */
+.chess-moves { list-style: none; margin: 0; padding: 8px 10px; display: flex; flex-direction: column; gap: 4px; max-height: 220px; overflow-y: auto; border: 1px solid var(--border); border-radius: 10px; background: var(--bg); font-family: var(--mono); font-size: 13.5px; font-variant-numeric: tabular-nums; }
+.chess-moves[hidden] { display: none; }
+.chess-move-row { display: grid; grid-template-columns: 3.2em 1fr 1fr; gap: 8px; align-items: baseline; }
+.chess-move-n { color: var(--text-3); }
+.chess-move { padding: 1px 6px; border-radius: 6px; justify-self: start; }
+.chess-move.last { background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--text); }
+.chess-remark { font-size: 13.5px; color: var(--text-2); }
+.chess-remark[hidden] { display: none; }
+.chess-remark > :first-child { margin-top: 0; }
+.chess-remark > :last-child { margin-bottom: 0; }
+.chess.full .chess-moves { max-height: 40vh; font-size: 15px; }
 .chess-say > :last-child { margin-bottom: 0; }
 .chess-feedback.hint { background: color-mix(in srgb, var(--accent) 12%, transparent); color: var(--text); }
 .chess-buttons .chess-ask { margin-left: auto; }
@@ -11358,9 +11371,19 @@ function drawCallEntry(entry) {
   wrap.appendChild(el("div", "user")).textContent = entry.said;
 }
 
+// In a turn that is a move on a chess board, these are the board's.
+const CHESS_TURN_QUIET = new Set(["assistant", "thought", "tool", "result", "seen", "diff", "plan", "stats"]);
+
 function drawEntry(entry, ctx) {
+  if (ctx.chess && CHESS_TURN_QUIET.has(entry.type)) {
+    if (entry.type === "assistant" && entry.text && entry.text.trim()) chessRemark(ctx.chess, entry.text);
+    return;
+  }
   switch (entry.type) {
     case "user": {
+      const move = chessMoveOf(entry);
+      if (move) { ctx.chess = move; ctx.tool = null; ctx.lastReply = null; chessRemark(move, ""); break; }
+      if (!entry.steer) ctx.chess = null;
       const block = messagesEl.appendChild(userBlock(entry, ctx.index));
       block.dataset.log = ctx.index;
       ctx.lastReply = null;
@@ -23930,6 +23953,8 @@ function drawStreaming() {
   // Stopped: what it had said stays, with no cursor, until Flash keeps it.
   const stopped = chat && chat.stopping && chat.partial;
   if (!chat || !(chat.busy || chat.queued || stopped)) return;
+  // A move on a chess board: the board says Flash is thinking.
+  if (chessTurnOf(chat) && !pendingAsk()) return;
   streamNode = el("div", "streaming");
   const tag = chat.speaker ? speakerTag(chat.speaker) : null;
   if (tag) {
@@ -27295,6 +27320,7 @@ function apply(event) {
       else { chat.partial = ""; chat.thinking = ""; chat.speaker = ""; refreshContext(); }
       renderChats();
       if (here) { drawStreaming(); updateSend(); markRetry(); markLatest(); if (!event.busy) batchTools(false); }
+      if (here) document.querySelectorAll(".chess.chess-game").forEach((card) => { if (!card._chess?.game) return; if (!event.busy) card._chess.waiting = false; chessGameStatus(card); });
       // The browser in the panel is live only while the turn runs.
       if (here && viewing && viewing.kind === "browser") openBrowser(viewing.run, viewing.at);
       break;
@@ -28867,7 +28893,7 @@ function chessLastMove(st) {
 }
 
 function chessCard(entry) {
-  const card = el("div", "block chess", `<div class="chess-head"><span class="course-chip">${icon("chess")}<span>Chess</span></span><span class="chess-title"></span><span class="chess-count"></span><button type="button" class="icon-btn chess-flip" data-tip="Turn the board" aria-label="Turn the board">${icon("flipBoard")}</button><button type="button" class="icon-btn course-full" data-tip="Full screen" aria-label="Full screen">${icon("expand")}</button></div><div class="chess-bar"><i></i></div><div class="chess-body"><div class="chess-board" role="img"><div class="chess-squares"></div><div class="chess-pieces"></div><svg class="chess-arrows" viewBox="0 0 8 8" aria-hidden="true"></svg><div class="chess-promote" hidden></div></div><div class="chess-side"><div class="chess-turn"></div><div class="chess-say"></div><div class="chess-feedback-box"></div><div class="course-buttons chess-buttons"></div></div></div>`);
+  const card = el("div", "block chess", `<div class="chess-head"><span class="course-chip">${icon("chess")}<span>Chess</span></span><span class="chess-title"></span><span class="chess-count"></span><button type="button" class="icon-btn chess-flip" data-tip="Turn the board" aria-label="Turn the board">${icon("flipBoard")}</button><button type="button" class="icon-btn course-full" data-tip="Full screen" aria-label="Full screen">${icon("expand")}</button></div><div class="chess-bar"><i></i></div><div class="chess-body"><div class="chess-board" role="img"><div class="chess-squares"></div><div class="chess-pieces"></div><svg class="chess-arrows" viewBox="0 0 8 8" aria-hidden="true"></svg><div class="chess-promote" hidden></div></div><div class="chess-side"><div class="chess-turn"></div><div class="chess-say"></div><ol class="chess-moves" aria-label="Moves so far" hidden></ol><div class="chess-remark" hidden></div><div class="chess-feedback-box"></div><div class="course-buttons chess-buttons"></div></div></div>`);
   card.dataset.chess = entry.id;
   card.tabIndex = 0;
   card.querySelector(".chess-title").textContent = entry.title;
@@ -28967,10 +28993,72 @@ function chessGameShow(card, played) {
   };
   if (played && lastMove && s.fen && s.fen !== g.fen) chessAnimate(card, lastMove.uci, g.fen, settle);
   else settle();
-  const turn = card.querySelector(".chess-turn"), say = card.querySelector(".chess-say");
+  card.querySelector(".chess-say").textContent = g.moves.length ? "" : `You play ${g.side}.`;
+  chessMovesList(card);
+  chessRemarkShow(card);
+  chessGameStatus(card);
+}
+
+// The game so far, as it is written down: a numbered row for each move
+// of white's with black's beside it, the last one marked. It takes the
+// place of a message in the chat for every move.
+function chessTranscript(game) {
+  const fields = String(game.start || "").split(" ");
+  let n = Math.max(1, parseInt(fields[5], 10) || 1);
+  let black = fields[1] === "b";
+  const rows = [];
+  (game.moves || []).forEach((m, i) => {
+    if (!black || !rows.length) rows.push({ n, white: "", black: "" });
+    const row = rows[rows.length - 1];
+    if (black) { row.black = m.san; n += 1; } else row.white = m.san;
+    if (i === game.moves.length - 1) row.last = black ? "black" : "white";
+    black = !black;
+  });
+  return rows;
+}
+
+function chessMovesList(card) {
+  const g = card._chess.game, list = card.querySelector(".chess-moves");
+  const rows = chessTranscript(g);
+  list.innerHTML = "";
+  list.hidden = !rows.length;
+  for (const row of rows) {
+    const li = list.appendChild(el("li", "chess-move-row", `<span class="chess-move-n"></span><span class="chess-move w"></span><span class="chess-move b"></span>`));
+    li.querySelector(".chess-move-n").textContent = `${row.n}.`;
+    li.querySelector(".w").textContent = row.white || "…";
+    li.querySelector(".b").textContent = row.black;
+    if (row.last) li.querySelector(row.last === "white" ? ".w" : ".b").classList.add("last");
+  }
+  list.scrollTop = list.scrollHeight;
+}
+
+// What Flash said with its move, if it said anything: one line on the
+// card, the newest only, never a message in the chat.
+function chessRemark(id, text) {
+  document.querySelectorAll(`.chess[data-chess="${CSS.escape(id)}"]`).forEach((card) => {
+    if (!card._chess?.game) return;
+    card._chess.remark = String(text || "").trim();
+    chessRemarkShow(card);
+  });
+}
+
+function chessRemarkShow(card) {
+  const box = card.querySelector(".chess-remark"), said = card._chess.remark || "";
+  box.hidden = !said;
+  box.innerHTML = said ? markdown(said) : "";
+}
+
+// Whose move it is, and the buttons. Flash's turn with nothing running
+// means it ended without moving: it can be asked again.
+function chessGameStatus(card) {
+  const s = card._chess, g = s.game, mine = g.side === "white" ? "w" : "b";
+  const turn = card.querySelector(".chess-turn");
+  const chat = chats.get(current);
+  const working = !!(chat && (chat.busy || chat.queued));
   turn.innerHTML = "<b></b><span></span>";
-  say.textContent = lastMove ? `Last move: ${lastMove.by === "user" ? "you" : "Flash"}, ${lastMove.san}` : `You play ${g.side}.`;
   card.querySelector(".chess-feedback-box").innerHTML = "";
+  const row = card.querySelector(".chess-buttons");
+  row.innerHTML = "";
   if (g.end === "checkmate") {
     turn.firstChild.textContent = g.turn === mine ? "Checkmate: Flash wins" : "Checkmate: you win";
     chessFeedback(card, g.turn === mine ? "wrong" : "right", g.turn === mine ? "Flash wins." : "You win.");
@@ -28979,11 +29067,13 @@ function chessGameShow(card, played) {
   } else if (g.turn === mine) {
     turn.firstChild.textContent = "Your move";
     turn.lastChild.textContent = "Drag a piece, or tap it and then its square.";
-  } else {
+  } else if (working || s.waiting || !g.moves.length) {
     turn.firstChild.textContent = "Flash is thinking";
+  } else {
+    turn.firstChild.textContent = "Flash hasn't moved";
+    turn.lastChild.textContent = "Its turn ended without a move.";
+    chessButton(row, "Ask Flash to move", "primary chess-nudge", () => { s.remark = ""; s.waiting = true; chessRemarkShow(card); chessGameStatus(card); chessSendMove(g); }, "retry");
   }
-  const row = card.querySelector(".chess-buttons");
-  row.innerHTML = "";
   if (g.end) chessButton(row, "New game", "primary chess-new-game", () => send("Play chess with me again."), "retry");
   chessButton(row, "Ask Flash", "chess-ask", () => send(`In our chess game (game ${g.id}, position ${g.fen}): can you explain the position?`), "chat");
 }
@@ -28997,8 +29087,52 @@ async function chessGameMove(card, uci) {
   let game;
   try { game = await command("chess-play", g.id, current, { move: uci }); }
   catch (error) { chessPlace(card, g.fen); s.open = true; chessFeedback(card, "wrong", error.message); return; }
+  s.remark = "";
+  s.waiting = true;
   chessGameChanged(game);
-  send(`In our chess game (game ${game.id}), I played ${game.moves[game.moves.length - 1].san}. Position: ${game.fen}. Your move.`);
+  chessSendMove(game);
+}
+
+// The user's last move, for Flash: which game, that it is on the board
+// already, and the moves Flash may answer with, so its first try is a
+// legal one. Shown on the board, never as a message in the chat.
+function chessMoveMessage(game) {
+  const last = game.moves[game.moves.length - 1];
+  const flashSide = game.side === "white" ? "black" : "white";
+  const head = `In our chess game (game ${game.id}), I played ${last.san}. It is on the board already.`;
+  if (game.end) return `${head} The game is over: ${game.end}.`;
+  const legal = Object.values(game.legal || {});
+  return `${head} Your move as ${flashSide}: call play_chess with game ${game.id} and one of these legal moves: ${legal.join(", ")}. The board shows your move, so say nothing after it unless there is something worth saying.`;
+}
+
+async function chessSendMove(game) {
+  const chatId = current;
+  if (!chatId) return;
+  await api("/api/send", { chat: chatId, text: chessMoveMessage(game), chess: game.id, mode: "queue" }).catch((error) => {
+    document.querySelectorAll(`.chess[data-chess="${CSS.escape(game.id)}"]`).forEach((card) => { card._chess.waiting = false; chessGameStatus(card); });
+    showFailure(error);
+  });
+}
+
+// A move sent from the board before moves said which game they were in:
+// the message that went with it, read for its game, so a game played
+// then folds into its board too.
+const CHESS_OLD_MOVE = /^In our chess game \(game ([0-9a-f]{6,24})\), I played \S+\. Position: [^\n]+\. Your move\.$/;
+function chessMoveOf(entry) {
+  if (entry.steer) return "";
+  if (entry.chess) return entry.chess;
+  const old = CHESS_OLD_MOVE.exec(String(entry.text || "").trim());
+  return old && messagesEl.querySelector(`.chess.chess-game[data-chess="${old[1]}"]`) ? old[1] : "";
+}
+
+// Whether the turn running in CHAT is a move made on a chess board: its
+// reply and tools are the board's, not the chat's.
+function chessTurnOf(chat) {
+  for (let i = chat.log.length - 1; i >= 0; i--) {
+    const e = chat.log[i];
+    if (e.type === "user" && !e.steer) return chessMoveOf(e);
+  }
+  return "";
 }
 
 function chessGameChanged(game) {
