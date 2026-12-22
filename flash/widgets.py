@@ -55,9 +55,13 @@ MOST_ELEMENTS = 80
 MOST_DEPTH = 6
 MOST_ITEMS = 12
 
-SIZES = ("small", "medium", "large", "circular", "rectangular", "inline")
+SIZES = ("small", "medium", "large", "circular", "rectangular", "inline",
+         "corner")
 HOME_SIZES = ("small", "medium", "large")
-LOCK_SIZES = ("circular", "rectangular", "inline")
+# The Lock Screen's, and the watch's: its face, its Smart Stack
+# (rectangular), and the watch face's corners.
+LOCK_SIZES = ("circular", "rectangular", "inline", "corner")
+WATCH_SIZES = ("circular", "rectangular", "inline", "corner")
 # The size to borrow a layout from when one has none of its own.
 NEAREST = {
     "small": ("medium", "large", "rectangular", "circular"),
@@ -66,6 +70,7 @@ NEAREST = {
     "circular": ("small", "rectangular", "medium"),
     "rectangular": ("small", "medium", "inline", "circular"),
     "inline": ("rectangular", "small", "circular", "medium"),
+    "corner": ("circular", "inline", "small"),
 }
 
 ELEMENTS = ("stack", "text", "value", "icon", "progress", "list", "bars",
@@ -427,11 +432,164 @@ def _settled(element: dict, data: Any) -> dict:
     return out
 
 
+def _main_layout(layouts: dict) -> Optional[dict]:
+    for size in ("any", "small", "medium", "large"):
+        if size in layouts:
+            return layouts[size]
+    return None
+
+
+def _flat(element: dict) -> list[dict]:
+    """ELEMENT's parts that show something, in order."""
+
+    if element.get("type") == "stack":
+        return [part for item in element.get("items", [])
+                for part in _flat(item)]
+    if element.get("type") in ("spacer", "divider"):
+        return []
+    return [element]
+
+
+_HERO_ORDER = ("progress", "value", "countdown", "clock", "list", "bars",
+               "text")
+
+
+def _hero(parts: list[dict]) -> Optional[dict]:
+    """The one part a glance is for: a ring or a number before words."""
+
+    for kind in _HERO_ORDER:
+        found = [p for p in parts if p.get("type") == kind]
+        if kind == "text" and found:
+            big = [p for p in found if p.get("style") in ("big", "title")]
+            return (big or found)[0]
+        if found:
+            return found[0]
+    return None
+
+
+PREFIX_UNITS = ("$", "€", "£", "¥", "₹", "₩", "₿")
+
+
+def with_unit(value: Any, unit: Any) -> str:
+    """VALUE and its UNIT as read: "$12" but "12 km"."""
+
+    value, unit = str(value or ""), str(unit or "")
+    if not unit:
+        return value
+    if unit in PREFIX_UNITS:
+        return unit + value
+    return value + unit if unit in ("%", "°") else f"{value} {unit}"
+
+
+def _words_of(element: dict) -> str:
+    kind = element.get("type")
+    if kind == "value":
+        return with_unit(element.get("value", ""), element.get("unit", ""))
+    if kind == "progress":
+        total = element.get("total") or 1.0
+        return f"{element.get('value', 0) / total * 100:.0f}%"
+    if kind == "list":
+        items = element.get("items") or []
+        first = items[0] if items else ""
+        return str(first.get("title", "") if isinstance(first, dict)
+                   else first)
+    if kind == "text":
+        return str(element.get("text") or "")
+    return ""
+
+
+def compact(main: dict, size: str, widget: dict) -> dict:
+    """A layout for SIZE, a Lock Screen's or a watch face's, made from
+    MAIN, already filled in: its one big thing, kept big, with the
+    widget's icon and name where they fit."""
+
+    parts = _flat(main)
+    hero = _hero(parts)
+    icons = [p for p in parts if p.get("type") == "icon"]
+    symbol = icons[0]["symbol"] if icons else (widget.get("icon") or "")
+    colour = icons[0].get("color", "tint") if icons else "tint"
+    name = str(widget.get("name") or "")
+    icon = {"type": "icon", "symbol": symbol, "color": colour} \
+        if symbol else None
+    if hero is None:
+        hero = {"type": "text", "text": name, "style": "headline"}
+    kind = hero["type"]
+    label = str(hero.get("label") or "")
+    if size == "inline":
+        if kind == "countdown":
+            return {**hero, "label": label or name}
+        said = _words_of(hero)
+        return {"type": "text", "text": f"{label or name} {said}".strip()
+                if said and said != (label or name) else said or name,
+                "style": "body"}
+    if size in ("circular", "corner"):
+        if kind == "progress":
+            shown = {**hero, "style": "ring", "label": ""}
+            if symbol:
+                shown["symbol"] = symbol
+        elif kind == "countdown":
+            shown = {**hero, "label": "",
+                     "style": "timer" if hero.get("style") == "timer"
+                     else "days"}
+        elif kind == "value":
+            shown = {"type": "value", "value": hero.get("value", ""),
+                     "unit": "" if len(str(hero.get("value", ""))) > 4
+                     else hero.get("unit", ""), "color":
+                     hero.get("color", "primary")}
+        elif kind == "list":
+            shown = {"type": "value",
+                     "value": str(len(hero.get("items") or []))}
+        elif kind in ("clock", "bars"):
+            shown = hero
+        else:
+            shown = {"type": "text", "text": _words_of(hero),
+                     "style": "headline", "lines": 2}
+        if size == "corner":
+            # A small thing in the corner, and words or a gauge along
+            # the edge of the face.
+            edge = {"type": "progress", "value": hero.get("value", 0),
+                    "total": hero.get("total", 1), "style": "bar"} \
+                if kind == "progress" else {"type": "text", "text": (
+                    f"{label or name} {_words_of(hero)}".strip()
+                    if kind == "value" else label or name)}
+            middle = icon if icon is not None and kind != "value" \
+                else shown
+            return {"type": "corner", "center": middle, "edge": edge}
+        if icon is not None and kind in ("value", "list"):
+            return {"type": "stack", "axis": "v", "align": "center",
+                    "spacing": 1, "items": [{**icon, "size": 13}, shown]}
+        return shown
+    # Rectangular: the Lock Screen's, and the watch's Smart Stack.
+    head_items = ([{**icon, "size": 12}] if icon is not None else []) + [
+        {"type": "text", "text": label if kind in ("value", "progress")
+         and label else name, "style": "headline", "lines": 1}]
+    head = {"type": "stack", "axis": "h", "spacing": 4,
+            "items": head_items}
+    if kind == "value":
+        body = {**hero, "label": ""}
+    elif kind == "list":
+        body = {**hero, "max": 2}
+    elif kind == "progress":
+        body = {**hero, "style": "bar", "label": ""}
+    elif kind == "text":
+        body = {**hero, "style": "body", "lines": 2}
+    else:
+        body = {**hero, "label": ""}
+    return {"type": "stack", "axis": "v", "spacing": 2,
+            "items": [head, body]}
+
+
 def view(widget: dict, size: str) -> dict:
     """What WIDGET draws at SIZE, filled in with its data."""
 
     layouts = widget.get("layouts") or {}
     tree = layouts.get(size)
+    if tree is None and size in LOCK_SIZES:
+        # Nothing drawn for this size: made from the main layout, for
+        # the size, so a ring stays a ring and a number stays big.
+        main = _main_layout(layouts)
+        if main is not None:
+            return compact(_settled(main, widget.get("data")), size, widget)
     if tree is None:
         tree = layouts.get("any")
     if tree is None:
@@ -508,12 +666,15 @@ def _sizes(value: Any) -> list[str]:
             picked += [s for s in HOME_SIZES if s not in picked]
         elif word in ("lock", "lock screen"):
             picked += [s for s in LOCK_SIZES if s not in picked]
+        elif word in ("watch", "watch face", "smart stack"):
+            picked += [s for s in WATCH_SIZES if s not in picked]
         elif word in SIZES:
             if word not in picked:
                 picked.append(word)
         else:
             raise WidgetError(f"{word} isn't a size: the sizes are "
-                              f"{', '.join(SIZES)}, or home or lock.")
+                              f"{', '.join(SIZES)}, or home, lock or "
+                              "watch.")
     return picked or list(SIZES)
 
 
@@ -884,7 +1045,7 @@ _CSS_COLOURS = {
 }
 _FRAMES = {"small": (170, 170), "medium": (364, 170), "large": (364, 382),
            "circular": (76, 76), "rectangular": (172, 76),
-           "inline": (240, 26)}
+           "inline": (240, 26), "corner": (76, 76)}
 
 
 def _css(colour: str, tint: str, fg: str) -> str:
@@ -930,9 +1091,8 @@ def _html_of(element: dict, tint: str, fg: str) -> str:
                f'{esc(str(element.get("label", "")))}</div>'
                if element.get("label") else "")
             + f'<div style="font-size:30px;font-weight:700;color:{colour}">'
-            f'{esc(str(element.get("value", "")))}'
-            f'<span style="font-size:14px;font-weight:500;opacity:.7"> '
-            f'{esc(str(element.get("unit", "")))}</span></div>'
+            f'{esc(with_unit(element.get("value", ""), element.get("unit", "")))}'
+            '</div>'
             + (f'<div style="font-size:12px;color:'
                f'{"#FF3B30" if trend.startswith("-") else "#34C759"}">'
                f'{esc(trend)}</div>' if trend else "")
@@ -987,6 +1147,10 @@ def _html_of(element: dict, tint: str, fg: str) -> str:
     if kind == "clock":
         return (f'<div style="font-size:22px;font-weight:700;'
                 f'color:{colour}">{time.strftime("%H:%M")}</div>')
+    if kind == "corner":
+        return (_html_of(element.get("center") or {}, tint, fg)
+                + '<div style="font-size:10px;opacity:.7">'
+                + _html_of(element.get("edge") or {}, tint, fg) + "</div>")
     if kind == "spacer":
         return '<div style="flex:1"></div>'
     if kind == "divider":
@@ -1041,11 +1205,20 @@ def preview_html(widget: dict) -> str:
 
 GUIDE = """\
 A widget is a small view for the user's phone (Home Screen, Lock
-Screen, and the Mac's desktop through the phone). Design it with plain
-elements; the phone draws them in its own style. Keep it glanceable:
-one idea, big type, a few words. Small is about 3 short lines; medium is
-twice as wide; large fits a short list; circular is a ring or a number
-or an icon; rectangular is 2-3 short lines; inline is one line of text.
+Screen) and watch (watch face and Smart Stack), and a Mac's desktop
+through the phone. One design shows on all of them: the phone and the
+watch draw it in their own controls, and Flash makes the Lock Screen's
+and the watch's small sizes from the main layout by itself, keeping its
+one big thing big. So design the main layout well and give small sizes
+only when they should differ.
+
+What looks good: one idea, one big thing (a number, a ring, a
+countdown) with a short caption above it, the widget's icon beside the
+caption, the tint used once or twice, nothing that needs reading
+closely. A header row is a stack axis h of an icon and caption text.
+Small is about 3 short lines; medium is twice as wide (put the big
+thing left, a list or bars right); large fits a header, the big thing
+and a short list.
 
 Elements (each an object with "type"):
 - stack: {"axis": "v"|"h", "spacing": 6, "align": "leading"|"center"|
@@ -1053,7 +1226,8 @@ Elements (each an object with "type"):
 - text: {"text": "...", "style": "big"|"title"|"headline"|"body"|
   "caption"|"mono", "color": ..., "lines": 2}
 - value: a big number: {"value": "{price|0}", "unit": "$", "label":
-  "BTC", "trend": "{change}"}  (a trend starting with - shows red)
+  "BTC", "trend": "{change}"}  (a trend starting with - shows red;
+  $ and other money signs go before the number)
 - icon: {"symbol": "flame.fill", "size": 20, "color": "orange"}
   (system symbol names)
 - progress: {"value": "{done}", "total": "{goal}", "label": "Steps",
@@ -1067,28 +1241,34 @@ Elements (each an object with "type"):
 - spacer, divider
 Colours: primary, secondary, tint, or red, orange, yellow, green, mint,
 teal, blue, indigo, purple, pink, brown, gray, white, black, or #RRGGBB.
+background: plain (the system's), tint (its colour, white text), dark
+or light.
 
 Text and values may name the data: "{name}", "{weather.temp|0}" (0
 decimals), "{n|k}" (1.2k), "{share|%}", "{items[0].title}". A value
 that is only a name ("{todos}") is that value whole, so a list fills a
 list. Give "layout" for every size, or "layouts" with one per size
 ({"small": ..., "medium": ..., "circular": ...}); a size without one
-borrows the nearest. Pick the sizes it makes sense in ("sizes": "home",
-"lock", or names).
+borrows the nearest, and the small ones are made for it. Sizes: small,
+medium, large (Home Screen), circular, rectangular, inline (Lock Screen
+and watch), corner (watch face); "home", "lock" or "watch" pick a set.
+Default: all.
 
 Fresh data, when the user wants it to change by itself:
 - url (+ pick): Flash reads a JSON address itself every "every"
-  minutes when the phone looks: {"price": "bitcoin.usd"} picks paths.
-  Best when a public address has the numbers.
+  minutes when a phone or watch looks: {"price": "bitcoin.usd"} picks
+  paths. Best when a public address has the numbers.
 - keep_fresh (+ every): a spark checks and writes new data with action
   data, for anything that needs looking up, a tool, or the user's mail.
 - countdown and clock need neither.
 Otherwise give data now; change it later with action data.
 
-After making it, tell the user to add it: on the phone, hold the Home
-Screen, tap +, find Flash, pick Made by Flash in the size they want,
-then hold it, Edit Widget, and pick this one (the Flash app's Settings,
-Widgets has the link for the first one, if it asks).
+After making it, tell the user how to add it. Phone: hold the Home
+Screen or Lock Screen, Edit, Add Widget, Flash, Made by Flash, then
+hold it, Edit Widget, and pick this one (the Flash app's Settings,
+Widgets has the link the first one asks for). Watch: the watch app
+brings Flash's widgets over by itself; edit the face or the Smart
+Stack, add Flash's Made by Flash, and pick this one.
 """
 
 
@@ -1097,8 +1277,9 @@ SCHEMA = {
     "function": {
         "name": "widget",
         "description": (
-            "Widgets for the user's phone: small views on its Home Screen "
-            "and Lock Screen (and the Mac's desktop through the phone), "
+            "Widgets for the user's phone and watch: small views on the "
+            "Home Screen, Lock Screen, watch face and Smart Stack (and the "
+            "Mac's desktop through the phone), "
             "like a countdown, a price, today's list or a goal ring, made "
             "when they ask for one. Read action guide before the first "
             "one you make. Actions: list; guide; view (its layout and "
@@ -1132,8 +1313,9 @@ SCHEMA = {
                     "What fills it in, as JSON; text in the layout names "
                     "it as {key}.")},
                 "sizes": {"type": "string", "description": (
-                    "Where it can go: home, lock, or any of small, medium, "
-                    "large, circular, rectangular, inline. Default all.")},
+                    "Where it can go: home, lock, watch, or any of small, "
+                    "medium, large, circular, rectangular, inline, corner. "
+                    "Default all.")},
                 "tint": {"type": "string", "description":
                          "Its colour: a name like orange, or #RRGGBB."},
                 "background": {"type": "string", "description":

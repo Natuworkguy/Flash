@@ -4853,7 +4853,9 @@ def widget_tool(action: str = "list", widget: str = "", name: str = "",
                        "it: on the phone, hold the Home Screen, tap +, "
                        "pick Flash, then Made by Flash, and choose it with "
                        "Edit Widget (the Flash app's Settings, Widgets has "
-                       "the link the first one asks for).")
+                       "the link the first one asks for); on the watch, "
+                       "edit the face or the Smart Stack and add Made by "
+                       "Flash.")
         elif action == "change":
             changed = widgets.change(
                 key, name=name if widget and name else None, about=about,

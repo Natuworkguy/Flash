@@ -182,3 +182,44 @@ def test_feed_over_http_takes_only_its_key():
     finally:
         srv.shutdown()
         srv.server_close()
+
+
+def test_lock_and_watch_sizes_are_made_from_the_main_layout():
+    made = widgets.create(
+        "Steps", layout={"type": "stack", "items": [
+            {"type": "stack", "axis": "h", "items": [
+                {"type": "icon", "symbol": "figure.walk", "color": "green"},
+                {"type": "text", "text": "Steps", "style": "caption"}]},
+            {"type": "progress", "value": "{n}", "total": 10000,
+             "label": "Today", "style": "bar"},
+        ]}, data={"n": 6500}, icon="figure.walk")
+    ring = widgets.view(made, "circular")
+    assert ring["type"] == "progress" and ring["style"] == "ring"
+    assert ring["value"] == 6500.0 and ring["symbol"] == "figure.walk"
+    corner = widgets.view(made, "corner")
+    assert corner["type"] == "corner"
+    assert corner["center"]["symbol"] == "figure.walk"
+    assert corner["edge"]["type"] == "progress"
+    rect = widgets.view(made, "rectangular")
+    head, body = rect["items"]
+    assert head["items"][1]["text"] == "Today" and body["style"] == "bar"
+    assert widgets.view(made, "inline")["text"] == "Today 65%"
+
+
+def test_a_value_stays_big_on_the_watch():
+    made = _make(sizes="watch")
+    assert made["sizes"] == ["circular", "rectangular", "inline", "corner"]
+    ring = widgets.view(made, "circular")
+    assert ring["type"] == "value" and ring["value"] == "97,123"
+    assert widgets.view(made, "inline")["text"] == "Bitcoin $97,123"
+    corner = widgets.view(made, "corner")
+    assert corner["center"]["type"] == "value"
+    assert corner["edge"]["text"] == "Bitcoin $97,123"
+
+
+def test_a_layout_given_for_a_size_is_kept():
+    made = widgets.create(
+        "Own", layouts={"small": {"type": "text", "text": "big one"},
+                        "circular": {"type": "text", "text": "mine"}})
+    assert widgets.view(made, "circular")["text"] == "mine"
+    assert widgets.view(made, "rectangular")["items"][1]["text"] == "big one"
