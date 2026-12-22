@@ -59,7 +59,8 @@ def encode_code(url: str, key: str, cert: str = "") -> str:
     try:
         url, key = validate(url, key)
     except ValueError:
-        raise ValueError("Enter a private HTTPS address for this Flash.") from None
+        raise ValueError("Enter a private HTTPS address for this Flash."
+                         ) from None
     data = {"url": url, "key": key}
     if cert:
         _tls_context(cert)
@@ -103,6 +104,47 @@ def check(url: str, key: str, cert: str = "") -> dict:
     return {"stt": result["stt"], "tts": result["tts"]}
 
 
+def configure(code: str, stt: bool, tts: bool, *, test: bool = False) -> dict:
+    """Check the selected directions before saving. Callers ask for trust."""
+    from . import ai
+
+    if code:
+        url, key, cert = decode_connection(code)
+    else:
+        url, key = _settings()
+        cert = ("" if os.environ.get("FLASH_REMOTE_SPEECH_KEY")
+                else vault.kept(PRIVATE_OWNER, "client-cert") or "")
+    if not (stt or tts):
+        raise ValueError("Choose listening, speaking, or both.")
+    ready = check(url, key, cert)
+    if (stt and not ready["stt"]) or (tts and not ready["tts"]):
+        raise ValueError("The other Flash needs to finish setting up "
+                         "the selected speech models.")
+    if not test:
+        vault.keep(PRIVATE_OWNER, "client", key)
+        if cert:
+            vault.keep(PRIVATE_OWNER, "client-cert", cert)
+        else:
+            vault.unkeep(PRIVATE_OWNER, "client-cert")
+        if os.environ.get("FLASH_REMOTE_SPEECH_KEY"):
+            ai.unset_config_var("FLASH_REMOTE_SPEECH_KEY")
+        ai.set_config_var("FLASH_REMOTE_SPEECH_URL", url)
+        ai.set_config_var("FLASH_REMOTE_STT", "1" if stt else "0")
+        ai.set_config_var("FLASH_REMOTE_TTS", "1" if tts else "0")
+    return {"ok": True, **ready}
+
+
+def disconnect() -> None:
+    from . import ai
+
+    ai.set_config_var("FLASH_REMOTE_STT", "0")
+    ai.set_config_var("FLASH_REMOTE_TTS", "0")
+    ai.unset_config_var("FLASH_REMOTE_SPEECH_URL")
+    ai.unset_config_var("FLASH_REMOTE_SPEECH_KEY")
+    vault.unkeep(PRIVATE_OWNER, "client")
+    vault.unkeep(PRIVATE_OWNER, "client-cert")
+
+
 def _tls_context(cert: str) -> ssl.SSLContext:
     if not isinstance(cert, str) or len(cert) > 5000:
         raise ValueError("Invalid speech certificate.")
@@ -122,12 +164,14 @@ def _post(path: str, data: dict, *, settings=None, cert=None) -> dict:
                 vault.kept(PRIVATE_OWNER, "client-cert") or "")
     # A directly paired server uses the certificate carried in its code.
     # Never disable TLS validation or trust it for other services.
+    timeout = (httpx.Timeout(5, connect=2) if path == CHECK_PATH
+               else httpx.Timeout(30, connect=4))
     connection = (httpx.Client(verify=_tls_context(cert), trust_env=False,
-                               follow_redirects=False, timeout=30)
+                               follow_redirects=False, timeout=timeout)
                   if cert else nullcontext(_client))
     try:
         with connection as client, client.stream(
-            "POST", url + path, json=data,
+            "POST", url + path, json=data, timeout=timeout,
             headers={"Authorization": f"Bearer {key}"},
         ) as response:
             if response.status_code in (401, 403):

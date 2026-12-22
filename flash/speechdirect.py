@@ -24,6 +24,7 @@ _lock = threading.RLock()
 _worker = None
 _thread = None
 _record = None
+_external = None
 _error = ""
 
 
@@ -47,7 +48,8 @@ def _certificate(address: str) -> tuple[str, str]:
             .not_valid_before(now - datetime.timedelta(minutes=5))
             .not_valid_after(now + datetime.timedelta(days=365))
             .add_extension(x509.SubjectAlternativeName([
-                x509.IPAddress(ipaddress.ip_address(address))]), critical=False)
+                x509.IPAddress(ipaddress.ip_address(address))]),
+                           critical=False)
             .add_extension(x509.BasicConstraints(ca=True, path_length=0),
                            critical=True)
             .sign(key, hashes.SHA256()))
@@ -84,22 +86,43 @@ def _open(record: dict) -> None:
     _worker, _thread, _record, _error = worker, thread, record, ""
 
 
+def _public(record: dict) -> dict:
+    return {"url": f"https://{record['address']}:{record['port']}",
+            "cert": record["cert"]}
+
+
+def _alive(record: dict) -> bool:
+    public = _public(record)
+    try:
+        remote_speech.check(public["url"], speechworker.share_key(),
+                            public["cert"])
+    except ValueError:
+        return False
+    return True
+
+
 def status() -> dict:
     with _lock:
         if _record and _worker:
-            return {"url": f"https://{_record['address']}:{_record['port']}",
-                    "cert": _record["cert"]}
+            return _public(_record)
+        if _external and speechworker.share_key():
+            saved = vault.kept(_OWNER, "direct")
+            try:
+                if saved and json.loads(saved) == _external:
+                    return _public(_external)
+            except (ValueError, TypeError):
+                pass
         return {"url": "", "error": _error}
 
 
 def _close() -> None:
-    global _worker, _thread, _record
+    global _worker, _thread, _record, _external
     if _worker:
         _worker.shutdown()
         _worker.server_close()
         if _thread:
             _thread.join(timeout=2)
-    _worker = _thread = _record = None
+    _worker = _thread = _record = _external = None
 
 
 def start(address: str) -> dict:
@@ -108,6 +131,9 @@ def start(address: str) -> dict:
         raise ValueError("No private network address is available.")
     with _lock:
         if _record and _record["address"] == address:
+            return status()
+        if (_external and _external["address"] == address
+                and _alive(_external)):
             return status()
         _close()
         cert, key = _certificate(address)
@@ -125,7 +151,7 @@ def start(address: str) -> dict:
 
 def resume() -> None:
     """Restore an explicitly shared listener after restarting Flash."""
-    global _error
+    global _error, _external
     with _lock:
         if _worker or not speechworker.share_key():
             return
@@ -133,9 +159,20 @@ def resume() -> None:
         if not saved:
             return
         try:
-            _open(json.loads(saved))
+            record = json.loads(saved)
+            _open(record)
         except (OSError, ValueError, KeyError, TypeError):
-            _error = "Private speech address changed or is unavailable. Start a new link."
+            # A detached CLI worker may already own the exact TLS listener.
+            # Prove its certificate and key before reusing it.
+            try:
+                if _alive(json.loads(saved)):
+                    _external = json.loads(saved)
+                    _error = ""
+                    return
+            except (ValueError, KeyError, TypeError):
+                pass
+            _error = ("Private speech address changed or is unavailable. "
+                      "Start a new link.")
 
 
 def stop() -> None:

@@ -10137,44 +10137,14 @@ def command(session: Session, body: dict, browser: str = "") -> dict:
             elif arg in ("connect", "test"):
                 if body.get("trusted") is not True:
                     raise ValueError("Confirm that you trust this speech server.")
-                code = str(body.get("code") or "")
-                if code:
-                    url, key, cert = remote_speech.decode_connection(code)
-                else:
-                    url, key = remote_speech._settings()
-                    cert = ("" if os.environ.get("FLASH_REMOTE_SPEECH_KEY")
-                            else vault.kept(remote_speech.PRIVATE_OWNER,
-                                            "client-cert") or "")
-                stt = body.get("stt") is True
-                tts = body.get("tts") is True
-                if not (stt or tts):
-                    raise ValueError("Choose listening, speaking, or both.")
-                ready = remote_speech.check(url, key, cert)
-                if (stt and not ready["stt"]) or (tts and not ready["tts"]):
-                    raise ValueError("The other Flash needs to finish setting "
-                                     "up the selected speech models.")
+                ready = remote_speech.configure(
+                    str(body.get("code") or ""), body.get("stt") is True,
+                    body.get("tts") is True, test=arg == "test")
                 if arg == "test":
-                    return {"ok": True, **ready}
-                # A successful check is required before enabling either route.
-                # Store the secret privately, not in a chat or the env file.
-                vault.keep(remote_speech.PRIVATE_OWNER, "client", key)
-                if cert:
-                    vault.keep(remote_speech.PRIVATE_OWNER, "client-cert", cert)
-                else:
-                    vault.unkeep(remote_speech.PRIVATE_OWNER, "client-cert")
-                if os.environ.get("FLASH_REMOTE_SPEECH_KEY"):
-                    ai.unset_config_var("FLASH_REMOTE_SPEECH_KEY")
-                ai.set_config_var("FLASH_REMOTE_SPEECH_URL", url)
-                ai.set_config_var("FLASH_REMOTE_STT", "1" if stt else "0")
-                ai.set_config_var("FLASH_REMOTE_TTS", "1" if tts else "0")
+                    return ready
                 session.hub.publish({"type": "status"})
             elif arg == "disconnect":
-                ai.set_config_var("FLASH_REMOTE_STT", "0")
-                ai.set_config_var("FLASH_REMOTE_TTS", "0")
-                ai.unset_config_var("FLASH_REMOTE_SPEECH_URL")
-                ai.unset_config_var("FLASH_REMOTE_SPEECH_KEY")
-                vault.unkeep(remote_speech.PRIVATE_OWNER, "client")
-                vault.unkeep(remote_speech.PRIVATE_OWNER, "client-cert")
+                remote_speech.disconnect()
                 session.hub.publish({"type": "status"})
             elif arg:
                 raise ValueError("Unknown remote speech action.")

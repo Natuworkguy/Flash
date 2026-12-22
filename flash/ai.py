@@ -7983,6 +7983,11 @@ def _main() -> None:
     if args.command == "setup":
         sys.exit(0 if _setup_command(args) else 1)
 
+    if args.command == "speech":
+        from . import speechcli
+
+        sys.exit(speechcli.run(args))
+
     if (
         args.extension_install
         or args.extension_remove

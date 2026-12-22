@@ -10,7 +10,9 @@ from .version import __version__
 
 EXTENSION_COMMANDS = ("install", "update", "remove", "list")
 # Commands of their own, not about extensions.
-OTHER_COMMANDS = ("doctor", "completion", "uninstall", "setup")
+OTHER_COMMANDS = ("doctor", "completion", "uninstall", "setup", "speech")
+SPEECH_TARGETS = ("share", "serve", "code", "status", "stop",
+                  "connect", "test", "disconnect", "prepare")
 # What `flash setup` sets up: the speech models voice mode downloads on
 # first use, and Home Assistant.
 SETUP_TARGETS = ("models", "home-assistant")
@@ -32,6 +34,7 @@ COMMANDS_SAID = {
     "doctor": "check that everything Flash needs works",
     "completion": "print what turns on Tab completion",
     "setup": "download the speech models, or set up Home Assistant",
+    "speech": "share or connect remote speech processing",
 }
 # Where an extension to install can come from, offered as it is typed.
 SOURCES = ("github@", "git@", "path@")
@@ -47,6 +50,8 @@ def _targets(prefix: str, parsed_args: Any, **_kwargs: Any) -> list[str]:
         return [s for s in SHELLS if s.startswith(prefix)]
     if command == "setup":
         return [s for s in SETUP_TARGETS if s.startswith(prefix)]
+    if command == "speech":
+        return [s for s in SPEECH_TARGETS if s.startswith(prefix)]
     if command in ("update", "remove"):
         from . import extensions  # only read when it is asked for
 
@@ -110,7 +115,8 @@ def build_parser() -> argparse.ArgumentParser:
             "uninstall takes Flash off this machine; "
             "setup models downloads the speech models voice mode uses, "
             "and setup home-assistant finds, installs (with --here) and "
-            "connects Home Assistant"
+            "connects Home Assistant; speech share starts a private speech "
+            "worker, and speech connect pairs another Flash"
         ),
     )
     command.completer = _commands  # type: ignore[attr-defined]
@@ -317,6 +323,17 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
 
+    parser.add_argument(
+        "--network", choices=("auto", "tailscale", "lan"),
+        help="with speech share or serve, choose the private network "
+             "(auto prefers Tailscale)",
+    )
+    parser.add_argument(
+        "--speech-mode", choices=("both", "stt", "tts"),
+        help="with speech connect or test, choose listening, speaking, "
+             "or both (default both)",
+    )
+
     return parser
 
 
@@ -381,8 +398,16 @@ def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
                         if args.command == "install" else "a name"))
     if args.command == "setup" and args.target not in SETUP_TARGETS:
         parser.error("flash setup needs one of: " + ", ".join(SETUP_TARGETS))
+    if args.command == "speech" and args.target not in SPEECH_TARGETS:
+        parser.error("flash speech needs one of: " + ", ".join(SPEECH_TARGETS))
+    if args.network and (args.command != "speech" or
+                         args.target not in ("share", "serve")):
+        parser.error("--network goes with speech share or speech serve")
+    if args.speech_mode and (args.command != "speech" or
+                             args.target not in ("connect", "test")):
+        parser.error("--speech-mode goes with speech connect or speech test")
     if args.target and args.command not in ("install", "update", "remove",
-                                            "completion", "setup"):
+                                            "completion", "setup", "speech"):
         parser.error(f"unexpected {args.target!r}")
     if (args.here or args.no_account) and args.command != "setup":
         parser.error("--here and --no-account go with setup home-assistant")

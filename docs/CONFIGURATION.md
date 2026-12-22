@@ -262,6 +262,34 @@ Tailscale network with permission to reach each other. Keep the faster
 computer's Flash host running. A firewall may ask you to allow the private
 connection; Flash does not change it or expose your chat server publicly.
 
+### Set up from a terminal
+
+On a headless or SSH-connected speech computer, run:
+
+```bash
+flash speech share --network tailscale
+```
+
+Use `--network lan` for the local network, or leave it out to prefer
+Tailscale automatically. Flash offers to install any missing speech
+packages and downloads the models. It prints a private connection code.
+If Flash's web host is running, it shares from that host; otherwise the
+speech-only worker starts in the background, so an SSH logout is fine.
+For a foreground worker with progress/errors, run `flash speech serve`.
+There is no need to configure Tailscale Serve or edit the environment file.
+
+On the main computer, paste the code into Settings → General → Remote
+speech, or run `flash speech connect` and paste it at the private prompt.
+Choose only one direction with `--speech-mode stt` or `--speech-mode tts`.
+The terminal setup controls desktop and browser voice mode, just like Settings.
+
+- `flash speech status`: show whether speech sharing and remote speech are on.
+- `flash speech code`: show the running private speech connection code again.
+- `flash speech test`: test a saved connection without sending speech.
+- `flash speech stop`: stop sharing on the server and revoke the code.
+- `flash speech disconnect`: return the client to local speech.
+- `flash speech prepare`: install and download local speech models ahead of time.
+
 ### Standalone worker (advanced)
 
 1. On the faster computer, install this version of Flash's voice dependencies
