@@ -4792,6 +4792,154 @@ def _whiteboard_schema() -> dict[str, Any]:
 TIMER_TOOLS.append(_whiteboard_schema())
 
 
+def _widget_schema() -> dict[str, Any]:
+    from .widgets import SCHEMA
+
+    return SCHEMA
+
+
+TIMER_TOOLS.append(_widget_schema())
+
+
+def widget_tool(action: str = "list", widget: str = "", name: str = "",
+                about: Any = None, layout: Any = None, layouts: Any = None,
+                data: Any = None, sizes: Any = None, tint: Any = None,
+                background: Any = None, icon: Any = None, url: Any = None,
+                pick: Any = None, every: Any = None, keep_fresh: str = "",
+                open: Any = None, **_more: Any) -> str:  # noqa: A002
+    """Widgets for the user's phone (widgets.py): designed here, drawn by
+    the phone's own widget from what Flash serves."""
+
+    from . import people as team
+    from . import widgets
+
+    action = str(action or "list").strip().lower()
+    key = str(widget or name or "").strip()
+    tool_line(f"Widget({action}{', ' + key if key else ''})")
+    if team.enabled() and not team.is_admin():
+        result = "Error: only the owner of this Flash makes widgets."
+        tool_result(result, style=ERROR)
+        return result
+    owner = current_owner()
+    chat = owner if owner and not owner.startswith("spark:") else ""
+    try:
+        if action == "list":
+            found = widgets.all_widgets()
+            result = "\n".join(f"- {widgets.describe(w)}" for w in found) \
+                or "No widgets yet."
+        elif action == "guide":
+            result = widgets.GUIDE
+        elif action == "view":
+            found = widgets.must_find(key)
+            result = (
+                f"{widgets.describe(found)}\n\nLayouts:\n"
+                + json.dumps(found.get("layouts"), ensure_ascii=False,
+                             indent=1)[:20_000]
+                + "\n\nData:\n"
+                + json.dumps(found.get("data"), ensure_ascii=False,
+                             indent=1)[:20_000])
+        elif action == "create":
+            made = widgets.create(
+                name, layout=layout, layouts=layouts, data=data,
+                about=str(about or ""), sizes=sizes, tint=tint,
+                background=background, icon=icon, url=url, pick=pick,
+                every=every, open_to=open, chat=chat)
+            result = (f"Made the widget {made['name']} (id {made['id']}), "
+                      f"for {', '.join(made['sizes'])}.")
+            if str(keep_fresh or "").strip():
+                result += " " + _widget_keeper(made, keep_fresh, every)
+            _widget_preview(made)
+            result += (" It is shown in the chat. Tell the user how to add "
+                       "it: on the phone, hold the Home Screen, tap +, "
+                       "pick Flash, then Made by Flash, and choose it with "
+                       "Edit Widget (the Flash app's Settings, Widgets has "
+                       "the link the first one asks for).")
+        elif action == "change":
+            changed = widgets.change(
+                key, name=name if widget and name else None, about=about,
+                layout=layout, layouts=layouts, data=data, sizes=sizes,
+                tint=tint, background=background, icon=icon, url=url,
+                pick=pick, every=every, open_to=open)
+            result = f"Changed the widget {changed['name']}."
+            if str(keep_fresh or "").strip():
+                result += " " + _widget_keeper(changed, keep_fresh, every)
+            if layout is not None or layouts is not None:
+                _widget_preview(changed)
+        elif action == "data":
+            changed = widgets.set_data(key, data)
+            result = f"Put new data in {changed['name']}."
+        elif action == "keep_fresh":
+            found = widgets.must_find(key)
+            result = _widget_keeper(found, keep_fresh, every)
+        elif action == "preview":
+            found = widgets.must_find(key)
+            result = (f"Showed {found['name']} in the chat."
+                      if _widget_preview(found)
+                      else "Previews show in the web chat only.")
+        elif action == "link":
+            found = widgets.must_find(key) if key else None
+            result = (
+                "The Flash app on the phone hands its widgets this link by "
+                "itself (Settings, Widgets). Pasted into a widget's Link "
+                "(hold it, Edit Widget), it reads "
+                + (f"{found['name']}" if found else "any widget")
+                + ". Never post it anywhere: it reads every widget.")
+        elif action == "remove":
+            found = widgets.must_find(key)
+            if not _user_allows(f"Remove the widget {found['name']}?"):
+                return "Blocked by user"
+            widgets.remove(found["id"])
+            result = f"Removed the widget {found['name']}."
+            if found.get("keeper"):
+                result += (" The spark that kept it fresh is still there; "
+                           "remove it too if the user wants.")
+        else:
+            return ("Error: action is list, guide, view, create, change, "
+                    "data, keep_fresh, preview, link or remove.")
+    except widgets.WidgetError as exc:
+        tool_result(str(exc), style=ERROR)
+        return f"Error: {exc}"
+    tool_result(result, style=DIM)
+    return result
+
+
+def _widget_preview(found: dict) -> bool:
+    """Show widget FOUND in the chat, at each of its sizes: True when a
+    page took it."""
+
+    from . import widgets
+
+    if not drawn_elsewhere():
+        return False
+    try:
+        folder = Path(tempfile.mkdtemp(prefix="flash-widget-"))
+        page = folder / f"{re.sub(r'[^A-Za-z0-9]+', '-', found['name'])}" \
+            "-widget.html"
+        page.write_text(widgets.preview_html(found), encoding="utf-8")
+    except OSError:
+        return False
+    return tool_file(str(page))
+
+
+def _widget_keeper(found: dict, what: str, every: Any = "") -> str:
+    """Make the spark that keeps widget FOUND fresh: asked, as any spark
+    is."""
+
+    from . import widgets
+
+    what = str(what or "").strip()
+    if not what:
+        return "Error: say what keeps it fresh: what to check."
+    name = f"{found['name']} widget keeper"[:sparks.NAME_CHARS]
+    said = make_spark(name, widgets.keeper_goal(found, what),
+                      every=str(every or "").strip() or "every hour")
+    made = sparks.find(name)
+    if made is not None and not said.startswith(("Error", "Blocked")):
+        widgets.set_keeper(found["id"], made.id)
+        return f"{made.name} keeps it fresh, {sparks.schedule_words(made)}."
+    return f"It is not kept fresh: {said}"
+
+
 def whiteboard_tool(**args: Any) -> str:
     """The shared whiteboard: notes in handwriting, drawing, the view,
     paper, a PDF, and printing it (asked first, as any print is)."""
@@ -13319,6 +13467,7 @@ FUNCTIONS = {
     "remind_me": remind_me_tool,
     "clock": clock_tool,
     "whiteboard": whiteboard_tool,
+    "widget": widget_tool,
     "devices": devices_tool,
     "read_imessages": read_imessages,
     "debate": debate_tool,
@@ -13346,7 +13495,8 @@ SPARK_TOOL_NAMES = SUBAGENT_TOOL_NAMES + ("send_email", "send_imessage",
                                           "debate", "phone_call",
                                           "watch_youtube", "view_image",
                                           "print", "list_printers",
-                                          "remind_me", "clock", "devices")
+                                          "remind_me", "clock", "devices",
+                                          "widget")
 
 # Tools that ask every time, autonomous mode or not: UltraAuto aside.
 ALWAYS_ASK_TOOL_NAMES = ("send_email", "send_imessage", "print")

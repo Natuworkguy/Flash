@@ -249,6 +249,9 @@ def isolated_home(tmp_path_factory, monkeypatch):
     from flash import icons
 
     monkeypatch.setattr(icons, "FLASH_DIR", home / ".flash")
+    from flash import widgets
+
+    monkeypatch.setattr(widgets, "FLASH_DIR", home / ".flash")
     monkeypatch.setattr(vault, "_load_key", lambda: (
         vault._key_file().read_bytes() if vault._key_file().exists()
         else None))

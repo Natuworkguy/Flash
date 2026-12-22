@@ -8498,6 +8498,24 @@ def command(session: Session, body: dict, browser: str = "") -> dict:
                 "out": read_prefs().get("music-out", ""),
                 "ready": own_player.ready()}
 
+    if name == "widgets":
+        # The widgets Flash made, for the phone app's list and its own
+        # widgets' link: the owner's alone, as the link reads them all.
+        from . import widgets
+
+        if people.enabled() and not people.is_admin():
+            raise ValueError("Only the owner of this Flash has widgets.")
+        if arg == "remove":
+            widgets.remove(str(body.get("id") or ""))
+        elif arg == "new-link":
+            # The old link stops working on every phone that had it.
+            widgets.feed_key(new=True)
+        found = session.addresses()
+        return {"widgets": widgets.listing(),
+                "shown": widgets.feed()["widgets"],
+                "link": widgets.link(found),
+                "addresses": found}
+
     if name == "settings-panel":
         # Settings drawn in a phone's own screens: every page and setting
         # as the terminal's /settings has them (settings_panel), and a
@@ -12143,6 +12161,27 @@ class Handler(BaseHTTPRequestHandler):
                 process.kill()
             player.finished(key, ran_out)
 
+    def _widget_feed(self, query: dict) -> None:
+        from . import widgets
+
+        origin = self.headers.get("Origin")
+        if origin is not None and not self._same_site():
+            # A page elsewhere never has the key; it is turned away all
+            # the same.
+            self._refuse()
+            return
+        if not widgets.key_matches((query.get("k") or [""])[0]):
+            self._json({"error": "This widget link no longer works: copy "
+                                 "a new one from the Flash app."},
+                       HTTPStatus.FORBIDDEN)
+            return
+        try:
+            found = widgets.feed((query.get("w") or [""])[0])
+        except (OSError, widgets.WidgetError) as exc:
+            self._json({"error": str(exc)}, HTTPStatus.INTERNAL_SERVER_ERROR)
+            return
+        self._json(found)
+
     def _device_file(self, query: dict) -> None:
         """A file offered to the device asking, with its own key."""
 
@@ -12256,6 +12295,12 @@ class Handler(BaseHTTPRequestHandler):
             # What Flash's own player plays, to Flash Bot or the Music app:
             # only with the key made for this song, as neither signs in.
             self._music_stream(query)
+            return
+
+        if url.path == "/api/widgets/feed":
+            # A phone's widgets, which run apart from the app that signed
+            # in: the widget link's key reads widgets and nothing else.
+            self._widget_feed(query)
             return
 
         name = url.path.removeprefix("/static/")
@@ -13803,6 +13848,11 @@ def _attach(server: "Server", standalone: bool) -> None:
     from . import whiteboard
 
     whiteboard.on_change(session.hub.publish)
+    # Widgets: a phone with Flash open draws its own again at once.
+    from . import widgets
+
+    widgets.on_change(lambda widget: session.hub.publish(
+        {"type": "widgets", "widget": widget}))
     # The home, heard as it changes: alerts said everywhere, and the
     # routines set to run when someone comes home or leaves.
     session.home = _home_watcher(session)
