@@ -1603,11 +1603,13 @@ class Access:
             return bool(key) and _hashed(key) in self._gone
 
     def sign_in(self, address: str, agent: str, product: str = "",
-                extension: str = "", person: str = "") -> str:
+                extension: str = "", person: str = "",
+                app: bool = False) -> str:
         """Sign a browser in, and give back the key for its cookie.
         PRODUCT: what a paired device says it is ("watchOS", "FlashBot/0.1");
         EXTENSION: the one whose code it paired with, whose device it is;
-        PERSON: who on a team signed in with it ("" for the owner)."""
+        PERSON: who on a team signed in with it ("" for the owner);
+        APP: it said it is software (an app), not a device of its own."""
 
         key = secrets.token_urlsafe(24)
         now = time.time()
@@ -1620,6 +1622,7 @@ class Access:
                 "seen": now,
                 **({"product": product[:AGENT_CHARS]} if product else {}),
                 **({"ext": extension[:64]} if extension else {}),
+                **({"app": True} if app else {}),
                 **({"person": person}
                    if person and person != people.OWNER else {}),
             }
@@ -1762,6 +1765,8 @@ class Access:
                 "extension": b.get("ext", ""),
                 "said": b.get("product", "")
                 if DEVICE_AGENT in b.get("agent", "") else "",
+                # It said, as it paired, that it is software (an app).
+                "app": bool(b.get("app")),
                 # Who on a team it is, "" for the owner's own.
                 "person": people.name_of(b["person"])
                 if b.get("person") else "",
@@ -2095,10 +2100,18 @@ def devices_page(session: Any, browser: str) -> dict:
 
     listed = [b for b in session.access.listing(browser, session.hub.owners())
               if b["paired"]]
+    installed = extensions.installed()
+    # Software, not a device: one that said so as it paired, or one an
+    # extension says is an app ("kind": "app"). Listed apart, as apps.
+    apps_of = {ext.name for ext in installed
+               if getattr(getattr(ext, "device", None), "kind", "") == "app"}
+    apps = [dict(b, software=True) for b in listed
+            if b.get("app") or b.get("extension") in apps_of]
+    listed = [b for b in listed if b["id"] not in {a["id"] for a in apps}]
     codes = session.pairing.live()
     claimed: set = set()
     groups = []
-    for ext in extensions.installed():
+    for ext in installed:
         device = getattr(ext, "device", None)
         # An app that pairs itself through its link has no place to set
         # up here; once paired it is listed with the others.
@@ -2127,6 +2140,7 @@ def devices_page(session: Any, browser: str) -> dict:
         })
     return {
         "groups": groups,
+        "apps": apps,
         "other": [b for b in listed if b["id"] not in claimed],
         "addresses": session.addresses(),
         "lan": bool(getattr(session, "lan", False)),
@@ -12711,9 +12725,12 @@ class Handler(BaseHTTPRequestHandler):
             agent = self.headers.get("User-Agent", "")
             if DEVICE_AGENT not in agent:
                 agent = f"{DEVICE_AGENT}1"
+            # "kind": "app" from one that is software, not a device: the
+            # Devices page lists it with the apps.
             key = session.access.sign_in(
                 self._address(), f"{agent.split()[0]} {name}".strip(),
-                device_product(agent), extension)
+                device_product(agent), extension,
+                app=str(body.get("kind") or "").strip().lower() == "app")
             session.hub.publish({"type": "browsers"})
             session.hub.publish({"type": "paired", "name": name,
                                  "extension": extension})

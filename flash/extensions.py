@@ -512,9 +512,15 @@ class Device:
     # Its devices play music: Flash's own player can send songs to one
     # (docs/NOW_PLAYING.md, "A device that plays").
     plays_music: bool = False
+    # What its paired ones are: "device" (a thing you hold or set down) or
+    # "app" (software on a computer or phone), which the Devices page lists
+    # apart, as apps.
+    kind: str = "device"
 
 
 MAX_DEVICE_STEPS = 8
+# What a paired one can be: a device, or software that works with Flash.
+DEVICE_KINDS = ("device", "app")
 # An app's own link with the code in it: its own scheme, never one a
 # browser or the system runs (http, file, javascript and the like).
 _PAIR_LINK = re.compile(
@@ -564,6 +570,9 @@ def _device(entry: Any, name: str) -> Device:
     if not isinstance(plays_music, bool):
         raise ExtensionError('"device": "plays_music" has to be true or '
                              'false')
+    kind = _text(entry.get("kind"), "device.kind") or "device"
+    if kind not in DEVICE_KINDS:
+        raise ExtensionError('"device": "kind" has to be "device" or "app"')
     prompt = _text(entry.get("prompt"), "device.prompt")
     if len(prompt) > MAX_DEVICE_PROMPT_CHARS:
         raise ExtensionError(f'"device": "prompt" is at most '
@@ -573,7 +582,7 @@ def _device(entry: Any, name: str) -> Device:
                   connect=[t.strip() for t in steps if t.strip()], app=app,
                   icon=_text(entry.get("icon"), "device.icon")[:24],
                   prompt=prompt, usb_setup=usb_setup,
-                  plays_music=plays_music, pair_link=pair_link)
+                  plays_music=plays_music, pair_link=pair_link, kind=kind)
 
 
 @dataclass

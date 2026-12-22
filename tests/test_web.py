@@ -792,6 +792,18 @@ class TestPairing:
         listed = server.session.access.listing("", set())
         assert [b["device"] for b in listed if b["paired"]] == ["Wrist"]
 
+    def test_an_app_says_so_as_it_pairs(self, server):
+        code = web.command(server.session, {"name": "device-pair"})["code"]
+        status, _ = request(
+            server, "POST", "/api/pair",
+            {"code": code, "name": "Tool on Desk", "kind": "app"},
+            headers={"User-Agent": "FlashDevice/1.0 Tool"}, token=False,
+        )
+        assert status == 200
+        page = web.command(server.session, {"name": "devices"})
+        assert [b["device"] for b in page["apps"]] == ["Tool on Desk"]
+        assert page["other"] == []
+
     def test_a_code_works_once(self, server):
         code = web.command(server.session, {"name": "device-pair"})["code"]
         assert request(server, "POST", "/api/pair", {"code": code},

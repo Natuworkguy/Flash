@@ -5770,6 +5770,7 @@ const ICON = {
   book: '<path d="M12 7v14"/><path d="M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z"/>',
   puzzle: '<path d="M15.39 4.39a1 1 0 0 0 1.68-.474 2.5 2.5 0 1 1 3.014 3.015 1 1 0 0 0-.474 1.68l1.683 1.682a2.414 2.414 0 0 1 0 3.414L19.61 15.39a1 1 0 0 1-1.68-.474 2.5 2.5 0 1 0-3.014 3.015 1 1 0 0 1 .474 1.68l-1.683 1.682a2.414 2.414 0 0 1-3.414 0L8.61 19.61a1 1 0 0 0-1.68.474 2.5 2.5 0 1 1-3.014-3.015 1 1 0 0 0 .474-1.68l-1.683-1.682a2.414 2.414 0 0 1 0-3.414L4.39 8.61a1 1 0 0 1 1.68.474 2.5 2.5 0 1 0 3.014-3.015 1 1 0 0 1-.474-1.68l1.683-1.682a2.414 2.414 0 0 1 3.414 0z"/>',
   monitor: '<rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/>',
+  app: '<rect x="2" y="4" width="20" height="16" rx="2"/><path d="M2 8h20M6 4v4M10 4v4"/>',
   record: '<rect x="2" y="3" width="20" height="14" rx="2"/><circle cx="12" cy="10" r="3.2" fill="currentColor" stroke="none"/><path d="M8 21h8M12 17v4"/>',
   mic: '<rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 17v4M8 21h8"/>',
 
@@ -13685,7 +13686,8 @@ async function drawDevices(body) {
   if (!body.isConnected) return;
   body.textContent = "";
   body.appendChild(el("p", "settings-sub dev-intro", "Things you talk to Flash through, away from this computer: your iPhone, a watch on your wrist, a robot on your desk, the TV. Each comes from an extension, and each has its own place here: how to connect one, a pairing code just for it (a device that pairs with it belongs to it), and the ones you have."));
-  const paired = said.groups.reduce((n, g) => n + g.devices.length, 0) + said.other.length;
+  const apps = said.apps || [];
+  const paired = said.groups.reduce((n, g) => n + g.devices.length, 0) + said.other.length + apps.length;
   if (!paired) {
     body.appendChild(el("div", "dev-empty", said.groups.length
       ? `<b>No devices yet</b><p>Connect one below: follow its steps, and type the code it shows into the device.</p>`
@@ -13698,6 +13700,14 @@ async function drawDevices(body) {
     }
   }
   for (const g of said.groups) body.appendChild(deviceGroup(g, said));
+  // Software that works with Flash, not a device of its own: one that said so as it paired, or one an extension
+  // says is an app.
+  if (apps.length) {
+    const group = el("div", "dev-group dev-apps");
+    group.innerHTML = `<div class="dev-head"><span class="badge">${icon("app")}</span><span class="what"><h2>Apps</h2><p>Software that works with Flash, on this computer or another.</p></span></div><div class="browser-list dev-list"></div>`;
+    for (const b of apps) group.querySelector(".dev-list").appendChild(deviceRow(b, null));
+    body.appendChild(group);
+  }
   if (said.other.length) {
     const other = el("div", "dev-group");
     other.innerHTML = `<div class="dev-head"><span class="badge">${icon("phone")}</span><span class="what"><h2>Other devices</h2><p>Paired with Flash, but no extension here says they are its own.</p></span></div><div class="browser-list dev-list"></div>`;
@@ -13850,7 +13860,7 @@ async function pairCode(extension) {
 }
 
 function deviceRow(b, g) {
-  const row = el("div", "browser-row", `<span class="dev${b.active ? " live" : ""}">${icon(g && ICON[g.icon] ? g.icon : b.phone ? "phone" : "monitor")}</span><span class="who"><span class="name"><span class="device"></span></span><span class="sub"></span></span>`);
+  const row = el("div", "browser-row", `<span class="dev${b.active ? " live" : ""}">${icon(b.software ? "app" : g && ICON[g.icon] ? g.icon : b.phone ? "phone" : "monitor")}</span><span class="who"><span class="name"><span class="device"></span></span><span class="sub"></span></span>`);
   row.dataset.id = b.id;
   row.querySelector(".device").textContent = b.device;
   row.querySelector(".sub").textContent = [b.address, b.active ? "Connected now" : `Seen ${ago(b.seen)}`, `Paired ${when(b.since)}`].join(" · ");
@@ -13863,7 +13873,7 @@ function deviceRow(b, g) {
   const out = el("button", "btn danger", "Remove");
   out.type = "button";
   out.onclick = async () => {
-    if (!(await confirmPop(out, { title: `Remove ${b.device}?`, text: "It is signed out of Flash at once. To use it again, pair it with a new code.", yes: "Remove" }))) return;
+    if (!(await confirmPop(out, { title: `Remove ${b.device}?`, text: `${b.software ? "The app" : "It"} is signed out of Flash at once. To use it again, pair it with a new code.`, yes: "Remove" }))) return;
     signOut(b);
   };
   row.appendChild(out);
