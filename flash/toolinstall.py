@@ -38,7 +38,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from . import githubget, llamaserver, paths
-from .installer import Command, InstallError, Installer, Job, Step
+from .installer import Command, Installer, InstallError, Job, Step
 
 TOOLS = ("ollama", "llamacpp", "docker")
 ACTIONS = ("install", "upgrade", "remove")

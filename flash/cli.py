@@ -118,7 +118,8 @@ def build_parser() -> argparse.ArgumentParser:
             "setup models downloads the speech models voice mode uses, "
             "setup home-assistant finds, installs (with --here) and "
             "connects Home Assistant, and setup ollama, llama.cpp or "
-            "docker installs it (with --remove, takes it away); speech share starts a private speech "
+            "docker installs it (with --remove, takes it away); "
+            "speech share starts a private speech "
             "worker, and speech connect pairs another Flash"
         ),
     )

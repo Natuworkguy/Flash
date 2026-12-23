@@ -1,4 +1,5 @@
 # pylint: disable=C0114,C0116
+# ruff: noqa: E501
 """Tools on this computer: each program's row, and the dialog asked before
 one is removed."""
 
