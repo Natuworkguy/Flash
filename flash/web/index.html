@@ -20711,6 +20711,26 @@ logEl.addEventListener("scroll", () => {
   requestAnimationFrame(() => { aimQueued = false; aimAlertArrow(); });
 }, { passive: true });
 
+// What a scroll button leads to can come into sight with no scroll at all:
+// rows redrawn while an update runs, a section that fills in or folds, a
+// card that shrinks, the window resized. Some browsers keep the scroll
+// where it was then and say nothing, so the buttons look again whenever
+// the page or its scroller changes size.
+function watchScrollButtons(Watcher = window.ResizeObserver) {
+  if (!Watcher) return null;
+  let queued = false;
+  const look = () => {
+    queued = false;
+    if (view === "settings") aimAlertArrow();
+    if (nearBottom()) $("#jump").hidden = true;
+  };
+  const watch = new Watcher(() => { if (!queued) { queued = true; requestAnimationFrame(look); } });
+  watch.observe(messagesEl);
+  watch.observe(logEl);
+  return watch;
+}
+watchScrollButtons();
+
 // Scroll the box so NODE sits in its middle, or near its top when it is tall.
 function centerIn(box, node, smooth) {
   const b = box.getBoundingClientRect();
@@ -20750,6 +20770,8 @@ function onUpdate() {
   const u = info.update || {};
   syncSettingsAlerts();
   renderUpdates();
+  // The arrow looked before the row was drawn again: it looks at the new one.
+  aimAlertArrow();
   if (u.available && u.state === "idle" && !toldAboutUpdate) {
     toldAboutUpdate = true;
     toast(`Flash ${u.label || `v${u.latest}`} is available. Update it in Settings.`);

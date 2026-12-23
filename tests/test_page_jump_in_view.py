@@ -118,3 +118,58 @@ aimAlertArrow(); const partly = dock.hidden;
 console.log(JSON.stringify({ fills, partly }));
 """)
     assert said == {"fills": True, "partly": False}
+
+
+# While an update runs its row is drawn again with every bit of news, and
+# can change size or place. The arrow has to look at the row as drawn.
+UPDATING = SETTINGS + """
+let info = { update: {} }, view = "settings", toldAboutUpdate = true, shownUpdated = false;
+const toast = () => {}, waitForRestart = () => {};
+let place = 560, tall = 90;
+alerts = [{ name: "Update", tab: "general", find: () => row(place, tall) }];
+const syncSettingsAlerts = () => aimAlertArrow();
+// Drawn again shorter: "Updating…" in place of a longer line.
+const renderUpdates = () => { tall = 40; };
+"""
+
+
+def test_the_arrow_looks_at_the_update_row_after_it_is_drawn_again():
+    said = run(UPDATING, NAMES + ["function onUpdate("], """
+aimAlertArrow(); const before = dock.hidden;
+info.update = { available: true, state: "updating" };
+onUpdate();
+console.log(JSON.stringify({ before, after: dock.hidden }));
+""")
+    assert said == {"before": False, "after": True}
+
+
+# The page changes size with no scroll: rows above fold, a card shrinks,
+# the window grows. Both buttons look again.
+WATCHING = SETTINGS + CHAT.replace('let view = "chat"', 'let view = "settings"').replace(
+    "const document = { body: { classList: { contains: () => false } } };\n", ""
+).replace("const $ = ", "const $$ = ") + """
+const $ = $$;
+document.body = { classList: { contains: () => false } };
+const messagesEl = {}, watched = [];
+let fire = null;
+class Watcher { constructor(cb) { fire = cb; } observe(n) { watched.push(n); } }
+const frames = [];
+const requestAnimationFrame = (f) => frames.push(f);
+const flush = () => { while (frames.length) frames.shift()(); };
+"""
+
+
+def test_a_size_change_with_no_scroll_hides_what_is_now_in_view():
+    said = run(WATCHING, NAMES + ["function watchScrollButtons("], """
+let place = 900;
+alerts = [{ name: "Update", tab: "general", find: () => row(place, 50) }];
+aimAlertArrow(); const below = dock.hidden;
+watchScrollButtons(Watcher);
+place = 300; fire(); fire(); const queued = frames.length; flush();
+const settings = dock.hidden;
+view = "chat"; jump.hidden = false; bottomInSight = true; fire(); flush();
+console.log(JSON.stringify({ below, queued, settings, jump: jump.hidden,
+  watched: watched.length }));
+""")
+    assert said == {"below": False, "queued": 1, "settings": True,
+                    "jump": True, "watched": 2}
