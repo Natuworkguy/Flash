@@ -337,7 +337,8 @@ class _StdioLink(_Link):
             self._process.stdin.write(json.dumps(message) + "\n")
             self._process.stdin.flush()
         except (OSError, ValueError, AttributeError) as exc:
-            raise ConnectorError(f"The server went away: {exc}") from None
+            raise ConnectorError(
+                f"The server went away: {exc}.{self._last()}") from None
 
     def request(self, message: dict, seconds: float) -> dict:
         slot: list = [None, threading.Event()]
@@ -360,6 +361,8 @@ class _StdioLink(_Link):
         self._write(message)
 
     def _last(self) -> str:
+        # It has ended, so what it said on the way is all here in a moment.
+        self._readers[1].join(1)
         said = [line for line in self._said if line.strip()]
         return f" It said: {said[-1]}" if said else ""
 
