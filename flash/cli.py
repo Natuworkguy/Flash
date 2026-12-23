@@ -131,8 +131,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "-y", "--yes",
         action="store_true",
-        help="answer yes to every question, as for installing an "
-             "extension",
+        help="answer yes to confirmation prompts, including --update "
+             "and extension installation",
     )
     parser.add_argument(
         "--purge",
@@ -213,23 +213,30 @@ def build_parser() -> argparse.ArgumentParser:
         help="open Flash in your browser instead of the terminal",
     )
     parser.add_argument(
+        "--run",
+        action="store_true",
+        help="start Flash's server in the background without opening "
+             "a window (new)",
+    )
+    parser.add_argument(
         "--port",
         type=int,
         default=None,
-        help="with --web, the port to serve on (default 7433)",
+        help="with --web or --run, the port to serve on (default 7433)",
     )
     parser.add_argument(
         "--lan",
         action="store_true",
         help=(
-            "with --web, let other devices on your network open it, and "
-            "print a QR code for your phone"
+            "with --web or --run, let other devices on your network open it; "
+            "use --url to see the phone QR code"
         ),
     )
     parser.add_argument(
         "--no-open",
         action="store_true",
-        help="with --web, print the link instead of opening a browser",
+        help="with --web, serve in the foreground without opening a browser "
+             "(deprecated; use --run for background hosting)",
     )
 
     parser.add_argument(
@@ -438,7 +445,20 @@ def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
         parser.error("--purge or --keep-data, not both")
     if args.force and not args.update:
         parser.error("--force can only be used with --update")
-    if (args.port is not None or args.no_open or args.lan) and not args.web:
-        parser.error("--port, --lan and --no-open go with --web")
+    if args.no_open and not args.web:
+        parser.error("--no-open goes with --web; use --run for "
+                     "background hosting")
+    if (args.port is not None or args.lan) and not (args.web or args.run):
+        parser.error("--port and --lan go with --web or --run")
+    if args.run:
+        if (args.web or args.command or args.uri or args.stop or args.links
+                or args.update or args.sparks or args.listen or args.shortcut
+                or args.register_url_scheme or args.unregister_url_scheme
+                or args.memory_prompt or args.import_memories
+                or args.bring_over is not None):
+            parser.error("--run starts the background host on its own; "
+                         "combine it only with --port or --lan")
+        if args.port is not None and not 1 <= args.port <= 65535:
+            parser.error("--run requires a port from 1 to 65535")
 
     return args

@@ -2203,8 +2203,12 @@ than kept beside it. So it is never asked again, in this chat or a new one.
 flash --web                 # opens Flash in your browser
 flash --web --lan           # also reachable from your phone, with a QR code to scan
 flash --web --port 9000     # on another port (the default is 7433)
-flash --web --no-open       # print the link instead of opening it
+flash --run                 # start in the background, no window
+flash --run --lan           # background server for devices on your network
+flash --web --no-open       # deprecated foreground server, no window (use --run for background)
 ```
+
+`flash --run` returns when the server is ready and keeps it running after the terminal closes. Use `flash --url` to see its links and `flash --stop` to stop it. `flash --update -y` accepts update confirmation without reinstalling an already current version.
 
 Inside a terminal session, `/web` starts the same UI in the background,
 `/web lan` opens it to your network, and `/web stop` shuts it down.

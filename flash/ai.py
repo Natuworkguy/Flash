@@ -7765,18 +7765,8 @@ def _run_update(*, force: bool = False, dev: Optional[bool] = None,
     if not force:
         target = found["label"] or updater.label(branch)
         verb = "Switch" if found["switching"] else "Update"
-        ask = Text(f"  {verb} Flash {now} to {target}, for the flash "
-                   "command everywhere? ", style=DIM)
-        ask.append("y", style=f"bold {ACCENT}")
-        ask.append("/n ", style=DIM)
-        console.print(ask, end="")
-        try:
-            answer = yes_no()
-        except EOFError:
-            console.print()
-            return True
-        console.print()
-        if answer != "y":
+        if not confirm(f"{verb} Flash {now} to {target}, for the flash "
+                       "command everywhere?"):
             console.print(Text("Update cancelled.", style=DIM))
             return True
 
@@ -7995,6 +7985,11 @@ def _main() -> None:
         or args.extension_update is not None
     ):
         sys.exit(0 if _handle_extension_flags(args) else 1)
+
+    if args.run:
+        from . import hostcli
+
+        sys.exit(hostcli.run(args.port, args.lan))
 
     if getattr(args, "links", False):
         from . import web

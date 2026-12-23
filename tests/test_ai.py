@@ -257,6 +257,35 @@ def test_run_update_already_on_the_newest_dev_commit(monkeypatch):
     assert _run_update() is True  # nosec B101
 
 
+@pytest.mark.parametrize("latest,install_result,expected_code,install_count", [
+    ("99.0.0", True, 0, 1),
+    ("99.0.0", False, 1, 1),
+    ("0.0.1", True, 0, 0),
+    (None, True, 1, 0),
+])
+def test_cli_update_yes_does_not_prompt_or_force(monkeypatch, latest,
+                                                install_result, expected_code,
+                                                install_count):
+    import sys
+    from flash import ai, theme, updater
+
+    monkeypatch.setattr(theme, "ASSUME_YES", False)
+    monkeypatch.setattr(sys, "argv", ["flash", "--update", "-y"])
+    monkeypatch.setattr(updater, "fetch_latest_version", lambda: latest)
+    def no_input():
+        raise AssertionError("-y must not read stdin")
+    monkeypatch.setattr("builtins.input", no_input)
+    called = []
+    def install(**kw):
+        called.append(kw["branch"])
+        return install_result, "fixture update"
+    monkeypatch.setattr(ai, "perform_update", install)
+    with pytest.raises(SystemExit) as done:
+        ai._main()
+    assert done.value.code == expected_code
+    assert len(called) == install_count
+
+
 def test_message_without_images():
     message = _message("user", "hello")
     assert message == {"role": "user", "content": "hello"}  # nosec B101

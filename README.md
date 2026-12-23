@@ -47,6 +47,7 @@ Onyx, below, is made for it), then run Flash:
 ```bash
 ollama pull <model>
 flash               # the terminal
+flash --run         # start Flash in the background, no window
 flash --web         # the same agent in your browser
 flash --web --lan   # ... and on your phone, with a QR code to scan
 flash --stop        # stop the web UI running on this computer (or Settings > General > Stop Flash)
