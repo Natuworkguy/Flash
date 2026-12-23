@@ -267,6 +267,20 @@ python run.py
   computer" carries on from the same place. Anything said to Flash Bot
   plays on Flash Bot; Play music on, in Settings, sets where it goes
   otherwise.
+- `/musicvideo`: A music video, made live as a song plays (in the web
+  UI). Say or type "make a music video for this", press the film button
+  on the player, or name a song (`/musicvideo Night Drive`). It starts
+  at once and cuts on the song's own beats, with different scenes for
+  the verses, the builds and the drops. Your model directs it, and a
+  slow model never holds it up. Change it while it plays, typed or said:
+  "make it night", "more city", "slower", "closer", or a whole idea.
+  F fills the screen, `[` and `]` move the picture a little earlier or
+  later for slow speakers, and Save makes a video file, with the song in
+  it, in your Movies or Videos folder under Flash. Flash hears the beats
+  in what it plays itself. When another app plays the song it looks for
+  the same recording, and when there is none it says so, keeps the
+  song's time, and can listen through the microphone instead. No words
+  of a song are read, shown or kept.
 - `/calendar`: What is on for the next week (`/calendar 30` for a
   month), from every calendar Flash reads: its own, iCal feeds
   (`/calendar feed add Work <address>`: Google Calendar gives each

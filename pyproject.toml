@@ -65,6 +65,7 @@ flash = [
     "web/*.ico",
     "web/*.icns",
     "web/*.png",
+    "web/film/*.js",
     "web/katex/*.js",
     "web/katex/*.txt",
     "web/three/*.js",

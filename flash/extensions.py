@@ -631,6 +631,9 @@ class Extension:
     # How a phone or watch reaches the controls of headphones that speak a
     # known protocol (headphone_profiles.py): data, each checked.
     headphone_profiles: list[dict] = field(default_factory=list)
+    # Places the live music video can be filmed in (musicvideo.py): lists
+    # of parts, each checked.
+    film_places: list[dict] = field(default_factory=list)
     services: list[Service] = field(default_factory=list)
     # A folder of guides for the knowledge base (skills.knowledge).
     knowledge: Optional[Path] = None
@@ -736,6 +739,9 @@ class Extension:
             lines.append("alarm and timer jingles: "
                          + ", ".join(j.label for j in self.jingles)
                          + " (Settings > General, Timers and alarms)")
+        if self.film_places:
+            lines.append("places to film music videos in: "
+                         + ", ".join(p["name"] for p in self.film_places))
         if self.headphone_profiles:
             lines.append("headphone controls for a phone or watch: "
                          + ", ".join(p["label"] for p in
@@ -1396,6 +1402,22 @@ def _headphone_profiles(manifest: dict, root: Path) -> list[dict]:
     return found
 
 
+def _film_places(manifest: dict, root: Path) -> list[dict]:
+    from . import musicvideo
+
+    found = []
+    for index, raw in enumerate(_listed(manifest, "film_places", root)):
+        try:
+            found.append(musicvideo.validate_place(
+                raw, f"film_places[{index}]"))
+        except musicvideo.FilmError as exc:
+            raise ExtensionError(f'"film_places": {exc}') from None
+    if len(found) > 12:
+        raise ExtensionError('"film_places": at most 12')
+    _unique([p["name"] for p in found], "film place")
+    return found
+
+
 MOST_GUIDES = 50
 
 
@@ -1607,6 +1629,7 @@ def load(root: Path) -> Extension:
     ]
     _unique([i.name for i in importers], "importer")
     headphone_profiles = _headphone_profiles(manifest, root)
+    film_places = _film_places(manifest, root)
 
     ui = None
     if manifest.get("ui") is not None:
@@ -1623,13 +1646,13 @@ def load(root: Path) -> Extension:
             or themes or loaders or events or voice or ui or speech
             or system_one or tunnels or briefing or inbox or knowledge
             or services or device or mail or video_calls or jingles
-            or importers or headphone_profiles):
+            or importers or headphone_profiles or film_places):
         raise ExtensionError(
             f"{MANIFEST} declares nothing: no commands, tools, prompt, "
             "backgrounds, providers, themes, loaders, events, voice, "
             "speech, system_one, tunnels, briefing, inbox, mail, "
-            "video_calls, jingles, importers, headphone_profiles, ui, "
-            "knowledge, services or device"
+            "video_calls, jingles, importers, headphone_profiles, "
+            "film_places, ui, knowledge, services or device"
         )
 
     try:
@@ -1666,6 +1689,7 @@ def load(root: Path) -> Extension:
         jingles=jingles,
         importers=importers,
         headphone_profiles=headphone_profiles,
+        film_places=film_places,
         services=services,
         network=_network(manifest.get("network", False)),
         device=device,

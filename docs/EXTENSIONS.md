@@ -234,6 +234,7 @@ and cannot point outside it.
 | `ui` | What it changes of the web page and the terminal: its own stylesheet and script, panels, buttons, a status line, the greeting, the banner. See below. |
 | `device` | A device it brings (a watch, a robot, a TV), on Flash's Devices page. See Devices. |
 | `jingles` | Sounds an alarm or timer can play, picked in Settings beside Flash's own. See Jingles. |
+| `film_places` | Places a live music video can be filmed in. See Film places. |
 | `icon` | A picture of the extension (png, jpg, webp or svg, up to 500 KB, inside the extension), shown in the store and the Installed list. |
 | `network` | `true` opens Flash's web UI to your network whenever Flash starts, as `--lan` does: for an extension that pairs a device, such as a watch, that reaches Flash there. The install preview says so. |
 
@@ -1143,6 +1144,46 @@ description: Ship a branch to staging and production with Acme
 ---
 1. Run /deploy staging, and wait for its health check.
 2. ...
+
+### Film places
+
+`/musicvideo` films a live music video to the song that plays. An
+extension adds places to film in, as lists of parts the same camera,
+light and weather work with. The director (the user's model) can pick
+them, and "go to the ruins" typed while it plays goes there.
+
+```json
+"film_places": [{
+  "name": "ruins",
+  "about": "broken columns on a dry hill",
+  "looks": ["golden", "dusk", "night"],
+  "ground": "stone",
+  "parts": [
+    {"kind": "columns", "x": 6, "high": 9, "every": 8},
+    {"kind": "stones", "count": 80},
+    {"kind": "hills", "high": 60}
+  ]
+}]
+```
+
+| Field | What it is |
+| --- | --- |
+| `name` | Lowercase letters, digits, spaces and `-`, not one of Flash's own places. |
+| `about` | A few words for the director, up to 120 characters. |
+| `looks` | The light that suits it, best first: `night`, `neon`, `dusk`, `dawn`, `golden`, `grey`, `red`, `storm`. |
+| `ground` | `road`, `sand`, `earth` (the default), `stone`, `snow`, `water` or `floor`. |
+| `parts` | 1 to 12, each a `kind` and what it takes. |
+| `colour`, `wet`, `road`, `clear`, `drive` | The ground's colour (`#rrggbb`), how wet it is (0 to 1), a road this many metres to each side, how much room to leave in the middle, and `true` when a car can be filmed there. |
+
+People walk up the middle, along z, so parts keep to the sides. Sizes are
+in metres. The kinds: `towers` (count, near, far, low, high), `walls` (x,
+high, lit), `trees` (count, near, far, high, bare), `pines` (the same, and
+snow), `grass` (count, high), `lamps` (every, x, high, beat), `poles`
+(every, x, high), `arches` (every, wide, high, light), `stones` (count,
+size), `columns` (every, x, high), `hills` (high), `house` (x, z, turn) and
+`lights` (count, far, high, beat). Most take a `colour`. `beat: true`
+makes the light land on the song's beat. Up to 12 places; install checks
+each one.
 
 ## Examples
 

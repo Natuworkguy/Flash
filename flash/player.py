@@ -791,6 +791,83 @@ def heard(key: str = "", seconds: float = 0.0) -> None:
         _now["started"] = time.monotonic() - max(0.0, float(seconds))
 
 
+def spot() -> Optional[float]:
+    """The very second the song is at, for what has to land on its beats
+    (the live music video). mpv is asked, and the player's own clock put
+    right by its answer; the other players' clock is their own count. None
+    when nothing plays."""
+
+    with _lock:
+        if not _now:
+            return None
+        sock, key = _now.get("sock"), _now.get("key")
+        still = _now.get("paused") or _now.get("live")
+    if sock and not still:
+        at = _mpv_at(sock)
+        if at is not None:
+            with _lock:
+                if _now.get("key") == key and not _now.get("paused"):
+                    _now["started"] = time.monotonic() - (
+                        at - _now.get("offset", 0.0))
+            return at
+    return _elapsed()
+
+
+def _mpv_at(sock: str) -> Optional[float]:
+    """Where mpv is in the song, by its own count of what has been heard."""
+
+    import socket
+
+    with contextlib.suppress(OSError, ValueError, AttributeError):
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as link:
+            link.settimeout(0.5)
+            link.connect(sock)
+            link.sendall(b'{"command": ["get_property", "time-pos"], '
+                         b'"request_id": 7}\n')
+            said = b""
+            while len(said) < 65536:
+                piece = link.recv(4096)
+                if not piece:
+                    return None
+                said += piece
+                for line in said.split(b"\n")[:-1]:
+                    answer = json.loads(line)
+                    if answer.get("request_id") == 7:
+                        at = answer.get("data")
+                        return float(at) if at is not None else None
+                said = said.rpartition(b"\n")[2]
+    return None
+
+
+def source() -> str:
+    """Where the sound of what Flash plays comes from, a file or a link, so
+    the song can be heard ahead of its playing; "" for a station, an app's
+    sound, or nothing."""
+
+    with _lock:
+        if not _now or _now.get("live") or _now.get("from_app"):
+            return ""
+        return str(_now.get("src") or "")
+
+
+def page_sound(video: str) -> str:
+    """The address of the sound of what the page's own player has, by its
+    id there."""
+
+    found = _youtube(f"https://www.youtube.com/watch?v={video}")
+    return str(found["src"]) if found else ""
+
+
+def look_again() -> None:
+    """The next look at an app's song asks the app, not what it said a
+    moment ago."""
+
+    from . import system_playing
+
+    _tracks.clear()
+    system_playing.forget()
+
+
 def _follow(process: subprocess.Popen, key: str) -> None:
     """ffmpeg's progress as it plays to the speakers: how far it is."""
 

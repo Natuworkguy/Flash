@@ -3319,13 +3319,17 @@ def voice_command(text: str, speaking: str = "", first: bool = False) -> dict:
     end it too, before any chat is made.
     """
 
-    from . import music
+    from . import music, musicvideo
 
     words = _words(text)
     # "Pause the music" is for the music, not voice mode.
     wants = music.intent(text)
+    film = musicvideo.asked(text)
     return {
         "music": wants,
+        # "Make a music video for this": {song, wish}, the song "" for the
+        # one playing; left out when it asks for no such thing.
+        **({"music_video": film} if film is not None else {}),
         "exit": (is_dismissal(text) if first else is_exit_phrase(text))
         and not wants,
         "pause": " ".join(words) in PAUSE_PHRASES and not wants,

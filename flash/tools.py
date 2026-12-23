@@ -123,6 +123,7 @@ from .theme import (
     tool_file,
     tool_line,
     tool_music,
+    tool_music_video,
     tool_notify,
     tool_project,
     tool_result,
@@ -9115,6 +9116,16 @@ def play_music(query: str = "", service: str = "",
     return result
 
 
+def music_place() -> tuple:
+    """Where music goes when nobody says: the place picked in Settings,
+    else this computer."""
+
+    from . import page_prefs
+
+    return _music_target(page_prefs.read().get("music-out", "")) or (
+        "computer", "", None)
+
+
 def _music_more(action: str, query: str, service: str) -> str:
     """play_music's find, now, like, unlike, liked and after (loop)."""
 
@@ -9455,6 +9466,41 @@ def make_video(html: str = "", out: str = "video.mp4", seconds: Any = 0,
         return result
     result = (f"Made {made['path']}: {made['seconds']:g} s, "
               f"{made['width']}x{made['height']} at {made['fps']} fps.")
+    tool_result(result)
+    return result
+
+
+def music_video(action: str = "start", song: str = "",
+                wish: str = "") -> str:
+    """A music video, filmed live on the page to the song that plays, and
+    changed as the user asks."""
+
+    action = str(action or "start").strip().lower()
+    song, wish = str(song or "").strip(), str(wish or "").strip()
+    tool_line("MusicVideo(" + " ".join(filter(None, (action, song or wish)))
+              + ")")
+    if action not in ("start", "change", "stop", "save"):
+        result = "Error: action is start, change, stop or save."
+        tool_result(result, style=ERROR)
+        return result
+    if action == "change" and not wish:
+        result = "Error: say in wish what to change."
+        tool_result(result, style=ERROR)
+        return result
+    if tool_music_video({"action": action, "song": song[:200],
+                         "wish": wish[:500]}):
+        result = {
+            "start": "The music video is opening on the user's screen and "
+                     "films itself to the song: Flash draws it live. It "
+                     "starts by itself; say one short line, no more.",
+            "change": "Passed on: the film changes from the next beat.",
+            "stop": "Closed.",
+            "save": "Saving it as a video file; the page says when it is "
+                    "done and where.",
+        }[action]
+    else:
+        result = ("Error: a live music video plays on Flash's page: open it "
+                  "with flash --web, then ask there.")
     tool_result(result)
     return result
 
@@ -11881,6 +11927,36 @@ tools: list[dict[str, Any]] = [
     {
         "type": "function",
         "function": {
+            "name": "music_video",
+            "description": (
+                "Film a live music video to the song that is playing: Flash "
+                "draws it on the user's screen in real time, cut on the "
+                "song's beats, with its own story, places and light. Use it "
+                "when they ask for a music video or visuals for a song, not "
+                "make_video. start: to what plays, or to 'song' (played "
+                "first); 'wish' is what they want in it. change: what they "
+                "want different while it plays ('make it night', 'more "
+                "city', 'slower'), in 'wish'. save: as a video file with "
+                "the song. stop: close it."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "action": {"type": "string", "enum": [
+                        "start", "change", "save", "stop"]},
+                    "song": {"type": "string", "description": (
+                        "A song to play and film to. Empty for the one "
+                        "playing.")},
+                    "wish": {"type": "string", "description": (
+                        "What they asked for in it, in their words.")},
+                },
+                "required": ["action"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "make_video",
             "description": (
                 "Make an MP4 from an HTML composition: write a page that "
@@ -13660,6 +13736,7 @@ FUNCTIONS = {
     "calendar": calendar_tool,
     "tutor": tutor,
     "make_video": make_video,
+    "music_video": music_video,
     "listen_to_audio": listen_to_audio,
     "make_sound": make_sound,
     "play_music": play_music,

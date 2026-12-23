@@ -613,6 +613,13 @@ STATIC.update({
     for path in sorted((WEB_DIR / "three").glob("*.js"))
 })
 
+# The live music video: what draws, hears and directs it, loaded only
+# once one is asked for.
+STATIC.update({
+    path.relative_to(WEB_DIR).as_posix(): KATEX_TYPES[path.suffix]
+    for path in sorted((WEB_DIR / "film").glob("*.js"))
+})
+
 # 3Dmol.js, which draws proteins and molecules in 3D in replies: shipped
 # with Flash too (BSD licence, web/3dmol/LICENSE.txt), loaded only once a
 # structure shows.
@@ -6868,6 +6875,11 @@ def _sink(session: Session, chat: Chat):
                     "stop": "Stopped.", "volume": "Volume set.",
                     "next": "One song plays at a time: play another."}.get(
                         action, "Done.")
+        if kind == "music-video":
+            # Filmed by the page being looked at (web/film).
+            session.hub.publish({"type": "music-video", "chat": chat.id,
+                                 **json.loads(text)})
+            return True
         if kind == "course":
             # A subject the agent teaches: its course, once in the chat,
             # and every card showing it brought up to date.
@@ -9798,6 +9810,13 @@ def command(session: Session, body: dict, browser: str = "",
             tether.GAME.say("you", str(body.get("text") or "")[:120])
             return {}
         raise ValueError(f"Not a thing to do in Tether: {arg!r}.")
+
+    if name == "music-video":
+        # A music video filmed live to the song playing (musicvideo.py).
+        from . import musicvideo
+
+        return musicvideo.command(session, arg, body, session.chats.get(
+            chat_id))
 
     if name == "music-now":
         # What Flash plays itself, for the page's controls.
@@ -13928,6 +13947,38 @@ class Handler(BaseHTTPRequestHandler):
                 process.kill()
             player.finished(key, ran_out)
 
+    def _film_sound(self, query: dict) -> None:
+        """The song a live music video is made to, for its page to hear the
+        beats in: as fast as it can be read, not as it plays."""
+
+        from . import musicvideo
+
+        try:
+            start = max(0.0, float((query.get("from") or ["0"])[0]))
+        except ValueError:
+            start = 0.0
+        process = musicvideo.sound((query.get("k") or [""])[0], start)
+        if process is None or process.stdout is None:
+            self._json({"error": "no sound"}, HTTPStatus.NOT_FOUND)
+            return
+        self.send_response(HTTPStatus.OK)
+        self.send_header("Content-Type", "application/octet-stream")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Connection", "close")
+        self.end_headers()
+        self.close_connection = True
+        try:
+            while True:
+                piece = process.stdout.read(65536)
+                if not piece:
+                    break
+                self.wfile.write(piece)
+        except OSError:
+            pass  # the film was closed
+        finally:
+            process.kill()
+            process.wait(timeout=5)
+
     def _widget_feed(self, query: dict) -> None:
         from . import widgets
 
@@ -14100,6 +14151,10 @@ class Handler(BaseHTTPRequestHandler):
 
         if not self._may_get(url.path, query):
             self._refuse()
+            return
+
+        if url.path == "/api/music-video/sound":
+            self._film_sound(query)
             return
 
         if url.path.startswith("/voice-sounds/"):
@@ -14340,6 +14395,8 @@ class Handler(BaseHTTPRequestHandler):
             "/api/voice/print": MAX_VOICE_BODY * 2,
             "/api/voice/identify": MAX_VOICE_BODY,
             "/api/voice/enroll": MAX_VOICE_BODY * 2,
+            # A few pictures of a film being saved.
+            "/api/music-video/frames": MAX_UPLOAD_BODY,
         }.get(url.path, MAX_BODY_BYTES)
         if length > limit:
             self._json(
@@ -14882,6 +14939,12 @@ class Handler(BaseHTTPRequestHandler):
                 before=body.get("before") if isinstance(
                     body.get("before"), list) else None,
                 options=ai._chat_options())
+
+        if path == "/api/music-video/frames":
+            # A saved film's pictures, on their way into its file.
+            from . import musicvideo
+
+            return musicvideo.add_frames(body)
 
         if path == "/api/voice/also":
             # Said while Flash works on something: into the work, an

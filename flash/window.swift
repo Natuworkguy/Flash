@@ -78,6 +78,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
         menus()
         let config = WKWebViewConfiguration()
         config.preferences.setValue(true, forKey: "developerExtrasEnabled")
+        if #available(macOS 12.3, *) { config.preferences.isElementFullscreenEnabled = true }   // a music video fills the screen
         config.websiteDataStore = .default()   // the page's own storage (its token, its preferences) kept between runs
         // The page's top rows are the window's title bar: it tells the app when one is pressed (titleBarPress).
         config.userContentController.add(self, name: "flashWindow")

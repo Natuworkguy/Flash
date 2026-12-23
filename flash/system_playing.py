@@ -121,6 +121,13 @@ def now(fresh: bool = False) -> dict:
         return dict(found)
 
 
+def forget() -> None:
+    """The next now() asks the Mac, whatever it said a moment ago."""
+
+    with _lock:
+        _kept.clear()
+
+
 def send(verb: str, at: float = 0.0) -> None:
     """play, pause, toggle, stop, next, previous, or seek to AT seconds,
     for whatever the Mac's Now Playing shows."""
