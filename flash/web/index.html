@@ -2168,10 +2168,12 @@ body.empty #top-model, body.on-page #top-model { position: absolute; }
 #busy-send .pill { height: 30px; padding: 0 10px; font-size: 12.5px; }
 #stop-btn { width: 30px; padding: 0 !important; display: grid; place-items: center; }
 #stop-btn svg { width: 11px; height: 11px; }
-.fine { text-align: center; font-size: 12px; color: var(--text-3); margin-top: 10px; }
+.fine { display: flex; flex-wrap: wrap; justify-content: center; align-items: baseline;
+  gap: 4px 14px; text-align: center; font-size: 12px; line-height: 1.5;
+  color: var(--text-3); margin-top: 10px; }
 body.empty .fine { display: none; }
 /* While a reply is on its way, a tip takes the line's place. */
-.fine > span { transition: opacity 0.25s var(--ease); }
+.fine > span { min-width: 0; max-width: 100%; overflow-wrap: anywhere; transition: opacity 0.25s var(--ease); }
 .fine > span.fading { opacity: 0; }
 .fine .tip b { font-weight: 500; color: var(--text-2); }
 .fine .tip button { margin-left: 4px; color: var(--accent); font-weight: 500; }
@@ -5434,8 +5436,7 @@ body.empty #ext-head, body.on-page #ext-head { display: none; }
 .ext-pill span { margin-left: 6px; }
 .actions .ext-act { width: auto; padding: 0 8px; gap: 5px; font-size: 12px; }
 .actions .ext-act span { white-space: nowrap; }
-.fine .ext-status { margin-left: 10px; color: var(--text-3); font-variant-numeric: tabular-nums; }
-.fine .ext-status::before { content: "\00b7"; margin-right: 10px; }
+.fine .ext-status { color: var(--text-3); font-variant-numeric: tabular-nums; }
 /* What an extension's button said: under the title, with its buttons
    right below it, not a page of its own inside the dialog. */
 .ext-said { max-height: 60vh; overflow: auto; margin: 10px 0 18px; font-size: 15px; line-height: 1.6; }
@@ -5754,7 +5755,11 @@ html.mac-app:not(.mac-full) #board.side .board-top { padding-left: 20px; }
         <div id="setup-note" class="setup-note" hidden><button type="button" data-setup-open data-tip="Finish setting up Flash"><span class="dot"></span>Onboarding isn't finished</button></div>
         <div id="suggestions"></div>
         <div id="ext-widgets"></div>
-        <div class="fine"><span class="caution">Flash runs commands on this machine. Check what it asks to do.</span><span class="ext-status" hidden></span><span class="tip" hidden></span></div>
+        <div class="fine">
+          <span class="caution">Flash runs commands on this machine. Check what it asks to do.</span>
+          <span class="ext-status" hidden></span>
+          <span class="tip" hidden></span>
+        </div>
       </div>
     </div>
     <div id="drop" aria-hidden="true"><div class="card"></div></div>
