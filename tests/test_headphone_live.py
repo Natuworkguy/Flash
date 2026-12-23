@@ -62,6 +62,8 @@ def test_live_lease_ends_process_and_next_request_opens_new_connection(
     monkeypatch,
 ):
     original = subprocess.Popen
+    # Windows starts nothing in an empty environment.
+    env = dict(os.environ)
     started = []
 
     def start(*args, **kwargs):
@@ -82,9 +84,9 @@ def test_live_lease_ends_process_and_next_request_opens_new_connection(
     monkeypatch.setattr(headphone_live, "LEASE_SECONDS", 0.1)
     headphone_live.stop()
     try:
-        assert headphone_live.snapshot({})["state"] == "starting"
+        assert headphone_live.snapshot(env)["state"] == "starting"
         until = time.monotonic() + 2
-        while headphone_live.snapshot({})["state"] != "live":
+        while headphone_live.snapshot(env)["state"] != "live":
             assert time.monotonic() < until
             time.sleep(0.01)
         assert len(started) == 1
@@ -92,7 +94,7 @@ def test_live_lease_ends_process_and_next_request_opens_new_connection(
         while started[0].poll() is None:
             assert time.monotonic() < until
             time.sleep(0.01)
-        headphone_live.snapshot({})
+        headphone_live.snapshot(env)
         assert len(started) == 2
     finally:
         headphone_live.stop()
