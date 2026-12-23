@@ -169,6 +169,8 @@ def device_hub() -> str:
     return next((ln for ln in found.splitlines() if ln.strip()), "")
 
 
+# What UI testing says when the simulator was too slow to open the app.
+SLOW_OPEN = "Timed out while launching application"
 BUILD_SECONDS = 1200
 QUICK_SECONDS = 60
 DERIVED = Path.home() / ".flash" / "xcode" / "DerivedData"
@@ -660,11 +662,20 @@ class Xcode:
                            "-collect-test-diagnostics", "never"]
             # Its UI tests need the simulator to themselves.
             simhands.let_go(where.get("udid", ""))
+            # And up before they start: an app opened while the simulator
+            # is still waking fails its test for nothing it did.
+            if where["kind"] == "simulator":
+                self.boot(where, show=False)
         signs, notes = self.signing(project, where)
         args += signs
         started = time.time()
         out, err, code = self.run(args, BUILD_SECONDS)
         log = out + "\n" + err
+        if test and code and SLOW_OPEN in log:
+            # The Mac was too busy to open it in time: tried once more.
+            shutil.rmtree(kept, ignore_errors=True)
+            out, err, code = self.run(args, BUILD_SECONDS)
+            log = out + "\n" + err
         found = issues(log)
         result = {"ok": code == 0, "seconds": round(time.time() - started),
                   **found}

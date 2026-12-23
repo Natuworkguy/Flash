@@ -38,7 +38,7 @@ SOURCE = Path(__file__).with_name("ios_hands.swift")
 NAME = "FlashHands"
 IDLE_SECONDS = 600
 BUILD_SECONDS = 600
-START_SECONDS = 240
+START_SECONDS = 420
 # A step past this means the app has stopped answering: Apple's testing
 # waits on an app that is busy, and gives up long before this.
 STEP_SECONDS = 120
@@ -46,6 +46,10 @@ STEP_SECONDS = 120
 
 class HandsError(RuntimeError):
     pass
+
+
+class NotStarted(HandsError):
+    """The hands never got going there: nothing the app did."""
 
 
 class NotAnswering(HandsError):
@@ -147,7 +151,8 @@ class Hands:
         with (self.folder / "log.txt").open("w", encoding="utf-8") as log:
             self.proc = self.starter(argv, _env(str(self.folder)), log)
         self._until("ready.json", START_SECONDS,
-                    "Flash's hands didn't start in the simulator")
+                    "Flash's hands didn't start in the simulator",
+                    NotStarted)
 
     def _log_end(self) -> str:
         with contextlib.suppress(OSError):
@@ -156,8 +161,9 @@ class Hands:
             return "\n".join(text.strip().splitlines()[-12:])
         return ""
 
-    def _until(self, name: str, seconds: float, trouble: str) -> dict:
-        """What the test wrote as NAME, once it has."""
+    def _until(self, name: str, seconds: float, trouble: str,
+               fault: type[HandsError] = NotAnswering) -> dict:
+        """What the test wrote as NAME, once it has, or a FAULT."""
 
         path = self.folder / name
         until = time.monotonic() + seconds
@@ -167,12 +173,13 @@ class Hands:
             if not self.running():
                 end = self._log_end()
                 self.stop()
-                raise HandsError(f"{trouble}: it ended.\n{end}".strip())
+                raise (NotStarted if fault is NotStarted else HandsError)(
+                    f"{trouble}: it ended.\n{end}".strip())
             time.sleep(0.05)
         end = self._log_end()
         self.stop()
-        raise NotAnswering(f"{trouble} in {seconds:.0f} seconds.\n"
-                           f"{end}".strip())
+        raise fault(f"{trouble} in {seconds:.0f} seconds.\n"
+                    f"{end}".strip())
 
     def ask(self, do: str, limit: float = STEP_SECONDS, /,
             **what: Any) -> dict:

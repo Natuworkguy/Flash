@@ -5,7 +5,7 @@ description: Make, change, fix or test an iPhone app with Xcode: from an idea to
 The goal is an app you have used yourself, not code that compiles. Go round this loop until a check comes back clean.
 
 1. See what is here: `setup`. If something is missing, tell the user exactly what, and the step. Xcode is theirs to install. A simulator you may offer, and `install_simulator` asks them. Never install either with a command.
-2. Say up front what they will meet on their own iPhone. `new` and `setup` say it: with a free Apple account the app opens for 7 days, then is installed again, and push, iCloud, CarPlay, Siri and Apple Pay are out. Don't design around those.
+2. Say up front what they will meet on their own iPhone. `new` and `setup` say it: with a free Apple account the app opens for 7 days, then is installed again, and push, iCloud, CarPlay and Apple Pay are out (Shortcuts and Siri through App Intents work). Don't design around those.
 3. A new app: `new` with its name. An app they have: `schemes` on its folder, read its code first, and keep to how it is written.
 4. Write it in SwiftUI, a file for each screen, in the app's folder. A file there is in the project at once, so never edit the .xcodeproj. The name, version, permissions and signing are lines in App.xcconfig: an app that uses the camera, the microphone, photos or location without its reason there closes by itself.
 5. Give every button a name people would say (`Button("Add", systemImage: "plus")`, or `.accessibilityLabel`). You find things by those names, and so does VoiceOver.

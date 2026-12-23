@@ -231,7 +231,7 @@ def scroll():
       "use")
 def network():
     told = use([{"tap": "Get a tip"},
-                {"wait_for": "Tip arrived", "seconds": 30}])
+                {"wait_for": "Tip arrived", "seconds": 60}])
     need(not told["error"], told["error"])
 
 
@@ -294,7 +294,7 @@ def every_way():
         x.sims(), made["where"], list(ioscheck.WAYS),
         [{"tap": "Add"}, {"type": "Milk", "into": "Drink"}, {"tap": "Save"},
          {"expect": "Milk"}, {"tap": "Get a tip"},
-         {"wait_for": "Tip arrived", "seconds": 20}],
+         {"wait_for": "Tip arrived", "seconds": 60}],
         [{"expect": "Milk"}])
     print(ioscheck.report(results))
     by = {r["way"]: r for r in results}

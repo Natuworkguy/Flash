@@ -174,8 +174,8 @@ PAID_ONLY = {
 FREE_NOTE = (
     "This is a free Apple account, so the app opens for 7 days, then has to "
     "be installed again from this Mac. At most 3 such apps fit on a phone at "
-    "once, and push notifications, iCloud, CarPlay, Siri, Apple Pay, Sign in "
-    "with Apple, NFC and WeatherKit need a paid account.")
+    "once, and push notifications, iCloud, CarPlay, SiriKit, Apple Pay, Sign "
+    "in with Apple, NFC and WeatherKit need a paid account.")
 
 NO_TEAM = (
     "Xcode isn't signed in to an Apple account, so nothing can go on a real "

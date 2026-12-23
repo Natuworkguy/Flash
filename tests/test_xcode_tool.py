@@ -268,3 +268,27 @@ def test_a_phone_build_is_signed_by_the_team_xcode_has(tmp_path,
     args, _ = x.signing(str(tmp_path), phone)
     assert args == ["-allowProvisioningUpdates"]
     assert x.signing(str(tmp_path), SIM) == ([], "")
+
+
+def test_tests_wait_for_the_simulator_and_a_slow_open_is_tried_again(
+        monkeypatch, tmp_path):
+    monkeypatch.setattr(xcode, "DERIVED", tmp_path)
+    monkeypatch.setattr(xcode.Xcode, "_project_args", lambda self, p: [])
+    calls = []
+
+    def run(argv, seconds):
+        calls.append(argv)
+        if argv[:1] != ["xcodebuild"] or argv[-1] != "test":
+            return "", "", 0
+        tries = sum(1 for a in calls if a[-1] == "test")
+        if tries == 1:
+            return "Timed out while launching application via Xcode.", "", 65
+        return "Executed 2 tests, with 0 failures", "", 0
+
+    result = xcode.Xcode(run).build(
+        "", "WaterLog", {**SIM, "state": "Shutdown"}, test=True)
+    order = [" ".join(a) for a in calls]
+    first = next(i for i, a in enumerate(order) if a.endswith(" test"))
+    assert any("bootstatus" in a for a in order[:first])
+    assert sum(a.endswith(" test") for a in order) == 2
+    assert result["ok"] and result["tests"] == "2 run, 0 failed"

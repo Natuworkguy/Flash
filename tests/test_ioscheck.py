@@ -33,6 +33,7 @@ def try_it(tmp_path, monkeypatch):
     """run(ways, steps, answer): the results, and all that was run."""
 
     monkeypatch.setattr(ioscheck.time, "sleep", lambda s: None)
+    monkeypatch.setattr(ioscheck, "memory_gb", lambda: 16)
     monkeypatch.setattr(xcode.Xcode, "crash_files",
                         staticmethod(lambda process="": []))
 
@@ -149,3 +150,31 @@ def test_apples_check_is_passed_on_as_things_to_look_at(try_it):
     [found], _, _ = try_it(["accessibility"], [], answer)
     assert found["notes"] == ["contrast: Contrast failed (Save)"]
     assert not found["bad"]
+
+
+def test_with_little_memory_one_simulator_runs_at_a_time(try_it,
+                                                         monkeypatch):
+    monkeypatch.setattr(ioscheck, "memory_gb", lambda: 7)
+    results, calls, _ = try_it(["first open", "small phone", "large phone"])
+    assert not any(r["bad"] or r.get("skipped") for r in results), results
+    assert calls.index("xcrun simctl shutdown PRO") < \
+        calls.index("xcrun simctl boot E")
+    assert calls.index("xcrun simctl shutdown E") < \
+        calls.index("xcrun simctl boot MAX")
+
+
+def test_a_simulator_too_slow_to_be_ready_is_not_the_apps_fault(try_it):
+    def answer(do, what):
+        raise simhands.NotStarted("Flash's hands didn't start")
+
+    [found], _, _ = try_it(["large phone"], [], answer)
+    assert not found["bad"] and "not the app's" in found["skipped"]
+
+
+def test_a_hang_without_a_network_is_still_a_failure(try_it):
+    def answer(do, what):
+        if do == "tap":
+            raise simhands.NotAnswering("The app stopped answering")
+
+    [found], _, _ = try_it(["no network"], [{"tap": "Go"}], answer)
+    assert "(a hang)" in found["bad"][0]

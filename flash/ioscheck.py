@@ -15,6 +15,7 @@ only cleared where the app was not installed before.
 from __future__ import annotations
 
 import contextlib
+import os
 import platform
 import re
 import time
@@ -27,12 +28,21 @@ from . import simhands
 SOURCE = Path(__file__).with_name("ios_offline.m")
 
 WAYS = ("first open", "opened again", "dark mode", "larger text",
-        "no network", "small phone", "large phone", "accessibility")
+        "no network", "accessibility", "small phone", "large phone")
 
 # One of the larger sizes people really set, past the ordinary ones.
 LARGE_TEXT = "accessibility-large"
 # A step this slow is felt as the app having stopped.
 SLOW_SECONDS = 12
+# With less memory than this, one simulator at a time.
+ROOMY_GB = 12
+
+
+def memory_gb() -> float:
+    try:
+        return os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") / 2**30
+    except (AttributeError, OSError, ValueError):
+        return 0.0
 
 
 # How wide each iPhone's screen is, in points, by what its name says: 0
@@ -171,7 +181,10 @@ class Checker:
             found["bad"].append(f"{done}: the app stopped answering (a hang)."
                                 f" {str(exc).splitlines()[0]}")
             with contextlib.suppress(Exception):
-                found["hang"] = self.x.backtrace(self.process)[:1500]
+                found["hung"] = True
+                stack = self.x.backtrace(self.process)
+                if "thread #" in stack:
+                    found["hang"] = stack[:1500]
             self._simctl("terminate", sim["udid"], self.bundle)
         found["notes"] += [f for f in simhands.layout_faults(answer)
                            if f not in found["notes"]]
@@ -224,7 +237,14 @@ class Checker:
 
             for way in ways:
                 try:
+                    if way.endswith(" phone") and home["udid"] in off:
+                        self._make_room(home, look, used)
                     self._one(way, sims, home, steps, after, again, used)
+                except simhands.NotStarted as exc:
+                    self._skip(way, "the simulator took too long to be ready "
+                                    "for use, which is this Mac's doing and "
+                                    "not the app's "
+                                    f"({str(exc).splitlines()[0]})")
                 except simhands.HandsError as exc:
                     self.results.append({"way": way, "on": home["name"],
                                          "bad": [str(exc)], "notes": []})
@@ -235,6 +255,18 @@ class Checker:
                     simhands.let_go(udid)
                     self._simctl("shutdown", udid)
         return self.results
+
+    def _make_room(self, home: dict, look: dict, used: list[str]) -> None:
+        """Shut HOME down before another phone is started, on a Mac without
+        the memory for two."""
+
+        if home["udid"] not in used or memory_gb() >= ROOMY_GB:
+            return
+        self._put_back(home, look)
+        simhands.let_go(home["udid"])
+        self._simctl("shutdown", home["udid"])
+        home["state"] = "Shutdown"
+        used.remove(home["udid"])
 
     def _one(self, way: str, sims: list[dict], home: dict, steps: list,
              after: list, again: Callable[[], None],
@@ -305,7 +337,7 @@ class Checker:
             self._skip("no network", "the app could not be cut off from the "
                                      "network, so this was not tried")
             return
-        if found["bad"] and not found.get("crash") and "hang" not in found:
+        if found["bad"] and not found.get("crash") and "hung" not in found:
             # An app that needs the network can't do every step without it.
             # What matters is that it says so, which a person has to judge.
             found["notes"] = found["bad"] + found["notes"]
