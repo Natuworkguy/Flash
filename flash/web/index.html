@@ -5099,6 +5099,7 @@ body.resizing-viewer iframe { pointer-events: none; }
 #qr { display: inline-block; margin: 18px 0 14px; padding: 12px; background: #fff; border-radius: 16px; line-height: 0; }
 #qr svg { width: 220px; height: 220px; display: block; shape-rendering: crispEdges; }
 .phone-again { margin: 14px 0 0; font-size: 13px; }
+.phone-copy { display: flex; justify-content: flex-start; margin: 12px 0 0; }
 .link { font: 12px var(--mono); color: var(--text-3); word-break: break-all; background: var(--hover); padding: 8px 10px; border-radius: 9px; text-align: left; }
 .dialog code { background: var(--hover); border: 1px solid var(--border); padding: 2px 6px; border-radius: 6px; }
 
@@ -5683,6 +5684,7 @@ html.mac-app:not(.mac-full) #board.side .board-top { padding-left: 20px; }
     <button class="side-label" id="recents-btn" type="button" aria-expanded="true" aria-controls="chats"><span>Recents</span><span class="count"></span><i></i></button>
     <nav id="chats"></nav>
     <div class="side-foot">
+      <button class="side-row" id="servers-btn" data-tip="Flash on another computer, or one shared with you" hidden></button>
       <button class="side-row" id="phone-btn" data-tip="Open on your phone"></button>
       <button class="side-row" id="keys-btn" data-tip="Keyboard shortcuts" data-keys="?"></button>
       <div class="side-sep" role="separator"></div>
@@ -6130,6 +6132,9 @@ let models = [];
 let favorites = [];        // the models pinned to the top on this host
 let projects = [];         // { id, name, path, instructions, created }
 let me = { team: false, id: "owner", role: "owner", name: "" }; // who this page is, on a team
+// Set when this page is opened from the Flash servers page of a Flash on another computer (servers.py): {name, back}.
+// It is at an address of that computer's then, and Flash is not on it.
+const openedFromElsewhere = !!window.flashServer;
 let team = [];             // everyone on a team: { id, name, role }
 let hosts = [];            // { name, url, up }
 let attached = [];         // what goes with the next message: { name, size, image, url, id, uploading, node }
@@ -13427,7 +13432,7 @@ function drawGeneral(body) {
   // In the Mac app: what macOS lets Flash.app do (everything Flash runs is started by it, so macOS keeps Flash's
   // permissions there), each with its button, and Request permissions for every one still missing. The app itself
   // asks macOS (window.swift, Permissions): its question where it has one, else its list in System Settings.
-  const permHandler = window.webkit?.messageHandlers?.flashPermissions;
+  const permHandler = openedFromElsewhere ? null : window.webkit?.messageHandlers?.flashPermissions;
   if (permHandler) {
     doctorBox.insertAdjacentHTML("beforeend", `<div class="perm-box"><div class="perm-head"><span class="what"><b>macOS permissions</b><span>Kept with Flash.app, for everything Flash does on this Mac. Some take effect once Flash restarts.</span></span><button type="button" class="btn primary perm-all">Request permissions</button></div><p class="perm-owner" hidden><span>This Flash was started by another app (Terminal or the like), so macOS gives its permissions to that app. Restart it here to keep them with Flash.app.</span><button type="button" class="btn small perm-here">Restart Flash in this app</button></p><ul class="doctor-list perm-list"></ul><p class="perm-note">Full Disk Access has no question of its own: System Settings opens at its list, with Flash.app shown in the Finder to drag in.</p></div>`);
     const permBox = doctorBox.querySelector(".perm-box");
@@ -19442,7 +19447,7 @@ function linkWorksHere(link) {
   const local = (host) => ["127.0.0.1", "localhost", "[::1]", "::1"].includes(host);
   let back = false;
   try { back = /(?:127\.0\.0\.1|localhost)(?:%3A|:|%2F|\/)/i.test(decodeURIComponent(link)); } catch { back = /127\.0\.0\.1|localhost/i.test(link); }
-  return !back || local(location.hostname);
+  return !back || (!window.flashServer && local(location.hostname));
 }
 
 // LINK in the default browser: Flash.app hands it to the Mac, a browser
@@ -20080,7 +20085,7 @@ function voiceModelEvent(event) {
 
 // Whether this page came in over the network rather than from this
 // computer: turning the network off would cut it off.
-const remotePage = () => !["localhost", "127.0.0.1", "[::1]", "::1"].includes(location.hostname);
+const remotePage = () => openedFromElsewhere || !["localhost", "127.0.0.1", "[::1]", "::1"].includes(location.hostname);
 
 function renderLan(box = document.querySelector(".lan-box")) {
   if (!box) return;
@@ -28473,6 +28478,8 @@ let liteTimer = null;
 // Who this page is, and everyone on the team, on a Flash shared by one.
 function takeTeam(state) {
   if (state.me) me = state.me;
+  // Other Flash servers open on Flash's own computer, for its owner.
+  if (!openedFromElsewhere) $("#servers-btn").hidden = !canOpenServers();
   team = state.team || [];
   document.body.classList.toggle("team-member", me.team && me.role === "member");
 }
@@ -28547,7 +28554,7 @@ function connect(missed = false) {
       // "Reconnecting" forever. The Mac app starts it again itself.
       if (!lostSince) lostSince = Date.now();
       toast(Date.now() - lostSince > LOST_MS
-        ? "Flash stopped answering. Start it again with flash --web, or quit and reopen the Flash app."
+        ? openedFromElsewhere ? `${window.flashServer.name} stopped answering.` : "Flash stopped answering. Start it again with flash --web, or quit and reopen the Flash app."
         : "Reconnecting to Flash…");
     }
   };
@@ -33502,7 +33509,7 @@ const briefFeed = briefEl.querySelector(".bf-feed");
 
 // Whether the page is on the computer Flash runs on: only there does a
 // desktop mail app open where the person is looking.
-const ON_THIS_COMPUTER = ["127.0.0.1", "localhost", "::1", "[::1]"].includes(location.hostname);
+const ON_THIS_COMPUTER = !openedFromElsewhere && ["127.0.0.1", "localhost", "::1", "[::1]"].includes(location.hostname);
 // The desktop app an email card opens in, when it opens in one here.
 const mailApp = (card) => (card.kind === "email" && ON_THIS_COMPUTER && card.app && card.app.id ? card.app : null);
 
@@ -34618,6 +34625,7 @@ const ACTIONS = [
   { label: "Show or hide the sidebar", keys: "Ctrl B", slash: "/sidebar", run: toggleSide },
   { label: "Light or dark", keys: "Alt T", slash: "/theme", run: toggleTheme },
   { label: "Open on your phone", keys: "", slash: "/phone", run: () => openPhone() },
+  { label: "Flash servers: open Flash on another computer", keys: "", slash: "/servers", run: () => openServers() },
   { label: "Keyboard shortcuts", keys: "?", slash: "/help", run: () => openHelp() },
   { label: "Send the document's comments to Flash", keys: "Ctrl Shift Enter", slash: "/comments", run: sendOpenComments },
   { label: "Restart the server with a new link", keys: "Ctrl Alt Shift R", slash: "/restart", run: restartServer },
@@ -35283,6 +35291,12 @@ function openHelp() {
 function closeHelp() { hideOverlay($("#help")); input.focus(); }
 $("#help").addEventListener("mousedown", (e) => { if (e.target.id === "help") closeHelp(); });
 
+const canOpenServers = () => ON_THIS_COMPUTER && (!me.team || me.role === "owner");
+function openServers() {
+  if (openedFromElsewhere) { location.href = window.flashServer.back; return; }
+  if (canOpenServers()) location.href = "/servers"; else toast("Flash servers opens on the computer Flash runs on.");
+}
+
 async function openPhone() {
   closeMenu();
   const body = $("#phone-body");
@@ -35292,6 +35306,12 @@ async function openPhone() {
   if (link && link.lan) {
     body.innerHTML = `<h2>Open on your phone</h2><p class="sub">Point your camera at the code. Your phone has to be on the same network.</p><div id="qr">${link.svg}</div><div class="link"></div><p class="sub phone-again">Phone showing "This link has expired"? Tap Scan the code to sign in there, and scan this one.</p>`;
     body.querySelector(".link").textContent = link.url;
+    // For Flash on another computer: pasted under Flash servers there.
+    const row = el("div", "row phone-copy");
+    const copy = row.appendChild(el("button", "btn small with-icon", `${icon("copy")}<span>Copy link for another computer</span>`));
+    copy.type = "button";
+    copy.onclick = () => copyLink(link.url);
+    body.querySelector(".link").after(row);
   } else {
     body.innerHTML = `<h2>Open on your phone</h2><p class="sub" style="margin-top:10px">Right now only this computer can reach Flash. Open it to your network and the code to scan shows here.</p><p class="sub lan-warn">Anyone on the network with the link can use Flash as you, and it travels unencrypted, so do this only on a network you trust.</p><div class="dialog-buttons"></div>`;
     const buttons = body.querySelector(".dialog-buttons");
@@ -35501,6 +35521,7 @@ $("#crumb").onclick = () => { const c = chats.get(current); const id = c ? c.pro
 $("#title").onclick = rename;
 $("#keys-btn").onclick = () => openHelp();
 $("#phone-btn").onclick = () => openPhone();
+if (!openedFromElsewhere) $("#servers-btn").onclick = openServers;
 $("#settings-btn").onclick = () => showSettings();
 $("#jump").onclick = () => toBottom(true, true);
 $("#forks-btn").onclick = () => openForks().catch(showFailure);
@@ -35879,7 +35900,7 @@ function clockAct(action, extra = {}) {
 // running timer in the menu bar (window.swift, Ringer). Its Stop and Snooze come back through clockAct.
 function clockTellApp() {
   const app = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.flashClock;
-  if (!app) return;
+  if (!app || openedFromElsewhere) return;
   try { app.postMessage({ skew: clockState.skew, items: clockState.items }); } catch (_) { /* an older app */ }
 }
 function clockRingSvg(frac) {
@@ -36024,6 +36045,7 @@ $("#search-btn").onclick = () => { openSearch(); if (innerWidth <= 800) closeSid
 $("#keys-btn").innerHTML = icon("keyboard") + "<span>Shortcuts</span>";
 $("#settings-btn").innerHTML = icon("settings") + "<span>Settings</span>";
 $("#phone-btn").innerHTML = icon("phone") + "<span>Open on phone</span>";
+if (!openedFromElsewhere) $("#servers-btn").innerHTML = icon("server") + "<span>Flash servers</span>";
 $("#jump").innerHTML = icon("down");
 $("#search-ico").innerHTML = icon("search");
 applyTheme(resolveTheme(themeChoice));

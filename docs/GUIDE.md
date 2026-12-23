@@ -2567,6 +2567,41 @@ days without opening Flash. Flash keeps only a fingerprint of each
 browser's cookie, in `~/.flash/web-browsers.json`, which cannot be used
 to sign in.
 
+#### Flash on another computer: Flash servers
+
+Flash on this computer can open other Flashes too: the one on your other
+computer, or one somebody shares with you (an organization's, a
+friend's). Choose Flash servers at the foot of the sidebar, or type
+`/servers`, and paste one of these under Add a server:
+
+- **Your own Flash elsewhere:** open it there, choose Open on phone in
+  the sidebar, and copy the link. It has to be open to the network, or
+  have a public address.
+- **An invite:** the link you were sent. You pick a name and password on
+  that Flash's own page.
+- **An address:** for a Flash you already have a name and password on. It
+  asks you to sign in.
+
+It opens in the same window, with its name beside "Flash" at the top of
+the sidebar. Flash servers there leads back to the list, where This
+computer is yours. The dots beside a server hold its state, a new link,
+its own window, its name, and Remove, which signs this computer out of it
+too. Flash on this computer keeps running all the while.
+
+What you may do on another server is up to it: you are signed in there as
+yourself, and its chats, files, commands and settings are that
+computer's. Its page is kept apart from yours: it isn't given your
+chats, your link, or the names of your other servers. Its sign-in is kept
+in the vault, and the list in `~/.flash/web/servers.json`.
+
+A Flash that isn't set to remember signed-in browsers (Settings,
+Security, there) forgets this computer when it starts again: paste its
+new link under the dots. When it has several addresses, on your network
+and a public one, Flash learns them once you are signed in and uses the
+one that answers. An address on the internet that isn't https is added
+only after you say so. The list is this Flash's owner's, on the computer
+Flash runs on.
+
 The suggestions use the [Orbit](https://github.com/JAMO-TYPEFACE/Orbit)
 typeface, bundled under the SIL Open Font License
 (`flash/web/OFL-orbit.txt`).

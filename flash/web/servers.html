@@ -1,0 +1,235 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Flash servers</title>
+<link rel="icon" href="/static/logo-icon.svg" type="image/svg+xml">
+<style>
+/* Flash's own colours (index.html), for a page that opens before anything else has. */
+:root {
+  --bg: #262624; --surface: #30302e; --hover: rgba(255, 255, 255, 0.055);
+  --border: rgba(222, 220, 209, 0.13); --border-strong: rgba(222, 220, 209, 0.26);
+  --text: #f5f4ef; --text-2: #c3c0b6; --text-3: #8f8c84; --accent: #d97757;
+  --add: #62c073; --del: #ef6b6b; --warn: #e0a84a; --invert-bg: #f5f4ef; --invert-text: #1f1e1d;
+  color-scheme: dark;
+}
+:root[data-theme="light"] {
+  --bg: #faf9f5; --surface: #ffffff; --hover: rgba(31, 30, 29, 0.05);
+  --border: rgba(31, 30, 29, 0.11); --border-strong: rgba(31, 30, 29, 0.22);
+  --text: #1f1e1d; --text-2: #3f3e3a; --text-3: #6f6d66; --accent: #c96442;
+  --add: #2f8a43; --del: #c43c3c; --warn: #9a6a12; --invert-bg: #1f1e1d; --invert-text: #faf9f5;
+  color-scheme: light;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.55 ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; }
+main { width: min(100%, 640px); margin: 0 auto; padding: 64px 24px 80px; display: flex; flex-direction: column; gap: 28px; }
+h1 { font-size: 26px; line-height: 1.2; margin: 0; letter-spacing: -0.015em; }
+h2 { font-size: 16px; margin: 0; }
+p { margin: 0; color: var(--text-2); }
+button, input { font: inherit; color: inherit; }
+.head { display: flex; flex-direction: column; gap: 10px; }
+.list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 12px; }
+.server { border: 1px solid var(--border); border-radius: 14px; background: var(--surface); padding: 14px 16px; display: flex; flex-direction: column; gap: 14px; }
+.line { display: flex; align-items: center; gap: 14px; }
+.who { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.name { display: flex; align-items: center; gap: 9px; min-width: 0; font-weight: 600; }
+.name span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.where { font-size: 13px; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--text-3); opacity: 0.5; }
+.dot.in { background: var(--add); opacity: 1; }
+.dot.out { background: var(--warn); opacity: 1; }
+.dot.gone, .dot.wrong { background: var(--del); opacity: 1; }
+.why { font-size: 13px; }
+.btn { padding: 8px 16px; border-radius: 10px; font-size: 14px; font-weight: 500; border: 1px solid var(--border-strong); background: none; cursor: pointer; white-space: nowrap; }
+.btn:hover { background: var(--hover); }
+.btn.primary { background: var(--invert-bg); color: var(--invert-text); border-color: transparent; }
+.btn.primary:hover { opacity: 0.9; background: var(--invert-bg); }
+.btn.danger { color: var(--del); }
+.btn:disabled { opacity: 0.5; cursor: default; }
+.btn:focus-visible, .icon:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.icon { flex: none; width: 34px; height: 34px; border: 0; border-radius: 9px; background: none; color: var(--text-3); display: grid; place-items: center; cursor: pointer; }
+.icon:hover, .icon[aria-expanded="true"] { background: var(--hover); color: var(--text); }
+.more { display: flex; flex-direction: column; gap: 14px; border-top: 1px solid var(--border); padding-top: 14px; }
+.row { display: flex; flex-wrap: wrap; justify-content: flex-start; gap: 10px; }
+form { display: flex; flex-direction: column; gap: 16px; }
+label { display: flex; flex-direction: column; gap: 7px; font-size: 13px; font-weight: 600; }
+input { font-weight: 400; font-size: 15px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--border-strong); background: var(--bg); min-width: 0; width: 100%; }
+.card { border: 1px solid var(--border); border-radius: 14px; padding: 20px; display: flex; flex-direction: column; gap: 16px; }
+.said { color: var(--del); font-size: 14px; }
+.said:empty { display: none; }
+details { color: var(--text-2); font-size: 14px; }
+details summary { cursor: pointer; color: var(--text); }
+details ul { margin: 12px 0 0; padding-left: 20px; display: flex; flex-direction: column; gap: 8px; }
+@media (max-width: 520px) { main { padding: 32px 16px 56px; } .line { flex-wrap: wrap; } }
+</style>
+</head>
+<body>
+<main>
+  <div class="head">
+    <h1>Flash servers</h1>
+    <p>Open Flash on another computer, or one that is shared with you, from here.</p>
+  </div>
+  <p class="said" id="blocked" role="alert"></p>
+  <ul class="list" id="list" aria-label="Flash servers"></ul>
+  <section class="card" id="adding" hidden>
+    <h2>Add a server</h2>
+    <form id="add">
+      <label>Its link or address
+        <input id="link" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="http://192.168.1.20:7433/?token=…" required></label>
+      <label>Name, if you like
+        <input id="name" autocomplete="off" maxlength="40" placeholder="Studio"></label>
+      <p class="said" id="said" role="alert"></p>
+      <div class="row"><button class="btn primary" id="go">Add</button><button class="btn" type="button" id="anyway" hidden>Add it anyway</button></div>
+    </form>
+    <details>
+      <summary>Where to find the link</summary>
+      <ul>
+        <li>Your own Flash on another computer: open it there, choose Open on phone in the sidebar, and copy the link.</li>
+        <li>A Flash someone shares with you: paste the invite link they sent.</li>
+        <li>One you already have a name and password on: its address is enough, and it asks you to sign in.</li>
+      </ul>
+    </details>
+  </section>
+</main>
+<script>
+(() => {
+  "use strict";
+  const $ = (id) => document.getElementById(id);
+  let theme = "system";
+  try { theme = localStorage.getItem("flash-theme") || "system"; } catch { /* no storage */ }
+  const light = theme === "light" || (theme !== "dark" && matchMedia("(prefers-color-scheme: light)").matches);
+  document.documentElement.dataset.theme = light ? "light" : "dark";
+
+  const el = (tag, cls, words) => {
+    const made = document.createElement(tag);
+    if (tag === "button") made.type = "button";
+    if (cls) made.className = cls;
+    if (words != null) made.textContent = words;
+    return made;
+  };
+  const DOTS = '<svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="19" cy="12" r="1.7"/></svg>';
+  const STATES = { in: "Signed in", out: "Needs a sign-in", gone: "Not answering", wrong: "Can't be opened" };
+
+  async function api(body) {
+    const r = await fetch("/api/servers", body
+      ? { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }
+      : { credentials: "same-origin" });
+    const out = await r.json().catch(() => ({}));
+    if (r.status === 403) throw new Error("This browser isn't signed in to Flash on this computer. Open Flash here first, then come back.");
+    if (!r.ok) throw new Error(out.error || "That didn't work.");
+    return out;
+  }
+
+  let servers = [], states = {}, open = location.hash.slice(1), app = false;
+
+  function here() {
+    const item = el("li", "server"), line = item.appendChild(el("div", "line")), who = line.appendChild(el("div", "who"));
+    const name = who.appendChild(el("div", "name"));
+    name.append(el("span", "", "This computer"));
+    who.append(el("div", "where", location.host));
+    const go = line.appendChild(el("button", "btn primary", "Open"));
+    go.onclick = () => { location.href = "/"; };
+    return item;
+  }
+
+  async function act(button, item, body, done) {
+    button.disabled = true;
+    const said = item.querySelector(".said");
+    said.textContent = "";
+    try { done(await api(body)); } catch (error) { said.textContent = error.message; button.disabled = false; }
+  }
+
+  function row(s) {
+    const state = states[s.id] || {};
+    const item = el("li", "server"), line = item.appendChild(el("div", "line")), who = line.appendChild(el("div", "who"));
+    const name = who.appendChild(el("div", "name"));
+    name.append(el("span", "", s.name));
+    const dot = name.appendChild(el("i", `dot ${state.state || ""}`));
+    dot.title = STATES[state.state] || "Looking";
+    dot.setAttribute("role", "img");
+    dot.setAttribute("aria-label", dot.title);
+    who.append(el("div", "where", s.address.replace(/^https?:\/\//, "")));
+    const go = line.appendChild(el("button", "btn primary", "Open"));
+    go.onclick = () => act(go, item, { do: "open", id: s.id }, (r) => { location.href = r.url; });
+    const more = line.appendChild(el("button", "icon"));
+    more.innerHTML = DOTS;
+    more.setAttribute("aria-label", `More for ${s.name}`);
+    more.setAttribute("aria-expanded", String(open === s.id));
+    more.onclick = () => { open = open === s.id ? "" : s.id; draw(); };
+    item.append(el("p", "said"));
+    if (open !== s.id) return item;
+
+    const box = item.appendChild(el("div", "more"));
+    if (state.state) box.append(el("p", "why", `${STATES[state.state]}.${state.why ? ` ${state.why}` : ""}`));
+    if (state.state === "out") box.append(el("p", "why", "Open it to sign in with your name and password, or paste a new link from it below."));
+    const form = box.appendChild(el("form")), field = form.appendChild(el("label", "", "New link or another address"));
+    const link = field.appendChild(el("input"));
+    link.autocomplete = "off"; link.spellcheck = false; link.required = true;
+    const save = el("button", "btn", "Use this link");
+    save.type = "submit";
+    form.appendChild(el("div", "row")).append(save);
+    form.onsubmit = (e) => { e.preventDefault(); act(save, item, { do: "again", id: s.id, link: link.value }, (r) => { location.href = r.url; }); };
+    const buttons = box.appendChild(el("div", "row"));
+    const other = buttons.appendChild(el("button", "btn", app ? "Open in its own window" : "Open in the browser"));
+    other.onclick = () => act(other, item, { do: "window", id: s.id }, () => { other.disabled = false; });
+    const again = buttons.appendChild(el("button", "btn", "Rename"));
+    again.onclick = () => {
+      const input = el("input");
+      input.value = s.name; input.maxLength = 40; input.setAttribute("aria-label", "Name");
+      name.replaceChildren(input);
+      input.focus(); input.select();
+      let over = false;
+      const end = (keep) => {
+        if (over) return;
+        over = true;
+        if (keep && input.value.trim() && input.value.trim() !== s.name) act(again, item, { do: "rename", id: s.id, name: input.value }, take); else draw();
+      };
+      input.onkeydown = (e) => { if (e.key === "Enter") end(true); else if (e.key === "Escape") end(false); };
+      input.onblur = () => end(true);
+    };
+    const gone = buttons.appendChild(el("button", "btn danger", "Remove"));
+    gone.onclick = () => {
+      if (gone.dataset.sure) { act(gone, item, { do: "remove", id: s.id }, take); return; }
+      gone.dataset.sure = "1";
+      gone.textContent = "Remove and sign out";
+      setTimeout(() => { delete gone.dataset.sure; gone.textContent = "Remove"; }, 5000);
+    };
+    return item;
+  }
+
+  function draw() { $("list").replaceChildren(here(), ...servers.map(row)); }
+  function take(r) { servers = r.servers; app = r.app; draw(); }
+
+  async function look() {
+    if (!servers.length) return;
+    states = (await api({ do: "check" })).states;
+    // Not under someone typing in a server's own form.
+    if (!$("list").contains(document.activeElement) || document.activeElement.tagName !== "INPUT") draw();
+  }
+
+  async function add(clear) {
+    $("said").textContent = "";
+    $("anyway").hidden = true;
+    $("go").disabled = $("anyway").disabled = true;
+    try {
+      const r = await api({ do: "add", link: $("link").value, name: $("name").value, clear });
+      if (r.in_the_clear) { $("said").textContent = r.in_the_clear; $("anyway").hidden = false; }
+      else { location.href = r.url; return; }
+    } catch (error) { $("said").textContent = error.message; }
+    $("go").disabled = $("anyway").disabled = false;
+  }
+  $("add").onsubmit = (e) => { e.preventDefault(); add(false); };
+  $("anyway").onclick = () => add(true);
+
+  api().then((r) => {
+    take(r);
+    $("adding").hidden = false;
+    if (!servers.length) $("link").focus();
+    return look();
+  }).catch((error) => { $("blocked").textContent = error.message; });
+})();
+</script>
+</body>
+</html>

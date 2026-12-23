@@ -103,6 +103,7 @@ from . import (
     remote_speech,
     rules,
     scope,
+    servers,
     showcase,
     signin,
     skills,
@@ -157,6 +158,7 @@ DEFAULT_PORT = 7433
 
 WEB_DIR = Path(__file__).parent / "web"
 PAGE = WEB_DIR / "index.html"
+SERVERS_PAGE = WEB_DIR / "servers.html"
 DESIGN_KIT = WEB_DIR / "designkit.js"
 
 
@@ -12972,6 +12974,18 @@ class Handler(BaseHTTPRequestHandler):
             self._widget_feed(query)
             return
 
+        if url.path == "/servers":
+            # The Flash servers page. Coming back to it from another
+            # server's page brings no cookie, so the page itself is shown
+            # to anyone here; its list is asked for with the cookie.
+            if not self._same_site():
+                self._refuse()
+                return
+            self._send(HTTPStatus.OK, SERVERS_PAGE.read_bytes(),
+                       "text/html; charset=utf-8",
+                       {"X-Frame-Options": "DENY"})
+            return
+
         name = url.path.removeprefix("/static/")
         if name in STATIC and url.path.startswith("/static/"):
             if not self._same_site():
@@ -13063,6 +13077,11 @@ class Handler(BaseHTTPRequestHandler):
                 HTTPStatus.OK, PAGE.read_bytes(), "text/html; charset=utf-8",
                 headers,
             )
+        elif url.path == "/api/servers":
+            try:
+                self._json(self._servers({}))
+            except ValueError as exc:
+                self._json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
         elif url.path == "/api/wake":
             # A sleeping device, as it checks: whether it is wanted.
             from . import wake
@@ -13351,6 +13370,62 @@ class Handler(BaseHTTPRequestHandler):
                        "Set-Cookie": f"{self.server.cookie_name}={key}; "
                        f"Path=/; HttpOnly; SameSite=Strict{lasts}"})
 
+    def _at_this_computer(self) -> bool:
+        """Whether whoever asks is the owner of this Flash, in a browser on
+        its own computer."""
+
+        name = self.headers.get("Host", "").rpartition(":")[0].strip("[]")
+        about = self.server.session.access.about(self.browser)
+        return (name.lower() in ("127.0.0.1", "localhost", "::1")
+                and _is_loopback(self.client_address[0])
+                and DEVICE_AGENT not in about.get("agent", "")
+                and _runs_this_computer())
+
+    def _servers(self, body: dict) -> dict:
+        """The Flash servers page: other Flashes, added and opened from
+        this one (servers.py). Each opens on this computer, signed in as
+        its owner is there, so only they use the list, and only here."""
+
+        if not self._at_this_computer():
+            raise ValueError("Other Flash servers are opened on the "
+                             "computer this Flash runs on, by its owner.")
+        what = str(body.get("do") or "list")
+        one = str(body.get("id") or "")
+        given: dict[str, Any] = {
+            "agent": self.headers.get("User-Agent", "")[:AGENT_CHARS],
+            "port": DEFAULT_PORT, "own_token": self.server.token,
+            "clear": bool(body.get("clear")),
+        }
+        if what in ("add", "again"):
+            link = str(body.get("link") or "")
+            try:
+                made = (servers.add(link, str(body.get("name") or ""),
+                                    **given) if what == "add"
+                        else servers.sign_in_again(one, link, **given))
+            except servers.InTheClear as exc:
+                if what == "again":
+                    raise
+                return {"in_the_clear": str(exc)}
+            return {"id": made["id"],
+                    "url": servers.open_link(made["id"], made["path"])}
+        if what == "open":
+            return {"url": servers.open_link(one)}
+        if what == "window":
+            link = servers.open_link(one)
+            if sys.platform == "darwin" or not _app_window(link):
+                webbrowser.open(link)
+            return {"ok": True}
+        if what == "check":
+            return {"states": servers.check()}
+        if what == "rename":
+            servers.rename(one, str(body.get("name") or ""))
+        elif what == "remove":
+            servers.remove(one)
+        elif what != "list":
+            raise ValueError("unknown request")
+        return {"servers": servers.listing(),
+                "app": sys.platform != "darwin"}
+
     def _post(self, path: str, body: dict) -> dict:
         session = self.server.session
 
@@ -13383,6 +13458,9 @@ class Handler(BaseHTTPRequestHandler):
             session.hub.publish({"type": "paired", "name": name,
                                  "extension": extension})
             return {"key": key}
+
+        if path == "/api/servers":
+            return self._servers(body)
 
         if path == "/api/wake":
             # Wake a sleeping device: {"device": its id or name, "why"}.
@@ -14742,6 +14820,10 @@ def _attach(server: "Server", standalone: bool) -> None:
     lookback.warm()
     session.always.start()
     session.port = server.port
+    # Other Flash servers opened from this one carry on where they were.
+    threading.Thread(
+        target=servers.start, args=(f"http://{HOST}:{server.port}",),
+        daemon=True, name="flash-servers").start()
     # Stopped from the page or `flash --stop`: serving ends (the whole
     # process, for `flash --web`; just the web UI beside a terminal chat).
     session.stop_server = ((lambda: server.shutdown()) if standalone
@@ -15143,4 +15225,5 @@ def stop_background() -> bool:
     _background.shutdown()
     _background.server_close()
     _background = None
+    servers.stop()
     return True

@@ -56,6 +56,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
     var misses = 0                                      // looks in a row that the open page's Flash didn't answer
     var gaveUp = false                                  // Flash couldn't be started: said once, not tried again
     var full = false                                    // in full screen, or on the way in
+    var servers: Set<Int> = []                          // ports of other Flash servers opened in this window (isServer)
     var lights: (right: CGFloat, mid: CGFloat)?         // where the window's own buttons are (measureLights)
     let launch: Launch = {
         let url = Bundle.main.url(forResource: "launch", withExtension: "json")!
@@ -219,7 +220,10 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
         if message.name == "flashPermissions", message.frameInfo.isMainFrame, isFlash(message.frameInfo.securityOrigin) {
             permissionsAsked(message.body); return
         }
-        if message.name == "flashOpen", message.frameInfo.isMainFrame, isFlash(message.frameInfo.securityOrigin),
+        // Another Flash server's page, opened from this one, may open a link, print (macOS shows its print window)
+        // and match the window to its look; what macOS allows and this Mac's timers stay this Flash's own.
+        let shown = isFlash(message.frameInfo.securityOrigin) || isServer(message.frameInfo.securityOrigin)
+        if message.name == "flashOpen", message.frameInfo.isMainFrame, shown,
            let text = message.body as? String, let url = URL(string: text),
            ["http", "https"].contains(url.scheme?.lowercased() ?? "") {
             NSWorkspace.shared.open(url); return
@@ -228,11 +232,11 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
            let told = message.body as? [String: Any] {
             ringer.take(told); return
         }
-        if message.name == "flashPrint", message.frameInfo.isMainFrame, isFlash(message.frameInfo.securityOrigin),
+        if message.name == "flashPrint", message.frameInfo.isMainFrame, shown,
            let sheets = message.body as? [String: Any] {
             printSheets(sheets); return
         }
-        if message.name == "flashWindow", message.frameInfo.isMainFrame, isFlash(message.frameInfo.securityOrigin),
+        if message.name == "flashWindow", message.frameInfo.isMainFrame, shown,
            let look = message.body as? [String: Any] {
             pageLook(look); return
         }
@@ -411,8 +415,28 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
         if action == "open" { window.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true); return }
         guard let data = try? JSONSerialization.data(withJSONObject: [action, id]),
               let args = String(data: data, encoding: .utf8) else { return }
+        // With another server's page open, this Flash is asked itself: that page's timers are its own.
+        if let open = web.url, let base = base, open.host != base.host || open.port != base.port {
+            askFlash(base, ["name": "clock-act", "arg": action, "id": id]); return
+        }
         web.evaluateJavaScript("(() => { const [a, i] = \(args); if (typeof clockAct === 'function') "
                                + "clockAct(a, { id: i }).catch(() => {}); })();", completionHandler: nil)
+    }
+
+    // One command to the Flash this app shows, with its link's token, for when its page isn't the one open.
+    func askFlash(_ base: URL, _ command: [String: String]) {
+        guard var parts = URLComponents(url: base, resolvingAgainstBaseURL: false),
+              let token = parts.queryItems?.first(where: { $0.name == "token" })?.value,
+              let body = try? JSONSerialization.data(withJSONObject: command) else { return }
+        parts.path = "/api/command"
+        parts.queryItems = nil
+        guard let url = parts.url else { return }
+        var ask = URLRequest(url: url)
+        ask.httpMethod = "POST"
+        ask.httpBody = body
+        ask.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        ask.setValue(token, forHTTPHeaderField: "X-Flash-Token")
+        URLSession.shared.dataTask(with: ask).resume()
     }
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
@@ -447,6 +471,16 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
     func webView(_ view: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         if let url = action.request.url, let base = base, url.host != base.host || url.port != base.port,
            ["http", "https", "mailto"].contains(url.scheme ?? "") {
+            // Another Flash server, opened from the Flash servers page: at a port of its own on this Mac, under
+            // "localhost" (servers.py). It opens here, and so do its own pages from then on.
+            if url.scheme == "http", url.host == "localhost", let port = url.port {
+                if url.path.hasPrefix("/flash-gate/open/"), isFlash(action.sourceFrame.securityOrigin) {
+                    servers.insert(port)
+                }
+                if servers.contains(port) {
+                    decisionHandler(action.shouldPerformDownload ? .download : .allow); return
+                }
+            }
             NSWorkspace.shared.open(url); decisionHandler(.cancel); return
         }
         if action.shouldPerformDownload { decisionHandler(.download); return }
@@ -550,6 +584,10 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
     func isFlash(_ origin: WKSecurityOrigin) -> Bool {
         guard let base = base else { return false }
         return origin.host == base.host && origin.port == (base.port ?? 0)
+    }
+
+    func isServer(_ origin: WKSecurityOrigin) -> Bool {
+        return origin.host == "localhost" && servers.contains(origin.port)
     }
 
     func permissionsAsked(_ body: Any) {
