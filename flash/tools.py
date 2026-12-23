@@ -4595,6 +4595,19 @@ def print_tool(path: str = "", document: str = "", printer: str = "",
         return fail(f"pages {pages!r} is not a range like 1-3,5.")
     pages = pages.replace(" ", "")
 
+    return _print_paper(target, f"File: {target}", printer, copies, pages,
+                        _truthy(two_sided))
+
+
+def _print_paper(target: Path, what: str, printer: str = "", copies: int = 1,
+                 pages: str = "", two_sided: bool = False) -> str:
+    """Print TARGET, asking first with WHAT it is: a file, or a board's
+    pages. "Sent to ..." once the printer has it."""
+
+    def fail(message: str) -> str:
+        tool_result(message, style=ERROR)
+        return f"Error: {message}"
+
     try:
         names, default = _printers()
     except (OSError, subprocess.SubprocessError) as exc:
@@ -4614,9 +4627,9 @@ def print_tool(path: str = "", document: str = "", printer: str = "",
                     + ", ".join(names) + ".")
 
     shown = printer or f"{default} (default)"
-    preview = (f"File: {target}\nPrinter: {shown}\nCopies: {copies}"
-               f"\nPages: {pages or 'all'}"
-               f"\nTwo-sided: {'yes' if _truthy(two_sided) else 'no'}")
+    preview = (f"{what}\nPrinter: {shown}\nCopies: {copies}"
+               + ("" if what.startswith("Whiteboard") else f"\nPages: {pages or 'all'}")
+               + f"\nTwo-sided: {'yes' if two_sided else 'no'}")
     tool_result(preview)
 
     # Asked every time, autonomous mode or not, as an email is. Only
@@ -4642,7 +4655,7 @@ def print_tool(path: str = "", document: str = "", printer: str = "",
     command += ["-n", str(copies)]
     if pages:
         command += ["-P", pages]
-    if _truthy(two_sided):
+    if two_sided:
         command += ["-o", "sides=two-sided-long-edge"]
     command += ["--", str(target)]
     try:
@@ -4971,14 +4984,8 @@ def whiteboard_tool(**args: Any) -> str:
             tool_result(hand, style=ERROR)
             return hand
     if action == "print":
-        try:
-            with whiteboard.using(chat, hand):
-                saved = whiteboard.save_pdf()
-        except OSError as exc:
-            result = f"Error: could not save the board to print: {exc}"
-            tool_result(result, style=ERROR)
-            return result
-        return print_tool(path=str(saved), printer=str(args.get("printer") or ""))
+        with whiteboard.using(chat, hand):
+            return _print_board(args)
     if action in ("find", "bring"):
         result = _whiteboard_elsewhere(whiteboard, action, chat, args)
     else:
@@ -4986,6 +4993,54 @@ def whiteboard_tool(**args: Any) -> str:
             result = whiteboard.tool(**{**args, "by": hand or "flash"})
     tool_result(result, style=ERROR if result.startswith("Error") else DIM)
     return result
+
+
+def _print_board(args: dict[str, Any]) -> str:
+    """The board in use, printed: the pages that changed since the copy
+    the user has, or all of it. In the print window on their screen when
+    asked, or when this computer has no printer of its own to send to."""
+
+    from . import boardprint, whiteboard
+
+    try:
+        if str(args.get("printed_at") or "").strip():
+            boardprint.printed_at(boardprint.moment(args["printed_at"]))
+        made = boardprint.sheets(args.get("pages") or "")
+    except whiteboard.BoardError as exc:
+        result = f"Error: {exc}"
+        tool_result(result, style=ERROR)
+        return result
+    which = (boardprint.numbers(made["numbers"])
+             if len(made["numbers"]) < made["count"] else "every page")
+    printer = str(args.get("printer") or "").strip()
+    window = _truthy(args.get("window"))
+    if not window:
+        try:
+            names, default = _printers()
+        except (OSError, subprocess.SubprocessError):
+            names, default = [], ""
+        chosen = os.environ.get("FLASH_PRINTER", "").strip()
+        window = not names or not (printer or default or chosen in names)
+    todo = ("\nTell the user what to do with the paper they have, page by "
+            "page, in a few words:\n" + made["todo"]) if made["todo"] else ""
+    if window:
+        boardprint.ask_window("all" if which == "every page" and not made["todo"]
+                              else made["numbers"])
+        result = (f"Asked their screen to open the print window with {which} "
+                  f"of {made['count']}. Nothing prints until they press Print "
+                  "there, so don't say it has printed.")
+        tool_result(result)
+        return result + todo
+    with tempfile.TemporaryDirectory(prefix="flash-board-") as folder:
+        path = Path(folder) / f"{whiteboard.file_name()}.pdf"
+        path.write_bytes(made["pdf"])
+        result = _print_paper(
+            path, f"Whiteboard: {whiteboard.file_name()}, {which} of {made['count']}",
+            printer)
+    if not result.startswith("Sent to"):
+        return result
+    boardprint.printed(made["token"])
+    return f"{result} That was {which} of {made['count']}.{todo}"
 
 
 SPARK_BOARD_CLOSED = (

@@ -19,7 +19,12 @@ from __future__ import annotations
 
 import contextlib
 import contextvars
+import difflib
 import json
+import re
+import shutil
+import subprocess  # nosec B404
+import tempfile
 import threading
 import time
 import zlib
@@ -34,6 +39,9 @@ MARGIN_X, MARGIN_TOP, MARGIN_BOTTOM = 54.0, 72.0, 64.0
 PAGE_GAP = 40.0
 # How wide notes run on the endless board.
 BOARD_W = 760.0
+# How long each thing Flash writes or draws takes to appear, in seconds,
+# short or long: the screens set the pen's speed from its length.
+PACE = 2.4
 
 # Sizes (cap height, points) and the gaps below each kind of line.
 SIZES = {"title": 30.0, "heading": 19.0, "text": 13.5, "point": 13.5}
@@ -47,7 +55,9 @@ _boards: dict[str, dict] = {}
 _history: dict[str, list[str]] = {}
 _committed: dict[str, str] = {}
 UNDO_DEPTH = 40
-_KEPT = ("items", "cursor", "groups", "title", "paper")
+# "gen" counts the times the user cleared it: a printed copy belongs to
+# the board it was printed from (boardprint.py).
+_KEPT = ("items", "cursor", "groups", "title", "paper", "gen")
 # The chat whose board calls on this thread mean; "" for the shared one.
 _chat: contextvars.ContextVar[str] = contextvars.ContextVar("board_chat", default="")
 
@@ -236,6 +246,8 @@ def boards() -> list[dict]:
 
 
 def _save(remember: bool = True) -> None:
+    from . import boardprint
+
     board = _load()
     key = _chat.get()
     snap = _snapshot(board)
@@ -256,6 +268,16 @@ def _save(remember: bool = True) -> None:
             "chat": _chat.get(), "open": bool(board.get("open")),
             "opened_by": board.get("opened_by", ""),
             "kind": board_kind(_chat.get())}
+    copy = boardprint.updates()
+    if copy is not None:
+        # The sheets of the printed copy that are out of date.
+        news["stale"] = copy["print"]
+    tell(news)
+
+
+def tell(news: dict) -> None:
+    """NEWS to every listener: the screens, through the web server."""
+
     for fn in list(_listeners):
         with contextlib.suppress(Exception):
             fn(news)
@@ -263,7 +285,8 @@ def _save(remember: bool = True) -> None:
 
 def on_change(fn: Callable[[dict], None]) -> None:
     """FN(news) each time a board changes: {"type": "whiteboard", "rev",
-    "chat", "open", "opened_by"}."""
+    "chat", "open", "opened_by", and "stale": the printed sheets it left
+    out of date, when there is a printed copy}."""
 
     if fn not in _listeners:
         _listeners.append(fn)
@@ -276,11 +299,18 @@ def state(since: int = 0) -> dict:
     """The board for a client: everything, or with SINCE only the items
     added after that rev (plus every item's id, so erased ones go)."""
 
+    from . import boardprint
+
     with _lock:
         board = _load()
+        if not since:
+            boardprint.find_copy()
         items = board["items"]
         newer = [i for i in items if int(i.get("rev", 0)) > since] \
             if since else items
+        copy = boardprint.updates()
+        if copy is not None and not (copy["print"] or copy["gone"]):
+            copy = {**copy, "pages": []}
         return {"rev": board["rev"], "chat": _chat.get(), "open": board["open"],
                 "paper": board["paper"], "title": board.get("title", ""),
                 "camera": dict(board["camera"]),
@@ -288,6 +318,7 @@ def state(since: int = 0) -> dict:
                 "pages": pages(), "items": newer,
                 "ids": [i["id"] for i in items], "since": since,
                 "notes": notes_list(), "opened_by": board.get("opened_by", ""),
+                "pace": PACE, "print": copy,
                 "kind": board_kind(_chat.get())}
 
 
@@ -534,15 +565,78 @@ def close_board(by: str = "flash") -> str:
         return "Closed the board. What is on it stays."
 
 
+def _onto_paper() -> None:
+    """What was on the endless board, on the sheet: what runs off its
+    sides is made to fit between the margins, and nothing sits across the
+    edge between two sheets."""
+
+    from . import boardart
+
+    board = _load()
+    items = [i for i in board["items"] if i.get("strokes")]
+    if not items:
+        return
+    x0, y0, x1, _ = bounds(items)
+    if x0 < 20 or x1 > PAGE_W - 20:
+        small = min(1.0, (PAGE_W - 2 * MARGIN_X) / max(1.0, x1 - x0))
+        if small < 1.0:
+            boardart._scale(items, small, x0, y0)
+        boardart._move(items, MARGIN_X - x0, MARGIN_TOP - y0)
+    settle()
+    board["cursor"] = {"x": 0.0, "y": _top_of_page(bounds(items)[3] + 30) - 20}
+
+
+def settle() -> None:
+    """On paper, whatever a change left across the edge between two sheets
+    goes to the top of the next one, with what came after it on its sheet;
+    the next sheet makes room only when it has to."""
+
+    from . import boardart
+
+    board = _load()
+    if not board["paper"]:
+        return
+    step, room = PAGE_H + PAGE_GAP, PAGE_H - MARGIN_TOP - MARGIN_BOTTOM
+    pieces: dict[str, list[dict]] = {}
+    for item in board["items"]:
+        if item.get("strokes"):
+            owner = item.get("in") or item.get("under") or item.get("on") \
+                or item.get("inside")
+            key = item["group"] if item.get("art") and item.get("group") else \
+                owner if owner in pieces else item["id"]
+            pieces.setdefault(key, []).append(item)
+    chunks = list(pieces.values())
+    for page in range(200):
+        top, end = page * step, page * step + PAGE_H - MARGIN_BOTTOM + 34
+        boxes = [(bounds(c), c) for c in chunks]
+        if max(b[3] for b, _ in boxes) <= end:
+            break
+        over = [b for b, _ in boxes if top <= b[1] < top + step and b[3] > end
+                and b[3] - b[1] <= room and b[3] < top + step + MARGIN_TOP]
+        if not over:
+            continue
+        first = min(b[1] for b in over)
+        going = [(b, c) for b, c in boxes if first - 1 <= b[1] < top + step
+                 and b[3] - b[1] <= room]
+        after = [(b, c) for b, c in boxes if b[1] >= top + step]
+        down = top + step + MARGIN_TOP - first
+        low = max(b[3] for b, _ in going) + down + 18
+        high = min((b[1] for b, _ in after), default=low)
+        for b, c in after:
+            if high < low:
+                boardart._move(c, 0, low - high)
+        for b, c in going:
+            boardart._move(c, 0, down)
+        boardart._reroute({i["id"] for _, c in going + after for i in c})
+
+
 def _set_paper(on: bool) -> None:
     board = _load()
     board["paper"] = on
     if not board["items"]:
         board["cursor"] = {"x": 0.0, "y": MARGIN_TOP - 20 if on else 0.0}
-    elif on:
-        bottom = max((y for i in board["items"] for s in i["strokes"]
-                      for _, y in s), default=0.0)
-        board["cursor"] = {"x": 0.0, "y": _top_of_page(bottom + 30) - 20}
+    if on and board["items"]:
+        _onto_paper()
     if on:
         board["camera"] = {"x": PAGE_W / 2, "y": PAGE_H / 2 - 40,
                            "zoom": board["camera"].get("zoom", 1.0)}
@@ -556,6 +650,45 @@ def paper(on: bool = True) -> str:
         _save()
         return ("Paper mode: a letter-size sheet, ready to print."
                 if on else "Back to the endless board.")
+
+
+# How a note that corrects the board begins. The board is changed where it
+# is wrong; a correction is never written on it as one more line.
+_CORRECTS = re.compile(
+    r"^\W*(?:(?:clarification|clarifying|clarified|correction|correcting|corrected|erratum"
+    r"|errata|disregard|scratch that|strike that|i meant|ignore (?:the )?(?:above|previous|last))"
+    r"\b|(?:clarifications?|corrections?)\W*$)", re.I)
+_MAY_CORRECT = re.compile(
+    r"^\W*(?:update|updated|edit|edited|revised|revision|actually|fix|fixed|note|not|instead)"
+    r"\b\s*[:,\-(]", re.I)
+
+
+_SMALL = {"the", "and", "for", "are", "was", "that", "this", "with", "you", "not", "now"}
+
+
+def _check_words(texts: list[str]) -> None:
+    """Refuse writing that corrects the board instead of changing it."""
+
+    lines = [ln for ln in _written(_load()["items"]) if ln[0].get("by") != "you"]
+    if not lines:
+        return
+    for text in texts:
+        sure = _CORRECTS.match(text or "")
+        if not sure and not _MAY_CORRECT.match(text or ""):
+            continue
+        said = {w for w in re_words(" ".join(texts) if sure else text)
+                if len(w) > 2 and w not in _SMALL}
+        near = sorted(lines, key=lambda ln: -len(
+            said & {w for w in re_words(_words(ln)) if len(w) > 2 and w not in _SMALL}))
+        shared = len(said & {w for w in re_words(_words(near[0])) if len(w) > 2 and w not in _SMALL})
+        if not sure and shared < 2:
+            continue
+        closest = "; ".join(f"{ln[0]['id']} {_words(ln)[:70]!r}" for ln in near[:3])
+        raise BoardError(
+            f"Not written: {text[:80]!r} is a correction, and the board is put right in "
+            "place, never with a note about it. change the line that is wrong (id and its "
+            "new text), or erase it (id). Closest on the board: " + closest + ". If the "
+            "user asked for exactly these words, send it again with as_is true.")
 
 
 def write(text: str, color: str = "ink", kind: str = "text", x: Any = None,
@@ -652,6 +785,8 @@ def notes(title: str = "", sections: Any = None, points: Any = None,
     with _lock:
         board = _load()
         board["open"] = True
+        if replace in (None, "", []):
+            replace = _same_notes(title, groups)
         old_title = next((i for i in board["items"] if i.get("kind") == "title"), None)
         if title and not groups and old_title is not None and replace in (None, "", []):
             # Only a title, and the board has one: a new title, in place.
@@ -660,23 +795,29 @@ def notes(title: str = "", sections: Any = None, points: Any = None,
             _save()
             return (f"Changed the title to {handwriting.plain(title)!r} "
                     f"{_where(made)}, where the old one was.")
-        old_box = None
+        old_box, gone = None, []
         if replace not in (None, "", []):
             hit = _targets(replace)
             names = {i.get("group") for i in hit if i.get("group")}
             gone = [i for i in board["items"]
                     if i in hit or (i.get("group") and i.get("group") in names)]
+            old_group = next(iter(names)) if len(names) == 1 else ""
             old_box = bounds(gone)
             for i in gone:
                 board["items"].remove(i)
             first = SIZES["title" if title else "heading" if groups and groups[0][0]
                           else "point"]
             board["cursor"] = {"x": 0.0, "y": old_box[1] - first * 0.25}
+            top = next((i for i in gone if i.get("text")), None)
+            if top is not None and top.get("base") and top["base"][2] == first:
+                # On the very line the old ones began.
+                board["cursor"]["y"] = top["base"][1] - first * 1.25
         elif board["items"]:
             _gap(26)
         made: list[dict] = []
         if title:
-            board["title"] = board.get("title") or handwriting.plain(title)[:80]
+            if old_box is not None or not board.get("title"):
+                board["title"] = handwriting.plain(title)[:80]
             made += _write_lines(str(title).strip(), "title", "ink")
             _gap(16)
         parts: list[list[dict]] = []
@@ -692,7 +833,22 @@ def notes(title: str = "", sections: Any = None, points: Any = None,
             _gap(14)
             parts.append(part)
             made += part
-        group = _group(made)
+        if old_box is not None:
+            from . import boardart
+            top = next((i for i in gone if i.get("text")), None)
+            if top is not None and top.get("base") and made[0].get("base") \
+                    and top.get("kind") == made[0].get("kind"):
+                # Notes that were moved aside are written over where they are.
+                aside = round(top["base"][0] - made[0]["base"][0], 1)
+                if aside:
+                    boardart._move(made, aside, 0)
+            _keep_lines(gone, made)
+        if old_box is not None and old_group:
+            group = old_group
+            for item in made:
+                item["group"] = group
+        else:
+            group = _group(made)
         for n, part in enumerate(parts, 1):
             for item in part:
                 item["part"] = n
@@ -702,6 +858,7 @@ def notes(title: str = "", sections: Any = None, points: Any = None,
             boardart._shift_below(old_box[3] + 1, new_box[3] - old_box[3],
                                   old_box[0], max(old_box[2], new_box[2]),
                                   {i["id"] for i in made})
+            settle()
             board["cursor"] = {"x": 0.0, "y": max(
                 (bounds([i])[3] for i in board["items"] if i.get("strokes")),
                 default=0.0) + 4}
@@ -712,6 +869,96 @@ def notes(title: str = "", sections: Any = None, points: Any = None,
             if part:
                 said.append(f"{group}.{n} {_where(part)}")
         return "; ".join(said) + "."
+
+
+def _same_notes(title: str, groups: list) -> str:
+    """The notes already on the board that these are a newer version of:
+    most of their lines are in them. "" when there are none."""
+
+    fresh = {_plainly(w) for heading, points in groups for w in [heading, *points] if w}
+    found: dict[str, list[str]] = {}
+    for line in _written(_load()["items"]):
+        if line[0].get("part") and line[0].get("group"):
+            found.setdefault(line[0]["group"], []).append(_plainly(_words(line)))
+    for group, lines in reversed(found.items()):
+        if len(lines) > 1 and sum(w in fresh for w in lines) >= 0.75 * len(lines):
+            return group
+    return ""
+
+
+def _plainly(text: str) -> str:
+    return " ".join(re_words(handwriting.plain(text)))
+
+
+def _written(items: list[dict]) -> list[list[dict]]:
+    """The lines of writing in ITEMS, each with the lines it wrapped onto."""
+
+    lines: list[list[dict]] = []
+    for item in items:
+        if not item.get("text"):
+            continue
+        if item.get("cont") and lines:
+            lines[-1].append(item)
+        else:
+            lines.append([item])
+    return lines
+
+
+def _words(line: list[dict]) -> str:
+    text = ""
+    for item in line:
+        text = text[:-1] + item["text"] if text.endswith("-") else \
+            f"{text} {item['text']}".strip()
+    return text
+
+
+def _keep_lines(gone: list[dict], made: list[dict]) -> None:
+    """MADE is GONE written over: a line that says the same keeps its id
+    and its very strokes (moved to its new place if it has one), and a
+    line with new words keeps the id of the one it replaces. So a screen
+    rubs out and writes only what is different."""
+
+    old, new = _written(gone), _written(made)
+    key = lambda line: (line[0].get("kind"), _words(line))  # noqa: E731
+    match = difflib.SequenceMatcher(None, [key(o) for o in old], [key(n) for n in new],
+                                    autojunk=False)
+    rules = {i["under"]: i for i in made if i.get("under")}
+    old_rules = {i["under"]: i for i in gone if i.get("under")}
+    for what, a0, a1, b0, b1 in match.get_opcodes():
+        if what not in ("equal", "replace"):
+            continue
+        for was, now in zip(old[a0:a1], new[b0:b1]):
+            if was[0].get("kind") != now[0].get("kind"):
+                continue
+            same = what == "equal" and len(was) == len(now)
+            for o, n in zip(was, now):
+                rule, old_rule = rules.get(n["id"]), old_rules.get(o["id"])
+                n["id"] = o["id"]
+                stays = same and _keep_strokes(o, n)
+                if rule is not None:
+                    rule["under"] = o["id"]
+                    if old_rule is not None:
+                        rule["id"] = old_rule["id"]
+                        if stays:
+                            rule.update(strokes=old_rule["strokes"], at=old_rule["at"],
+                                        rev=old_rule["rev"])
+
+
+def _keep_strokes(o: dict, n: dict) -> bool:
+    """N, the same words as O, takes O's strokes to where N goes. True
+    when that is where they were, so nothing about it changed."""
+
+    if not o.get("base") or o["base"][2] != n["base"][2] or o.get("color") != n.get("color"):
+        return False
+    dx = round(n["base"][0] - o["base"][0], 1)
+    dy = round(n["base"][1] - o["base"][1], 1)
+    n["at"] = o.get("at", n["at"])
+    if dx or dy:
+        n["strokes"] = [[[round(p[0] + dx, 1), round(p[1] + dy, 1)] for p in st]
+                        for st in o["strokes"]]
+        return False
+    n["strokes"], n["rev"] = o["strokes"], o.get("rev", n["rev"])
+    return True
 
 
 def _group(made: list[dict]) -> str:
@@ -1117,7 +1364,17 @@ def camera(x: Any = None, y: Any = None, zoom: Any = None,
         return f"The view is at {c['x']:.0f}, {c['y']:.0f}, zoom {c['zoom']:.2f}."
 
 
-def erase(item_id: str = "", last: bool = False) -> str:
+def _names(what: Any) -> Any:
+    """"i4, g1.2 and i7" as a list; anything else as it is."""
+
+    if isinstance(what, str):
+        parts = [p for p in re.split(r"\s*(?:,|\band\b)\s*", what.strip()) if p]
+        if len(parts) > 1 and all(re.fullmatch(r"i\d+|g\d+(?:\.\w+)?", p) for p in parts):
+            return parts
+    return what
+
+
+def erase(item_id: Any = "", last: bool = False) -> str:
     with _lock:
         board = _load()
         items = board["items"]
@@ -1128,7 +1385,7 @@ def erase(item_id: str = "", last: bool = False) -> str:
             gone = max(items, key=lambda i: int(str(i["id"])[1:] or 0))
             items.remove(gone)
         else:
-            found = _targets(str(item_id))
+            found = _targets(_names(item_id))
             for item in found:
                 items.remove(item)
             if len(found) > 1:
@@ -1142,10 +1399,17 @@ def erase(item_id: str = "", last: bool = False) -> str:
 def clear(by: str = "flash") -> str:
     with _lock:
         board = _load()
-        keep = {k: board[k] for k in ("rev", "open", "paper")}
+        # Ids go on from where they were, so nothing new is ever taken for
+        # something old by a screen or a printed copy.
+        keep = {k: board[k] for k in ("rev", "open", "paper", "next", "groups",
+                                      "print", "gen") if k in board}
         board.clear()
         board.update(_empty())
         board.update(keep)
+        if by == "you":
+            # A new start: a copy on paper is of the old board. When Flash
+            # clears to write it over, the copy still counts.
+            board["gen"] = int(board.get("gen") or 0) + 1
         board["opened_by"] = by
         if board["paper"]:
             _set_paper(True)
@@ -1202,8 +1466,6 @@ def find_boards(query: str, titles: dict, exclude: str = "",
 
 
 def re_words(text: str) -> list[str]:
-    import re
-
     return re.findall(r"[\w'-]+", text.lower())
 
 
@@ -1265,68 +1527,26 @@ def bring(chat: str) -> str:
 # --- PDF ------------------------------------------------------------------------
 
 
-_INK = {"ink": (0.12, 0.11, 0.10), "clay": (0.64, 0.31, 0.18),
-        "gray": (0.42, 0.40, 0.36), "blue": (0.18, 0.33, 0.62),
-        "green": (0.22, 0.47, 0.30), "red": (0.72, 0.20, 0.18)}
+INK = {"ink": (0.12, 0.11, 0.10), "clay": (0.64, 0.31, 0.18),
+       "gray": (0.42, 0.40, 0.36), "blue": (0.18, 0.33, 0.62),
+       "green": (0.22, 0.47, 0.30), "red": (0.72, 0.20, 0.18)}
 
 
 def pdf() -> bytes:
     """The board as a PDF: each sheet a page in paper mode, or the whole
     board fitted onto letter-size pages otherwise. Strokes stay vectors."""
 
-    with _lock:
-        board = _load()
-        items = [i for i in board["items"] if i.get("strokes")]
-        page_streams: list[str] = []
-        if board["paper"]:
-            step = PAGE_H + PAGE_GAP
-            for page in range(pages()):
-                top = page * step
-                ops = []
-                for item in items:
-                    for stroke in item["strokes"]:
-                        if not any(top <= p[1] <= top + PAGE_H for p in stroke):
-                            continue
-                        ops.append(_path(item, stroke, 0.0, top, 1.0))
-                page_streams.append("\n".join(ops))
-        else:
-            if not items:
-                page_streams.append("")
-            else:
-                xs = [p[0] for i in items for s in i["strokes"] for p in s]
-                ys = [p[1] for i in items for s in i["strokes"] for p in s]
-                left, top = min(xs) - 10, min(ys) - 10
-                w, h = max(xs) - left + 10, max(ys) - top + 10
-                scale = min(1.0, (PAGE_W - 2 * MARGIN_X) / w)
-                room = (PAGE_H - 2 * 54) / scale
-                y = top
-                while y < top + h:
-                    ops = []
-                    for item in items:
-                        for stroke in item["strokes"]:
-                            if not any(y <= p[1] <= y + room for p in stroke):
-                                continue
-                            ops.append(_path(item, stroke, left - MARGIN_X / scale,
-                                             y - 54 / scale, scale))
-                    page_streams.append("\n".join(ops))
-                    y += room
-        return _pdf_document(page_streams, board.get("title") or "Notes")
+    from . import boardprint
+
+    return boardprint.whole_pdf()
 
 
-def _path(item: dict, stroke: list, dx: float, dy: float, scale: float) -> str:
-    r, g, b = _INK.get(item.get("color", "ink"), _INK["ink"])
-    if item.get("a") is not None:
-        # See-through ink on white paper: the colour mixed with the paper.
-        a = float(item["a"])
-        r, g, b = (1 - a + a * r, 1 - a + a * g, 1 - a + a * b)
-    pts = [((p[0] - dx) * scale, PAGE_H - (p[1] - dy) * scale) for p in stroke]
-    move = f"{pts[0][0]:.1f} {pts[0][1]:.1f} m"
-    lines = " ".join(f"{x:.1f} {y:.1f} l" for x, y in pts[1:])
-    return (f"{r:.2f} {g:.2f} {b:.2f} RG {float(item.get('w', 1.5)) * scale:.2f} w "
-            f"{move} {lines} S")
+def pdf_document(streams: list[str], title: str,
+                 size: tuple[float, float] = (PAGE_W, PAGE_H),
+                 keep: bool = False) -> bytes:
+    """A PDF of STREAMS, a page each, all of SIZE. KEEP marks a file the
+    user saves, so it is never taken for a copy that was printed."""
 
-
-def _pdf_document(streams: list[str], title: str) -> bytes:
     objects: list[bytes] = []
 
     def obj(body: bytes) -> int:
@@ -1342,12 +1562,13 @@ def _pdf_document(streams: list[str], title: str) -> bytes:
                       + data + b"\nendstream")
         kids.append(obj(b"<< /Type /Page /Parent %d 0 R /MediaBox [0 0 %d %d] "
                         b"/Contents %d 0 R /Resources << >> >>"
-                        % (pages_ref, PAGE_W, PAGE_H, content)))
+                        % (pages_ref, size[0], size[1], content)))
     objects[catalog - 1] = b"<< /Type /Catalog /Pages %d 0 R >>" % pages_ref
     objects[pages_ref - 1] = (b"<< /Type /Pages /Kids [" + b" ".join(
         b"%d 0 R" % k for k in kids) + b"] /Count %d >>" % len(kids))
     safe = handwriting.plain(title).replace("\\", "").replace("(", "").replace(")", "")
-    info = obj(b"<< /Title (" + safe.encode("latin-1") + b") /Producer (Flash) >>")
+    info = obj(b"<< /Title (" + safe.encode("latin-1") + b") /Producer (Flash)"
+               + (b" /Creator (Flash whiteboard)" if keep else b"") + b" >>")
     out = bytearray(b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n")
     offsets = []
     for n, body in enumerate(objects, 1):
@@ -1362,19 +1583,57 @@ def _pdf_document(streams: list[str], title: str) -> bytes:
     return bytes(out)
 
 
-def save_pdf() -> Path:
-    """The board's PDF written under ~/Documents/Flash (or home), where a
-    person finds it and printing may read it."""
+def file_name() -> str:
+    """The board's title as a file name, with no ending."""
+
+    name = handwriting.plain(_load().get("title") or "Notes").strip() or "Notes"
+    return "".join(ch for ch in name if ch.isalnum() or ch in " -_")[:60].strip() or "Notes"
+
+
+def _keep_folder() -> Path:
+    """~/Documents/Flash (or ~/Flash), where a person finds a saved board."""
 
     home = Path.home()
-    folder = home / "Documents" / "Flash"
-    if not (home / "Documents").is_dir():
-        folder = home / "Flash"
+    folder = home / "Documents" / "Flash" if (home / "Documents").is_dir() \
+        else home / "Flash"
     folder.mkdir(parents=True, exist_ok=True)
-    name = handwriting.plain(_load().get("title") or "Notes").strip() or "Notes"
-    name = "".join(ch for ch in name if ch.isalnum() or ch in " -_")[:60].strip() or "Notes"
-    target = folder / f"{name}.pdf"
+    return folder
+
+
+def save_pdf() -> Path:
+    """The board's PDF, saved for the user to keep."""
+
+    target = _keep_folder() / f"{file_name()}.pdf"
     target.write_bytes(pdf())
+    return target
+
+
+def save_png() -> Path:
+    """The whole board as one picture, saved for the user to keep. The
+    computer turns the board's PDF into it (pdftoppm, or sips on a Mac)."""
+
+    from . import boardprint
+
+    data = boardprint.one_page_pdf()
+    target = _keep_folder() / f"{file_name()}.png"
+    with tempfile.TemporaryDirectory() as folder:
+        page = Path(folder) / "board.pdf"
+        page.write_bytes(data)
+        if shutil.which("pdftoppm"):
+            command = ["pdftoppm", "-png", "-singlefile", "-r", "144", str(page),
+                       str(Path(folder) / "board")]
+        elif shutil.which("sips"):
+            command = ["sips", "-s", "format", "png", "-s", "dpiWidth", "144", "-s",
+                       "dpiHeight", "144", str(page), "--out", str(Path(folder) / "board.png")]
+        else:
+            raise BoardError("This computer can't make the picture itself. The user can: "
+                             "Save, then Picture (PNG), at the top of the board.")
+        try:
+            subprocess.run(command, capture_output=True, timeout=60, check=True)  # nosec B603
+            made = (Path(folder) / "board.png").read_bytes()
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise BoardError(f"Could not make the picture: {exc}") from None
+        target.write_bytes(made)
     return target
 
 
@@ -1408,9 +1667,12 @@ SCHEMA = {
             "shape), points to draw a line or arrow again, inside to move "
             "something into a shape, near, dx/dy, x/y, scale, color, width "
             "to move or restyle; notes with replace to rewrite a set of "
-            "notes, erase to remove, tidy to pull apart what overlaps, undo "
-            "to take back the last change. Never erase and write again to "
-            "change something; change it. Never guess coordinates: name "
+            "notes (the lines that stay are left alone), erase to remove (one "
+            "id or several), tidy to pull apart what overlaps, undo to take "
+            "back the last change. Never erase and write again to change "
+            "something; change it. When something on the board is wrong or "
+            "out of date, put it right there: never write a clarification, "
+            "correction or update as text on the board. Never guess coordinates: name "
             "things by id (i4), group (g1), part (g1.2 or g1.window), a "
             "part's name, 'title', 'last', 'all' or words on the board.\n\n"
             "Every result gives ids, boxes [left,top to right,bottom] and "
@@ -1419,7 +1681,16 @@ SCHEMA = {
             "what the results show is there.\n\n"
             "Other chats' boards: for 'bring over the board from our chat "
             "about X', find with X, then bring with the chat id; if more than "
-            "one fits, ask which (by chat title). Bringing copies it."
+            "one fits, ask which (by chat title). Bringing copies it.\n\n"
+            "Paper: print prints the board (they say yes first), or with "
+            "window true opens the print window on their screen. The board "
+            "remembers each print. When it changes after that, print again "
+            "prints only the pages that changed, and the result says what to "
+            "change on the paper they have: tell them, page by page, in a "
+            "few words. A result that says their printed copy is out of date "
+            "means do that once you have finished changing the board. If a "
+            "board was printed before prints were remembered, ask when they "
+            "printed it and give printed_at. pdf and png save a file."
         ),
         "parameters": {
             "type": "object",
@@ -1428,7 +1699,7 @@ SCHEMA = {
                            "enum": ["read", "notes", "diagram", "graph", "sketch",
                                     "draw", "write", "change", "replace", "erase", "tidy",
                                     "undo", "open", "close", "camera", "clear",
-                                    "paper", "pdf", "print", "find", "bring"]},
+                                    "paper", "pdf", "png", "print", "find", "bring"]},
                 "kind": {"type": "string",
                          "description": "diagram: flowchart, mind, tree, timeline "
                                         "or boxes; graph: line, bar, pie, "
@@ -1570,13 +1841,30 @@ SCHEMA = {
                          "description": "camera: 1 is actual size."},
                 "id": {"type": "string",
                        "description": "change, erase, tidy: which item, group or "
-                                      "part (i4, g1, g1.2, 'title', or words)."},
+                                      "part (i4, g1, g1.2, 'title', or words); "
+                                      "erase takes several: 'i4, i7'."},
                 "on": {"type": "boolean",
                        "description": "paper: on for a sheet, off for the board; "
                                       "open: start on paper."},
                 "printer": {"type": "string",
                             "description": "print: which printer; the "
                                            "default if left out."},
+                "pages": {"type": "string",
+                          "description": "print: 'changed' (what differs from "
+                                         "the copy they have, the default when "
+                                         "there is one out of date), 'all', or "
+                                         "numbers like '2,4'."},
+                "window": {"type": "boolean",
+                           "description": "print: open the print window on "
+                                          "their screen instead of printing."},
+                "printed_at": {"type": "string",
+                               "description": "print: when they printed the "
+                                              "copy they have, for a board "
+                                              "with no print on record, like "
+                                              "'2026-03-04 21:40' or '9:40 PM'."},
+                "as_is": {"type": "boolean",
+                          "description": "write, notes: the user asked for "
+                                         "exactly these words."},
             },
             "required": ["action"],
         },
@@ -1584,9 +1872,60 @@ SCHEMA = {
 }
 
 
+def _all_words(value: Any) -> list[str]:
+    """Every piece of writing in VALUE, however notes were given."""
+
+    if isinstance(value, dict):
+        return [w for v in value.values() for w in _all_words(v)]
+    if isinstance(value, (list, tuple)):
+        return [w for v in value for w in _all_words(v)]
+    return [str(value)] if value else []
+
+
+def _there_already(args: dict) -> str:
+    """What to say when the very words to write are on the board."""
+
+    text = _plainly(str(args.get("text") or ""))
+    if len(text) < 12 or args.get("inside") or args.get("x") not in (None, ""):
+        return ""
+    for line in _written(_load()["items"]):
+        if _plainly(_words(line)) == text:
+            return (f"That is on the board already, as {line[0]['id']} {_where(line)}: "
+                    "not written twice.")
+    return ""
+
+
+_CHANGES = ("notes", "write", "draw", "diagram", "graph", "sketch", "change", "edit",
+            "move", "replace", "tidy", "undo", "erase", "clear", "bring")
+
+
+def _paper_note() -> str:
+    """For Flash, after a change: the printed copy the user has, and what
+    is out of date on it."""
+
+    from . import boardprint
+
+    up = boardprint.updates()
+    if up is None or not (up["print"] or up["gone"]):
+        return ""
+    return (f"\nThe user has this board on paper, printed {boardprint.when(up['at'])}, and "
+            f"it is out of date now: {up['say']} Once you are done changing the board, print "
+            "the pages that changed (action print, pages 'changed') and tell them what to "
+            "change on paper.")
+
+
 def tool(**args: Any) -> str:
     """What the whiteboard tool does with ARGS, in words for the model.
     print is left to tools.py, which asks the user first."""
+
+    said = _tool(args)
+    action = str(args.get("action") or "read").strip().lower()
+    if action in _CHANGES + ("read",) and not said.startswith("Error"):
+        said += _paper_note()
+    return said
+
+
+def _tool(args: dict) -> str:
 
     action = str(args.get("action") or "read").strip().lower()
     by = str(args.get("by") or "flash")
@@ -1602,9 +1941,16 @@ def tool(**args: Any) -> str:
             pts = args.get("points")
             if pts and all(isinstance(p, (list, tuple)) for p in pts):
                 pts = None
+            if not args.get("as_is"):
+                _check_words(_all_words([args.get("title"), pts, args.get("sections")]))
             return notes(str(args.get("title") or ""), args.get("sections"), pts,
                          replace=args.get("replace"))
         if action == "write":
+            if not args.get("as_is"):
+                _check_words([str(args.get("text") or "")])
+                again = _there_already(args)
+                if again:
+                    return again
             return write(str(args.get("text") or ""),
                          str(args.get("color") or "ink"), x=args.get("x"),
                          y=args.get("y"), inside=args.get("inside"),
@@ -1661,7 +2007,8 @@ def tool(**args: Any) -> str:
             return camera(args.get("x"), args.get("y"), args.get("zoom"),
                           str(args.get("to") or ""))
         if action == "erase":
-            return erase(str(args.get("id") or ""), last=not args.get("id"))
+            what = args.get("id") or args.get("around")
+            return erase(what or "", last=not what)
         if action == "clear":
             return clear()
         if action == "paper":
@@ -1669,6 +2016,8 @@ def tool(**args: Any) -> str:
             return paper(True if on is None else bool(on))
         if action == "pdf":
             return f"Saved the board as a PDF: {save_pdf()}"
+        if action == "png":
+            return f"Saved the board as a picture: {save_png()}"
         if action == "read":
             return read()
         raise BoardError(f"No whiteboard action {action!r}.")

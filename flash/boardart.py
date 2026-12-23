@@ -12,6 +12,7 @@ from __future__ import annotations
 import ast
 import math
 import random
+import zlib
 from typing import Any, Optional
 
 from . import handwriting
@@ -57,7 +58,8 @@ class Art:
 
 
 def _seed(*parts: Any) -> int:
-    return abs(hash(tuple(str(p) for p in parts))) % 1_000_003
+    # Not hash(): that differs from run to run, and a drawing must not.
+    return zlib.crc32("\x1f".join(str(p) for p in parts).encode("utf-8")) % 1_000_003
 
 
 def _line(points: list, seed: int, shake: float = 1.0) -> list:
@@ -1391,7 +1393,7 @@ def _rewrite(item: dict, text: str) -> list[dict]:
     made = [item]
     at = items.index(item)
     for n, ln in enumerate(lines[1:], 1):
-        yy = y + n * size * 1.25 + size * 0.55
+        yy = y + n * size * 1.8
         st, _ = handwriting.write(ln, x, yy, size, wb._seed(ln))
         extra = wb._add(item.get("kind", "text"), st, text=ln,
                         color=item.get("color", "ink"), pen=item.get("w", 1.4))
@@ -1405,7 +1407,9 @@ def _rewrite(item: dict, text: str) -> list[dict]:
                 extra[key] = item[key]
         made.append(extra)
     new = wb.bounds(made)
-    _shift_below(old_all[3] + 1, new[3] - old_all[3], old_all[0], max(old_all[2], new[2]),
+    # By whole lines, so a line that takes as many as before moves nothing.
+    _shift_below(old_all[3] + 1, (len(made) - 1 - len(gone)) * size * 1.8,
+                 old_all[0], max(old_all[2], new[2]),
                  _ids(made) | {i["id"] for i in items if i.get("under") == item["id"]})
     for under in items:
         if under.get("under") == item["id"]:
@@ -1623,6 +1627,7 @@ def change(what: Any, text: Any = None, color: Any = None, width: Any = None,
             raise wb.BoardError("Say what to change: text, points, color, width, "
                                 "scale, or where to move it (dx/dy, x/y, near or "
                                 "inside).")
+        wb.settle()
         wb._save()
         clash = [p for p in overlaps() if p[0] in moved or p[1] in moved]
         out = "Changed " + ", ".join(str(i["id"]) for i in found[:6]) + ": " + "; ".join(said)

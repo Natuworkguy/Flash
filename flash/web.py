@@ -33,6 +33,7 @@ import shutil
 import socket
 import subprocess  # nosec B404
 import sys
+import tempfile
 import threading
 import time
 import urllib.error
@@ -8362,8 +8363,8 @@ def _last_reply(log: list) -> Optional[int]:
     return None
 
 
-def _whiteboard_act(whiteboard, printers, base64, arg: str, body: dict,
-                    since: int) -> dict:
+def _whiteboard_act(whiteboard, boardprint, printers, arg: str,
+                    body: dict, since: int) -> dict:
     """One whiteboard command, on the board using() has set."""
 
     if arg in ("", "state"):
@@ -8394,12 +8395,37 @@ def _whiteboard_act(whiteboard, printers, base64, arg: str, body: dict,
         title = whiteboard.state().get("title") or "Notes"
         return {"name": f"{title}.pdf",
                 "pdf": base64.b64encode(whiteboard.pdf()).decode()}
+    elif arg == "sheets":
+        # The sheets for a print window: what changed since the last
+        # print, or body "pages" (all, changed, "2,3"). The screen says
+        # "printed" with the token once they are on paper.
+        made = boardprint.sheets(body.get("pages") or "")
+        return {**{k: v for k, v in made.items() if k not in ("pdf", "svg")},
+                **({"svg": made["svg"]} if body.get("as") == "svg" else
+                   {"pdf": base64.b64encode(made["pdf"]).decode()})}
+    elif arg == "printed":
+        boardprint.printed(str(body.get("token") or ""))
+    elif arg == "not-printed":
+        boardprint.not_printed(str(body.get("token") or ""))
+    elif arg == "copies":
+        # When an older board could have been printed: its writing,
+        # sitting by sitting.
+        return {"sittings": boardprint.sittings()}
+    elif arg == "had":
+        boardprint.printed_at(float(body.get("at") or 0))
+    elif arg == "no-copy":
+        boardprint.forget()
     elif arg == "print":
         # Pressed Print on the page: the user's own ask, so no
         # second question.
-        used = printers.print_file(str(whiteboard.save_pdf()),
-                                   str(body.get("printer") or ""))
-        return {"printed": used}
+        made = boardprint.sheets(body.get("pages") or "")
+        with tempfile.TemporaryDirectory(prefix="flash-board-") as folder:
+            path = Path(folder) / f"{whiteboard.file_name()}.pdf"
+            path.write_bytes(made["pdf"])
+            used = printers.print_file(str(path), str(body.get("printer") or ""))
+        boardprint.printed(made["token"])
+        return {"printed": used, "numbers": made["numbers"],
+                "count": made["count"], "todo": made["todo"]}
     else:
         raise ValueError(f"No whiteboard action {arg!r}.")
     return whiteboard.state(since)
@@ -8672,12 +8698,12 @@ def command(session: Session, body: dict, browser: str = "") -> dict:
     if name == "whiteboard":
         # The board of body "chat" (none: the shared one). arg: "" for
         # the board (body "since": a rev, for only what is new), or open,
-        # close, clear, paper, pen, erase, camera, pdf, print; "boards"
-        # lists the chats that have one. The user's own acts, from the
+        # close, clear, paper, pen, erase, camera, pdf, print, and for a
+        # print window sheets, printed, not-printed; copies, had and
+        # no-copy say which copy on paper the user has; "boards" lists
+        # the chats that have one. The user's own acts, from the
         # page or the phone.
-        import base64
-
-        from . import printers, whiteboard
+        from . import boardprint, printers, whiteboard
 
         since = int(body.get("since") or 0)
         if arg == "boards":
@@ -8689,8 +8715,8 @@ def command(session: Session, body: dict, browser: str = "") -> dict:
                                  "with it. Call it first.")
         try:
             with whiteboard.using(chat_id):
-                return _whiteboard_act(whiteboard, printers, base64, arg,
-                                       body, since)
+                return _whiteboard_act(whiteboard, boardprint, printers,
+                                       arg, body, since)
         except (whiteboard.BoardError, printers.PrinterError) as exc:
             raise ValueError(str(exc)) from None
 

@@ -5614,7 +5614,23 @@ html.mac-app:not(.mac-full) :is(#call-elsewhere, #public-banner, .sc-wrap.mini .
 #board .board-name { display: flex; flex-direction: column; gap: 4px; }
 #board .board-title { font-family: var(--serif); font-weight: 400; font-size: 22px; color: var(--text); }
 #board .board-said { color: var(--text-3); font-size: 12px; }
-#board .board-tools { display: flex; flex-wrap: wrap; gap: 8px; }
+/* The buttons sit at the right, in three sets: drawing, the page, and the board's own place on the screen. */
+#board .board-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin-left: auto; }
+#board .board-set { display: flex; align-items: center; gap: 6px; }
+#board .board-tools .icon-btn[aria-pressed="true"] { background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--accent); }
+#board .board-tools .btn.with-icon svg { flex: none; }
+/* What the printed copy needs, or that one was just printed: a row under the buttons, its list behind a press. */
+#board .board-note { display: flex; flex-direction: column; gap: 12px; padding: 12px 24px; border-bottom: 1px solid var(--border); background: var(--surface); font-size: 13.5px; }
+#board .board-note[hidden], #board .board-fixes[hidden] { display: none; }
+#board .board-note-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; }
+#board .board-note-row > svg { width: 16px; height: 16px; flex: none; color: var(--accent); }
+#board .board-note-say { color: var(--text); margin-right: 8px; }
+#board .board-fixes { display: flex; flex-direction: column; gap: 14px; max-height: 34vh; overflow-y: auto; padding: 2px 0 6px 28px; }
+#board .board-fix b { display: block; margin-bottom: 6px; font-weight: 600; color: var(--text); }
+#board .board-fix ul { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 5px; color: var(--text-2); }
+#board .board-fix p { margin: 0; color: var(--text-2); }
+body.board-up .menu { z-index: 90; }
+.print-frame { position: fixed; right: 0; bottom: 0; width: 0; height: 0; border: 0; visibility: hidden; }
 /* In the Mac app the board covers the whole window, title bar included: its top row starts right of the window's
    buttons, its name on the buttons' line, and the row moves the window like a title bar. */
 html.mac-app:not(.mac-full) #board .board-top { min-height: calc(var(--title-bar) * var(--mu)); padding: calc(10px * var(--mu)) 24px calc(14px * var(--mu)) calc(var(--lights-end) * var(--mu)); }
@@ -5916,6 +5932,9 @@ const ICON = {
   scroll: '<path d="M8 21h12a2 2 0 0 0 2-2v-2H10v2a2 2 0 1 1-4 0V5a2 2 0 1 0-4 0v3h4"/><path d="M19 17V5a2 2 0 0 0-2-2H4"/><path d="M14 8h-4M14 12h-4"/>',
   mail: '<rect x="2" y="4" width="20" height="16" rx="2"/><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/>',
   retry: '<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/>',
+  undo: '<path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>',
+  printer: '<path d="M7 8V3h10v5"/><rect x="3" y="8" width="18" height="9" rx="2"/><path d="M7 14h10v7H7z"/>',
+  fit: '<path d="M4 9V6a2 2 0 0 1 2-2h3M15 4h3a2 2 0 0 1 2 2v3M20 15v3a2 2 0 0 1-2 2h-3M9 20H6a2 2 0 0 1-2-2v-3"/>',
   edit: '<path d="M17 3a2.8 2.8 0 0 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/>',
   fork: '<circle cx="6" cy="5" r="2"/><circle cx="18" cy="5" r="2"/><circle cx="12" cy="19" r="2"/><path d="M6 7v1.5A3.5 3.5 0 0 0 9.5 12h5A3.5 3.5 0 0 0 18 8.5V7M12 12v5"/>',
   pin: '<path d="M12 17v5"/><path d="M9 4h6l-1 6.5 3.5 3.5V17h-11v-3l3.5-3.5Z"/>',
@@ -27958,6 +27977,7 @@ function apply(event) {
   if (event.type === "now-playing") { onNowPlaying(event); return; }
   if (event.type === "clock") { clockRefresh(); return; }
   if (event.type === "whiteboard") { boardEvent(event); return; }
+  if (event.type === "whiteboard-print") { boardPrintAsked(event); return; }
   if (event.type === "server-stopping") { setTimeout(serverStopped, 500); return; }
   if (event.type === "calendar") { const box = document.querySelector(".cal-box"); if (box) drawCalendarSettings(box); toast("Google Calendar is connected"); return; }
   // Flash ended the spoken conversation: voice mode goes off once its
@@ -35873,9 +35893,10 @@ input.focus();
 
 // The whiteboard: Flash's handwriting and your drawing, on an endless sheet
 // or on letter-size paper. Strokes come as points and are drawn at pen
-// speed, so notes look written, not typed. Drag to move, scroll to zoom,
+// speed, so notes look written, not typed: each thing Flash writes takes
+// the same time, short or long. Drag to move, scroll to zoom,
 // Draw to use the pen.
-const board = { chat: "", chats: new Set(), listed: false, el: null, canvas: null, rev: 0, items: [], open: false, paper: false, pages: 1, page: { w: 612, h: 792, gap: 40 }, cam: { x: 380, y: 300, zoom: 1 }, goal: null, pen: false, color: "ink", stroke: null, raf: 0, last: 0, title: "", drag: null, kind: "", side: pref("board-side", "") === "1" };
+const board = { chat: "", chats: new Set(), stale: new Map(), listed: false, el: null, canvas: null, rev: 0, items: [], open: false, paper: false, pages: 1, page: { w: 612, h: 792, gap: 40 }, cam: { x: 380, y: 300, zoom: 1 }, goal: null, pen: false, color: "ink", stroke: null, raf: 0, last: 0, title: "", drag: null, kind: "", side: pref("board-side", "") === "1" };
 
 // Whether a board is on screen. Safe to ask before the board is set up.
 function boardUp() {
@@ -35887,6 +35908,7 @@ function boardUp() {
 function boardUpChanged() {
   const up = boardUp();
   document.body.classList.toggle("board-side-open", up && board.side);
+  document.body.classList.toggle("board-up", up);
   if (sparkCall.on) setCallFloat(up);
   tcBoardButton();
   callBoardButton();
@@ -35929,8 +35951,9 @@ function boardSide(on) {
   if (!board.el) return;
   board.el.classList.toggle("side", board.side);
   const b = board.el.querySelector("[data-b-side]");
-  b.textContent = board.side ? "Full screen" : "Side";
+  b.innerHTML = icon(board.side ? "expand" : "panel");
   b.dataset.tip = board.side ? "Fill the window" : "Dock it at the side, beside the chat";
+  b.setAttribute("aria-label", b.dataset.tip);
   b.setAttribute("aria-pressed", String(board.side));
   boardUpChanged();
   boardDraw();
@@ -35975,7 +35998,8 @@ function boardResizable(box) {
   };
 }
 const BOARD_INK = { ink: "--text", clay: "--accent", gray: "--text-3", blue: "#2f5d9e", green: "#3a7a4d", red: "#b8382e" };
-const BOARD_SPEED = 520; // points of stroke a second, at actual size
+// Until the server says: how long each thing takes to write, in seconds.
+const BOARD_PACE = 2.4;
 
 function boardColor(name) {
   const v = BOARD_INK[name] || BOARD_INK.ink;
@@ -35990,7 +36014,9 @@ function boardLength(item) {
 
 function boardBuild() {
   if (board.el) return board.el;
-  const box = el("div", "", `<div class="board-top"><span class="board-name"><b class="board-title">Board</b><small class="board-said">Flash writes here as you talk</small></span><span class="board-tools"><button type="button" class="btn small" data-b-pen aria-pressed="false">Draw</button><button type="button" class="btn small" data-b-undo>Undo</button><button type="button" class="btn small" data-b-paper aria-pressed="false">Paper</button><button type="button" class="btn small" data-b-fit>Fit</button><button type="button" class="btn small" data-b-pdf>Save PDF</button><button type="button" class="btn small" data-b-print>Print</button><button type="button" class="btn small" data-b-clear>Clear</button><button type="button" class="btn small" data-b-side aria-pressed="false">Side</button><button type="button" class="btn small primary" data-b-close>Close</button></span></div><canvas class="board-canvas" aria-label="The whiteboard"></canvas><div class="board-resize" role="separator" aria-orientation="vertical" aria-label="Resize the board" tabindex="0" data-tip="Drag to resize, double-click to reset"></div>`);
+  const tool = (name, ic, tip, more = "") => `<button type="button" class="icon-btn" data-b-${name} data-tip="${tip}" aria-label="${tip}"${more}>${icon(ic)}</button>`;
+  const pressed = ' aria-pressed="false"';
+  const box = el("div", "", `<div class="board-top"><span class="board-name"><b class="board-title">Board</b><small class="board-said">Flash writes here as you talk</small></span><span class="board-tools" role="toolbar" aria-label="Board tools"><span class="board-set">${tool("pen", "edit", "Draw", pressed)}${tool("undo", "undo", "Undo")}${tool("paper", "file", "Paper sheets", pressed)}${tool("fit", "fit", "See all of it")}</span><span class="board-set"><button type="button" class="btn small with-icon" data-b-save aria-haspopup="true">${icon("download")}<span>Save</span></button><button type="button" class="btn small with-icon" data-b-print>${icon("printer")}<span>Print</span></button></span><span class="board-set">${tool("more", "more", "More", ' aria-haspopup="true"')}${tool("side", "panel", "Dock it at the side", pressed)}${tool("close", "x", "Close")}</span></span></div><div class="board-note" hidden aria-live="polite"><div class="board-note-row"></div><div class="board-fixes" hidden></div></div><canvas class="board-canvas" aria-label="The whiteboard"></canvas><div class="board-resize" role="separator" aria-orientation="vertical" aria-label="Resize the board" tabindex="0" data-tip="Drag to resize, double-click to reset"></div>`);
   box.id = "board";
   box.hidden = true;
   box.setAttribute("role", "dialog");
@@ -36003,15 +36029,23 @@ function boardBuild() {
   box.querySelector("[data-b-undo]").onclick = () => boardAct("undo").catch(() => {});
   box.querySelector("[data-b-paper]").onclick = () => boardAct("paper", { on: !board.paper }).catch(() => {});
   box.querySelector("[data-b-fit]").onclick = () => boardAct("camera", { to: "fit" }).catch(() => {});
-  const clear = box.querySelector("[data-b-clear]");
-  clear.onclick = async () => { if (await confirmPop(clear, { title: "Clear the board?", text: "Everything on it goes, Flash's and yours.", yes: "Clear" })) boardAct("clear").catch(() => {}); };
   box.querySelector("[data-b-close]").onclick = () => boardClose(true);
   box.querySelector("[data-b-side]").onclick = () => boardSide(!board.side);
   boardResizable(box);
-  box.querySelector("[data-b-pdf]").onclick = boardPdf;
-  box.querySelector("[data-b-print]").onclick = async () => {
-    try { const r = await command("whiteboard", "print", board.chat); toast(`Sent to ${r.printed}`); } catch (error) { showFailure(error); }
-  };
+  const save = box.querySelector("[data-b-save]"), print = box.querySelector("[data-b-print]"), more = box.querySelector("[data-b-more]");
+  save.onclick = () => openMenu(save, [
+    { html: `${icon("image")}<span class="label">Picture (PNG)</span>`, act: boardPng },
+    { html: `${icon("file")}<span class="label">PDF</span>`, act: boardPdf },
+  ], (row) => row.act());
+  print.onclick = () => (boardStale() ? openMenu(print, [
+    { html: `${icon("printer")}<span class="label">What changed</span><span class="desc">${esc(boardPages(board.print.print))}</span>`, act: () => boardPrint("changed") },
+    { html: `${icon("file")}<span class="label">The whole board</span>`, act: () => boardPrint("all") },
+  ], (row) => row.act()) : boardPrint("all"));
+  more.onclick = () => openMenu(more, [
+    ...(board.print ? [{ html: `${icon("printer")}<span class="label">I don't have the printed copy</span>`, act: () => boardAct("no-copy").catch(() => {}) }]
+      : [{ html: `${icon("printer")}<span class="label">I printed this before</span>`, act: () => boardHad(more) }]),
+    { html: `${icon("trash")}<span class="label">Clear the board</span>`, cls: "danger", act: async () => { if (await confirmPop(more, { title: "Clear the board?", text: "Everything on it goes, Flash's and yours.", yes: "Clear" })) boardAct("clear").catch(() => {}); } },
+  ], (row) => row.act());
   const c = board.canvas;
   c.addEventListener("pointerdown", (e) => {
     c.setPointerCapture(e.pointerId);
@@ -36047,7 +36081,7 @@ function boardBuild() {
     board.goal = null;
     boardDraw();
   }, { passive: false });
-  box.addEventListener("keydown", (e) => { if (e.key === "Escape") boardClose(true); });
+  box.addEventListener("keydown", (e) => { if (e.key !== "Escape") return; if (menuEl) closeMenu(); else boardClose(true); });
   new ResizeObserver(() => boardDraw()).observe(c);
   boardSide(board.side);
   return box;
@@ -36064,36 +36098,233 @@ async function boardAct(action, extra = {}) {
   catch (error) { showFailure(error); throw error; }
 }
 
+function boardSaveAs(blob, name) {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+}
+
 async function boardPdf() {
   try {
     const r = await command("whiteboard", "pdf", board.chat);
-    const bytes = Uint8Array.from(atob(r.pdf), (ch) => ch.charCodeAt(0));
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(new Blob([bytes], { type: "application/pdf" }));
-    a.download = r.name || "Notes.pdf";
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+    boardSaveAs(new Blob([Uint8Array.from(atob(r.pdf), (ch) => ch.charCodeAt(0))], { type: "application/pdf" }), r.name || "Notes.pdf");
   } catch (error) { showFailure(error); }
+}
+
+// The whole board as a picture, on white in the pens' own colours,
+// whatever the theme: twice its size, less when it is very big. Paper
+// comes out as its sheets, one under another.
+const BOARD_PRINT_INK = { ink: "#1f1c1a", clay: "#a34f2e", gray: "#6b665c", blue: "#2e549e", green: "#38784d", red: "#b8332e" };
+function boardPicture() {
+  const items = board.items.filter((i) => i.strokes && i.strokes.length);
+  if (!items.length) return null;
+  const p = board.page, step = p.h + p.gap;
+  let x0, y0, w, h;
+  if (board.paper) [x0, y0, w, h] = [0, 0, p.w, board.pages * p.h];
+  else {
+    const boxes = items.map(boardBounds);
+    x0 = Math.min(...boxes.map((b) => b[0])) - 40; y0 = Math.min(...boxes.map((b) => b[1])) - 40;
+    w = Math.max(...boxes.map((b) => b[2])) + 40 - x0; h = Math.max(...boxes.map((b) => b[3])) + 40 - y0;
+  }
+  const z = Math.min(2, 12000 / Math.max(w, h), Math.sqrt(60e6 / (w * h)));
+  const c = document.createElement("canvas");
+  c.width = Math.max(1, Math.round(w * z)); c.height = Math.max(1, Math.round(h * z));
+  const g = c.getContext("2d");
+  g.fillStyle = "#fff";
+  g.fillRect(0, 0, c.width, c.height);
+  g.lineCap = g.lineJoin = "round";
+  const sheets = board.paper ? board.pages : 1;
+  for (let n = 0; n < sheets; n++) {
+    g.save();
+    if (board.paper) { g.beginPath(); g.rect(0, n * p.h * z, c.width, p.h * z); g.clip(); }
+    g.scale(z, z);
+    g.translate(-x0, board.paper ? n * p.h - n * step : -y0);
+    for (const item of items) {
+      g.strokeStyle = BOARD_PRINT_INK[item.color] || BOARD_PRINT_INK.ink;
+      g.lineWidth = item.w || 1.6;
+      g.globalAlpha = item.a ?? 1;
+      for (const st of item.strokes) {
+        g.beginPath();
+        st.forEach(([x, y], k) => (k ? g.lineTo(x, y) : g.moveTo(x, y)));
+        g.stroke();
+      }
+    }
+    g.restore();
+  }
+  return c;
+}
+
+function boardPng() {
+  const c = boardPicture();
+  if (!c) { toast("The board is empty"); return; }
+  c.toBlob((blob) => {
+    if (!blob) { toast("The picture could not be made"); return; }
+    const name = (board.title || "Notes").replace(/[^\p{L}\p{N} _-]/gu, "").trim() || "Notes";
+    boardSaveAs(blob, `${name}.png`);
+  }, "image/png");
+}
+
+// Paper: the system's print window with the board's sheets in it, and
+// what the copy already on paper needs once the board has changed since.
+
+const boardPages = (list) => (list.length === 1 ? `page ${list[0]}` : `pages ${list.slice(0, -1).join(", ")} and ${list[list.length - 1]}`);
+const boardStale = () => !!(board.print && board.print.print && board.print.print.length);
+
+let boardPrinting = null;   // {token, chat, say, sure} while a print window is open; sure: it will say if it printed
+
+async function boardPrint(pages = "") {
+  const chat = board.chat;
+  const app = window.webkit && window.webkit.messageHandlers;
+  try {
+    if (app && app.flashWindow && !app.flashPrint) {
+      // Flash's app from before it had a print window: straight to the printer.
+      const r = await command("whiteboard", "print", chat, { pages });
+      toast(`Sent to ${r.printed}`);
+      return;
+    }
+    const native = !!(app && app.flashPrint);
+    const r = await command("whiteboard", "sheets", chat, { pages, as: native ? "pdf" : "svg" });
+    boardPrinting = { token: r.token, chat, say: r.after || "", sure: native };
+    if (native) app.flashPrint.postMessage({ id: r.token, name: r.name, pdf: r.pdf });
+    else boardPrintFrame(r);
+  } catch (error) { showFailure(error); }
+}
+
+// A browser prints a page of its own: the sheets, a letter page each, in
+// a frame nobody sees. It can't say whether they printed or Cancel was
+// pressed, so the board takes it that they did, with a way to say no.
+function boardPrintFrame(r) {
+  const frame = el("iframe", "print-frame");
+  frame.setAttribute("aria-hidden", "true");
+  frame.srcdoc = `<!doctype html><title>${esc(r.name.replace(/\.pdf$/, ""))}</title><style>@page { size: letter; margin: 0; } html, body { margin: 0; background: #fff; } svg { display: block; width: 8.5in; height: 10.98in; break-after: page; } svg:last-of-type { break-after: auto; }</style>${r.svg.join("")}`;
+  let over = false;
+  const done = () => { if (over) return; over = true; setTimeout(() => frame.remove(), 1000); boardPrinted(r.token, true); };
+  frame.onload = () => {
+    const w = frame.contentWindow;
+    w.onafterprint = done;
+    w.focus();
+    w.print();
+  };
+  document.body.append(frame);
+}
+
+async function boardPrinted(token, ok) {
+  const was = boardPrinting;
+  if (!was || was.token !== token) return;
+  boardPrinting = null;
+  if (!ok) return;
+  try {
+    const r = await command("whiteboard", "printed", was.chat, { token, since: board.chat === was.chat ? board.rev : 0 });
+    if (board.chat !== was.chat) return;
+    board.printed = { token, say: was.say, sure: was.sure };
+    boardTake(r);
+    boardNote();
+  } catch (error) { showFailure(error); }
+}
+// Flash's own window on a Mac: whether the pages went to the printer.
+window.flashPrinted = (id, ok) => { boardPrinted(id, !!ok); };
+
+// An older board, printed before Flash kept track: which sitting's
+// writing was the last on the copy.
+async function boardHad(anchor) {
+  let sittings;
+  try { sittings = (await command("whiteboard", "copies", board.chat)).sittings || []; } catch (error) { showFailure(error); return; }
+  if (!sittings.length) { toast("The board is empty"); return; }
+  const at = (t) => new Date(t * 1000).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+  openMenu(anchor, [
+    { header: true, html: "What was the last thing on your copy?" },
+    ...sittings.slice(-8).reverse().map((s) => ({ html: `<span class="label">${esc(s.last)}</span><span class="desc">${esc(at(s.at))}</span>`, at: s.at })),
+  ], (row) => boardAct("had", { at: row.at }).then(() => { if (!boardStale()) toast("Your copy is up to date"); }).catch(() => {}));
+}
+
+// The row under the buttons: a copy just printed, or one out of date,
+// shown once Flash's pen has stopped.
+function boardNote() {
+  if (!board.el) return;
+  const note = board.el.querySelector(".board-note"), row = note.querySelector(".board-note-row"), fixes = note.querySelector(".board-fixes");
+  const up = board.print, stale = !!(up && ((up.print || []).length || (up.gone || []).length));
+  const key = board.printed ? board.printed.token : stale ? `${up.at}:${JSON.stringify(up.pages)}` : "";
+  if (stale && !board.printed && board.items.some((i) => i.shown < i.total)) { if (note.dataset.key !== key) note.hidden = true; return; }
+  if (note.dataset.key === key && !note.hidden === !!key) return;
+  note.dataset.key = key;
+  note.hidden = !key;
+  row.textContent = "";
+  fixes.textContent = "";
+  fixes.hidden = true;
+  if (!key) return;
+  const say = (words) => { row.insertAdjacentHTML("beforeend", icon("printer")); const b = el("span", "board-note-say"); b.textContent = words; row.append(b); };
+  const press = (words, act, cls = "") => { const b = el("button", `btn small ${cls}`); b.type = "button"; b.textContent = words; b.onclick = act; row.append(b); return b; };
+  if (board.printed) {
+    const { token, say: after, sure } = board.printed;
+    say(after || "Flash remembers this copy, so later it prints only the pages that change.");
+    if (!sure) press("It didn't print", () => { board.printed = null; boardAct("not-printed", { token }).then(boardNote).catch(() => {}); });
+    press("OK", () => { board.printed = null; boardNote(); });
+    return;
+  }
+  say(`${up.known === "print" ? "Your printed copy is out of date." : "The copy you printed before is out of date."} ${up.say}`);
+  if (up.print.length) press(`Print ${boardPages(up.print)}`, () => boardPrint("changed"), "primary");
+  const list = press("What to change", () => { fixes.hidden = !fixes.hidden; list.setAttribute("aria-expanded", String(!fixes.hidden)); });
+  list.setAttribute("aria-expanded", "false");
+  for (const page of up.pages) {
+    if (page.what === "same" && !page.check) continue;
+    const part = el("div", "board-fix"), head = el("b");
+    const starts = page.starts ? `, starts with ${page.starts}` : "";
+    head.textContent = `Page ${page.n}${starts}`;
+    part.append(head);
+    const line = (words) => { const p = el("p"); p.textContent = words; part.append(p); };
+    if (page.what === "new") line(`New${page.place ? `: it goes ${page.place}` : ""}.`);
+    else if (page.what === "gone") line("Throw it away: nothing on it is left.");
+    else if (page.changes.length) {
+      const ul = el("ul");
+      for (const words of [...page.changes, ...(page.more ? [`And ${page.more} more: use the new page.`] : [])]) { const li = el("li"); li.textContent = words; ul.append(li); }
+      part.append(ul);
+    }
+    if (page.check) line(`${page.check} shape${page.check === 1 ? "" : "s"} here may have moved or been drawn again since. Compare ${page.check === 1 ? "it" : "them"}.`);
+    fixes.append(part);
+  }
 }
 
 // What the server sent: everything (since 0) or only what is new, which is
 // then written out stroke by stroke.
 function boardTake(r, fresh = false) {
   if (!r || r.rev === undefined) return;
+  // An answer that comes after a newer one is old news: taking it would
+  // rub out what was just written and write it again.
+  if (r.chat !== undefined && r.chat !== board.chat) return;
+  if (!fresh && r.rev < board.rev) return;
   const keep = new Set(r.ids || []);
   // What went is rubbed out with an eraser rather than vanishing.
   const gone = fresh ? [] : board.items.filter((i) => !keep.has(i.id) && i.strokes && i.strokes.length);
   board.items = board.items.filter((i) => keep.has(i.id));
   board.gone = fresh ? [] : (board.gone || []).concat(gone.map((i) => ({ ...i, rub: 0, box: boardBounds(i) })));
   const have = new Map(board.items.map((i) => [i.id, i]));
-  const old = Date.now() / 1000 - 8;
+  const old = Date.now() / 1000 - 8, writing = new Map();
   for (const item of r.items || []) {
     const was = have.get(item.id);
     if (was && was.rev === item.rev) continue;
     item.total = boardLength(item);
-    item.shown = fresh || was || item.by === "you" || (item.at || 0) < old ? Infinity : 0;
-    if (was) board.items[board.items.indexOf(was)] = item;
-    else board.items.push(item);
+    item.shown = fresh || item.by === "you" || (item.at || 0) < old ? Infinity : 0;
+    if (was) {
+      const reworded = (was.text || "") !== (item.text || "");
+      if (!fresh && reworded && item.by !== "you" && was.strokes) {
+        // New words where the old ones are: those are rubbed out first.
+        board.gone.push({ ...was, rub: 0, box: boardBounds(was) });
+        item.shown = 0;
+      } else if (was.shown < was.total) {
+        // Moved while it was being written: the pen goes on from there.
+        item.shown = (was.shown / was.total) * item.total;
+        item.speed = was.speed;
+      } else item.shown = Infinity;
+      board.items[board.items.indexOf(was)] = item;
+    } else board.items.push(item);
+    if (item.shown === 0) (writing.get(item.rev) || writing.set(item.rev, []).get(item.rev)).push(item);
+  }
+  // What one step of Flash's wrote takes the same time, however long.
+  for (const piece of writing.values()) {
+    const speed = piece.reduce((sum, i) => sum + i.total, 0) / (r.pace || BOARD_PACE);
+    for (const i of piece) i.speed = speed;
   }
   // In the server's order: a highlight sits under the writing it marks.
   const at = new Map((r.ids || []).map((id, n) => [id, n]));
@@ -36103,14 +36334,29 @@ function boardTake(r, fresh = false) {
   board.pages = r.pages || 1;
   if (r.page) board.page = r.page;
   board.title = r.title || "";
+  board.print = r.print || null;
   if (r.kind) board.kind = r.kind;
   board.goal = fresh ? null : { ...r.camera };
   if (fresh && r.camera) board.cam = { ...r.camera };
   if (board.el) {
     boardNameDraw();
     board.el.querySelector("[data-b-paper]").setAttribute("aria-pressed", String(board.paper));
+    boardNote();
   }
   boardRun();
+}
+
+// SECONDS of the pen, on to the next thing when one is done. Whether
+// there is more to write.
+function boardWrite(seconds) {
+  for (const item of board.items) {
+    if (!(item.shown < item.total)) continue;
+    const speed = item.speed || item.total / BOARD_PACE, need = (item.total - item.shown) / speed;
+    if (need > seconds) { item.shown += seconds * speed; return true; }
+    item.shown = Infinity;
+    seconds -= need;
+  }
+  return board.items.some((i) => i.shown < i.total);
 }
 
 function boardRun() {
@@ -36125,8 +36371,7 @@ function boardRun() {
       board.gone = board.gone.filter((g) => g.rub < 1);
       busy = true;
     }
-    const writing = board.items.find((i) => i.shown < i.total);
-    if (writing) { writing.shown += dt * BOARD_SPEED * (matchMedia("(prefers-reduced-motion: reduce)").matches ? 50 : 1); busy = true; }
+    else busy = boardWrite(dt * (matchMedia("(prefers-reduced-motion: reduce)").matches ? 50 : 1));
     if (board.goal) {
       const k = 1 - Math.exp(-dt * 3.2);
       const c = board.cam, g = board.goal;
@@ -36135,6 +36380,7 @@ function boardRun() {
       busy = true;
     }
     boardDraw();
+    if (!busy) boardNote();
     board.raf = busy && !board.el.hidden ? requestAnimationFrame(step) : 0;
   };
   board.raf = requestAnimationFrame(step);
@@ -36245,6 +36491,8 @@ function boardReset(chat) {
   board.rev = 0;
   board.open = false;
   board.title = "";
+  board.print = null;
+  board.printed = null;
   board.kind = boardKindOf(chat);
 }
 
@@ -36312,6 +36560,7 @@ async function boardClose(mine) {
 async function boardEvent(event) {
   const chat = event.chat || "";
   if (chat) board.chats.add(chat);
+  board.stale.set(chat, event.stale || []);
   boardBar();
   const showing = board.el && !board.el.hidden;
   // The board of the chat on screen, or of the call going on.
@@ -36326,7 +36575,32 @@ async function boardEvent(event) {
   if (!event.open && event.opened_by !== "you") { board.open = false; boardClose(false); return; }
   board.open = !!event.open;
   if (!showing || event.rev <= board.rev) return;
-  try { boardTake(await command("whiteboard", "", board.chat, { since: board.rev })); } catch (_) { /* next event */ }
+  boardPull();
+}
+
+// What is new, asked for one ask at a time: several changes in a row are
+// one more look once the first is in, never answers racing each other.
+async function boardPull() {
+  if (board.pulling) { board.more = true; return; }
+  board.pulling = true;
+  try {
+    do {
+      board.more = false;
+      boardTake(await command("whiteboard", "", board.chat, { since: board.rev }));
+    } while (board.more);
+  } catch (_) { /* next event */ }
+  board.pulling = false;
+}
+
+// Flash asks for the print window: on the screen that is showing the
+// board's chat.
+async function boardPrintAsked(event) {
+  const chat = event.chat || "";
+  if (document.visibilityState !== "visible") return;
+  const showing = boardUp() && board.chat === chat;
+  if (!showing && chat !== (current || "")) return;
+  if (!showing) await boardOpen(chat);
+  boardPrint(event.pages || "");
 }
 
 // The bar over the message box, while the chat on screen has a board.
@@ -36344,6 +36618,10 @@ function boardBar() {
   if (on && !bar.firstChild) {
     bar.innerHTML = `<button type="button" class="bb-open">${icon("edit")}<span>Open board</span><small>This chat's whiteboard</small></button>`;
     bar.firstChild.onclick = () => boardOpen(current);
+  }
+  if (bar.firstChild) {
+    const stale = board.stale.get(current) || [];
+    bar.querySelector("small").textContent = stale.length ? `${boardPages(stale)} changed since you printed it`.replace(/^p/, "P") : "This chat's whiteboard";
   }
   bar.hidden = !on;
 }

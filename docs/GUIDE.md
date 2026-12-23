@@ -1233,6 +1233,27 @@ Why does the legend in ~/Desktop/plot.png overlap the bars?
 It accepts the same file types (up to 20 MB) and sees the image for that
 turn only, calling `view_image` again later if it needs another look.
 
+### The whiteboard
+
+Each chat has a whiteboard you and Flash share: the + menu's Whiteboard, the
+board button in voice mode, or just ask Flash to write or draw something.
+Flash writes notes, diagrams, graphs and sketches by hand and changes them
+where they are; you draw with the pen. Save keeps the board as a picture
+(PNG) or a PDF, and Paper sheets turns it into letter-size pages.
+
+**Printing.** Print opens the system's print window with the board in it, and
+"print the board" has Flash print it, asking you first. The board remembers
+what was printed. When it changes later, say because Flash was stopped
+halfway and went on another day, a line at the top says which pages are out
+of date, Print offers just those, split as before so they fit in with the
+rest, and What to change lists the lines that differ, for fixing the paper
+you have with a pen. Each page printed again says which old one it replaces.
+
+A board printed before Flash kept track finds its copy from the PDF Flash
+printed it from (in `~/Documents/Flash`), when that is still there. If not,
+press More, I printed this before, and pick the last thing on your copy, or
+tell Flash when you printed it. What was erased since then can't be known.
+
 ### Voice mode
 
 `/voice on` turns Flash into something you can talk to. The first time it

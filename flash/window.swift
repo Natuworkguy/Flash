@@ -16,6 +16,7 @@ import Speech
 import Contacts
 import ApplicationServices
 import UserNotifications
+import PDFKit
 
 struct Launch: Decodable { let command: [String]; let log: String; let status: String; let running: String }
 
@@ -86,6 +87,8 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
         config.userContentController.add(self, name: "flashOpen")
         // Flash's timers and alarms, each time they change (index.html, clockTellApp): rung as the Mac's own (Ringer).
         config.userContentController.add(self, name: "flashClock")
+        // A whiteboard's sheets, for the Mac's own print window: a page in this app has none (printSheets, below).
+        config.userContentController.add(self, name: "flashPrint")
         web = WKWebView(frame: .zero, configuration: config)
         web.navigationDelegate = self
         web.uiDelegate = self
@@ -224,6 +227,10 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
         if message.name == "flashClock", message.frameInfo.isMainFrame, isFlash(message.frameInfo.securityOrigin),
            let told = message.body as? [String: Any] {
             ringer.take(told); return
+        }
+        if message.name == "flashPrint", message.frameInfo.isMainFrame, isFlash(message.frameInfo.securityOrigin),
+           let sheets = message.body as? [String: Any] {
+            printSheets(sheets); return
         }
         if message.name == "flashWindow", message.frameInfo.isMainFrame, isFlash(message.frameInfo.securityOrigin),
            let look = message.body as? [String: Any] {
@@ -471,6 +478,37 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
         panel.allowsMultipleSelection = params.allowsMultipleSelection
         panel.canChooseDirectories = params.allowsDirectories
         panel.beginSheetModal(for: window) { done in completionHandler(done == .OK ? panel.urls : nil) }
+    }
+
+    // ----- printing: the Mac's print window over this one -----
+    // The page posts {id, name, pdf (base64)}, and is told how it went as window.flashPrinted(id, printed): false when
+    // Cancel was pressed or nothing could print.
+    private var printing = ""
+
+    func printSheets(_ sheets: [String: Any]) {
+        guard let id = sheets["id"] as? String, id.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber) }) else { return }
+        let info = NSPrintInfo.shared.copy() as! NSPrintInfo
+        info.topMargin = 0; info.bottomMargin = 0; info.leftMargin = 0; info.rightMargin = 0
+        guard printing.isEmpty, let text = sheets["pdf"] as? String, let data = Data(base64Encoded: text),
+              let pages = PDFDocument(data: data),
+              let job = pages.printOperation(for: info, scalingMode: .pageScaleToFit, autoRotate: true) else {
+            sayPrinted(id, false); return
+        }
+        printing = id
+        job.jobTitle = sheets["name"] as? String ?? "Whiteboard"
+        job.showsPrintPanel = true
+        job.showsProgressPanel = true
+        job.runModal(for: window, delegate: self, didRun: #selector(sheetsRan(_:printed:info:)), contextInfo: nil)
+    }
+
+    @objc func sheetsRan(_ job: NSPrintOperation, printed: Bool, info: UnsafeMutableRawPointer?) {
+        let id = printing
+        printing = ""
+        sayPrinted(id, printed)
+    }
+
+    private func sayPrinted(_ id: String, _ printed: Bool) {
+        web.evaluateJavaScript("window.flashPrinted && window.flashPrinted('\(id)', \(printed))", completionHandler: nil)
     }
 
     // alert(), confirm(): the page uses its own dialogs, but anything that slips through still shows

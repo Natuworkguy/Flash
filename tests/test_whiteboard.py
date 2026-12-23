@@ -419,3 +419,92 @@ def test_words_and_lines_are_replaced_where_they_are(tmp_path, monkeypatch):
     said = whiteboard.tool(action="change", id=group, text="One new line")
     left = [i for i in whiteboard._load()["items"] if i.get("group") == group and i.get("text")]
     assert "Error" not in said and [i["text"] for i in left] == ["One new line"]  # nosec B101
+
+
+# Put right in place: what is wrong is changed or rubbed out, and nothing
+# that stays is written again.
+
+
+def _van(day="Friday", *more):
+    return [{"heading": "Now", "points": [
+        "Call Sam about the venue", f"Book the van for {day}", "Print the tickets", *more]}]
+
+
+def test_notes_written_over_keep_every_line_that_stays(tmp_path, monkeypatch):
+    _fresh(tmp_path, monkeypatch)
+    whiteboard.notes("Plan", _van())
+    before = {i["id"]: dict(i) for i in whiteboard.state()["items"]}
+    rev = whiteboard.state()["rev"]
+    # A second time without replace, as happens when talking: the same notes.
+    said = whiteboard.tool(action="notes", title="Plan", sections=_van("Saturday", "Order lunch"))
+    assert said.startswith("Rewrote the notes as g1")  # nosec B101
+    fresh = whiteboard.state(rev)
+    assert [i["text"] for i in fresh["items"]] == ["Book the van for Saturday", "Order lunch"]  # nosec B101
+    assert set(before) <= set(fresh["ids"])  # nosec B101
+    for item in whiteboard.state()["items"]:
+        if item["id"] in before and "van" not in item.get("text", ""):
+            assert item["strokes"] == before[item["id"]]["strokes"]  # nosec B101
+
+
+def test_lines_pushed_down_are_moved_not_written_again(tmp_path, monkeypatch):
+    _fresh(tmp_path, monkeypatch)
+    whiteboard.notes("Plan", _van())
+    ids = {i.get("text"): i["id"] for i in whiteboard.state()["items"]}
+    whiteboard.notes("Plan", [{"heading": "Now", "points": ["First of all, eat"]
+                               + _van()[0]["points"]}], replace="g1")
+    after = {i.get("text"): i["id"] for i in whiteboard.state()["items"]}
+    assert all(after[t] == ids[t] for t in ids)  # nosec B101
+
+
+def test_other_notes_are_still_added(tmp_path, monkeypatch):
+    _fresh(tmp_path, monkeypatch)
+    whiteboard.notes("Plan", _van())
+    whiteboard.notes("", [{"heading": "Later", "points": ["Print the tickets", "Thank Sam"]}])
+    texts = [i.get("text") for i in whiteboard.state()["items"]]
+    assert "Later" in texts and "Call Sam about the venue" in texts  # nosec B101
+
+
+def test_a_correction_is_never_written_on_the_board(tmp_path, monkeypatch):
+    _fresh(tmp_path, monkeypatch)
+    assert not whiteboard.tool(action="write", text="Correction fluid").startswith("Error")  # nosec B101
+    whiteboard.clear()
+    whiteboard.notes("Plan", _van())
+    count = len(whiteboard.state()["items"])
+    for text in ("Clarification: the van is for Saturday", "Correction - Saturday",
+                 "Update: book the van for Saturday"):
+        said = whiteboard.tool(action="write", text=text)
+        assert said.startswith("Error") and "in place" in said  # nosec B101
+    said = whiteboard.tool(action="notes", sections=[
+        {"heading": "Clarification", "points": ["The van is for Saturday"]}])
+    assert said.startswith("Error") and "Book the van for Friday" in said  # nosec B101
+    assert len(whiteboard.state()["items"]) == count  # nosec B101
+    # Something new that only starts alike, and words the user asked for.
+    assert "Error" not in whiteboard.tool(action="write", text="Update: Leo is coming too")  # nosec B101
+    assert "Error" not in whiteboard.tool(action="write", as_is=True,
+                                          text="Clarification: the van is for Saturday")  # nosec B101
+
+
+def test_the_same_words_are_not_written_twice_and_several_things_go_at_once(tmp_path, monkeypatch):
+    _fresh(tmp_path, monkeypatch)
+    whiteboard.notes("Plan", _van())
+    assert "already" in whiteboard.tool(action="write", text="print the tickets")  # nosec B101
+    whiteboard.tool(action="erase", id="i4, i5 and i6")
+    left = [i.get("text") for i in whiteboard.state()["items"] if i.get("text")]
+    assert left == ["Plan", "Now"]  # nosec B101
+
+
+def test_new_words_of_the_same_length_move_nothing_else(tmp_path, monkeypatch):
+    _fresh(tmp_path, monkeypatch)
+    whiteboard.notes("Plan", _van())
+    rev = whiteboard.state()["rev"]
+    whiteboard.tool(action="change", id="Call Sam", text="Ring Joey, gently")
+    assert [i["text"] for i in whiteboard.state(rev)["items"]] == ["Ring Joey, gently"]  # nosec B101
+
+
+def test_ids_are_never_used_again_after_a_clear(tmp_path, monkeypatch):
+    _fresh(tmp_path, monkeypatch)
+    whiteboard.write("One")
+    first = whiteboard.state()["ids"]
+    whiteboard.clear()
+    whiteboard.write("Two")
+    assert not set(first) & set(whiteboard.state()["ids"])  # nosec B101
