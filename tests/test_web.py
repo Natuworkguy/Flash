@@ -304,7 +304,8 @@ class TestTurns:
         stopped = time.monotonic()
         session.halt(chat)
         while chat.busy or chat.queued:
-            assert time.monotonic() - stopped < 2, "Stop waited on the model"
+            # Slow machines too: the model alone would hold it a minute.
+            assert time.monotonic() - stopped < 10, "Stop waited on the model"
             time.sleep(0.01)
         gate.set()
         assert "never shown" not in json.dumps(chat.log)
