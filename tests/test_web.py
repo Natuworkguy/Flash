@@ -7211,10 +7211,15 @@ class TestIncognito:
 
         run(session, chat, "Just between us.")
 
+        def written():
+            # Another test's chat may still be finishing its own save.
+            saved = json.dumps(workspace.load_chats())
+            return chat.id in saved or "Just between us." in saved
+
         assert chat.log
-        assert workspace.load_chats() == []
+        assert not written()
         web.command(session, {"name": "chat-seen", "chat": chat.id})
-        assert workspace.load_chats() == []
+        assert not written()
 
     def test_a_normal_chat_is_still_saved(self):
         FakeClient.scripts = [[part("Hi."), part(done=True, tokens=2)]]
