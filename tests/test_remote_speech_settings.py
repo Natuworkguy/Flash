@@ -33,7 +33,7 @@ def test_remote_speech_settings_buttons(direct):
             const el = (tag) => document.createElement(tag);
             const state = {sharing:false, local_stt:true, local_tts:true,
               preparing:false, missing:[], addresses:["https://worker.ts.net"],
-              url:"",remote_stt:false,remote_tts:false};
+              url:"",remote_stt:false,remote_tts:false, fallbacks:[{url:"local",stt:true,tts:true}]};
             if (""" + str(direct).lower() + """) state.private_addresses = [
                 {address:"100.77.1.1",label:"Tailscale"},
                 {address:"192.168.1.3",label:"Local network"}
@@ -51,6 +51,16 @@ def test_remote_speech_settings_buttons(direct):
                 if(action==="test") return {ok:true};
                 Object.assign(state,{url:"https://worker.ts.net",remote_stt:extra.stt,remote_tts:extra.tts});
               }
+              if(action==="add-fallback") {
+                if(!extra.trusted) throw Error("Confirm that you trust this speech server.");
+                state.fallbacks.unshift({url:"https://backup.ts.net",stt:extra.stt,tts:extra.tts});
+              }
+              if(action==="move-fallback") {
+                const i=extra.index,j=i+extra.direction;
+                [state.fallbacks[i],state.fallbacks[j]]=[state.fallbacks[j],state.fallbacks[i]];
+              }
+              if(action==="remove-fallback") state.fallbacks.splice(extra.index,1);
+              if(action==="add-local") state.fallbacks.push({url:"local",stt:extra.stt,tts:extra.tts});
               if(action==="disconnect") Object.assign(state,{url:"",remote_stt:false,remote_tts:false});
               return {...state};
             }
@@ -78,6 +88,21 @@ def test_remote_speech_settings_buttons(direct):
         assert page.evaluate("state.remote_stt") is True
         assert page.evaluate("state.remote_tts") is False
         assert page.locator("[data-pair]").input_value() == ""
+        assert page.get_by_text("1. This computer").is_visible()
+        page.locator("[data-pair]").fill("flash-speech:backup")
+        page.get_by_role("button", name="Add code as fallback").click()
+        assert page.get_by_text("Confirm that you trust this speech server.").is_visible()
+        page.get_by_label("I trust this computer to process my speech.").check()
+        page.get_by_role("button", name="Add code as fallback").click()
+        assert page.get_by_text("1. https://backup.ts.net").is_visible()
+        assert page.locator("[data-pair]").input_value() == ""
+        page.get_by_role("button", name="Up This computer").click()
+        assert page.get_by_text("1. This computer").is_visible()
+        page.get_by_role("button", name="Remove This computer").click()
+        assert not page.get_by_text("1. This computer").is_visible()
+        page.get_by_role("button", name="Use local speech as fallback").click()
+        assert page.get_by_text("2. This computer").is_visible()
+        assert page.locator("[data-fallback-list]").evaluate("(e) => e.scrollWidth <= e.clientWidth")
         page.get_by_role("button", name="Disconnect").click()
         assert page.get_by_text("Disconnected. Speech runs locally again.").is_visible()
         assert page.evaluate("state.remote_stt") is False

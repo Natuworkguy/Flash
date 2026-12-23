@@ -12,7 +12,8 @@ EXTENSION_COMMANDS = ("install", "update", "remove", "list")
 # Commands of their own, not about extensions.
 OTHER_COMMANDS = ("doctor", "completion", "uninstall", "setup", "speech")
 SPEECH_TARGETS = ("share", "serve", "code", "status", "stop",
-                  "connect", "test", "disconnect", "prepare")
+                  "connect", "test", "disconnect", "prepare", "add-fallback",
+                  "fallback-local", "fallbacks", "remove-fallback", "move-fallback")
 # What `flash setup` sets up: the speech models voice mode downloads on
 # first use, and Home Assistant.
 SETUP_TARGETS = ("models", "home-assistant")
@@ -330,9 +331,14 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--speech-mode", choices=("both", "stt", "tts"),
-        help="with speech connect or test, choose listening, speaking, "
+        help="with speech connect, test or add-fallback, choose listening, speaking, "
              "or both (default both)",
     )
+
+    parser.add_argument("--fallback-index", type=int,
+                        help="1-based position from flash speech fallbacks")
+    parser.add_argument("--direction", choices=("up", "down"),
+                        help="with speech move-fallback, move up or down")
 
     return parser
 
@@ -404,8 +410,13 @@ def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
                          args.target not in ("share", "serve")):
         parser.error("--network goes with speech share or speech serve")
     if args.speech_mode and (args.command != "speech" or
-                             args.target not in ("connect", "test")):
-        parser.error("--speech-mode goes with speech connect or speech test")
+                             args.target not in ("connect", "test", "add-fallback", "fallback-local")):
+        parser.error("--speech-mode goes with speech connect, test or fallback setup")
+    edit = args.command == "speech" and args.target in ("remove-fallback", "move-fallback")
+    if edit != (args.fallback_index is not None) or (edit and args.fallback_index < 1):
+        parser.error("Specify --fallback-index (1 or higher) with speech remove-fallback or move-fallback")
+    if bool(args.direction) != (args.command == "speech" and args.target == "move-fallback"):
+        parser.error("Specify --direction up or down with speech move-fallback")
     if args.target and args.command not in ("install", "update", "remove",
                                             "completion", "setup", "speech"):
         parser.error(f"unexpected {args.target!r}")

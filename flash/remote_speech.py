@@ -1,9 +1,12 @@
 """Optional, speech-only client for another Flash computer."""
 
 import base64
+import hashlib
 import json
 import os
 import ssl
+import threading
+import time
 from contextlib import nullcontext
 from urllib.parse import urlsplit
 
@@ -19,6 +22,12 @@ SAY_PATH = "/v1/speech/say"
 CHECK_PATH = "/v1/speech/check"
 PRIVATE_OWNER = "flash-remote-speech"
 CODE_PREFIX = "flash-speech:"
+FALLBACK_KEY = "fallbacks"
+MAX_FALLBACKS = 4
+RETRY_AFTER = 20
+_health_lock = threading.Lock()
+_retry_at: dict[tuple[str, str], float] = {}
+
 
 # Reuse HTTPS connections for sentence-by-sentence speech.
 _client = httpx.Client(
@@ -131,7 +140,139 @@ def configure(code: str, stt: bool, tts: bool, *, test: bool = False) -> dict:
         ai.set_config_var("FLASH_REMOTE_SPEECH_URL", url)
         ai.set_config_var("FLASH_REMOTE_STT", "1" if stt else "0")
         ai.set_config_var("FLASH_REMOTE_TTS", "1" if tts else "0")
+        with _health_lock:
+            _retry_at.clear()
     return {"ok": True, **ready}
+
+
+def _primary() -> tuple[str, str, str]:
+    url, key = _settings()
+    cert = ("" if os.environ.get("FLASH_REMOTE_SPEECH_KEY")
+            else vault.kept(PRIVATE_OWNER, "client-cert") or "")
+    return url, key, cert
+
+
+def _fallbacks() -> list[dict]:
+    raw = vault.kept(PRIVATE_OWNER, FALLBACK_KEY)
+    if raw is None:
+        # No remote fallback is ever added without explicit trust.
+        return [{"url": "local", "stt": True, "tts": True}]
+    return json.loads(raw)
+
+
+def fallbacks() -> list[dict]:
+    """Public settings: never return connection codes, keys or certificates."""
+    return [{k: item[k] for k in ("url", "stt", "tts")}
+            for item in _fallbacks()]
+
+
+def _save_fallbacks(items: list[dict]) -> None:
+    vault.keep(PRIVATE_OWNER, FALLBACK_KEY, json.dumps(items))
+    with _health_lock:
+        _retry_at.clear()
+
+
+def change_fallbacks(action: str, *, code="", stt=True, tts=True,
+                     index=None, direction=None) -> None:
+    """Only callers with owner/admin authorization may change this list."""
+    items = _fallbacks()
+    if action in ("add-fallback", "add-local"):
+        if not (stt or tts):
+            raise ValueError("Choose listening, speaking, or both.")
+        if action == "add-local":
+            url, key, cert = "local", "", ""
+        else:
+            url, key, cert = decode_connection(code)
+            if url == os.environ.get("FLASH_REMOTE_SPEECH_URL", ""):
+                raise ValueError("That is already your primary speech server.")
+            ready = check(url, key, cert)
+            if (stt and not ready["stt"]) or (tts and not ready["tts"]):
+                raise ValueError("The fallback needs its selected speech models.")
+        item = {"url": url, "key": key, "cert": cert,
+                "stt": stt, "tts": tts}
+        existing = next((i for i, entry in enumerate(items)
+                         if entry["url"] == url), None)
+        if existing is not None:
+            items[existing] = item
+        else:
+            if len(items) >= MAX_FALLBACKS:
+                raise ValueError("Up to four fallback choices are supported.")
+            # New servers precede local by default. Any order can be chosen.
+            at = next((i for i, entry in enumerate(items)
+                       if entry["url"] == "local"), len(items))
+            items.insert(at, item)
+    elif action in ("remove-fallback", "move-fallback"):
+        if type(index) is not int or not 0 <= index < len(items):
+            raise ValueError("Choose a saved fallback.")
+        if action == "remove-fallback":
+            items.pop(index)
+        else:
+            if (type(direction) is not int or direction not in (-1, 1)
+                    or not 0 <= index + direction < len(items)):
+                raise ValueError("Choose a valid position.")
+            items[index], items[index + direction] = (
+                items[index + direction], items[index])
+    else:
+        raise ValueError("Unknown fallback action.")
+    _save_fallbacks(items)
+
+
+def with_fallback(kind: str, value, local):
+    """Try the primary then authorized fallbacks in order, on failure only.
+
+    Empty transcription is successful silence, not a failed server.
+    Cool down each failed route separately for listening and speaking.
+    The next request retries the preferred route after its cooldown.
+    """
+    if not enabled(kind):
+        return local(value)
+    empty = "" if kind == "stt" else b""
+    if kind == "stt" and (not value or len(value) > MAX_PCM or len(value) % 2):
+        return empty, "Remote speech needs a valid recording up to 120 seconds."
+    if kind == "tts":
+        if not value.strip():
+            return empty, ""
+        if len(value) > MAX_TEXT:
+            return empty, "Remote speech accepts up to 2,000 characters at a time."
+    errors = []
+    routes = []
+    try:
+        routes.append(_primary())
+    except ValueError as exc:
+        errors.append(str(exc))
+    primary_url = routes[0][0] if routes else ""
+    for item in _fallbacks():
+        if item[kind] and item["url"] != primary_url:
+            routes.append((item["url"], item.get("key", ""), item.get("cert", "")))
+    for url, key, cert in routes:
+        if url == "local":
+            try:
+                result, why = local(value)
+            except Exception:  # a failed local engine should not stop failover
+                result, why = empty, "The local speech engine failed."
+            if not why:
+                return result, ""
+            errors.append("Local: " + why)
+            continue
+        identity = hashlib.sha256(json.dumps([url, key, cert]).encode()).hexdigest()
+        route = (kind, identity)
+        now = time.monotonic()
+        with _health_lock:
+            cooling = _retry_at.get(route, 0) > now
+            # Expired routes need not accumulate in this process.
+            for expired in [k for k, until in _retry_at.items() if until <= now]:
+                _retry_at.pop(expired, None)
+        if cooling:
+            errors.append(url + ": temporarily unavailable")
+            continue
+        operation = transcribe if kind == "stt" else synthesize
+        result, why = operation(value, settings=(url, key), cert=cert)
+        if not why:
+            return result, ""
+        errors.append(url + ": " + why)
+        with _health_lock:
+            _retry_at[route] = time.monotonic() + RETRY_AFTER
+    return empty, "Speech unavailable. " + "; ".join(errors)
 
 
 def disconnect() -> None:
@@ -143,6 +284,9 @@ def disconnect() -> None:
     ai.unset_config_var("FLASH_REMOTE_SPEECH_KEY")
     vault.unkeep(PRIVATE_OWNER, "client")
     vault.unkeep(PRIVATE_OWNER, "client-cert")
+    vault.unkeep(PRIVATE_OWNER, FALLBACK_KEY)
+    with _health_lock:
+        _retry_at.clear()
 
 
 def _tls_context(cert: str) -> ssl.SSLContext:
@@ -198,13 +342,13 @@ def _post(path: str, data: dict, *, settings=None, cert=None) -> dict:
     return result
 
 
-def transcribe(pcm: bytes) -> tuple[str, str]:
+def transcribe(pcm: bytes, *, settings=None, cert=None) -> tuple[str, str]:
     if not pcm or len(pcm) > MAX_PCM or len(pcm) % 2:
         return "", "Remote speech needs a valid recording up to 120 seconds."
     try:
         result = _post(HEAR_PATH, {
             "audio": base64.b64encode(pcm).decode("ascii"),
-        })
+        }, settings=settings, cert=cert)
         text = result.get("text")
         if not isinstance(text, str):
             raise ValueError("The remote worker did not return a transcript.")
@@ -213,13 +357,13 @@ def transcribe(pcm: bytes) -> tuple[str, str]:
         return "", str(exc)
 
 
-def synthesize(text: str) -> tuple[bytes, str]:
+def synthesize(text: str, *, settings=None, cert=None) -> tuple[bytes, str]:
     if not text.strip():
         return b"", ""
     if len(text) > MAX_TEXT:
         return b"", "Remote speech accepts up to 2,000 characters at a time."
     try:
-        result = _post(SAY_PATH, {"text": text})
+        result = _post(SAY_PATH, {"text": text}, settings=settings, cert=cert)
         try:
             wav = base64.b64decode(result.get("audio"), validate=True)
         except (TypeError, ValueError):

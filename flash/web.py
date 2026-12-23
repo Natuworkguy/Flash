@@ -10143,6 +10143,14 @@ def command(session: Session, body: dict, browser: str = "") -> dict:
                 if arg == "test":
                     return ready
                 session.hub.publish({"type": "status"})
+            elif arg in ("add-fallback", "add-local", "move-fallback", "remove-fallback"):
+                if arg == "add-fallback" and body.get("trusted") is not True:
+                    raise ValueError("Confirm that you trust this speech server.")
+                remote_speech.change_fallbacks(
+                    arg, code=str(body.get("code") or ""),
+                    stt=body.get("stt") is True, tts=body.get("tts") is True,
+                    index=body.get("index"), direction=body.get("direction"))
+                session.hub.publish({"type": "status"})
             elif arg == "disconnect":
                 remote_speech.disconnect()
                 session.hub.publish({"type": "status"})
@@ -10173,6 +10181,7 @@ def command(session: Session, body: dict, browser: str = "") -> dict:
                     "install": voice.install_hint(),
                     "addresses": choices,
                     "url": os.environ.get("FLASH_REMOTE_SPEECH_URL", ""),
+                    "fallbacks": remote_speech.fallbacks(),
                     **_remote_speech_options()}
         except vault.VaultError:
             raise ValueError("Flash could not store the speech connection "
@@ -13088,10 +13097,7 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError(
                     "that recording did not arrive whole"
                 ) from None
-            transcribe = voice.transcribe
-            if remote_speech.enabled("stt"):
-                transcribe = remote_speech.transcribe
-            text, why = transcribe(pcm)
+            text, why = remote_speech.with_fallback("stt", pcm, voice.transcribe)
             if why:
                 raise ValueError(why)
             stream = str(body.get("id") or "")[:32]
@@ -13244,11 +13250,11 @@ class Handler(BaseHTTPRequestHandler):
                 # go back in, so it is said as it was meant.
                 said = humanvoice.recue(said, session.replies_lately())
             said = voice.speakable(said)
-            if remote_speech.enabled("tts"):
-                wav, why = remote_speech.synthesize(said)
-            else:
-                wav, why = voice.synthesize(said, speaker=own["voice"]) \
-                    if own.get("voice") else voice.synthesize(said)
+            def local_say(line):
+                return (voice.synthesize(line, speaker=own["voice"])
+                        if own.get("voice") else voice.synthesize(line))
+
+            wav, why = remote_speech.with_fallback("tts", said, local_say)
             if why:
                 raise ValueError(why)
             # Its own pitch on top: the feeling it is said with, and the

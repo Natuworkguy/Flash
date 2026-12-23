@@ -1895,6 +1895,11 @@ body.spark-calling #on-call:not([hidden]) { display: flex; animation: rise-far 0
 .speech-card .speech-warning { color: var(--warn); font-size: 13px; line-height: 1.45; }
 .speech-card .speech-check { display: flex; gap: 9px; align-items: flex-start; font-size: 14px; }
 .speech-card .speech-check input { flex: none; margin-top: 3px; }
+.speech-card [data-fallback-panel] { display: grid; gap: 10px; border-top: 1px solid var(--border); padding-top: 12px; }
+.speech-card [data-fallback-panel][hidden] { display: none; }
+.speech-fallback-row { display: flex; flex-wrap: wrap; gap: 8px; justify-content: space-between; align-items: center; padding: 9px 0; border-bottom: 1px solid var(--border); }
+.speech-fallback-row > div:first-child { min-width: 0; overflow-wrap: anywhere; }
+.speech-fallback-row small { display: block; color: var(--text-3); margin-top: 3px; }
 .vm-missing { font: 12.5px var(--mono); color: var(--warn); margin: 0 0 12px; }
 .vm-head { display: flex; align-items: baseline; gap: 10px; margin: 16px 0 8px; }
 .vm-head:first-child, .vm-missing + .vm-head { margin-top: 0; }
@@ -19601,7 +19606,7 @@ const VOICE_GROUPS = [["listening", "Listening", "Turns what you say into text."
 
 function remoteSpeechWarning(info) {
   const shared = [info.remote_stt && "your voice recordings", info.remote_tts && "the text Flash reads aloud"].filter(Boolean);
-  return shared.length ? `Remote speech is on. The server can receive and retain ${shared.join(" and ")}. Use only a server you trust, and avoid sharing sensitive information.` : "";
+  return shared.length ? `Remote speech is on. Configured servers can receive and retain ${shared.join(" and ")}. Use only servers you trust, and avoid sharing sensitive information.` : "";
 }
 
 async function drawRemoteSpeech(box) {
@@ -19636,6 +19641,13 @@ async function drawRemoteSpeech(box) {
       <label class="speech-check"><input type="checkbox" data-trust> I trust this computer to process my speech.</label>
       <div class="speech-actions"><button type="button" class="btn" data-test>Test connection</button><button type="button" class="btn primary" data-connect>Connect</button><button type="button" class="btn" data-disconnect>Disconnect</button></div>
       <p class="speech-status" role="status" data-result></p>
+      <div data-fallback-panel hidden>
+        <h3>Speech fallbacks</h3>
+        <p class="settings-sub">If the primary server fails, Flash tries these in order for the selected speech directions. It retries the preferred server after a short cooldown.</p>
+        <div data-fallback-list></div>
+        <div class="speech-actions"><button type="button" class="btn" data-add-fallback>Add code as fallback</button><button type="button" class="btn" data-add-local>Use local speech as fallback</button></div>
+        <p class="settings-sub">Paste a trusted server's code above to add it. A retry may send the same recording or reply to more than one trusted server. Local speech needs voice models on this computer.</p>
+      </div>
     </div>`;
   const find = (sel) => box.querySelector(sel);
   const local = find("[data-local]"), preparing = find("[data-prepare]"), share = find("[data-share]");
@@ -19661,6 +19673,34 @@ async function drawRemoteSpeech(box) {
     find("[data-connection]").textContent = r.url && (r.remote_stt || r.remote_tts) ? `Configured to use ${r.url}` : "Using this computer";
     find("[data-disconnect]").hidden = !r.url;
     info.remote_stt = r.remote_stt; info.remote_tts = r.remote_tts;
+    find("[data-fallback-panel]").hidden = !(r.remote_stt || r.remote_tts);
+    const list = find("[data-fallback-list]");
+    list.replaceChildren();
+    const fallbacks = r.fallbacks || [];
+    fallbacks.forEach((route, index) => {
+      const row = list.appendChild(el("div"));
+      row.className = "speech-fallback-row";
+      const label = row.appendChild(el("div"));
+      const name = label.appendChild(el("b"));
+      name.textContent = `${index + 1}. ${route.url === "local" ? "This computer" : route.url}`;
+      const detail = label.appendChild(el("small"));
+      detail.textContent = [route.stt && "Listening", route.tts && "Speaking"].filter(Boolean).join(" · ");
+      const actions = row.appendChild(el("div"));
+      actions.className = "speech-actions";
+      const button = (title, action, extra, disabled = false) => {
+        const b = actions.appendChild(el("button"));
+        b.type = "button"; b.className = "btn"; b.textContent = title; b.disabled = disabled;
+        b.setAttribute("aria-label", title + " " + (route.url === "local" ? "This computer" : route.url));
+        b.onclick = () => run(b, action, {index, ...extra});
+      };
+      button("Up", "move-fallback", {direction: -1}, index === 0);
+      button("Down", "move-fallback", {direction: 1}, index === fallbacks.length - 1);
+      button("Remove", "remove-fallback", {});
+    });
+    if (!fallbacks.length) {
+      const note = list.appendChild(el("p"));
+      note.textContent = "No fallbacks. Speech stops if the primary server is unavailable.";
+    }
   };
   const run = async (button, action, extra = {}, after) => {
     const controls = [...button.closest(".speech-card").querySelectorAll("button")];
@@ -19722,14 +19762,28 @@ async function drawRemoteSpeech(box) {
   });
   find("[data-stt]").checked = r.url ? r.remote_stt : true;
   find("[data-tts]").checked = r.url ? r.remote_tts : true;
+  find("[data-pair]").oninput = () => { find("[data-trust]").checked = false; };
   const fields = () => ({code: find("[data-pair]").value, stt: find("[data-stt]").checked,
     tts: find("[data-tts]").checked, trusted: find("[data-trust]").checked});
   find("[data-test]").onclick = () => run(find("[data-test]"), "test", fields(), () => {
     result.textContent = "Connection works. The other computer is ready for the selected speech directions.";
   });
   find("[data-connect]").onclick = () => run(find("[data-connect]"), "connect", fields(), (next) => {
-    update(next); find("[data-pair]").value = ""; result.textContent = "Connected. Speech will use the other Flash now."; drawVoiceModels();
+    update(next); find("[data-pair]").value = ""; find("[data-trust]").checked = false; result.textContent = "Connected. Speech will use the other Flash now."; drawVoiceModels();
   });
+  find("[data-add-fallback]").onclick = () => {
+    if (!find("[data-pair]").value.trim()) {
+      result.textContent = "Paste the fallback server's connection code above."; return;
+    }
+    run(find("[data-add-fallback]"), "add-fallback", fields(), (next) => {
+      update(next); find("[data-pair]").value = ""; find("[data-trust]").checked = false;
+      result.textContent = "Fallback added.";
+    });
+  };
+  find("[data-add-local]").onclick = () => run(find("[data-add-local]"), "add-local",
+    {stt: find("[data-stt]").checked, tts: find("[data-tts]").checked}, (next) => {
+      update(next); result.textContent = "Local fallback saved. Set up local voice models if needed.";
+    });
   find("[data-disconnect]").onclick = () => run(find("[data-disconnect]"), "disconnect", {}, (next) => {
     update(next); find("[data-pair]").value = ""; find("[data-trust]").checked = false; result.textContent = "Disconnected. Speech runs locally again."; drawVoiceModels();
   });

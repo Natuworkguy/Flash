@@ -248,7 +248,7 @@ def _stop() -> None:
 
 def _configure(action: str, mode: str) -> None:
     code = ""
-    if action == "connect" or not os.environ.get("FLASH_REMOTE_SPEECH_URL"):
+    if action in ("connect", "add-fallback") or not os.environ.get("FLASH_REMOTE_SPEECH_URL"):
         print("Get the connection code from the other Flash.")
         code = getpass.getpass("Paste connection code: ").strip()
         if not code:
@@ -262,9 +262,14 @@ def _configure(action: str, mode: str) -> None:
     stt, tts = mode != "tts", mode != "stt"
     if _live_command(action, code=code, stt=stt, tts=tts,
                      trusted=True) is None:
-        remote_speech.configure(code, stt, tts, test=action == "test")
+        if action == "add-fallback":
+            remote_speech.change_fallbacks(action, code=code, stt=stt, tts=tts)
+        else:
+            remote_speech.configure(code, stt, tts, test=action == "test")
     if action == "test":
         print("Connection works. No speech was sent.")
+    elif action == "add-fallback":
+        print("Fallback added. Use flash speech fallbacks to view the order.")
     else:
         print("Connected. Desktop and browser voice mode will use "
               "the other Flash.")
@@ -295,7 +300,30 @@ def run(args) -> int:
                   (url if remote_speech.enabled("stt") else "off"))
             print("Remote speaking: " +
                   (url if remote_speech.enabled("tts") else "off"))
-        elif target in ("connect", "test"):
+        elif target == "fallbacks":
+            found = _live_command("")
+            routes = found["fallbacks"] if found is not None else remote_speech.fallbacks()
+            for i, route in enumerate(routes, 1):
+                modes = ", ".join(name for kind, name in
+                                  (("stt", "Listening"), ("tts", "Speaking"))
+                                  if route[kind])
+                print(f'{i}. {route["url"]} ({modes})')
+            if not routes:
+                print("No speech fallbacks configured.")
+        elif target in ("fallback-local", "move-fallback", "remove-fallback"):
+            if target == "fallback-local":
+                action = "add-local"
+                extra = {"stt": args.speech_mode != "tts",
+                         "tts": args.speech_mode != "stt"}
+            else:
+                action = target
+                extra = {"index": args.fallback_index - 1}
+                if target == "move-fallback":
+                    extra["direction"] = -1 if args.direction == "up" else 1
+            if _live_command(action, **extra) is None:
+                remote_speech.change_fallbacks(action, **extra)
+            print("Speech fallbacks updated.")
+        elif target in ("connect", "test", "add-fallback"):
             mode = args.speech_mode
             if (target == "test" and not mode and
                     os.environ.get("FLASH_REMOTE_SPEECH_URL")):

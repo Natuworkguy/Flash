@@ -290,6 +290,29 @@ The terminal setup controls desktop and browser voice mode, just like Settings.
 - `flash speech disconnect`: return the client to local speech.
 - `flash speech prepare`: install and download local speech models ahead of time.
 
+### Speech fallbacks
+
+Under Settings → General → Remote speech, connect a primary server.
+Paste a second server's code, choose listening/speaking, confirm trust, and
+select **Add code as fallback**. Move the choices up/down to set the order.
+Local speech is the default final fallback; install local voice models
+to use it, or remove it. Only selected, explicitly trusted servers receive
+speech. Failed remote routes are retried after a short cooldown; a valid
+empty transcript (silence) does not trigger failover. Streaming partial
+transcripts and wake word stay local.
+
+From the CLI:
+
+- `flash speech add-fallback [--speech-mode stt|tts|both]`: privately pair
+  another speech server without replacing the primary.
+- `flash speech fallback-local`: add local speech as a fallback.
+- `flash speech fallbacks`: list saved fallback order.
+- `flash speech move-fallback --fallback-index 2 --direction up`: reorder.
+- `flash speech remove-fallback --fallback-index 1`: remove a fallback.
+
+Disconnect removes the primary and saved fallback connections. Speech
+then runs locally.
+
 ### Standalone worker (advanced)
 
 1. On the faster computer, install this version of Flash's voice dependencies

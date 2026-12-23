@@ -40,6 +40,45 @@ def test_trust_required_and_no_secret_in_cli_args(monkeypatch):
                                    "tts": False, "trusted": True})]
 
 
+def test_cli_fallback_setup_order_and_privacy(monkeypatch, capsys):
+    from flash import vault
+
+    secrets = {}
+    monkeypatch.setattr(vault, "kept", lambda owner, name: secrets.get(name))
+    monkeypatch.setattr(vault, "keep",
+                        lambda owner, name, value: secrets.update({name: value}))
+    monkeypatch.setattr(speechcli, "_live_command", lambda *args, **kw: None)
+    monkeypatch.setattr(remote_speech, "check", lambda *args: {"stt": True, "tts": True})
+    monkeypatch.setattr(remote_speech, "_retry_at", {})
+    monkeypatch.setenv("FLASH_REMOTE_SPEECH_URL", "https://primary.example")
+    key = "backup-test-" * 4
+    code = remote_speech.encode_code("https://fallback.example", key)
+    monkeypatch.setattr(speechcli.getpass, "getpass", lambda _: code)
+    monkeypatch.setattr("builtins.input", lambda _: "no")
+    add = cli.parse_args(["speech", "add-fallback", "--speech-mode", "stt"])
+    assert speechcli.run(add) == 1
+    assert remote_speech.FALLBACK_KEY not in secrets
+    monkeypatch.setattr("builtins.input", lambda _: "yes")
+    assert speechcli.run(add) == 0
+    assert speechcli.run(cli.parse_args(["speech", "fallbacks"])) == 0
+    output = capsys.readouterr().out
+    assert "1. https://fallback.example (Listening)" in output
+    assert "2. local (Listening, Speaking)" in output
+    assert code not in output and key not in output
+    assert speechcli.run(cli.parse_args(["speech", "move-fallback",
+                                         "--fallback-index", "2", "--direction", "up"])) == 0
+    assert remote_speech.fallbacks()[0]["url"] == "local"
+    assert speechcli.run(cli.parse_args(["speech", "remove-fallback",
+                                         "--fallback-index", "2"])) == 0
+    assert len(remote_speech.fallbacks()) == 1
+    assert key not in secrets[remote_speech.FALLBACK_KEY]
+    assert speechcli.run(cli.parse_args(["speech", "fallback-local",
+                                         "--speech-mode", "tts"])) == 0
+    assert remote_speech.fallbacks() == [{"url": "local", "stt": False, "tts": True}]
+    with pytest.raises(SystemExit):
+        cli.parse_args(["speech", "move-fallback", "--fallback-index", "1"])
+
+
 @pytest.mark.skipif(os.name == "nt", reason="isolated Unix headless process")
 def test_detached_cli_sharing_and_pairing(tmp_path):
     # Two isolated users, real detached worker, vault and verified TLS.
@@ -60,7 +99,7 @@ web.running_url = lambda: None
 vault._run = lambda *a, **kw: None
 """)
     root = Path(__file__).resolve().parents[1]
-    homes = [tmp_path / "server", tmp_path / "client"]
+    homes = [tmp_path / "server", tmp_path / "client", tmp_path / "backup"]
     for home in homes:
         home.mkdir()
 
@@ -107,9 +146,30 @@ vault._run = lambda *a, **kw: None
         assert code not in status.stdout and key not in status.stdout
         tested = run(homes[1], "test", given="yes\n")
         assert tested.returncode == 0 and "No speech was sent" in tested.stdout
+
+        second = run(homes[2], "share", "--network", "tailscale", "--yes")
+        assert second.returncode == 0, second.stderr + second.stdout
+        backup_code = next(line for line in second.stdout.splitlines()
+                           if line.startswith(remote_speech.CODE_PREFIX))
+        backup_url, backup_key, _ = remote_speech.decode_connection(backup_code)
+        assert backup_url != url
+        added = run(homes[1], "add-fallback", "--speech-mode", "stt",
+                    given=backup_code + "\nyes\n")
+        assert added.returncode == 0, added.stderr + added.stdout
+        listed = run(homes[1], "fallbacks")
+        assert backup_url in listed.stdout and backup_key not in listed.stdout
+        # The primary no longer accepts requests. A fresh client process
+        # must load the fallback's private TLS certificate and own key.
+        assert run(homes[0], "stop").returncode == 0
+        heard = execute(homes[1], "-c",
+                        "from flash import ai, remote_speech as r; "
+                        "print(r.with_fallback('stt', b'\\0\\0', "
+                        "lambda _: ('local', 'not installed')))")
+        assert heard.returncode == 0 and "('heard', '')" in heard.stdout, heard.stderr + heard.stdout
     finally:
         stopped = run(homes[0], "stop")
         assert stopped.returncode == 0, stopped.stderr
+        run(homes[2], "stop")
         run(homes[1], "disconnect")
     if code:
         deadline = time.monotonic() + 5
