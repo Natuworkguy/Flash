@@ -1348,6 +1348,11 @@ begun and takes in all of it. The small time in the corner of voice mode is
 how long the last answer took to start; press it, or **Reply times** in
 Settings, to see where that time went, with a Copy button.
 
+The microphone button in voice mode **mutes** you: Flash hears nothing you
+say, and can't be talked over, while it goes on working and talking. "Hey
+Flash" doesn't listen either until you turn the microphone back on, and
+voice mode always opens with it on. The orb still cuts an answer short.
+
 Voice mode plays short sounds of its own when it starts listening, has heard
 you, takes in something you added, finishes long work, closes, or hits
 trouble. **Voice mode sounds** in Settings turns them off.

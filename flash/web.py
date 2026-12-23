@@ -14904,6 +14904,10 @@ class Handler(BaseHTTPRequestHandler):
             # Voice mode opened on a page or a phone, and every few minutes
             # while it is: everything it uses is kept ready.
             session.always.page_listening()
+            if body.get("muted") is True:
+                # Their microphone is off there, and "Hey Flash" on this
+                # computer's own is not to hear them instead.
+                return {}
             session.warm_voice(str(body.get("chat") or ""),
                                str(body.get("project") or ""))
             return {}

@@ -140,5 +140,6 @@ Every paired device hears where voice mode is, to show it on its screen:
 ```
 
 `state` is one of setup, listening, hearing, thinking, speaking, paused,
-asking or off; `why` is "music" when the music paused it, else empty. A page
+asking or off; `why` is "music" when the music paused it, "muted" when
+only their microphone is off, else empty. A page
 sends it with `POST /api/voice/state` `{"state", "why"}`, only as it changes.

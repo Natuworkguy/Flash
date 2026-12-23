@@ -700,7 +700,7 @@ too, sent the same way:
 | `/api/voice/live` | `data`: the sound since the last piece, `id` (the turn), `end`, and `settle: true` at a pause | `text` so far; at a pause also `whole`, all of it heard, `settled`, how many bytes that was, and `wait`, how long the pause has to get to end the turn, as a part of the usual one |
 | `/api/voice/hear` | `data`: the whole turn, or `settled` as it was given, and the `id` | `text`; `again: true` when only the whole turn will do |
 | `/api/voice/also` | `chat` and `text`: said while its turn runs, with `go_on: true` when it began within two seconds of the turn and nothing of the answer has been said | `did`: `answer` (with `say`, to read out), `steer`, `queued`, `stopped`, `idle`, or `went-on`: Flash has begun again, on both parts together (`text`) |
-| `/api/voice/ready` | `chat` and `project`, as voice mode opens and every four minutes | nothing: what it uses is kept ready |
+| `/api/voice/ready` | `chat` and `project`, as voice mode opens and every four minutes; or only `muted: true`, every few seconds while its microphone is turned off | nothing: what it uses is kept ready, or "Hey Flash" kept from listening meanwhile |
 | `/api/voice/timed` | `chat`, `where`, and in milliseconds `total`, from the last word to the first of the answer, and its parts `quiet`, `hear`, `send`, `line` and `speech` | the turn, as Reply times shows it |
 | `/api/voice/words` | `id` (the sentence), `text` so far, `chat`, `board` (its whiteboard is up), `quiet` (seconds since the last word), `final` | `live`: the `chat` Flash is drawing in already, so the sentence isn't sent again |
 | `/api/voice/interpret` | `text`, the two languages `a` and `b`, `from` | `text` in the other language, `from`, `to` |

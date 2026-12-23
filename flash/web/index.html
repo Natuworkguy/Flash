@@ -1837,6 +1837,12 @@ body.spark-calling #on-call:not([hidden]) { display: flex; animation: rise-far 0
 .times-none { color: var(--text-3); }
 .voice-end { flex: none; }
 @media (prefers-reduced-motion: reduce) { .voice-orb { transform: none; } }
+/* The microphone turned off: the button filled in, the orb gone grey while
+   it would have been listening. */
+.voice-mute { flex: none; }
+.voice-mute[aria-pressed="true"], #board .board-tools .voice-mute[aria-pressed="true"] { background: var(--text); color: var(--surface); }
+#voice.muted .voice-orb span { animation: none; }
+#voice.muted:not([data-state="speaking"]) .voice-orb { filter: saturate(0.25) brightness(0.8); }
 /* The camera, while it is on: what Flash sees with the next thing said. */
 .voice-cam { flex: none; }
 .voice-cam[aria-pressed="true"] { color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
@@ -4421,7 +4427,7 @@ button.flow-node:hover { border-color: color-mix(in srgb, var(--c, var(--accent)
 .sc #voice { box-shadow: none; border: 0; background: transparent; width: 100%; }
 /* In a call, voice mode runs unseen: only its camera (and the preview it opens) shows. */
 .sc #voice { justify-content: center; padding: 0; animation: none; }
-.sc #voice .voice-orb, .sc #voice .voice-say, .sc #voice .voice-end { display: none; }
+.sc #voice .voice-orb, .sc #voice .voice-say, .sc #voice .voice-mute, .sc #voice .voice-end { display: none; }
 .tc-msg.fresh { animation: tc-in 0.42s cubic-bezier(0.22, 1, 0.36, 1) both; }
 /* What came in since the chat was last read: a soft glow round each, fading a few seconds after it opens */
 .tc-log .unread .tc-bubble, .tc-log .unread.tc-event-row .tc-event, .tc-log .tc-event.unread { box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 55%, transparent), 0 0 18px 2px color-mix(in srgb, var(--accent) 32%, transparent); transition: box-shadow 1.6s ease; }
@@ -5809,6 +5815,7 @@ html.mac-app:not(.mac-full) #board.side .board-top { padding-left: 20px; }
           <video class="voice-view" playsinline muted hidden></video>
           <div class="voice-say"><span class="voice-top"><b class="voice-state">Listening</b><button type="button" class="voice-time" hidden data-tip="Reply times" aria-label="Reply times"></button></span><span class="voice-who" hidden></span><span class="voice-hint"></span><span class="voice-heard" hidden></span></div>
           <button type="button" class="icon-btn voice-flip" hidden data-tip="Flip the camera" aria-label="Flip the camera"></button>
+          <button type="button" class="icon-btn voice-mute" aria-pressed="false" data-tip="Mute your microphone" aria-label="Mute your microphone"></button>
           <button type="button" class="icon-btn voice-cam" aria-pressed="false" data-tip="Show Flash something" aria-label="Camera"></button>
           <button type="button" class="icon-btn voice-board" data-tip="Whiteboard" aria-label="Whiteboard"></button>
           <button type="button" class="icon-btn voice-end" data-tip="End voice mode" data-keys="Esc" aria-label="End voice mode"></button>
@@ -5943,6 +5950,7 @@ const ICON = {
   record: '<rect x="2" y="3" width="20" height="14" rx="2"/><circle cx="12" cy="10" r="3.2" fill="currentColor" stroke="none"/><path d="M8 21h8M12 17v4"/>',
   mic: '<rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 17v4M8 21h8"/>',
 
+  micOff: '<path d="M9 9v2a3 3 0 0 0 5.1 2.1M15 9.6V5a3 3 0 0 0-5.7-1.3M5 10a7 7 0 0 0 11.7 5.2M19 10a7 7 0 0 1-.8 3.2M12 17v4M8 21h8M3 3l18 18"/>',
   settings: '<path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/>',
   panel: '<rect x="3" y="3" width="18" height="18" rx="3"/><path d="M9 3v18"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
@@ -25462,16 +25470,21 @@ addEventListener("pagehide", () => {
 // Where voice mode is, for the screens of paired devices ("voice-state"):
 // any extension's device may show it. Sent only as it changes.
 function voiceShow(state, why = "") {
-  if (voice.team || (state === voice.shown && why === voice.shownWhy)) return;
-  voice.shown = state;
+  if (voice.team || (state === voice.shownState && why === voice.shownWhy)) return;
+  voice.shownState = state;
   voice.shownWhy = why;
   api("/api/voice/state", { state, why }).catch(() => {});
 }
 
 function setVoice(state, hint) {
-  if (state !== voice.state) voiceTell("state", { state });
-  voiceShow(state, state === "paused" ? voice.pausedFor || "" : "");
+  // With the microphone off nothing is listening, whatever it waits for.
+  const deaf = voice.muted && (state === "listening" || state === "asking");
+  const told = deaf ? "paused" : state;
+  if (told !== voice.told) voiceTell("state", { state: told });
+  voice.told = told;
+  voiceShow(told, deaf ? "muted" : state === "paused" ? voice.pausedFor || "" : "");
   voice.state = state;
+  voice.hint = hint;
   const panel = $("#voice");
   panel.dataset.state = state;
   const words = voice.team && state === "thinking" ? (teamChat.team && teamChat.team.dm ? [`${teamChat.team.name} is answering`, "Its answer is read out."] : ["The team is answering", "Each answer is read out, with who said it."]) : {
@@ -25483,11 +25496,66 @@ function setVoice(state, hint) {
     paused: ["Paused", "Say \u201cresume\u201d, or tap the orb."],
     asking: ["Flash is asking", "Say \u201cyes\u201d or \u201cno\u201d."],
   }[state] || [state, ""];
-  panel.querySelector(".voice-state").textContent = words[0];
-  richText(panel.querySelector(".voice-hint"), hint ?? words[1]);
+  const off = voice.muted && hint !== "" && {
+    listening: "Flash hears nothing until you turn it back on.",
+    thinking: "Your microphone is off. Flash carries on.",
+    speaking: "Your microphone is off. Tap the orb to cut in.",
+    paused: "Your microphone is off. Tap the orb to go on.",
+    asking: "Your microphone is off. Answer on screen.",
+  }[state];
+  panel.querySelector(".voice-state").textContent = voice.muted && state === "listening" ? "Microphone off" : words[0];
+  richText(panel.querySelector(".voice-hint"), off || (hint ?? words[1]));
   // What was said stays up while it is worked out and sent; a new turn
   // of listening starts with none.
   if (state !== "hearing" && state !== "thinking") showHeard("");
+}
+
+// The microphone off, or on again, and nothing else: Flash goes on working
+// and talking, and hears none of what is said meanwhile. Not a pause, and
+// not kept: voice mode opens with it on.
+function muteVoice(off = !voice.muted) {
+  if (!voice.on || sparkCall.on || off === voice.muted) return;
+  voice.muted = off;
+  openMic();
+  if (off) {
+    voice.missed = [];
+    voice.level = 0;
+    const turn = voice.turn;
+    // A sentence that was already over still goes; one cut off in the
+    // middle is let go of, as if never said.
+    if (turn && turn.heard && (turn.drawing || (turn.whole && turn.whole.wait < 1))) turn.finish(turnPcm(turn));
+    else if (turn) { if (turn.heard) showHeard(""); dropTurn(turn); }
+    voice.mutedTold = 0;
+    stillMuted();
+  } else if (voice.state === "listening") voiceSound("listening");
+  drawMute();
+  setVoice(voice.state, voice.hint);
+}
+
+function openMic() {
+  if (voice.stream) voice.stream.getTracks().forEach((t) => { t.enabled = !voice.muted; });
+}
+
+// Its buttons, in voice mode and on the board; a call has its own.
+function drawMute() {
+  $("#voice").classList.toggle("muted", !!voice.muted);
+  for (const b of document.querySelectorAll(".voice-mute")) {
+    const tip = voice.muted ? "Turn your microphone on" : "Mute your microphone";
+    if (b.closest("#board")) b.hidden = !voice.on || sparkCall.on;
+    b.innerHTML = icon(voice.muted ? "micOff" : "mic");
+    b.setAttribute("aria-pressed", String(!!voice.muted));
+    b.setAttribute("aria-label", tip);
+    b.dataset.tip = tip;
+  }
+}
+
+// Said to Flash every few seconds while muted, so "Hey Flash" on the
+// computer's own microphone doesn't take over meanwhile. Off the sound's
+// own clock, which a page in the background keeps.
+function stillMuted() {
+  if (voice.mutedTold && performance.now() - voice.mutedTold < 3000) return;
+  voice.mutedTold = performance.now();
+  api("/api/voice/ready", { muted: true }).catch(() => {});
 }
 
 // The words heard so far, newest last; at most the last few lines' worth.
@@ -25529,6 +25597,9 @@ async function startVoice(team = null, how = "button") {
   // This page's own microphone, from here on.
   if (!canRecord) { toast("Voice mode needs this page opened on this computer, or over HTTPS"); return; }
   voice.on = true;
+  voice.muted = false;
+  voice.told = "";
+  drawMute();
   voice.cut = false;
   voice.team = team;
   voice.state = "";
@@ -25576,6 +25647,7 @@ async function startVoice(team = null, how = "button") {
     return;
   }
   if (!voice.on) { voice.stream.getTracks().forEach((t) => t.stop()); return; }
+  openMic();
   voice.ctx = new AudioContext();
   const source = voice.ctx.createMediaStreamSource(voice.stream);
   // A script processor, not a worklet: it needs no module file, and a
@@ -25714,6 +25786,8 @@ function endVoice() {
   stopCam();
   hideGuide();
   const team = voice.team;
+  voice.muted = false;
+  drawMute();
   Object.assign(voice, { ctx: null, stream: null, turn: null, tap: null, source: null, played: null, analyser: null, state: "", team: null, effect: "" });
   $("#voice").hidden = true;
   document.body.classList.remove("voice-on");
@@ -25785,6 +25859,8 @@ function toVoiceRate(samples, rate) {
 
 // AGAIN: recorded a moment ago, between two turns, and heard now.
 function hearChunk(samples, again = null) {
+  // Time stands still too, so nothing gives up on them meanwhile.
+  if (voice.muted) { stillMuted(); return; }
   let sum = 0;
   for (let i = 0; i < samples.length; i++) sum += samples[i] * samples[i];
   const rms = Math.sqrt(sum / samples.length);
@@ -25842,11 +25918,25 @@ function hearChunk(samples, again = null) {
     if (took) voice.bcAt = Date.now();
   }
   if (turn.heard && (turn.quiet >= pause || spoken >= turn.o.longest)) {
-    const pcm = new Int16Array(turn.parts.reduce((n, part) => n + part.length, 0));
-    let at = 0;
-    for (const part of turn.parts) { pcm.set(part, at); at += part.length; }
-    turn.finish(pcm);
+    turn.finish(turnPcm(turn));
   } else if (!turn.heard && turn.elapsed >= turn.o.patience) turn.finish(null);
+}
+
+// All that was recorded of TURN.
+function turnPcm(turn) {
+  const pcm = new Int16Array(turn.parts.reduce((n, part) => n + part.length, 0));
+  let at = 0;
+  for (const part of turn.parts) { pcm.set(part, at); at += part.length; }
+  return pcm;
+}
+
+// TURN goes on listening as if nothing of it had been said.
+function dropTurn(turn) {
+  const id = turn.id;
+  Object.assign(turn, { parts: [], heard: false, quiet: 0, sent: 0, last: turn.elapsed, id: "", partial: "",
+    loudTo: 0, loudAt: 0, began: 0, settling: -1, whole: null, nodded: false, under: 0 });
+  voice.liveId = "";
+  if (id && !turn.sending) endLiveId(id);
 }
 
 // While they talk: what has been recorded since the last piece went, a
@@ -25864,13 +25954,16 @@ function hearLive(turn) {
   turn.last = turn.elapsed;
   turn.sending = true;
   if (!turn.id) turn.id = voice.liveId = Math.random().toString(36).slice(2, 12);
+  const id = turn.id;
   const pcm = new Int16Array(parts.reduce((n, part) => n + part.length, 0));
   let at = 0;
   for (const part of parts) { pcm.set(part, at); at += part.length; }
-  api("/api/voice/live", { id: turn.id, data: base64Of(new Uint8Array(pcm.buffer)), ...(settle ? { settle: true } : {}), ...drawingAlong(turn) })
+  api("/api/voice/live", { id, data: base64Of(new Uint8Array(pcm.buffer)), ...(settle ? { settle: true } : {}), ...drawingAlong(turn) })
     // No streaming model (Settings, Voice models): nothing more is sent.
     .then((heard) => {
       if (heard.off) { turn.liveOff = true; return; }
+      // Let go of meanwhile: the microphone was turned off.
+      if (turn.id !== id) return;
       if (heard.live) turn.drawing = true;
       if (turn.done || !voice.on) return;
       // Unless they went on talking meanwhile.
@@ -25879,7 +25972,7 @@ function hearLive(turn) {
       showHeard(turn.partial);
     })
     .catch(() => {})
-    .finally(() => { turn.sending = false; if (turn.done) endLive(turn); });
+    .finally(() => { turn.sending = false; if (turn.id !== id) endLiveId(id); else if (turn.done) endLive(turn); });
 }
 
 // With the whiteboard up, or once they say to draw, the words go on to
@@ -25898,8 +25991,12 @@ function drawingAlong(turn) {
 }
 
 function endLive(turn) {
-  if (turn.id) api("/api/voice/live", { id: turn.id, data: "", end: true }).catch(() => {});
+  if (turn.id) endLiveId(turn.id);
   turn.id = "";
+}
+
+function endLiveId(id) {
+  api("/api/voice/live", { id, data: "", end: true }).catch(() => {});
 }
 
 function base64Of(bytes) {
@@ -28009,8 +28106,11 @@ drawVoiceLook();
 $("#voice .voice-orb").onclick = () => {
   if (voice.state === "speaking") cutReading("tap");
   else if (voice.state === "paused" && voice.tap) voice.tap();
+  else if (voice.state === "listening" && voice.muted) muteVoice(false);
   else if (voice.state === "listening" && voice.turn && voice.turn.heard) voice.turn.quiet = VOICE_PAUSE;
 };
+$("#voice .voice-mute").onclick = () => muteVoice();
+drawMute();
 $("#voice .voice-end").innerHTML = icon("x");
 $("#voice .voice-board").innerHTML = icon("edit");
 // This chat's board; on the new chat page, a chat is made for it first,
@@ -36494,6 +36594,7 @@ function boardUp() {
 // floats over it (or goes back), and the buttons that open it say so.
 function boardUpChanged() {
   const up = boardUp();
+  drawMute();
   document.body.classList.toggle("board-side-open", up && board.side);
   document.body.classList.toggle("board-up", up);
   if (sparkCall.on) setCallFloat(up);
@@ -36603,7 +36704,7 @@ function boardBuild() {
   if (board.el) return board.el;
   const tool = (name, ic, tip, more = "") => `<button type="button" class="icon-btn" data-b-${name} data-tip="${tip}" aria-label="${tip}"${more}>${icon(ic)}</button>`;
   const pressed = ' aria-pressed="false"';
-  const box = el("div", "", `<div class="board-top"><span class="board-name"><b class="board-title">Board</b><small class="board-said">Flash writes here as you talk</small></span><span class="board-tools" role="toolbar" aria-label="Board tools"><span class="board-set">${tool("pen", "edit", "Draw", pressed)}${tool("undo", "undo", "Undo")}${tool("paper", "file", "Paper sheets", pressed)}${tool("fit", "fit", "See all of it")}</span><span class="board-set"><button type="button" class="btn small with-icon" data-b-save aria-haspopup="true">${icon("download")}<span>Save</span></button><button type="button" class="btn small with-icon" data-b-print>${icon("printer")}<span>Print</span></button></span><span class="board-set">${tool("more", "more", "More", ' aria-haspopup="true"')}${tool("side", "panel", "Dock it at the side", pressed)}${tool("close", "x", "Close")}</span></span></div><div class="board-note" hidden aria-live="polite"><div class="board-note-row"></div><div class="board-fixes" hidden></div></div><canvas class="board-canvas" aria-label="The whiteboard"></canvas><div class="board-resize" role="separator" aria-orientation="vertical" aria-label="Resize the board" tabindex="0" data-tip="Drag to resize, double-click to reset"></div>`);
+  const box = el("div", "", `<div class="board-top"><span class="board-name"><b class="board-title">Board</b><small class="board-said">Flash writes here as you talk</small></span><span class="board-tools" role="toolbar" aria-label="Board tools"><span class="board-set">${tool("pen", "edit", "Draw", pressed)}${tool("undo", "undo", "Undo")}${tool("paper", "file", "Paper sheets", pressed)}${tool("fit", "fit", "See all of it")}</span><span class="board-set"><button type="button" class="btn small with-icon" data-b-save aria-haspopup="true">${icon("download")}<span>Save</span></button><button type="button" class="btn small with-icon" data-b-print>${icon("printer")}<span>Print</span></button></span><span class="board-set">${tool("more", "more", "More", ' aria-haspopup="true"')}${tool("mute", "mic", "Mute your microphone", `${pressed} hidden`)}${tool("side", "panel", "Dock it at the side", pressed)}${tool("close", "x", "Close")}</span></span></div><div class="board-note" hidden aria-live="polite"><div class="board-note-row"></div><div class="board-fixes" hidden></div></div><canvas class="board-canvas" aria-label="The whiteboard"></canvas><div class="board-resize" role="separator" aria-orientation="vertical" aria-label="Resize the board" tabindex="0" data-tip="Drag to resize, double-click to reset"></div>`);
   box.id = "board";
   box.hidden = true;
   box.setAttribute("role", "dialog");
@@ -36618,6 +36719,11 @@ function boardBuild() {
   box.querySelector("[data-b-fit]").onclick = () => boardAct("camera", { to: "fit" }).catch(() => {});
   box.querySelector("[data-b-close]").onclick = () => boardClose(true);
   box.querySelector("[data-b-side]").onclick = () => boardSide(!board.side);
+  // Voice mode's own mute, which a board over the page covers.
+  const mute = box.querySelector("[data-b-mute]");
+  mute.classList.add("voice-mute");
+  mute.onclick = () => muteVoice();
+  drawMute();
   boardResizable(box);
   const save = box.querySelector("[data-b-save]"), print = box.querySelector("[data-b-print]"), more = box.querySelector("[data-b-more]");
   save.onclick = () => openMenu(save, [
