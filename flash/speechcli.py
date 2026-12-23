@@ -246,6 +246,35 @@ def _stop() -> None:
     print("Speech sharing stopped. Previous codes are revoked.")
 
 
+def _fallback_host():
+    """A running desktop can predate the CLI after an update.
+
+    Use the saved local configuration until the desktop is restarted.
+    Never send unsupported commands to an old host or mistake it for
+    a host that has actually enabled the new speech router.
+    """
+    status = _live_command("")
+    if status is not None and "fallbacks" not in status:
+        print("The running Flash app does not support speech fallbacks yet. "
+              "Using saved settings; update and restart Flash to apply them.",
+              file=sys.stderr)
+        return None
+    if status is not None and not isinstance(status["fallbacks"], list):
+        raise ValueError("Flash returned invalid speech fallback settings.")
+    return status
+
+
+def _edit_fallback(action: str, *, trusted=False, **extra) -> None:
+    if action == "add-fallback" and not trusted:
+        raise ValueError("Confirm that you trust this speech server.")
+    if _fallback_host() is not None:
+        fields = {**extra, "trusted": True} if action == "add-fallback" else extra
+        if _live_command(action, **fields) is not None:
+            return
+    # No live host, an older host, or one that exited after the status check.
+    remote_speech.change_fallbacks(action, **extra)
+
+
 def _configure(action: str, mode: str) -> None:
     code = ""
     if action in ("connect", "add-fallback") or not os.environ.get("FLASH_REMOTE_SPEECH_URL"):
@@ -260,12 +289,11 @@ def _configure(action: str, mode: str) -> None:
     if answer.strip().lower() not in ("y", "yes"):
         raise ValueError("Not connected.")
     stt, tts = mode != "tts", mode != "stt"
-    if _live_command(action, code=code, stt=stt, tts=tts,
-                     trusted=True) is None:
-        if action == "add-fallback":
-            remote_speech.change_fallbacks(action, code=code, stt=stt, tts=tts)
-        else:
-            remote_speech.configure(code, stt, tts, test=action == "test")
+    if action == "add-fallback":
+        _edit_fallback(action, code=code, stt=stt, tts=tts, trusted=True)
+    elif _live_command(action, code=code, stt=stt, tts=tts,
+                       trusted=True) is None:
+        remote_speech.configure(code, stt, tts, test=action == "test")
     if action == "test":
         print("Connection works. No speech was sent.")
     elif action == "add-fallback":
@@ -301,7 +329,7 @@ def run(args) -> int:
             print("Remote speaking: " +
                   (url if remote_speech.enabled("tts") else "off"))
         elif target == "fallbacks":
-            found = _live_command("")
+            found = _fallback_host()
             routes = found["fallbacks"] if found is not None else remote_speech.fallbacks()
             for i, route in enumerate(routes, 1):
                 modes = ", ".join(name for kind, name in
@@ -320,8 +348,7 @@ def run(args) -> int:
                 extra = {"index": args.fallback_index - 1}
                 if target == "move-fallback":
                     extra["direction"] = -1 if args.direction == "up" else 1
-            if _live_command(action, **extra) is None:
-                remote_speech.change_fallbacks(action, **extra)
+            _edit_fallback(action, **extra)
             print("Speech fallbacks updated.")
         elif target in ("connect", "test", "add-fallback"):
             mode = args.speech_mode

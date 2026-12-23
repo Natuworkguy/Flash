@@ -79,6 +79,68 @@ def test_cli_fallback_setup_order_and_privacy(monkeypatch, capsys):
         cli.parse_args(["speech", "move-fallback", "--fallback-index", "1"])
 
 
+@pytest.mark.parametrize("host_version", ["old", "current", "invalid"])
+def test_cli_fallback_host_version_compatibility(monkeypatch, capsys, host_version):
+    """An open pre-update app returns no fallbacks field (reported crash)."""
+    current = {"fallbacks": [{"url": "https://host.example",
+                             "stt": False, "tts": True}]}
+    old = {"url": "https://primary.example", "remote_stt": True}
+    invalid = {"fallbacks": None}
+    versions = {"old": old, "current": current, "invalid": invalid}
+    calls = []
+    local = []
+    def command(action, **kwargs):
+        calls.append((action, kwargs))
+        if action == "":
+            return versions[host_version]
+        assert host_version == "current"
+        return {"ok": True}
+    monkeypatch.setattr(speechcli, "_live_command", command)
+    monkeypatch.setattr(remote_speech, "fallbacks", lambda: [
+        {"url": "https://saved.example", "stt": True, "tts": False}])
+    monkeypatch.setattr(remote_speech, "change_fallbacks",
+                        lambda action, **kwargs: local.append((action, kwargs)))
+    status = speechcli.run(cli.parse_args(["speech", "fallbacks"]))
+    captured = capsys.readouterr()
+    if host_version == "invalid":
+        assert status == 1 and "invalid speech fallback" in captured.err
+        return
+    assert status == 0
+    if host_version == "old":
+        assert "1. https://saved.example (Listening)" in captured.out
+        assert "update and restart Flash" in captured.err
+    else:
+        assert "1. https://host.example (Speaking)" in captured.out
+        assert not captured.err
+    args = cli.parse_args(["speech", "fallback-local"])
+    assert speechcli.run(args) == 0
+    if host_version == "old":
+        assert calls == [("", {}), ("", {})]
+        assert local == [("add-local", {"stt": True, "tts": True})]
+    else:
+        assert calls[-1] == ("add-local", {"stt": True, "tts": True})
+        assert not local
+
+
+def test_old_running_host_can_stage_new_trusted_server(monkeypatch, capsys):
+    monkeypatch.setattr(speechcli, "_live_command",
+                        lambda action: {"remote_stt": True})
+    monkeypatch.setattr(speechcli.getpass, "getpass", lambda _: "private-code")
+    changes = []
+    monkeypatch.setattr(remote_speech, "change_fallbacks",
+                        lambda action, **extra: changes.append((action, extra)))
+    args = cli.parse_args(["speech", "add-fallback", "--speech-mode", "tts"])
+    monkeypatch.setattr("builtins.input", lambda _: "no")
+    assert speechcli.run(args) == 1 and not changes
+    monkeypatch.setattr("builtins.input", lambda _: "yes")
+    assert speechcli.run(args) == 0
+    assert changes == [("add-fallback", {"code": "private-code",
+                                         "stt": False, "tts": True})]
+    captured = capsys.readouterr()
+    assert "update and restart Flash" in captured.err
+    assert "private-code" not in captured.out + captured.err
+
+
 @pytest.mark.skipif(os.name == "nt", reason="isolated Unix headless process")
 def test_detached_cli_sharing_and_pairing(tmp_path):
     # Two isolated users, real detached worker, vault and verified TLS.
