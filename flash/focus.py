@@ -13,7 +13,8 @@ calls for both:
   try another way;
 - an answer that says the work is done while the last command or file
   change of a kind failed and nothing after it of that kind worked:
-  sent back once, to fix it or say plainly what did not work.
+  sent back once, to fix it or say plainly what did not work. The same
+  for an app that was built, or changed, and never opened since.
 
 It goes by what the tools said: "Error: ..." and "(exit N)" are
 failures. A step the user said no to is not a wall to get round, so it
@@ -32,7 +33,15 @@ SAME_ERROR_TIMES = 3
 # The steps whose failure a "done" is held up against: running things,
 # changing files and checking them, the work itself. A message refused
 # or a page that would not load is not the job left undone.
-WORK_TOOLS = ("shell", "write", "edit", "multi_edit", "verify")
+WORK_TOOLS = ("shell", "write", "edit", "multi_edit", "verify",
+              "xcode build", "xcode test", "xcode check", "xcode use")
+# The xcode tool does many things: a picture taken after a failed build
+# does not mend the build. Each kind of its work stands by itself.
+_XCODE_WORK = {"build": "xcode build", "run": "xcode build",
+               "test": "xcode test", "check": "xcode check",
+               "use": "xcode use"}
+# What shows an app at work, not only that it compiles.
+_XCODE_OPENS = ("run", "use", "check")
 
 REPEAT_NUDGE = (
     "{name} just failed the same way twice: {said}\n"
@@ -54,6 +63,13 @@ DONE_NUDGE = (
     "it and check that it works, or say plainly that it did not work, "
     "what you tried, and what is left. Never say something worked that "
     "you did not see work."
+)
+
+NOT_OPENED_NUDGE = (
+    "You are about to say the app is done, but it was {what} and has not "
+    "been opened since. Open it in the simulator and use it (xcode, use or "
+    "check), look at the picture, then answer. If it can't be run here, say "
+    "plainly that it was not tried."
 )
 
 # Words that say the work went well.
@@ -117,6 +133,28 @@ class Watch:
         # Per tool: what its last call said, if it failed.
         self._standing: dict = {}
         self._done_checked = False
+        # An app made, built or changed since it was last opened.
+        self._unopened = ""
+        self._apps = False
+
+    def _app_work(self, name: str, args: Any, bad: bool) -> str:
+        """Note what a call means for an app being made; the name its
+        failure stands under."""
+
+        given = args if isinstance(args, dict) else {}
+        if name == "xcode":
+            action = str(given.get("action") or "").strip().lower()
+            self._apps = self._apps or action in ("new", *_XCODE_WORK)
+            if not bad:
+                if action in _XCODE_OPENS:
+                    self._unopened = ""
+                elif action in ("new", "build"):
+                    self._unopened = "built" if action == "build" else "made"
+            return _XCODE_WORK.get(action, "xcode")
+        if name in ("write", "edit", "multi_edit") and self._apps and \
+                not bad and str(given.get("path", "")).endswith(".swift"):
+            self._unopened = "changed"
+        return name
 
     def saw(self, name: str, args: Any, output: Any) -> str:
         """Note one call; a nudge for the model, or ""."""
@@ -126,8 +164,13 @@ class Watch:
         key = _key(name, args)
         bad = failed(output)
         said = first_line(output) if bad else ""
-        self._standing.pop(name, None)
-        self._standing[name] = said
+        stands = self._app_work(name, args, bad)
+        self._standing.pop(stands, None)
+        self._standing[stands] = said
+        if stands == "xcode check" and not bad:
+            # Every way of using it works now, its tests among them.
+            for older in ("xcode build", "xcode use"):
+                self._standing.pop(older, None)
         nudge = ""
         if bad:
             error = f"{name}:{said}"
@@ -154,9 +197,12 @@ class Watch:
             return ""
         standing = [(n, s) for n, s in self._standing.items()
                     if s and n in WORK_TOOLS]
-        if not standing or not _DONE.search(answer or "") \
+        if not (standing or self._unopened) \
+                or not _DONE.search(answer or "") \
                 or _OWNED.search(answer or ""):
             return ""
         self._done_checked = True
+        if not standing:
+            return NOT_OPENED_NUDGE.format(what=self._unopened)
         name, said = standing[-1]
         return DONE_NUDGE.format(name=name, said=said)

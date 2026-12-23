@@ -1,0 +1,39 @@
+name: Apple apps
+
+# On a real Mac: Flash makes a small iPhone app, builds it, taps and types
+# through it in the simulator and checks it every way, with Apple's own
+# tools. Only when something it goes through changes: it takes a Mac about
+# a quarter of an hour a part.
+
+on:
+  push:
+    branches: [ dev ]
+    paths:
+      - 'flash/xcode.py'
+      - 'flash/iosapp.py'
+      - 'flash/ioscheck.py'
+      - 'flash/simhands.py'
+      - 'flash/ios_hands.swift'
+      - 'flash/ios_offline.m'
+      - 'tests/ios/**'
+      - '.github/workflows/ios-apps.yml'
+  workflow_dispatch:
+
+jobs:
+  prove:
+    name: ${{ matrix.part }}
+    runs-on: xcode-27
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [ make, use, check ]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Make an app, build it and use it
+        run: python3 tests/ios/prove.py ios-out ${{ matrix.part }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ios-out-${{ matrix.part }}
+          path: ios-out

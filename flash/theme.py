@@ -565,10 +565,12 @@ def tool_audio(path: str, play: bool = False) -> bool:
 
 def tool_browser(
     path: str, *, run: str, url: str, title: str = "", note: str = "",
+    device: str = "",
 ) -> bool:
     """Hand whoever is drawing a picture of the agent's browser as it
     stands: one frame of RUN, a page opened and acted on in turn, taken
-    after NOTE, the action that got it there.
+    after NOTE, the action that got it there. DEVICE: the picture is an
+    app on that phone or simulator, not a page.
 
     True when something took it: the web UI, which shows the browser
     live beside the chat. False in the terminal, which has no picture.
@@ -579,8 +581,27 @@ def tool_browser(
         return False
     sink("browser", json.dumps({
         "path": path, "run": run, "url": url, "title": title, "note": note,
+        **({"device": device} if device else {}),
     }), "")
     return True
+
+
+def tool_stepper() -> Callable[[str], None]:
+    """A way to say what the tool running now is doing, for a long one
+    whose work is on other threads: each word of it shows on the tool's
+    own row in the web UI, in place of the one before, and is not kept.
+    In the terminal it says nothing."""
+
+    sink = _sink()
+    if sink is None:
+        return lambda text: None
+    return lambda text: sink("step", str(text)[:160], "")
+
+
+def tool_step(text: str) -> None:
+    """What the tool running now is doing, in a few words."""
+
+    tool_stepper()(text)
 
 
 def tool_document(path: str, comments: list[dict]) -> bool:

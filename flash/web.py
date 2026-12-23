@@ -6993,7 +6993,14 @@ def _sink(session: Session, chat: Chat):
                 "url": str(shown.get("url") or ""),
                 "title": str(shown.get("title") or ""),
                 "note": str(shown.get("note") or ""),
+                **({"device": str(shown["device"])}
+                   if shown.get("device") else {}),
             })
+        elif kind == "step":
+            # What a long tool is doing now: for a page that is watching,
+            # not part of the conversation.
+            session.hub.publish({"type": "tool-step", "chat": chat.id,
+                                 "text": text})
         elif kind in ("file", "document", "audio"):
             shown = json.loads(text) if kind != "file" else {"path": text}
             try:
@@ -9413,6 +9420,18 @@ def command(session: Session, body: dict, browser: str = "",
 
     if name == "device-setup":
         return _device_setup(session, browser, arg, body)
+
+    if name == "apple-apps":
+        # Settings, General, Apple apps: how new apps' bundle ids start,
+        # and the team that signs them for a real phone.
+        from . import iosapp
+
+        if not arg:
+            return iosapp.settings()
+        try:
+            return iosapp.choose(arg, str(body.get("value") or ""))
+        except iosapp.AppError as exc:
+            raise ValueError(str(exc)) from None
 
     if name == "system-clock":
         # Settings, Timers and alarms: whether Flash's timers are set in

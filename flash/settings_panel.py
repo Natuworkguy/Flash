@@ -630,6 +630,26 @@ def _tools(panel: Panel) -> list[Setting]:
     return rows
 
 
+def _apple_apps(panel: Panel) -> list[Setting]:
+    here = panel.read("apple-apps")
+    rows = [Setting(
+        "general.apple-prefix", "Bundle IDs start with",
+        "The start of a new app's bundle ID, like com.yourname. The app's "
+        "own name goes after it.", kind="text",
+        read=lambda p: p.read("apple-apps").get("prefix") or "",
+        write=lambda p, v: p.run("apple-apps", "prefix",
+                                 value=str(v).strip()))]
+    if len(here.get("teams") or []) > 1:
+        rows.append(Setting(
+            "general.apple-team", "Signed by",
+            "The account that puts apps on your own iPhone.", kind="choice",
+            choices=[(t["id"], t["name"] or t["id"])
+                     for t in here["teams"]],
+            read=lambda p: p.read("apple-apps").get("team") or "",
+            write=lambda p, v: p.run("apple-apps", "team", value=v)))
+    return rows
+
+
 def _sign_in(panel: Panel) -> list[Setting]:
     rows = []
     for source in panel.read("sign-in-sources").get("sources") or []:
@@ -963,6 +983,8 @@ GENERAL = Page("general", "General", [
                 shown=lambda p: bool(p.info.get("sandbox_missing"))),
     ]),
     Section("Tools on this computer", rows=_tools),
+    Section("Apple apps", rows=_apple_apps,
+            shown=lambda p: bool(p.read("apple-apps").get("mac"))),
     Section("Stay awake", [
         _switch("general.keep-awake", "Keep this computer awake",
                 "While Flash works, the computer doesn't sleep.",

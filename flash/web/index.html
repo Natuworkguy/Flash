@@ -4624,6 +4624,15 @@ button.flow-node:hover { border-color: color-mix(in srgb, var(--c, var(--accent)
 .browser-card .name { font-weight: 500; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .browser-card .meta { font-size: 12.5px; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .browser-card .chev svg { width: 16px; height: 16px; color: var(--text-3); display: block; }
+.browser-card.device { flex-direction: row; align-items: center; gap: 14px; padding: 12px; width: min(360px, 100%); }
+.browser-card.device .screen { flex: none; width: 58px; border-radius: 10px; border: 1px solid var(--border-strong); background: var(--code-bg); overflow: hidden; }
+.browser-card.device .screen img { display: block; width: 100%; height: auto; min-height: 80px; }
+.browser-card.device .info { gap: 3px; }
+.browser-card.device .step { margin-top: 5px; font-size: 13px; color: var(--text-2); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.browser-card.device .step:empty { display: none; }
+.browser-view.device .url { background: none; border-color: transparent; font: inherit; font-size: 13px; }
+.browser-view.device .browser-shot { display: flex; align-items: flex-start; justify-content: center; padding: 20px; }
+.browser-view.device .browser-shot img { width: auto; max-width: 100%; max-height: 100%; border-radius: 26px; }
 .browser-view { position: absolute; inset: 0; display: flex; flex-direction: column; background: var(--code-bg); }
 .browser-bar { display: flex; align-items: center; gap: 4px; padding: 8px 10px; border-bottom: 1px solid var(--border); background: var(--surface); }
 .browser-bar .icon-btn { width: 30px; height: 30px; }
@@ -8063,6 +8072,7 @@ function addResult(card, text, error, warn) {
     first = parts.title || parts.kind;
   }
   const summary = card.querySelector(".summary");
+  if (summary.classList.contains("now")) { summary.classList.remove("now"); summary.textContent = ""; }
   if (!summary.textContent && first) { summary.textContent = first.slice(0, 80); summary.classList.add("came"); }
   if (!text) return;
   if (pulled.cards) slideBox(card).appendChild(el("div", "", pulled.cards).firstChild);
@@ -8430,7 +8440,35 @@ const browserFrames = (run) => ((chats.get(current) || { log: [] }).log).filter(
 const browserRuns = () => [...new Set(((chats.get(current) || { log: [] }).log).filter((e) => e.type === "browser").map((e) => e.run))];
 const hostOf = (url) => { try { const u = new URL(url); return u.protocol === "file:" ? u.pathname.split("/").pop() : u.host; } catch (_) { return url; } };
 
+// An app on a phone or its simulator: the screen as it stands, small, and
+// the step Flash just took beside it.
+function deviceCard(entry) {
+  const steps = browserFrames(entry.run).length;
+  const card = el("button", "block browser-card device");
+  card.type = "button";
+  card.dataset.run = entry.run;
+  card.innerHTML = `<span class="screen"><img alt=""></span><span class="info"><span class="name"></span><span class="meta"></span><span class="step"></span></span><span class="chev">${icon("chevRight")}</span>`;
+  card.querySelector("img").src = fileUrl(entry);
+  card.querySelector(".name").textContent = entry.title || "App";
+  card.querySelector(".meta").textContent = [entry.device, steps > 1 ? `${steps} steps` : ""].filter(Boolean).join(" · ");
+  card.querySelector(".step").textContent = entry.note || "";
+  card.onclick = () => openBrowser(entry.run);
+  return card;
+}
+
+// What the tool running now is doing, on its own row: each word of it
+// takes the place of the one before, and the result takes the last's.
+function toolStep(event) {
+  if (event.chat !== current || view !== "chat") return;
+  const card = [...messagesEl.querySelectorAll(".tool.running")].pop();
+  if (!card) return;
+  const said = card.querySelector(".summary");
+  said.textContent = event.text || "";
+  said.classList.add("now");
+}
+
 function browserCard(entry) {
+  if (entry.device) return deviceCard(entry);
   const frames = browserFrames(entry.run);
   const card = el("button", "block browser-card");
   card.type = "button";
@@ -8464,14 +8502,14 @@ function openBrowser(run, at) {
   if (openDoc && openDoc.onSelect) document.removeEventListener("selectionchange", openDoc.onSelect);
   openDoc = null;
   viewing = lastViewed = { id: `browser:${run}`, kind: "browser", run, at: i, follow: i === frames.length - 1 };
-  $("#viewer-title").textContent = frame.title || hostOf(frame.url) || "Browser";
-  $("#viewer-size").textContent = `Flash's browser · step ${i + 1} of ${frames.length}`;
-  $("#viewer-kind").innerHTML = icon("globe");
+  $("#viewer-title").textContent = frame.title || hostOf(frame.url) || (frame.device ? "App" : "Browser");
+  $("#viewer-size").textContent = `${frame.device || "Flash's browser"} · step ${i + 1} of ${frames.length}`;
+  $("#viewer-kind").innerHTML = icon(frame.device ? "phone" : "globe");
   $("#viewer-edit").hidden = true;
   $("#viewer-editing").hidden = true;
   const download = $("#viewer-download");
   download.href = fileUrl(frame, true);
-  download.setAttribute("download", `${hostOf(frame.url) || "browser"}-step-${i + 1}.png`);
+  download.setAttribute("download", `${hostOf(frame.url) || (frame.device ? "app" : "browser")}-step-${i + 1}.png`);
   $("#viewer-open").href = /^https?:/i.test(frame.url) ? frame.url : fileUrl(frame);
   const body = $("#viewer-body");
   let view = body.querySelector(`.browser-view[data-run="${CSS.escape(run)}"]`);
@@ -8482,8 +8520,9 @@ function openBrowser(run, at) {
     view = body.appendChild(el("div", "browser-view", `<div class="browser-bar"><button type="button" class="icon-btn" data-prev aria-label="Previous step" data-tip="Previous step">${icon("chevRight")}</button><button type="button" class="icon-btn" data-next aria-label="Next step" data-tip="Next step">${icon("chevRight")}</button><span class="url"></span><span class="live" hidden>Live</span><button type="button" class="btn small take" data-tip="Click, type and scroll in Flash's browser yourself; Flash waits">${icon("pointer")}<span>Take control</span></button></div><div class="browser-shot"><img alt=""></div><div class="browser-step"></div>`));
     view.dataset.run = run;
   }
-  view.querySelector(".url").textContent = frame.url;
-  view.querySelector(".url").title = frame.url;
+  view.classList.toggle("device", !!frame.device);
+  view.querySelector(".url").textContent = frame.device || frame.url;
+  view.querySelector(".url").title = frame.device || frame.url;
   const img = view.querySelector("img");
   img.alt = `Step ${i + 1}: ${frame.note || frame.url}`;
   img.src = fileUrl(frame);
@@ -8498,7 +8537,7 @@ function openBrowser(run, at) {
   // Only the newest run's browser is still open to be taken over.
   const newest = browserRuns().at(-1) === run;
   const take = view.querySelector(".take");
-  take.hidden = !newest && !driving;
+  take.hidden = !!frame.device || (!newest && !driving);
   take.onclick = () => (driving ? handBack() : takeControl(view));
   viewer.setAttribute("aria-hidden", "false");
   if (!already) {
@@ -12750,6 +12789,34 @@ function drawGeneral(body) {
     if (r.mine === false) toolsHost.prepend(el("p", "settings-sub", "Only the owner of this Flash can install or remove these."));
   };
   showTools();
+  // Apple apps Flash makes, on a Mac with Xcode: how their bundle ids
+  // start, and which account signs them when Xcode has more than one.
+  const appleHost = body.appendChild(el("div", "apple-apps"));
+  const showApple = (said) => {
+    appleHost.textContent = "";
+    if (!said.mac) return;
+    appleHost.innerHTML = `<h2 class="settings-section settings-gap">Apple apps</h2><p class="settings-sub">For the iPhone apps Flash makes with Xcode on this Mac.</p>`;
+    const keep = async (what, value) => {
+      try { showApple(await command("apple-apps", what, undefined, { value })); toast("Saved"); }
+      catch (error) { showFailure(error); showApple(said); }
+    };
+    const row = appleHost.appendChild(el("div", "setting-row static apple-prefix-row", `<span class="what"><b>Bundle IDs start with</b><span>The app's own name goes after it, like ${esc(said.prefix)}.notes.</span></span><span class="side quiet-side"><input type="text" spellcheck="false" autocomplete="off" aria-label="Bundle IDs start with"></span>`));
+    const input = row.querySelector("input");
+    input.value = said.prefix;
+    input.onchange = () => { if (input.value.trim() !== said.prefix) keep("prefix", input.value.trim()); };
+    input.onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); input.blur(); } };
+    if ((said.teams || []).length < 2) return;
+    const signs = appleHost.appendChild(el("div", "setting-row static apple-team-row", `<span class="what"><b>Signed by</b><span>The account that puts apps on your own iPhone.</span></span><span class="side"><span class="seg" role="radiogroup" aria-label="Signed by"></span></span>`));
+    for (const team of said.teams) {
+      const b = signs.querySelector(".seg").appendChild(el("button", team.id === said.team ? "on" : ""));
+      b.type = "button";
+      b.textContent = team.name || team.id;
+      b.setAttribute("role", "radio");
+      b.setAttribute("aria-checked", team.id === said.team);
+      b.onclick = () => keep("team", team.id);
+    }
+  };
+  command("apple-apps", "", null).then(showApple).catch(() => { /* only there with Xcode */ });
   // Keeping the Mac awake while Flash runs, for the watch and spark calls:
   // on unless switched off.
   if (info.keep_awake_supported) {
@@ -28743,6 +28810,7 @@ function apply(event) {
   if (event.type === "spark-ring") { showIncoming(event); return; }
   if (event.type === "spark-ring-end") { sparkRingEnded(event); return; }
   if (event.type === "canvas-op") { canvasOp(event); return; }
+  if (event.type === "tool-step") { toolStep(event); return; }
   if (event.type === "chess-changed") { if (event.chat === current) chessGameChanged(event.game); return; }
   if (event.type === "doc-changed") { docChanged(event); return; }
   if (event.type === "doc-proposal") { docProposal(event); return; }

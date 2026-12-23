@@ -13,7 +13,7 @@ EXAMPLE = re.compile(r"```\n([a-z_0-9]+) (\{.*?\})\n```", re.S)
 
 def _schemas() -> dict:
     offered = (tools.tools + tools.EMAIL_TOOLS + tools.EDITOR_TOOLS
-               + tools.SYSTEM_ONE_TOOLS)
+               + tools.SYSTEM_ONE_TOOLS + tools.XCODE_TOOLS)
     found = {t["function"]["name"]: t["function"] for t in offered}
     # The web page's own, for the chat: guide_step and the like.
     for t in (web.GUIDE_TOOL, web.WAIT_TOOL, web.END_VOICE_TOOL):
