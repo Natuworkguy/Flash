@@ -161,6 +161,18 @@ def nothing_opens_on_screen(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def no_system_clock(monkeypatch):
+    """No test sets a timer in the developer's own clock (the Mac's Clock,
+    a system timer, a Windows alarm): timers stay Flash's own unless a
+    test turns this on with a stand-in for the system."""
+
+    from flash import sysclock  # pylint: disable=import-outside-toplevel
+
+    monkeypatch.setenv(sysclock.SETTING, "off")
+    sysclock.forget()
+
+
+@pytest.fixture(autouse=True)
 def no_siri_helper(monkeypatch):
     """No test starts the Siri voice helper on the developer's Mac: there
     are no Siri voices unless a test says which."""

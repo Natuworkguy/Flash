@@ -8313,6 +8313,22 @@ def command(session: Session, body: dict, browser: str = "") -> dict:
     if name == "device-setup":
         return _device_setup(session, browser, arg, body)
 
+    if name == "system-clock":
+        # Settings, Timers and alarms: whether Flash's timers are set in
+        # this computer's own clock too, where, and why not.
+        from . import sysclock
+
+        if arg in ("on", "off"):
+            ai.set_config_var(sysclock.SETTING, arg)
+        return sysclock.status()
+
+    if name == "system-clock-shortcut":
+        # On a Mac: make the shortcut Clock takes Flash's timers through,
+        # and open it so Shortcuts asks to add it.
+        from . import sysclock
+
+        return {**sysclock.make_mac_shortcut(), "status": sysclock.status()}
+
     if name == "jingles":
         # The jingles a timer can play, and the one that does.
         from . import jingles

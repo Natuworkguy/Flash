@@ -18,6 +18,13 @@ state names it, so another device knows the ringing is covered and can
 leave it alone. A Mac's Flash app posts its own notifications for them;
 while it does (clock-mac.json, written by the app), no second one goes up
 from here.
+
+A timer is also set in the computer's own clock where it has a way in
+(sysclock: the Mac's Clock, KDE's Clock, a Linux system timer, an alarm
+Windows rings), kept as the timer's "system". The computer's clock rings
+it then, so Flash plays no jingle and puts up no notification of its own
+on this computer for it; the page, phone and watch still show it. Alarms
+stay Flash's own.
 """
 
 from __future__ import annotations
@@ -268,8 +275,9 @@ def add_timer(length: Any, label: str = "",
         items = _load()
         items.append(item)
         _save(items)
+    _send_out(item["id"])
     _changed()
-    return item
+    return _find(item["id"]) or item
 
 
 def add_alarm(at: Any, label: str = "", days: Any = "",
@@ -310,8 +318,69 @@ def _edit(item_id: str,
     return it
 
 
+# ---------------------------------------------------------------- the
+# computer's own clock
+
+def _find(item_id: str) -> Optional[dict]:
+    with _lock:
+        return next((x for x in _load() if x.get("id") == item_id), None)
+
+
+def _mark(item_id: str, handed: Optional[dict]) -> None:
+    with _lock:
+        items = _load()
+        for x in items:
+            if x.get("id") == item_id:
+                if handed:
+                    x["system"] = handed
+                else:
+                    x.pop("system", None)
+                _save(items)
+                return
+
+
+def _send_out(item_id: str, anew: bool = False) -> bool:
+    """Set timer ITEM_ID in the computer's own clock, as it stands now,
+    taking back the one set before. False when the one set before can't be
+    taken back (the Mac's Clock) and ANEW doesn't say it is done with: it
+    stays as it was there, so the person changes it there too."""
+
+    from . import sysclock
+
+    it = _find(item_id)
+    if not it or it.get("kind") != "timer":
+        return True
+    old = it.get("system")
+    if old and not sysclock.take_back(old) and not anew:
+        return False
+    handed = None
+    if it.get("left") is None and it.get("ringing") is None:
+        with contextlib.suppress(Exception):
+            handed = sysclock.hand(it["id"], it["ends"] - time.time(),
+                                   describe(it)["title"])
+    _mark(item_id, handed)
+    return True
+
+
+def _take_back(it: dict) -> bool:
+    """Take timer IT out of the computer's own clock. False when it can't
+    be (the Mac's Clock)."""
+
+    if not it.get("system"):
+        return True
+    from . import sysclock
+
+    try:
+        return sysclock.take_back(it["system"])
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def cancel(item_id: str) -> dict:
-    return _edit(item_id, lambda it, now: True)
+    it = _edit(item_id, lambda it, now: True)
+    if not _take_back(it):
+        it["system_kept"] = True
+    return it
 
 
 def stop(item_id: str) -> dict:
@@ -328,7 +397,10 @@ def stop(item_id: str) -> dict:
         else:
             it["on"] = False
         return False
-    return _edit(item_id, change)
+    it = _edit(item_id, change)
+    if it["kind"] == "timer":
+        _take_back(it)
+    return it
 
 
 def snooze(item_id: str, minutes: float = SNOOZE_MINUTES) -> dict:
@@ -340,7 +412,11 @@ def snooze(item_id: str, minutes: float = SNOOZE_MINUTES) -> dict:
         else:
             it["snoozed"] = now + minutes * 60
         return False
-    return _edit(item_id, change)
+    it = _edit(item_id, change)
+    if it["kind"] == "timer":
+        _send_out(item_id, anew=True)
+        it = _find(item_id) or it
+    return it
 
 
 def pause(item_id: str) -> dict:
@@ -350,7 +426,14 @@ def pause(item_id: str) -> dict:
         if it["left"] is None and it["ringing"] is None:
             it["left"] = max(0.0, it["ends"] - now)
         return False
-    return _edit(item_id, change)
+    it = _edit(item_id, change)
+    if it.get("system"):
+        if _take_back(it):
+            _mark(item_id, None)
+            it.pop("system", None)
+        else:
+            it["system_kept"] = True
+    return it
 
 
 def resume(item_id: str) -> dict:
@@ -358,7 +441,19 @@ def resume(item_id: str) -> dict:
         if it["kind"] == "timer" and it["left"] is not None:
             it["ends"], it["left"] = now + it["left"], None
         return False
-    return _edit(item_id, change)
+    return _follow(item_id, _edit(item_id, change))
+
+
+def _follow(item_id: str, it: dict) -> dict:
+    """After a change to a timer: the computer's own clock set to match."""
+
+    if it.get("kind") != "timer":
+        return it
+    kept = not _send_out(item_id)
+    it = _find(item_id) or it
+    if kept:
+        it["system_kept"] = True
+    return it
 
 
 def add_time(item_id: str, seconds: float = 60) -> dict:
@@ -373,7 +468,7 @@ def add_time(item_id: str, seconds: float = 60) -> dict:
             it["ends"] += seconds
         it["length"] += seconds
         return False
-    return _edit(item_id, change)
+    return _follow(item_id, _edit(item_id, change))
 
 
 def toggle(item_id: str, on: bool) -> dict:
@@ -518,7 +613,8 @@ def tick(now: Optional[float] = None) -> list[dict]:
         if changed:
             _save(items)
     for it in rang:
-        _announce(it)
+        if not it.get("system"):
+            _announce(it)
     for it in missed:
         with contextlib.suppress(Exception):
             from . import briefing
@@ -527,7 +623,8 @@ def tick(now: Optional[float] = None) -> list[dict]:
                                      now)["title"] + " rang for ten minutes.")
     if rang or missed:
         _changed()
-        _ring_sound()
+        if any(not it.get("system") for it in rang):
+            _ring_sound()
     return rang
 
 
@@ -550,6 +647,14 @@ def ringing_now() -> bool:
         return any(it.get("ringing") is not None for it in _load())
 
 
+def _rings_here() -> bool:
+    """Whether one rings that this computer's own clock doesn't ring."""
+
+    with _lock:
+        return any(it.get("ringing") is not None and not it.get("system")
+                   for it in _load())
+
+
 def _ring_sound() -> None:
     """The computer's speakers play the jingle while anything rings."""
 
@@ -563,9 +668,9 @@ def _ring_sound() -> None:
             from . import jingles
         except Exception:  # noqa: BLE001
             return
-        while ringing_now():
+        while _rings_here():
             with contextlib.suppress(Exception):
-                jingles.ring(ringing_now, RING_LIMIT)
+                jingles.ring(_rings_here, RING_LIMIT)
             time.sleep(.5)
 
     _sound = threading.Thread(target=run, name="clock-ring", daemon=True)
@@ -609,6 +714,16 @@ def words(d: dict) -> str:
     return f"{d['id']}: {d['title']} at {d['time']}, {when}"
 
 
+def _kept(it: dict) -> str:
+    """What to tell them when the computer's own clock couldn't follow."""
+
+    if not it.get("system_kept"):
+        return ""
+    where = (it.get("system") or {}).get("name") or "the computer's clock"
+    return (f" {where} can't be changed from outside, so it still has the "
+            "timer as it was: change it there too.")
+
+
 def tool(action: str = "list", length: str = "", at: str = "", days: str = "",
          label: str = "",
          id: str = "", minutes: float = SNOOZE_MINUTES, **_: Any) -> str:
@@ -617,11 +732,15 @@ def tool(action: str = "list", length: str = "", at: str = "", days: str = "",
     action = str(action or "list").strip().lower()
     try:
         if action == "timer":
-            return "Timer set. " + words(describe(add_timer(length, label)))
+            made = add_timer(length, label)
+            where = (made.get("system") or {}).get("name")
+            return ((f"Timer set, in {where} too. " if where
+                     else "Timer set. ") + words(describe(made)))
         if action == "alarm":
             return "Alarm set. " + words(describe(add_alarm(at, label, days)))
         if action in ("cancel", "delete"):
-            return "Cancelled " + words(describe(cancel(id)))
+            gone = cancel(id)
+            return "Cancelled " + words(describe(gone)) + _kept(gone)
         if action == "stop":
             stop(id)
             return f"Stopped {id}."
@@ -630,13 +749,14 @@ def tool(action: str = "list", length: str = "", at: str = "", days: str = "",
             return (f"Snoozed {id} for "
                     f"{int(float(minutes or SNOOZE_MINUTES))} minutes.")
         if action == "pause":
-            return "Paused " + words(describe(pause(id)))
+            done = pause(id)
+            return "Paused " + words(describe(done)) + _kept(done)
         if action == "resume":
-            return "Resumed " + words(describe(resume(id)))
+            done = resume(id)
+            return "Resumed " + words(describe(done)) + _kept(done)
         if action == "add_time":
-            return "Added. " + words(
-                describe(add_time(id, parse_length(length or "1m")))
-            )
+            done = add_time(id, parse_length(length or "1m"))
+            return "Added. " + words(describe(done)) + _kept(done)
         if action in ("on", "off"):
             return ("On. " if action == "on"
                     else "Off. ") + words(describe(toggle(id, action == "on")))
@@ -656,7 +776,9 @@ SCHEMA = {
             "Timers and alarms, like a phone's clock. A timer counts down a "
             "length and rings; an alarm rings at a time of day, once or on "
             "chosen days. Ringing shows on the computer, the web page and "
-            "the watch until stopped or snoozed. Use this for 'set a timer "
+            "the watch until stopped or snoozed. A timer is also set in the "
+            "computer's own clock where it has one, which then rings it. "
+            "Use this for 'set a timer "
             "for 10 minutes', 'wake me at 7', 'alarm weekdays at 6:45'. For a "
             "note at a time ('remind me to call Sam at 6') use remind_me."
         ),

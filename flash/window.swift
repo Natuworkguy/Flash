@@ -754,6 +754,8 @@ final class Ringer: NSObject, NSMenuDelegate {
     struct Item {
         let id: String, kind: String, title: String, time: String
         let due: Date?, ends: Date?, remaining: Double, paused: Bool, ringing: Bool
+        // Set in the Mac's own Clock too (clock.py, sysclock): Clock rings it, so no second notification here.
+        var inSystemClock = false
         var isTimer: Bool { kind == "timer" }
     }
 
@@ -811,11 +813,13 @@ final class Ringer: NSObject, NSMenuDelegate {
             guard let id = j["id"] as? String, !id.isEmpty else { return nil }
             let kind = j["kind"] as? String ?? "timer"
             let paused = j["paused"] as? Bool ?? false
-            return Item(id: id, kind: kind, title: (j["title"] as? String) ?? (kind == "timer" ? "Timer" : "Alarm"),
+            var item = Item(id: id, kind: kind, title: (j["title"] as? String) ?? (kind == "timer" ? "Timer" : "Alarm"),
                         time: j["time"] as? String ?? "", due: at(j["due"]),
                         ends: kind == "timer" && !paused ? at(j["ends"]) : nil,
                         remaining: j["remaining"] as? Double ?? 0, paused: paused,
                         ringing: !(j["ringing"] is NSNull) && j["ringing"] != nil)
+            item.inSystemClock = j["system"] is [String: Any]
+            return item
         }
         schedule()
         drawMenuBar()
@@ -824,7 +828,7 @@ final class Ringer: NSObject, NSMenuDelegate {
     func schedule() {
         let center = UNUserNotificationCenter.current()
         var wanted: [String: UNNotificationRequest] = [:]
-        for it in items where !it.ringing {
+        for it in items where !it.ringing && !it.inSystemClock {
             guard let due = it.due, due.timeIntervalSinceNow > 0.5 else { continue }
             let content = UNMutableNotificationContent()
             content.title = it.title

@@ -11,6 +11,7 @@ from flash import clock, paths
 @pytest.fixture(autouse=True)
 def home(tmp_path, monkeypatch):
     monkeypatch.setattr(paths, "FLASH_DIR", tmp_path)
+    monkeypatch.setenv("FLASH_SYSTEM_CLOCK", "off")
     monkeypatch.setattr(clock, "_ensure", lambda: None)
     monkeypatch.setattr(clock, "_announce", lambda it: None)
     monkeypatch.setattr(clock, "_ring_sound", lambda: None)
