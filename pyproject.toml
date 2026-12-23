@@ -120,3 +120,9 @@ ignore = ["UP007", "UP045"]
 # sys.platform == "win32", so without this, Pylance/pyright report every
 # winreg attribute as missing when analyzed from macOS or Linux.
 pythonPlatform = "All"
+
+[tool.pytest.ini_options]
+# A test that hangs says where it is and ends the run, instead of holding
+# it for hours.
+faulthandler_timeout = 180
+faulthandler_exit_on_timeout = true
