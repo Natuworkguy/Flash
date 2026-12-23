@@ -42,12 +42,13 @@ import ssl
 import threading
 import time
 import urllib.request
+from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from http import HTTPStatus
 from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any, Iterator, Optional
+from typing import Any, Optional
 from urllib.parse import parse_qs, quote, unquote, urlencode, urlsplit
 
 from . import paths, vault, workspace
@@ -123,7 +124,7 @@ class InTheClear(ServerError):
 
 
 _lock = threading.RLock()
-_gates: dict[str, "Gate"] = {}
+_gates: dict[str, Gate] = {}
 # nonce -> (server id, path to open, until)
 _openings: dict[str, tuple[str, str, float]] = {}
 # This Flash's own address, for the way back.
@@ -620,7 +621,7 @@ def _free_port(retired: list[int]) -> int:
 
 
 def add(link: str, name: str = "", *, agent: str = "", port: int = 7433,
-        own_token: str = "",  # nosec B107 -- none of its own
+        own_token: str = "",
         clear: bool = False) -> dict:
     """Add the Flash LINK leads to; {"id", "path"}, where to open it.
     PORT is the one Flash usually serves on; OWN_TOKEN, this Flash's.
@@ -695,7 +696,7 @@ def _set_jar(server_id: str, jar: dict[str, str]) -> None:
 
 def sign_in_again(server_id: str, link: str, *, agent: str = "",
                   port: int = 7433,
-                  own_token: str = "",  # nosec B107
+                  own_token: str = "",
                   clear: bool = False) -> dict:
     """A new link for a server already on the list."""
 
@@ -798,7 +799,7 @@ def stop() -> None:
         gate.stop()
 
 
-def _gate(server_id: str) -> "Gate":
+def _gate(server_id: str) -> Gate:
     with _lock:
         found = _gates.get(server_id)
         if found is None:
@@ -854,7 +855,7 @@ class _Listener(ThreadingHTTPServer):
     daemon_threads = True
     # As the web UI's own (web.Server): on Windows it would share a port.
     allow_reuse_address = os.name != "nt"
-    gate: "Gate"
+    gate: Gate
 
     def handle_error(self, request, client_address) -> None:
         """A browser that hangs up is nothing to say anything about."""
@@ -1039,7 +1040,7 @@ class _Handler(BaseHTTPRequestHandler):
     server: _Listener
     _body_left = 0
 
-    def log_message(self, format, *args) -> None:  # noqa: A002
+    def log_message(self, format, *args) -> None:
         """Said by the other server, if anywhere."""
 
     # Answers of the forwarder's own --------------------------------------
