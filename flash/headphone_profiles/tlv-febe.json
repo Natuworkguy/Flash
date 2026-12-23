@@ -1,0 +1,54 @@
+{
+  "id": "tlv-febe",
+  "label": "Headphones with a control service on Bluetooth LE (FEBE)",
+  "about": "Packets of [block, function, operator, length, payload], sent in pieces of up to 19 bytes, each after a byte that says which piece of how many. Checked on the computer over the same packets; on a phone or watch, untried.",
+  "match": {"services": ["FEBE"]},
+  "link": {
+    "service": "FEBE",
+    "characteristics": ["C65B8F2F-AEE2-4C89-B758-BC4892D6F2D8", "D417C028-9818-4354-99D1-2AC09D074591"],
+    "segment": 19,
+    "probe": {"send": "00050100", "ok": [3]},
+    "spacing_ms": 60
+  },
+  "frame": {"key": 2, "op_at": 2, "op_mask": 15, "length_at": 3, "header": 4},
+  "errors": [4],
+  "controls": [
+    {
+      "id": "mode", "label": "Listening mode", "kind": "choice",
+      "read": {"send": "1F030100", "ok": [3], "at": 0},
+      "write": {"send": "1F030502{v}00", "ok": [6, 7], "read_after": true},
+      "choices": [{"value": 0, "label": "Quiet"}, {"value": 1, "label": "Aware"}],
+      "more_choices": {"from": 2, "to": 9, "send": "1F060101{n}", "ok": [3], "name": [6, 38], "valid_at": 4, "named": [2, 3]}
+    },
+    {
+      "id": "battery", "label": "Battery", "kind": "info", "battery": true,
+      "read": {"send": "02020100", "ok": [3], "at": 0, "max": 100}
+    },
+    {
+      "id": "self_voice", "label": "Hear your own voice", "kind": "choice",
+      "read": {"send": "010B0100", "ok": [3], "at": 1},
+      "write": {"send": "010B020201{v}", "ok": [3, 6], "read_after": true},
+      "choices": [{"value": 0, "label": "Off"}, {"value": 3, "label": "Low"}, {"value": 2, "label": "Medium"}, {"value": 1, "label": "High"}]
+    },
+    {
+      "id": "multipoint", "label": "Two devices at once", "kind": "toggle",
+      "read": {"send": "010A0100", "ok": [3], "at": 0, "mask": 1},
+      "write": {"send": "010A0201{v}", "ok": [3, 6], "read_after": true}
+    },
+    {
+      "id": "bass", "label": "Bass", "kind": "level", "min": -10, "max": 10,
+      "read": {"send": "01070100", "ok": [3], "at": 2, "signed": true},
+      "write": {"send": "01070202{v}00", "ok": [3, 6], "read_after": true}
+    },
+    {
+      "id": "mid", "label": "Midrange", "kind": "level", "min": -10, "max": 10,
+      "read": {"send": "01070100", "ok": [3], "at": 6, "signed": true},
+      "write": {"send": "01070202{v}01", "ok": [3, 6], "read_after": true}
+    },
+    {
+      "id": "treble", "label": "Treble", "kind": "level", "min": -10, "max": 10,
+      "read": {"send": "01070100", "ok": [3], "at": 10, "signed": true},
+      "write": {"send": "01070202{v}02", "ok": [3, 6], "read_after": true}
+    }
+  ]
+}

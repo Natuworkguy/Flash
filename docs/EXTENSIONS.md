@@ -1009,6 +1009,39 @@ Placing a call asks the user first, every time, autonomous mode or not
 (UltraAuto aside), showing who and the engine's `label`. The steps after
 it on the same call do not ask again.
 
+### Headphones
+
+Any paired device's app can tell Flash which headphones are connected to
+it and what of theirs can change, and Flash's `headphones` tool lists and
+changes them beside this computer's own. Nothing in Flash knows one device
+from another; the phone and the watch use the same commands as any app.
+
+```json
+POST /api/command {"name": "device-headphones", "kind": "phone", "headphones": [
+  {"id": "route:1", "name": "Work headphones", "kind": "bluetooth", "battery": 80,
+   "controls": [
+     {"id": "mode", "label": "Listening mode", "kind": "choice", "value": 0,
+      "choices": [{"value": 0, "label": "Quiet"}, {"value": 1, "label": "Aware"}]},
+     {"id": "volume", "label": "Volume", "kind": "level", "value": 40, "min": 0, "max": 100, "unit": "%"}]}]}
+```
+
+A control's `kind` is `choice`, `toggle`, `level`, `action` or `info`;
+`read_only` marks one Flash may only read. Report again whenever what is
+connected changes. Flash's asks reach the device as the event
+`{"type": "headphones-ask", "id", "headphones", "control", "value"}` (an
+empty `control` asks it to look again and report); a device with no event
+stream open fetches them with `device-headphones-asks`. Answer with
+`device-headphones-done` (`id`, `ok`, `said`, and the new `headphones`).
+
+How a device reaches the controls of headphones that speak a known
+protocol over Bluetooth LE is data, not code: `headphone-profiles` hands
+over Flash's own (in `flash/headphone_profiles/`) and every extension's
+`"headphone_profiles"` (a list, or a JSON file of one, up to 8). A profile
+names the services to match, the service and characteristics to talk on,
+how packets are cut into pieces and framed, and each control's read and
+write as hex, with `{v}` for the value; `flash/headphone_profiles.py` says
+every field.
+
 ### Importers
 
 When someone brings over what another agent kept (Settings, Memory,

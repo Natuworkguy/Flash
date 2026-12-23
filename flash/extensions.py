@@ -625,6 +625,9 @@ class Extension:
     video_calls: list[VideoCallEngine] = field(default_factory=list)
     jingles: list[Jingle] = field(default_factory=list)
     importers: list[Importer] = field(default_factory=list)
+    # How a phone or watch reaches the controls of headphones that speak a
+    # known protocol (headphone_profiles.py): data, each checked.
+    headphone_profiles: list[dict] = field(default_factory=list)
     services: list[Service] = field(default_factory=list)
     # A folder of guides for the knowledge base (skills.knowledge).
     knowledge: Optional[Path] = None
@@ -730,6 +733,10 @@ class Extension:
             lines.append("alarm and timer jingles: "
                          + ", ".join(j.label for j in self.jingles)
                          + " (Settings > General, Timers and alarms)")
+        if self.headphone_profiles:
+            lines.append("headphone controls for a phone or watch: "
+                         + ", ".join(p["label"] for p in
+                                     self.headphone_profiles))
         if self.ui is not None:
             lines += self.ui.contents()
 
@@ -1365,6 +1372,22 @@ def _listed(manifest: dict, key: str, root: Path) -> list:
     return value
 
 
+def _headphone_profiles(manifest: dict, root: Path) -> list[dict]:
+    from . import headphone_profiles
+
+    found = []
+    for index, raw in enumerate(_listed(manifest, "headphone_profiles", root)):
+        try:
+            found.append(headphone_profiles.validate(
+                raw, f"headphone_profiles[{index}]"))
+        except headphone_profiles.ProfileError as exc:
+            raise ExtensionError(f'"headphone_profiles": {exc}') from None
+    if len(found) > 8:
+        raise ExtensionError('"headphone_profiles": at most 8')
+    _unique([p["id"] for p in found], "headphone profile")
+    return found
+
+
 MOST_GUIDES = 50
 
 
@@ -1575,6 +1598,7 @@ def load(root: Path) -> Extension:
         for index, entry in enumerate(_entries(manifest, "importers"))
     ]
     _unique([i.name for i in importers], "importer")
+    headphone_profiles = _headphone_profiles(manifest, root)
 
     ui = None
     if manifest.get("ui") is not None:
@@ -1591,13 +1615,13 @@ def load(root: Path) -> Extension:
             or themes or loaders or events or voice or ui or speech
             or system_one or tunnels or briefing or inbox or knowledge
             or services or device or mail or video_calls or jingles
-            or importers):
+            or importers or headphone_profiles):
         raise ExtensionError(
             f"{MANIFEST} declares nothing: no commands, tools, prompt, "
             "backgrounds, providers, themes, loaders, events, voice, "
             "speech, system_one, tunnels, briefing, inbox, mail, "
-            "video_calls, jingles, importers, ui, knowledge, services or "
-            "device"
+            "video_calls, jingles, importers, headphone_profiles, ui, "
+            "knowledge, services or device"
         )
 
     try:
@@ -1633,6 +1657,7 @@ def load(root: Path) -> Extension:
         video_calls=video_calls,
         jingles=jingles,
         importers=importers,
+        headphone_profiles=headphone_profiles,
         services=services,
         network=_network(manifest.get("network", False)),
         device=device,

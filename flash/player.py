@@ -330,6 +330,10 @@ def from_app(service: str) -> dict:
 
     from .music import NAMES
 
+    if service == ELSEWHERE:
+        raise PlayerError("Flash can play, pause and skip what another app "
+                          "or a browser tab plays, but can't send its sound "
+                          "to a device yet.")
     if service not in APPS:
         raise PlayerError(
             "A paired device can play the sound of Apple Music, Spotify, "
@@ -494,7 +498,85 @@ def outside() -> dict:
                 "duration": t["duration"], "can_seek": t["duration"] > 0,
                 "has_next": True, "has_previous": True,
                 "at": round(time.time(), 2)}
-    return {}
+    return elsewhere()
+
+
+# What the Mac's own Now Playing shows when neither scripted app has a
+# song: any other app, or a tab in any browser (system_playing.py).
+ELSEWHERE = "elsewhere"
+_put_away_elsewhere: dict[str, str] = {}
+
+
+def elsewhere() -> dict:
+    """The song or video another app or a browser tab plays on this Mac,
+    with the fields outside() has (app "elsewhere"); {} when none, when it
+    is Flash's own or a scripted app's, or not on a Mac."""
+
+    if not _on_mac():
+        return {}
+    from . import system_playing
+
+    try:
+        t = system_playing.now()
+    except Exception:  # noqa: BLE001 -- a look, never a failure
+        return {}
+    if not t or not t.get("title"):
+        return {}
+    path = str(t.get("path") or "")
+    pid = int(t.get("pid") or 0)
+    # Flash's own player shows itself on Now Playing; Music and Spotify
+    # are asked themselves above.
+    if "flash-now-playing" in path or pid == os.getpid():
+        return {}
+    if pid and any(pid in app_pids(s) for s in SCRIPTED):
+        return {}
+    paused = not t.get("playing")
+    app = str(t.get("app") or "") or "Another app"
+    key = str(t.get("bundle") or app)
+    if paused and _put_away_elsewhere.get(key) == t["title"]:
+        return {}
+    if not paused:
+        _put_away_elsewhere.pop(key, None)
+    duration = float(t.get("duration") or 0)
+    art = _cover(t["title"], str(t.get("artist") or ""))
+    return {"title": t["title"], "app": ELSEWHERE, "out": "app",
+            "where": f"{app} on this Mac", "source": app,
+            "device": "", "paused": paused, "held": False,
+            "waking": "", "starting": False, "live": False,
+            "artist": str(t.get("artist") or ""),
+            "album": str(t.get("album") or ""), "art": art,
+            "position": round(float(t.get("position") or 0), 1),
+            "duration": duration, "can_seek": duration > 0,
+            "has_next": True, "has_previous": True,
+            "at": round(time.time(), 2)}
+
+
+def _elsewhere_control(shown: dict, action: str, value: Any) -> str:
+    from . import system_playing
+
+    where = shown.get("source") or "the other app"
+    verb = {"pause": "pause", "resume": "play", "next": "next",
+            "previous": "previous", "stop": "pause",
+            "seek": "seek"}.get(action)
+    if verb is None:
+        raise PlayerError(
+            "Flash can pause, play, skip and seek what another app or a "
+            "browser tab plays, but not set its volume.")
+    try:
+        system_playing.send(verb, float(value or 0))
+    except (OSError, ValueError) as exc:
+        raise PlayerError(f"Couldn't reach {where}: {exc}") from None
+    if action == "stop":
+        _put_away_elsewhere[str(shown.get("source") or "")] = shown["title"]
+    if action in ("next", "previous"):
+        time.sleep(0.6)  # the tab moves on
+        moved = elsewhere()
+        return f"Playing {moved.get('title') or 'the next one'} in {where}."
+    return {"pause": f"Paused {shown['title']} in {where}.",
+            "stop": f"Paused {shown['title']} in {where}.",
+            "resume": f"Playing {shown['title']} in {where} again.",
+            "seek": f"{shown['title']} from {int(float(value or 0)) // 60}:"
+                    f"{int(float(value or 0)) % 60:02d}."}[action]
 
 
 _APP_VERBS = {"pause": "pause", "resume": "play", "next": "next track",
@@ -511,6 +593,8 @@ def app_control(action: str, value: Any = 0) -> str:
     if not shown:
         raise PlayerError("No music app on this Mac is playing a song.")
     service = shown["app"]
+    if service == ELSEWHERE:
+        return _elsewhere_control(shown, action, value)
     app, named = APPS[service], NAMES.get(service, service)
     if action in _APP_VERBS:
         _osa(f'tell application "{app}" to {_APP_VERBS[action]}')

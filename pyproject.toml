@@ -50,6 +50,10 @@ flash = [
     "suggestions.json",
     # Every Swift helper, so a new one is never left out of the install.
     "*.swift",
+    # And every Objective-C one (system_playing.m).
+    "*.m",
+    # How a phone or watch reaches the controls of headphones.
+    "headphone_profiles/*.json",
     "backgrounds/*.scene",
     "games/*.html",
     "games/*.js",

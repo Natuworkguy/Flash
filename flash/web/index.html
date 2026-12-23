@@ -2612,6 +2612,7 @@ body:has(#call-elsewhere:not([hidden])) #own-music { top: 64px; }
 #own-music input[type=range]::-moz-range-thumb { width: 12px; height: 12px; border-radius: 50%; background: var(--text); border: none; }
 #own-music .om-bar { flex: 1; min-width: 60px; }
 #own-music .om-vol { display: flex; align-items: center; gap: 6px; color: var(--text-3); }
+#own-music .om-vol[hidden] { display: none; }
 #own-music .om-vol svg { width: 16px; height: 16px; flex: none; }
 #own-music .om-vol input { width: 72px; }
 #own-music .om-out { position: relative; flex: none; }
@@ -5148,6 +5149,12 @@ body.resizing-viewer iframe { pointer-events: none; }
 .status-pill[hidden] { display: none; }
 /* The tunnel: it drops in from the top, says "Tunnel", and parks as a
    dot just behind the voice one. Click it to turn it off. */
+#hp-pill { font: inherit; font-size: 12.5px; background: none; border: 0; cursor: pointer; gap: 5px; }
+#hp-pill:hover, #hp-pill:focus-visible { color: var(--text-2); }
+#hp-pill .hp-icon { display: inline-flex; }
+#hp-pill .hp-icon svg { width: 14px; height: 14px; }
+#hp-pill .hp-mode { max-width: 110px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#hp-pill:not([hidden]) + #tunnel-pill:not([hidden]) { margin-left: 4px; }
 #tunnel-pill { font: inherit; font-size: 12.5px; background: none; border: 0; cursor: pointer; position: relative; z-index: 0; animation: tunnel-drop 0.6s var(--spring) both; }
 #tunnel-pill:hover { color: var(--text-2); }
 #tunnel-pill .wake-dot i { background: var(--del); animation-delay: -1.2s; }
@@ -5662,7 +5669,7 @@ html.mac-app:not(.mac-full) #board.side .board-top { padding-left: 20px; }
       <button type="button" class="pill" id="forks-btn" hidden data-tip="This chat's forks" aria-label="This chat's forks"></button>
       <span id="ext-head"></span>
       <span id="ext-docks"></span>
-      <span id="status-pills"><button type="button" id="tunnel-pill" class="status-pill" hidden data-tip="Flash is on the internet through a tunnel" aria-label="Flash is on the internet through a tunnel"><span class="wake-dot"><i></i></span><span class="wake-label"><span>Tunnel</span></span></button><span id="wake-pill" class="status-pill" role="status" hidden data-tip="Listening for “Hey Flash”" aria-label="Listening for “Hey Flash”"><span class="wake-dot"><i></i></span><span class="wake-label"><span>Voice</span></span></span></span>
+      <span id="status-pills"><button type="button" id="hp-pill" class="status-pill" hidden aria-haspopup="menu" data-tip="Headphones on this computer: change their mode" aria-label="Headphones: change their mode"><span class="hp-icon"></span><span class="hp-mode"></span></button><button type="button" id="tunnel-pill" class="status-pill" hidden data-tip="Flash is on the internet through a tunnel" aria-label="Flash is on the internet through a tunnel"><span class="wake-dot"><i></i></span><span class="wake-label"><span>Tunnel</span></span></button><span id="wake-pill" class="status-pill" role="status" hidden data-tip="Listening for “Hey Flash”" aria-label="Listening for “Hey Flash”"><span class="wake-dot"><i></i></span><span class="wake-label"><span>Voice</span></span></span></span>
       <button type="button" class="icon-btn" id="incognito-btn" aria-pressed="false" hidden data-tip="Incognito: not saved, and nothing is remembered" data-keys="Alt Shift N" aria-label="Incognito"></button>
       <button type="button" class="icon-btn" id="inbox-btn" data-tip="Inbox: what your sparks, flows and extensions left for you" aria-label="Inbox"></button>
     </header>
@@ -5882,6 +5889,7 @@ const ICON = {
   heart: '<path d="M12 20s-7-4.4-9-9.2C1.6 7.4 3.8 4 7.2 4c2 0 3.6 1.1 4.8 2.9C13.2 5.1 14.8 4 16.8 4c3.4 0 5.6 3.4 4.2 6.8C19 15.6 12 20 12 20z"/>',
   loop: '<path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/>',
   volume: '<path d="M11 5 6 9H2v6h4l5 4V5Z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/>',
+  headphones: '<path d="M3 18v-6a9 9 0 0 1 18 0v6"/><path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3zM3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z"/>',
   halt: '<rect x="6.5" y="6.5" width="11" height="11" rx="2" fill="currentColor" stroke="none"/>',
   copy: '<rect x="9" y="9" width="12" height="12" rx="2.5"/><path d="M5 15a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2"/>',
   check: '<path d="M20 6 9 17l-5-5"/>',
@@ -20140,6 +20148,51 @@ $("#tunnel-pill").onclick = () => {
   });
 };
 
+// Supported headphones connected to this computer: a small pill with their
+// mode, and the modes a click away. Asked when the page shows, and every
+// 90 s while it does: each ask reaches the headphones only when they are
+// connected (headphones.py).
+const hpPill = { at: 0, timer: 0, found: {} };
+async function checkHeadphonePill(force = false) {
+  const pill = $("#hp-pill");
+  if (!pill || document.hidden || remotePage()) return;
+  if (!force && performance.now() - hpPill.at < 60000) return;
+  hpPill.at = performance.now();
+  let found = {};
+  try { found = await command("headphones", "", null); } catch { found = {}; }
+  hpPill.found = found;
+  drawHeadphonePill();
+}
+function drawHeadphonePill() {
+  const pill = $("#hp-pill"), found = hpPill.found || {};
+  const on = !!(found.connected && (found.modes || []).length);
+  pill.hidden = !on;
+  if (!on) return;
+  pill.querySelector(".hp-icon").innerHTML = icon("headphones");
+  const now = (found.modes || []).find((m) => m.id === found.current);
+  pill.querySelector(".hp-mode").textContent = now ? now.name : "";
+  pill.setAttribute("aria-label", `${found.name || "Headphones"}${now ? `, ${now.name}` : ""}: change their mode`);
+}
+$("#hp-pill").onclick = () => {
+  const found = hpPill.found || {};
+  openMenu($("#hp-pill"), [
+    { header: true, html: `<span class="menu-note"><b>${esc(found.name || "Headphones")}</b></span>` },
+    ...(found.modes || []).map((m) => ({ html: `<span class="label">${esc(m.name)}</span>`, mode: m.id, current: m.id === found.current })),
+    { html: `${icon("settings")}<span class="label">Headphone settings</span>`, settings: true, rule: true },
+  ], async (row) => {
+    if (row.settings) { showSettings("connectors"); return; }
+    if (row.mode === found.current) return;
+    try {
+      const after = await command("headphones-mode", "", null, { mode: row.mode });
+      hpPill.found = after;
+      drawHeadphonePill();
+    } catch (error) { showFailure(error); checkHeadphonePill(true); }
+  });
+};
+document.addEventListener("visibilitychange", () => checkHeadphonePill());
+setTimeout(() => checkHeadphonePill(true), 4000);
+hpPill.timer = setInterval(() => checkHeadphonePill(true), 90000);
+
 async function switchLan(on, from) {
   // From a phone, turning it off ends the page it is on: ask first.
   if (!on && remotePage() && !(await confirmPop(from && from.querySelector(".switch"), { title: "Turn off network access?", text: "This page is open over your network, so it disconnects, and only this computer can open Flash until it is turned back on.", yes: "Turn off" }))) return false;
@@ -27225,6 +27278,7 @@ function showOwnMusic(now) {
   const range = bar.querySelector(".om-bar");
   range.max = Math.max(1, Math.round(n.duration || 0));
   bar.querySelector(".om-len").textContent = songClock(n.duration);
+  bar.querySelector(".om-vol").hidden = n.app === "elsewhere";
   const volume = bar.querySelector(".om-vol input");
   if (document.activeElement !== volume && Number.isFinite(n.volume)) { volume.value = n.volume; rangeFill(volume); }
   drawOwnMusicOut();

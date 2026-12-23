@@ -9010,6 +9010,30 @@ def command(session: Session, body: dict, browser: str = "") -> dict:
         except headphones.HeadphoneError as exc:
             raise ValueError(str(exc)) from exc
 
+    if name in ("device-headphones", "device-headphones-asks",
+                "device-headphones-done", "headphone-profiles"):
+        # A paired device's headphones (device_headphones.py): what it says
+        # is connected, the asks waiting for it, its answer to one, and the
+        # profiles that tell it how to reach known headphones' controls.
+        from . import device_headphones, headphone_profiles
+
+        if name == "headphone-profiles":
+            found = headphone_profiles.every()
+            return {"profiles": found,
+                    "version": headphone_profiles.version(found)}
+        sender = session.access.about(browser) if browser else {}
+        if DEVICE_AGENT not in str(sender.get("agent") or ""):
+            raise ValueError("Only a paired device has headphones to report.")
+        device = str(sender.get("id") or "")
+        named = str(sender.get("name") or sender.get("product") or "Device")
+        if name == "device-headphones":
+            device_headphones.report(device, named, body)
+            found = headphone_profiles.every()
+            return {"profiles_version": headphone_profiles.version(found)}
+        if name == "device-headphones-asks":
+            return {"asks": device_headphones.asks_for(device)}
+        return device_headphones.answered(device, named, body)
+
     if name == "smarthome":
         from . import smarthome
 
@@ -14050,6 +14074,9 @@ def _player_hooks(session: "Session") -> None:
     from . import player
 
     player.publish = session.hub.publish
+    from . import device_headphones
+
+    device_headphones.publish = session.hub.publish
 
     def devices() -> list[dict]:
         found = session.access.listing("", set(), only=lambda b: (

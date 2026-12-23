@@ -4801,6 +4801,15 @@ def _widget_schema() -> dict[str, Any]:
 TIMER_TOOLS.append(_widget_schema())
 
 
+def _headphones_schema() -> dict[str, Any]:
+    from .headphones_tool import SCHEMA
+
+    return SCHEMA
+
+
+TIMER_TOOLS.append(_headphones_schema())
+
+
 def widget_tool(action: str = "list", widget: str = "", name: str = "",
                 about: Any = None, layout: Any = None, layouts: Any = None,
                 data: Any = None, sizes: Any = None, tint: Any = None,
@@ -5063,6 +5072,25 @@ def remind_me_tool(**args: Any) -> str:
 
     tool_line(f"RemindMe({args.get('action', 'list')})")
     result = timers.tool(**args)
+    tool_result(result)
+    return result
+
+
+def headphones_tool(action: str = "list", device: str = "",
+                    headphones: str = "", control: str = "",
+                    value: Any = None, **_more: Any) -> str:
+    """Headphones on this computer and on paired devices
+    (headphones_tool.py)."""
+
+    from . import headphones_tool as tool
+
+    tool_line(f"Headphones({action}{', ' + control if control else ''})")
+    try:
+        result = tool.run(action, device, headphones, control, value)
+    except tool.ToolError as exc:
+        result = f"Error: {exc}"
+        tool_result(result, style=ERROR)
+        return result
     tool_result(result)
     return result
 
@@ -13493,6 +13521,7 @@ FUNCTIONS = {
     "whiteboard": whiteboard_tool,
     "widget": widget_tool,
     "devices": devices_tool,
+    "headphones": headphones_tool,
     "read_imessages": read_imessages,
     "debate": debate_tool,
     "mark_imessages_read": mark_imessages_read,
