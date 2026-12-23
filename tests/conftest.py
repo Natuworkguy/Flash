@@ -2,6 +2,8 @@
 
 import os
 import pathlib
+import platform
+import sys
 import types
 
 import pytest
@@ -58,6 +60,17 @@ def paths_are_this_systems(monkeypatch):
     kind of path, so it keeps this machine's."""
 
     monkeypatch.setattr(pathlib, "os", _ThisSystem("os"), raising=False)
+
+
+@pytest.fixture(autouse=True)
+def a_plain_mac(monkeypatch):
+    """Run on a new Mac, tests don't meet the model built into it or the
+    listening only its chip runs. Their own tests put those back."""
+
+    if sys.platform == "darwin":
+        monkeypatch.setattr(platform, "mac_ver", lambda *_a, **_k: (
+            "15.5", ("", "", ""), "x86_64"))
+        monkeypatch.setattr(platform, "machine", lambda: "x86_64")
 
 
 @pytest.fixture(autouse=True)

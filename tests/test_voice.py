@@ -1224,6 +1224,7 @@ def test_an_update_puts_kokoro_back_when_it_was_in(monkeypatch):
     assert updater.KOKORO_PACKAGE in updater.voice_packages()  # nosec
 
     monkeypatch.setattr("importlib.util.find_spec", lambda name: None)
+    monkeypatch.setattr("platform.machine", lambda: "x86_64")
     assert updater.voice_packages() == list(  # nosec B101
         updater.VOICE_PACKAGES)
 

@@ -46,12 +46,13 @@ from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from http import HTTPStatus
 from http.cookies import CookieError, SimpleCookie
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from typing import Any, Optional
 from urllib.parse import parse_qs, quote, unquote, urlencode, urlsplit
 
 from . import paths, vault, workspace
+from .quickbind import QuickServer
 
 FILE = "servers.json"
 # Whose the keys are, in the vault's private part.
@@ -851,7 +852,7 @@ def _hashed(key: str) -> str:
 # --- The forwarder -------------------------------------------------------
 
 
-class _Listener(ThreadingHTTPServer):
+class _Listener(QuickServer):
     daemon_threads = True
     # As the web UI's own (web.Server): on Windows it would share a port.
     allow_reuse_address = os.name != "nt"

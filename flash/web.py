@@ -48,7 +48,7 @@ from dataclasses import asdict, dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from http import HTTPStatus
 from http.cookies import CookieError, SimpleCookie
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from queue import Empty, Queue
 from typing import Any, Optional
@@ -135,6 +135,7 @@ from . import btw as btw_side
 from .emojis import EMOJIS
 from .models import full_name
 from .presets import asks_yes_or_no
+from .quickbind import QuickServer
 from .sysprompt import model_sees_images
 from .theme import (
     ACCENT,
@@ -14971,7 +14972,7 @@ def _for_device(event: dict, streams: dict, keep: str) -> Optional[dict]:
     return humanvoice.uncued(event, keep)
 
 
-class Server(ThreadingHTTPServer):
+class Server(QuickServer):
     daemon_threads = True
     # SO_REUSEADDR only lets a restart take back a port its old
     # connections still hold, on Linux and macOS. On Windows it lets a

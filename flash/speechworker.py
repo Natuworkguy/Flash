@@ -7,10 +7,11 @@ import json
 import os
 import secrets
 import threading
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 
 from . import remote_speech as protocol
 from . import vault, voice
+from .quickbind import QuickServer
 
 _MAX_AUDIO_BODY = 4 * ((protocol.MAX_PCM + 2) // 3) + 512
 _MAX_TEXT_BODY = 24_512
@@ -102,7 +103,7 @@ def process(path: str, data: dict) -> tuple[int, dict]:
         _slots.release()
 
 
-class Worker(ThreadingHTTPServer):
+class Worker(QuickServer):
     def __init__(self, port: int, key: str, *, bind="127.0.0.1",
                  tls=None, live_key=None):
         if len(key) < 32 or not key.isascii() or not key.isprintable():

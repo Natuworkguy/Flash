@@ -144,7 +144,8 @@ def other():
 
 
 def ask(port, method, path, body=None, host="localhost", **headers):
-    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+    # A Mac looks for a .local name for a few seconds before it gives up.
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=40)
     sent = {k.replace("_", "-"): v for k, v in headers.items()}
     sent["Host"] = f"{host}:{port}"
     data = None
