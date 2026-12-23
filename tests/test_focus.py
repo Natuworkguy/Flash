@@ -49,6 +49,39 @@ def test_done_over_a_failed_step_is_sent_back_once():
     assert later.done_nudge("Done, they pass.") == ""  # nosec B101
 
 
+def test_an_app_built_but_never_opened_is_not_done():
+    watch = focus.Watch()
+    watch.saw("xcode", {"action": "build"}, "Built in 9 s.")
+    assert "not been opened since" in watch.done_nudge(  # nosec B101
+        "Done, your app works.")
+
+    used = focus.Watch()
+    used.saw("xcode", {"action": "build"}, "Built in 9 s.")
+    used.saw("xcode", {"action": "use"}, "Done: Tap Add.")
+    assert used.done_nudge("Done, it works.") == ""  # nosec B101
+
+    changed = focus.Watch()
+    changed.saw("xcode", {"action": "use"}, "Done: Tap Add.")
+    changed.saw("edit", {"path": "App/ContentView.swift"}, "Edited")
+    assert "changed" in changed.done_nudge("All fixed.")  # nosec B101
+
+    other = focus.Watch()
+    other.saw("edit", {"path": "App/ContentView.swift"}, "Edited")
+    assert other.done_nudge("Done.") == ""  # nosec B101
+
+
+def test_a_picture_does_not_mend_a_failed_build():
+    watch = focus.Watch()
+    watch.saw("xcode", {"action": "build"}, "Error: Build failed in 9 s.")
+    watch.saw("xcode", {"action": "screenshot"}, "Attached x.png")
+    assert "Build failed" in watch.done_nudge("Done.")  # nosec B101
+
+    mended = focus.Watch()
+    mended.saw("xcode", {"action": "build"}, "Error: Build failed in 9 s.")
+    mended.saw("xcode", {"action": "check"}, "8 of 8 ways worked.")
+    assert mended.done_nudge("Done.") == ""  # nosec B101
+
+
 def test_off_with_the_setting(monkeypatch):
     monkeypatch.setenv("KEEP_AT_IT", "0")
     watch = focus.Watch()

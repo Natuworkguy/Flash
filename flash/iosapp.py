@@ -286,6 +286,43 @@ def hints(log: str) -> list[str]:
     return list(dict.fromkeys(said))[:3]
 
 
+# ----- the settings -----
+def settings() -> dict:
+    """What Settings, General, Apple apps shows: "mac" is whether there is
+    anything to set here."""
+
+    from . import xcode
+
+    if not xcode.available():
+        return {"mac": False}
+    prefs = xcode_prefs()
+    known, signs = teams(prefs), team(prefs)
+    try:
+        own = fit_prefix(os.environ.get(PREFIX_SETTING, ""))
+    except AppError:
+        own = ""
+    return {"mac": True, "prefix": bundle_prefix(prefs), "own": bool(own),
+            "teams": known, "team": signs["id"] if signs else ""}
+
+
+def choose(what: str, value: str) -> dict:
+    """Keep a setting: "prefix" or "team", blank for Flash's own pick."""
+
+    from . import ai
+
+    value = str(value or "").strip()
+    if what == "prefix":
+        ai.set_config_var(PREFIX_SETTING, fit_prefix(value))
+    elif what == "team":
+        if value and not re.fullmatch(r"[A-Z0-9]{10}", value):
+            raise AppError("A team is 10 letters and numbers, as Xcode "
+                           "shows it.")
+        ai.set_config_var(TEAM_SETTING, value)
+    else:
+        raise AppError("Set prefix or team.")
+    return settings()
+
+
 # ----- what is missing -----
 def free_gb(where: Optional[Path] = None) -> float:
     try:

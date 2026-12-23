@@ -107,6 +107,7 @@ class Checker:
         """Boot SIM, with the app on it, its data cleared when CLEAN and
         it was not there before. Whether it was there."""
 
+        sim.setdefault("kind", "simulator")
         self.x.boot(sim, show=False)
         _, code = self._simctl("get_app_container", sim["udid"],
                                self.bundle)

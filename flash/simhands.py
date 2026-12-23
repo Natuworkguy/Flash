@@ -173,9 +173,10 @@ class Hands:
         raise NotAnswering(f"{trouble} in {seconds:.0f} seconds.\n"
                            f"{end}".strip())
 
-    def ask(self, do: str, seconds: float = STEP_SECONDS,
+    def ask(self, do: str, limit: float = STEP_SECONDS, /,
             **what: Any) -> dict:
-        """One step, and what is on screen after it."""
+        """One step, and what is on screen after it, given LIMIT seconds.
+        A step's own keys go as they are, its "seconds" too."""
 
         with self.lock:
             if not self.running():
@@ -186,7 +187,7 @@ class Hands:
             draft.write_text(json.dumps({"do": do, **what}),
                              encoding="utf-8")
             os.replace(draft, self.folder / f"ask-{n}.json")
-            answer = self._until(f"answer-{n}.json", seconds,
+            answer = self._until(f"answer-{n}.json", limit,
                                  "The app stopped answering")
             with contextlib.suppress(OSError):
                 (self.folder / f"answer-{n}.json").unlink()

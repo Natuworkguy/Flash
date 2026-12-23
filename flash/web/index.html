@@ -12763,6 +12763,34 @@ function drawGeneral(body) {
     if (r.mine === false) toolsHost.prepend(el("p", "settings-sub", "Only the owner of this Flash can install or remove these."));
   };
   showTools();
+  // Apple apps Flash makes, on a Mac with Xcode: how their bundle ids
+  // start, and which account signs them when Xcode has more than one.
+  const appleHost = body.appendChild(el("div", "apple-apps"));
+  const showApple = (said) => {
+    appleHost.textContent = "";
+    if (!said.mac) return;
+    appleHost.innerHTML = `<h2 class="settings-section settings-gap">Apple apps</h2><p class="settings-sub">For the iPhone apps Flash makes with Xcode on this Mac.</p>`;
+    const keep = async (what, value) => {
+      try { showApple(await command("apple-apps", what, undefined, { value })); toast("Saved"); }
+      catch (error) { showFailure(error); showApple(said); }
+    };
+    const row = appleHost.appendChild(el("div", "setting-row static apple-prefix-row", `<span class="what"><b>Bundle IDs start with</b><span>The app's own name goes after it, like ${esc(said.prefix)}.notes.</span></span><span class="side quiet-side"><input type="text" spellcheck="false" autocomplete="off" aria-label="Bundle IDs start with"></span>`));
+    const input = row.querySelector("input");
+    input.value = said.prefix;
+    input.onchange = () => { if (input.value.trim() !== said.prefix) keep("prefix", input.value.trim()); };
+    input.onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); input.blur(); } };
+    if ((said.teams || []).length < 2) return;
+    const signs = appleHost.appendChild(el("div", "setting-row static apple-team-row", `<span class="what"><b>Signed by</b><span>The account that puts apps on your own iPhone.</span></span><span class="side"><span class="seg" role="radiogroup" aria-label="Signed by"></span></span>`));
+    for (const team of said.teams) {
+      const b = signs.querySelector(".seg").appendChild(el("button", team.id === said.team ? "on" : ""));
+      b.type = "button";
+      b.textContent = team.name || team.id;
+      b.setAttribute("role", "radio");
+      b.setAttribute("aria-checked", team.id === said.team);
+      b.onclick = () => keep("team", team.id);
+    }
+  };
+  command("apple-apps", "", null).then(showApple).catch(() => { /* only there with Xcode */ });
   // Keeping the Mac awake while Flash runs, for the watch and spark calls:
   // on unless switched off.
   if (info.keep_awake_supported) {

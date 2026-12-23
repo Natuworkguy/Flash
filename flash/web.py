@@ -9156,6 +9156,18 @@ def command(session: Session, body: dict, browser: str = "",
     if name == "device-setup":
         return _device_setup(session, browser, arg, body)
 
+    if name == "apple-apps":
+        # Settings, General, Apple apps: how new apps' bundle ids start,
+        # and the team that signs them for a real phone.
+        from . import iosapp
+
+        if not arg:
+            return iosapp.settings()
+        try:
+            return iosapp.choose(arg, str(body.get("value") or ""))
+        except iosapp.AppError as exc:
+            raise ValueError(str(exc)) from None
+
     if name == "system-clock":
         # Settings, Timers and alarms: whether Flash's timers are set in
         # this computer's own clock too, where, and why not.
