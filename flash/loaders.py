@@ -272,6 +272,10 @@ IN_SEASON = "seasonal"
 SEASONAL_SETTING = "LOADER_SEASONAL"
 
 
+def _today() -> date:
+    return datetime.now().astimezone().date()
+
+
 def _south() -> bool:
     """Whether this computer is in the southern half of the world, by
     its clock: summer time there falls in January. A place that never
@@ -279,7 +283,7 @@ def _south() -> bool:
 
     try:
         january, july = (
-            datetime(date.today().year, month, 1).astimezone().utcoffset()
+            datetime(_today().year, month, 1).astimezone().utcoffset()
             for month in (1, 7)
         )
     except (OSError, OverflowError, ValueError):
@@ -303,7 +307,7 @@ def in_window(loader: Loader, today: Optional[date] = None) -> bool:
 
     if not loader.days:
         return False
-    day = today or date.today()
+    day = today or _today()
     now = (day.month, day.day)
     first, last = _window(loader)
     if first <= last:
