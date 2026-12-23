@@ -320,6 +320,7 @@ final class Server {
         var before = ""
         for _ in 0..<10 {
             pause(0.2)
+            guard app.state == .runningForeground else { return }
             read()
             let now = digest()
             if now == before { return }
@@ -520,6 +521,11 @@ final class Server {
             return ["note": "Closed"]
         case "home":
             XCUIDevice.shared.press(.home)
+            // Asked about while it is leaving, the app is looked for in
+            // vain for a minute and more.
+            for _ in 0..<25 where app?.state == .runningForeground {
+                pause(0.2)
+            }
             return ["note": "Went to the Home Screen"]
         case "tap", "double_tap", "press":
             let (point, name) = try touchable(ask)

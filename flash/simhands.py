@@ -41,7 +41,7 @@ BUILD_SECONDS = 600
 START_SECONDS = 240
 # A step past this means the app has stopped answering: Apple's testing
 # waits on an app that is busy, and gives up long before this.
-STEP_SECONDS = 90
+STEP_SECONDS = 120
 
 
 class HandsError(RuntimeError):

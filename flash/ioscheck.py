@@ -35,9 +35,12 @@ LARGE_TEXT = "accessibility-large"
 SLOW_SECONDS = 12
 
 
-# How wide each iPhone's screen is, in points, by what its name says.
+# How wide each iPhone's screen is, in points, by what its name says: 0
+# for anything else, and for one that folds.
 def width(name: str) -> int:
     said = name.lower()
+    if not said.startswith("iphone"):
+        return 0
     for word, wide in (("duo", 0), ("max", 440), ("plus", 430), ("air", 420),
                        ("se", 375), ("mini", 375), ("pro", 402)):
         if re.search(rf"\b{word}\b", said):
@@ -155,7 +158,7 @@ class Checker:
             self.now(f"{way}: opening it on {sim['name']}")
             answer = hands.ask("open", 120, bundle=self.bundle, env=env or {},
                                fresh=fresh, shot=str(shot))
-            self._judge(answer, done, found)
+            self._judge(answer, "open", done, found)
             for n, step in enumerate(steps, 1):
                 if found["bad"]:
                     break
@@ -163,7 +166,7 @@ class Checker:
                 self.now(f"{way}: {done}")
                 answer = self.x.hands_step(sim, hands, self.bundle, do, what,
                                            shot=str(shot), env=env)
-                self._judge(answer, f"Step {n}, {done}", found)
+                self._judge(answer, do, f"Step {n}, {done}", found)
         except simhands.NotAnswering as exc:
             found["bad"].append(f"{done}: the app stopped answering (a hang)."
                                 f" {str(exc).splitlines()[0]}")
@@ -173,13 +176,16 @@ class Checker:
         found["notes"] += [f for f in simhands.layout_faults(answer)
                            if f not in found["notes"]]
         if shot.exists():
-            note = f"{way}: " + ("problem" if found["bad"] else "fine")
+            # Without a network, stopping at a step is not yet a fault.
+            note = f"{way}: " + ("look" if found["bad"] and env else
+                                 "problem" if found["bad"] else "fine")
             self.shots.append((str(shot), way))
             self.saw(str(shot), note, sim["name"])
         found["answer"] = answer
         return found
 
-    def _judge(self, answer: dict, done: str, found: dict) -> None:
+    def _judge(self, answer: dict, do: str, done: str,
+               found: dict) -> None:
         if answer.get("state") == "not running":
             report = self._new_crash()
             found["bad"].append(f"{done}: the app closed by itself"
@@ -190,7 +196,9 @@ class Checker:
         if answer.get("error"):
             found["bad"].append(f"{done}: {answer['error']}")
             found["screen"] = simhands.in_words(answer, 40)
-        if float(answer.get("seconds") or 0) > SLOW_SECONDS:
+        # Opening it, or waiting for something, takes the time it takes.
+        if do not in ("open", "wait", "relaunch", "scroll_to") and \
+                float(answer.get("seconds") or 0) > SLOW_SECONDS:
             found["notes"].append(f"{done} took {answer['seconds']:.0f} "
                                   "seconds to settle")
 

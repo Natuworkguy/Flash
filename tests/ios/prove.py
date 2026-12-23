@@ -12,6 +12,7 @@ Every picture and every word Apple's tools gave is kept in OUT_DIR, to
 fix from when something is off. It ends with how many things held.
 """
 
+import base64
 import json
 import shutil
 import sys
@@ -257,7 +258,8 @@ def not_there():
       "use")
 def crash():
     began = time.time()
-    told = use([{"tap": "Close by itself"}], quiet=True)
+    told = use([{"scroll_to": "Close by itself"},
+                {"tap": "Close by itself"}], quiet=True)
     need("closed by itself" in told["error"], told["error"] or "no error")
     report = ""
     for _ in range(20):
@@ -315,6 +317,7 @@ def hang():
     hands.ask("open", 120, bundle=made["bundle"], fresh=True)
     began = time.time()
     try:
+        hands.ask("scroll_to", what="Stop answering")
         answer = hands.ask("tap", what="Stop answering", shot=shot)
         print(answer.get("error"), answer.get("heard"),
               answer.get("seconds"))
@@ -326,6 +329,19 @@ def hang():
     print(f"{time.time() - began:.0f} s")
 
 
+def small(path):
+    """A picture small enough to read out of the log."""
+
+    little = OUT / f"small-{path.stem}.jpg"
+    run(["sips", "-s", "format", "jpeg", "-s", "formatOptions", "45",
+         "--resampleWidth", "230", str(path), "--out", str(little)], 60)
+    print(f"PICTURE {path.stem} "
+          + base64.b64encode(little.read_bytes()).decode())
+
+
+for picture in [*sorted((OUT / "check").glob("*.png")),
+                *sorted(shots.glob("*.png"))[-8:]]:
+    small(picture)
 simhands.let_go()
 run(["xcrun", "simctl", "shutdown", "all"], 120)
 print("\n===== in all")

@@ -960,6 +960,7 @@ class Xcode:
         simctl for a link."""
 
         more = {"shot": shot} if shot else {}
+        where_is = str(what.get("what") or "")
         if do == "open_url":
             self.open_url(where, what["url"])
             time.sleep(1.0)
@@ -968,7 +969,12 @@ class Xcode:
             return hands.ask("open", 120, bundle=bundle, env=env or {},
                              **more)
         seconds = simhands.STEP_SECONDS + float(what.get("seconds") or 0)
-        return hands.ask(do, seconds, **what, **more)
+        said = hands.ask(do, seconds, **what, **more)
+        if do == "tap" and str(said.get("error", "")).startswith(
+                "Nothing on screen") and not where_is.startswith("#"):
+            # A long list only has what is near the screen.
+            said["error"] += (" If it is further down, scroll_to it first.")
+        return said
 
     def use(self, where: dict, bundle: str, steps: list, shots: Path,
             saw: Callable[[str, str], None],

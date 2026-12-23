@@ -11,6 +11,7 @@ SIMS = [{"name": n, "udid": u, "state": "Shutdown", "runtime": r}
     ("iPhone 18 Pro Max", "MAX", "iOS 27.2"), ("iPhone 17e", "E", "iOS 27.2"),
     ("iPhone Air", "AIR", "iOS 27.2"), ("iPhone Duo", "DUO", "iOS 27.2"),
     ("iPad Air 11-inch (M4)", "PAD", "iOS 27.2"),
+    ("iPad mini (A20 Pro)", "MINI", "iOS 27.2"),
     ("Apple Watch Ultra 4", "W", "watchOS 27.2"))]
 FINE = {"state": "open", "screen": [402, 874], "seconds": 1.0, "things": []}
 
