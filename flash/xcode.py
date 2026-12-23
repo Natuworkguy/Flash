@@ -656,7 +656,8 @@ class Xcode:
             for old in kept.parent.glob("tests-*.xcresult"):
                 shutil.rmtree(old, ignore_errors=True)
             args[-1:-1] = ["-resultBundlePath", str(kept),
-                           "-parallel-testing-enabled", "NO"]
+                           "-parallel-testing-enabled", "NO",
+                           "-collect-test-diagnostics", "never"]
             # Its UI tests need the simulator to themselves.
             simhands.let_go(where.get("udid", ""))
         signs, notes = self.signing(project, where)

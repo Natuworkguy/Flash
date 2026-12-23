@@ -142,7 +142,8 @@ class Hands:
         argv = ["xcodebuild", "test-without-building", "-xctestrun",
                 str(self.runner), "-destination",
                 f"platform=iOS Simulator,id={self.udid}",
-                "-parallel-testing-enabled", "NO"]
+                "-parallel-testing-enabled", "NO",
+                "-collect-test-diagnostics", "never"]
         with (self.folder / "log.txt").open("w", encoding="utf-8") as log:
             self.proc = self.starter(argv, _env(str(self.folder)), log)
         self._until("ready.json", START_SECONDS,
