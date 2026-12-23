@@ -29,6 +29,7 @@ OUT.mkdir(parents=True, exist_ok=True)
 PART = sys.argv[2] if len(sys.argv) > 2 else ""
 held: list[tuple[str, bool, float]] = []
 ran: list[str] = []
+made: dict = {}
 
 
 def run(argv, seconds):
@@ -50,14 +51,20 @@ def step(name, *parts):
     def wrap(func):
         if PART and parts and PART not in parts:
             return func
+        if "stuck" in made and "make" not in parts:
+            held.append((f"(not tried) {name}", False, 0))
+            return func
         print(f"\n===== {name}", flush=True)
         started = time.time()
         try:
             said = func()
             good = said is not False
-        except Exception:  # noqa: BLE001 -- the next one is still tried
+        except Exception as exc:  # noqa: BLE001 -- the rest is still tried
             traceback.print_exc()
             good = False
+            if "didn't start" in str(exc) or "didn't build" in str(exc):
+                # Nothing after it can work: don't wait for each in turn.
+                made["stuck"] = True
         took = time.time() - started
         held.append((name, good, took))
         print(f"----- {'OK' if good else 'BAD'} {name} ({took:.0f} s)",
@@ -73,7 +80,6 @@ def need(ok, why):
 
 
 x = xcode.Xcode(run)
-made: dict = {}
 shots = OUT / "shots"
 shots.mkdir(exist_ok=True)
 
