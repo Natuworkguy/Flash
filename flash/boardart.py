@@ -1647,7 +1647,6 @@ def tidy(what: Any = "all", by: str = "flash") -> str:
     moved down or beside until nothing sits on anything else."""
 
     with wb._lock:
-        board = wb._load()
         found = wb._targets(what)
         chunks: dict[str, list[dict]] = {}
         for item in _with_parts(found):

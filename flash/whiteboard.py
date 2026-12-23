@@ -210,7 +210,6 @@ def undo(by: str = "flash") -> str:
         return "Undid the last change."
 
 
-
 def exists(chat: Any = None) -> bool:
     """Whether CHAT (or the board in use) has a board yet."""
 
@@ -1127,8 +1126,6 @@ def draw(shape: str, points: Any = None, x: Any = None, y: Any = None,
     with _lock:
         board = _load()
         board["open"] = True
-        left, room = _room()
-        cx, cy = left, board["cursor"]["y"] + 24
         seed = _seed(shape + str(points) + str(around) + str(between))
         strokes: list = []
         width, alpha, before = 1.6, None, None
