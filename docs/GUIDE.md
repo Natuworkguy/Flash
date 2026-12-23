@@ -1341,6 +1341,13 @@ With the whiteboard up, or as soon as you ask for a drawing, Flash hears you
 as you speak and draws each part once you've said it: "draw a box" is on the
 board while you're still saying "which is the head of a rocket".
 
+Flash answers about as soon as a person would: once a sentence is whole it
+waits only a moment more, and it starts talking while the rest of the answer
+is still being written. Stop for breath and go on, and it drops what it had
+begun and takes in all of it. The small time in the corner of voice mode is
+how long the last answer took to start; press it, or **Reply times** in
+Settings, to see where that time went, with a Copy button.
+
 Voice mode plays short sounds of its own when it starts listening, has heard
 you, takes in something you added, finishes long work, closes, or hits
 trouble. **Voice mode sounds** in Settings turns them off.

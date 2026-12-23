@@ -26,6 +26,15 @@ the program, and reads what it prints as JSON:
   sound cues such as [warm] or [laugh] are kept for the voice and left
   out. {"text": ...} is read out instead.
 
+An extension that only shows the conversation says so with "follows":
+true beside "on". It is told of heard and reply with the rest, in the
+background, and never waited for, so it costs no time before the answer.
+It is given each reply as it grows: "text" is all of it so far, and
+"final" is true once that is the whole.
+
+Others are given a reply a stretch at a time, a sentence or so, as each
+is about to be said: "text" is that stretch.
+
 Several extensions are asked in turn, in the order they are installed,
 each seeing the text as the one before left it; once one answers a
 "heard", the rest are not asked. A program that fails, prints nothing,
@@ -59,6 +68,9 @@ from typing import Any, Optional
 ASKED = ("wake", "heard", "reply")
 TOLD = ("start", "state", "words", "end")
 EVENTS = ASKED + TOLD
+# What is said both ways: asked of those that may change it, and only told
+# to those that just follow.
+DECIDED = ("heard", "reply")
 STATES = ("listening", "hearing", "thinking", "speaking", "paused",
           "asking", "setup")
 HOWS = ("wake", "button")
@@ -83,13 +95,23 @@ _open_lock = threading.Lock()
 _keeper: Optional[threading.Thread] = None
 
 
-def _listeners(event: str) -> list:
+def _listeners(event: str, follows: Optional[bool] = None) -> list:
+    """The extensions that want EVENT: all of them, or only those that
+    do (or do not) just follow the conversation."""
+
     from . import extensions  # deferred: read on demand
 
     return [
         extension for extension in extensions.installed()
         if extension.voice is not None and event in extension.voice.on
+        and (follows is None or extension.voice.follows is follows)
     ]
+
+
+def _followers(event: str) -> list:
+    """Those told of EVENT in the background, waiting for nothing."""
+
+    return _listeners(event, True if event in DECIDED else None)
 
 
 def _run(extension: Any, payload: dict) -> str:
@@ -138,7 +160,7 @@ def _payload(event: str, conversation: str, data: dict) -> dict:
     if event == "start":
         how = str(data.get("how") or "")
         payload["how"] = how if how in HOWS else "button"
-    if event == "words":
+    if event == "words" or event == "reply" and "final" in data:
         payload["final"] = bool(data.get("final"))
     # Who said it, when Flash knows voices: "owner", a name, "guest" or
     # "unsure".
@@ -152,6 +174,13 @@ def wanted() -> bool:
     not tell Flash of every moment when none does."""
 
     return any(_listeners(event) for event in EVENTS)
+
+
+def deciding() -> list[str]:
+    """Which of the moments an extension may change are waited for: those
+    one that does more than follow wants."""
+
+    return [event for event in DECIDED if _listeners(event, False)]
 
 
 def ask(event: str, conversation: str = "", **data: Any) -> dict:
@@ -172,7 +201,11 @@ def ask(event: str, conversation: str = "", **data: Any) -> dict:
         decided.update(reply=None, end=False)
     from .humanvoice import strip  # deferred: read on demand
 
-    for extension in _listeners(event):
+    if event in DECIDED and data.pop("told", True):
+        # The ones that only follow it hear of it too.
+        tell(event, conversation, **data)
+    for extension in _listeners(
+            event, False if event in DECIDED else None):
         # A reply's tone and sound cues are for the voice alone: the
         # extension sees the words as shown, and handing those back
         # unchanged keeps the cues.
@@ -204,7 +237,7 @@ def ask(event: str, conversation: str = "", **data: Any) -> dict:
 def _deliver() -> None:
     while True:
         payload = _queue.get()
-        for extension in _listeners(payload["event"]):
+        for extension in _followers(payload["event"]):
             _run(extension, payload)
 
 
@@ -316,10 +349,14 @@ def tell(event: str, conversation: str = "", **data: Any) -> None:
     background. Dropped, not queued without end, when they cannot keep
     up, except a start or an end."""
 
-    if event not in TOLD:
+    if event not in TOLD + DECIDED:
         raise ValueError(f"{event!r} is not told to extensions")
-    if not _listeners(event):
+    if not _followers(event):
         return
+    if event == "reply":
+        from .humanvoice import strip  # deferred: read on demand
+
+        data["text"] = " ".join(strip(str(data.get("text") or "")).split())
     payload = _payload(event, conversation, data)
     _follow(
         event, payload["conversation"], {**data, "source": payload["source"]}

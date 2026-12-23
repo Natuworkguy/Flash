@@ -643,7 +643,13 @@ reads what it prints as a JSON object; printing nothing changes nothing:
 | --- | --- | --- |
 | `wake` | nothing more: "Hey Flash" was just heard | `{"ignore": true}` to keep voice mode off |
 | `heard` | `text`: what was said | `{"text": ...}` to ask Flash that instead, `{"reply": ...}` to answer it, read aloud, without asking Flash, or `{"end": true}` to end voice mode |
-| `reply` | `text`: what Flash is about to say, as it will be read out | `{"text": ...}` to read that out instead |
+| `reply` | `text`: what Flash is about to say, a sentence or so at a time, as it will be read out | `{"text": ...}` to read that out instead |
+
+Whoever is talking waits for these, so a program that only shows the
+conversation says `"follows": true` beside `on`. It is then told of
+`heard` and `reply` like the moments below, in the background, and never
+waited for. A `reply` it is told of grows: `text` is all of it so far,
+and `final` is true once that is the whole.
 
 The other four it is only told of, in order, from a thread of their own,
 so a slow program never holds the conversation up:
@@ -691,7 +697,11 @@ too, sent the same way:
 
 | Path | Send | Get back |
 | --- | --- | --- |
-| `/api/voice/also` | `chat` and `text`: said while its turn runs | `did`: `answer` (with `say`, to read out), `steer`, `queued`, `stopped` or `idle` |
+| `/api/voice/live` | `data`: the sound since the last piece, `id` (the turn), `end`, and `settle: true` at a pause | `text` so far; at a pause also `whole`, all of it heard, `settled`, how many bytes that was, and `wait`, how long the pause has to get to end the turn, as a part of the usual one |
+| `/api/voice/hear` | `data`: the whole turn, or `settled` as it was given, and the `id` | `text`; `again: true` when only the whole turn will do |
+| `/api/voice/also` | `chat` and `text`: said while its turn runs, with `go_on: true` when it began within two seconds of the turn and nothing of the answer has been said | `did`: `answer` (with `say`, to read out), `steer`, `queued`, `stopped`, `idle`, or `went-on`: Flash has begun again, on both parts together (`text`) |
+| `/api/voice/ready` | `chat` and `project`, as voice mode opens and every four minutes | nothing: what it uses is kept ready |
+| `/api/voice/timed` | `chat`, `where`, and in milliseconds `total`, from the last word to the first of the answer, and its parts `quiet`, `hear`, `send`, `line` and `speech` | the turn, as Reply times shows it |
 | `/api/voice/words` | `id` (the sentence), `text` so far, `chat`, `board` (its whiteboard is up), `quiet` (seconds since the last word), `final` | `live`: the `chat` Flash is drawing in already, so the sentence isn't sent again |
 | `/api/voice/interpret` | `text`, the two languages `a` and `b`, `from` | `text` in the other language, `from`, `to` |
 
@@ -1204,6 +1214,10 @@ a name or an object; `capabilities` (Ollama's words: `completion`,
 `{"action": "chat", ...}` asks for an answer. The request carries
 `model` (without the `@provider/`), `messages`, `tools`, `options`,
 `think` and `stream`, all in Ollama's shapes, with images in base64.
+`think` is `true` (or a level, as a word) for a reply that is worth
+reasoning over at length, and `false` for one somebody is waiting to
+hear, in voice mode: answer it with as little reasoning first as the
+model can do with. Left out, the model does as it is set to.
 Answer with the assistant's message, and the token counts if you have
 them:
 

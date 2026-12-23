@@ -254,10 +254,10 @@ def no_speech_seconds() -> float:
     return _number("VOICE_NO_SPEECH_SECONDS", 8.0, minimum=1.0)
 
 
-def _end_pause(heard: str) -> float:
+def _end_pause(heard: str, settled: bool = False) -> float:
     from . import humanvoice
 
-    return humanvoice.end_pause(heard)
+    return humanvoice.end_pause(heard, settled)
 
 
 def silence_threshold() -> float:
@@ -1513,6 +1513,9 @@ _parakeet_lock = threading.Lock()
 PARAKEET_LIVE_SECONDS = 0.5
 PARAKEET_PAUSE_SECONDS = 0.6
 PARAKEET_STRETCH_SECONDS = 15.0
+# Quiet after the last word that has to be in what was heard before it is
+# taken for the whole stretch, so the end of the word is not lost.
+PARAKEET_TAIL_SECONDS = 0.15
 PARAKEET_LONGEST_SECONDS = 25.0
 # So listening never slows the rest of the Mac: the words so far are
 # heard again only as often as leaves the GPU free most of the time (a
@@ -1522,6 +1525,10 @@ PARAKEET_LONGEST_SECONDS = 25.0
 PARAKEET_GPU_SHARE = 0.25
 PARAKEET_IDLE_SECONDS = 300.0
 _parakeet_used = 0.0
+# When it last heard anything, and how long after that it is worth having
+# it hear a moment of nothing (warm).
+_parakeet_heard = float("-inf")
+WARM_SECONDS = 60.0
 _parakeet_timer: Optional[threading.Timer] = None
 
 
@@ -1598,6 +1605,9 @@ def _parakeet_text(model, pcm: bytes) -> str:
     if len(samples) < max(config.hop_length, config.win_length):
         return ""
     audio = mx.array(samples.astype(numpy.float32) / 32768.0)
+    global _parakeet_heard
+
+    _parakeet_heard = time.monotonic()
     with _parakeet_hearing_lock:
         # The spectrum in full precision, then the model's own.
         mel = get_logmel(audio, config).astype(mx.bfloat16)
@@ -1620,6 +1630,8 @@ class ParakeetHearing:
         self._pcm = bytearray()
         self._partial = ""
         self._heard_upto = 0
+        # Where the last loud moment of the stretch ended.
+        self._loud_upto = 0
         self._spoke = False
         self._quiet = 0.0
         self._threshold = silence_threshold()
@@ -1633,19 +1645,39 @@ class ParakeetHearing:
         """The stretch so far is over: hear it whole and keep it."""
 
         if self._pcm and self._spoke:
-            piece = _parakeet_text(self._model, bytes(self._pcm))
+            piece = self._partial if self._heard_whole() else \
+                _parakeet_text(self._model, bytes(self._pcm))
             if piece:
                 self._said.append(piece)
         self._pcm = bytearray()
         self._partial = ""
         self._heard_upto = 0
+        self._loud_upto = 0
         self._spoke = False
         self._quiet = 0.0
+
+    def _heard_whole(self) -> bool:
+        """Whether the words so far are the whole stretch's: heard after
+        the last loud moment of it, and a little of the quiet with it."""
+
+        return self._heard_upto >= self._loud_upto + int(
+            PARAKEET_TAIL_SECONDS * SAMPLE_RATE * 2) and self._spoke
+
+    def settled(self) -> str:
+        """All the words so far, with the stretch being said heard whole
+        now rather than when its turn comes."""
+
+        if self._spoke and self._pcm and not self._heard_whole():
+            self._partial = _parakeet_text(self._model, bytes(self._pcm))
+            self._heard_upto = len(self._pcm)
+        return self.words()
 
     def _block(self, block: bytes) -> None:
         self._pcm += block
         loud = _level(block) >= self._threshold
         self._spoke = self._spoke or loud
+        if loud:
+            self._loud_upto = len(self._pcm)
         self._quiet = 0.0 if loud else self._quiet + self._seconds(
             len(block))
         if not self._spoke:
@@ -1980,6 +2012,10 @@ def listen(
     heard = False
     quiet = 0.0
     elapsed = 0.0
+    # What was said, heard whole at this pause, so a finished sentence
+    # ends the turn sooner: None until then.
+    whole: Optional[str] = None
+    settled = getattr(hearing, "settled", None)
     # When the words last changed.
     changed = 0.0
     asked = 0.0
@@ -2027,16 +2063,21 @@ def listen(
 
                 # A turn that trails off ("so, umm", "and the") waits
                 # longer for the rest; a finished one goes at the pause.
-                wait = pause * _end_pause(shown)
+                wait = pause * (_end_pause(shown) if whole is None
+                                else _end_pause(whole, True))
                 if settle and shown and elapsed - changed >= wait:
                     break
 
                 if _level(block) >= threshold:
                     heard = True
                     quiet = 0.0
+                    whole = None
                     continue
 
                 quiet += step
+                if heard and whole is None and settled is not None \
+                        and quiet >= SETTLE_PAUSE:
+                    whole = settled()
 
                 if heard and quiet >= wait:
                     break
@@ -2681,8 +2722,17 @@ def transcribe(pcm: bytes) -> tuple[str, str]:
 # whole by the listening model, in transcribe(), and takes their place.
 LIVE_IDLE_SECONDS = 60.0
 LIVE_STREAMS = 8
+# A pause this long, in seconds, and what was said so far is heard whole,
+# to tell a finished sentence from a breath in the middle of one.
+SETTLE_PAUSE = 0.25
+# The longest recording heard again, all of it, at a pause (settle).
+SETTLE_SECONDS = 20
 _live: dict[str, tuple[float, object, threading.Lock]] = {}
 _live_lock = threading.Lock()
+# What each of them has recorded so far, and, from settle(), a turn heard
+# whole at the first pause in it: by how much had been recorded then.
+_live_pcm: dict[str, bytearray] = {}
+_settled: dict[str, tuple[float, bytes, str]] = {}
 
 
 def hear_live(stream: str, pcm: bytes, end: bool = False) -> tuple[str, str]:
@@ -2698,6 +2748,8 @@ def hear_live(stream: str, pcm: bytes, end: bool = False) -> tuple[str, str]:
         if end and stream in _live:
             gone.append(_live.pop(stream))
         found = None if end else _live.get(stream)
+        for old in [k for k in _live_pcm if k not in _live]:
+            del _live_pcm[old]
     _let_go(gone)
     if end:
         return "", ""
@@ -2719,6 +2771,9 @@ def hear_live(stream: str, pcm: bytes, end: bool = False) -> tuple[str, str]:
         found = kept
     _, hearing, lock = found
     with lock:
+        kept_pcm = _live_pcm.setdefault(stream, bytearray())
+        if len(kept_pcm) < MAX_TURN_SECONDS * SAMPLE_RATE * 2:
+            kept_pcm += pcm
         block = BLOCK_FRAMES * 2
         words = hearing.words()
         for start in range(0, len(pcm) - len(pcm) % 2, block):
@@ -2727,6 +2782,72 @@ def hear_live(stream: str, pcm: bytes, end: bool = False) -> tuple[str, str]:
         if stream in _live:
             _live[stream] = (time.monotonic(), hearing, lock)
     return words, ""
+
+
+def warm() -> None:
+    """Load what listens, and have it hear a moment of nothing, so the
+    first words said are heard as quickly as the rest. Kept loaded too,
+    for as long as this is asked now and then."""
+
+    try:
+        hearing, _why = _hearing(live=False)
+        if hearing is None:
+            return
+        model = getattr(hearing, "_model", None)
+        if isinstance(hearing, ParakeetHearing) and \
+                time.monotonic() - _parakeet_heard > WARM_SECONDS:
+            _parakeet_text(model, bytes(SAMPLE_RATE * 2))
+        hearing.close()
+    except Exception:  # noqa: BLE001, S110  # nosec B110 -- it loads then
+        pass
+
+
+def settle(stream: str) -> Optional[tuple[int, str]]:
+    """STREAM's turn heard whole now, at a pause in it, rather than once
+    the pause has run long enough to be the end of it: `(how much was
+    recorded, the words)`, kept for take_settled(). None when it can't be,
+    or when hearing it twice would cost something (an extension's model),
+    and then the turn is heard once it is over, as ever."""
+
+    if is_extension(vosk_model()):
+        return None
+    with _live_lock:
+        found = _live.get(stream)
+    if found is None:
+        return None
+    _, hearing, lock = found
+    with lock:
+        pcm = bytes(_live_pcm.get(stream, b""))
+        own = getattr(hearing, "settled", None)
+        # The listening model's own live words: only the last stretch is
+        # left to hear, not all of the turn again.
+        text = own() if own is not None and not streaming_apart() else None
+    if text is None:
+        if len(pcm) > SETTLE_SECONDS * SAMPLE_RATE * 2:
+            return None
+        text, why = transcribe(pcm)
+        if why:
+            return None
+    now = time.monotonic()
+    with _live_lock:
+        for old in [k for k, v in _settled.items()
+                    if now - v[0] > LIVE_IDLE_SECONDS]:
+            del _settled[old]
+        while len(_settled) >= LIVE_STREAMS:
+            del _settled[next(iter(_settled))]
+        _settled[stream] = (now, pcm, text)
+    return len(pcm), text
+
+
+def take_settled(stream: str, size: int) -> Optional[tuple[bytes, str]]:
+    """The recording and words settle() kept for STREAM, once, if they are
+    for the first SIZE bytes of it: `(pcm, words)`, else None."""
+
+    with _live_lock:
+        found = _settled.pop(stream, None)
+    if found is None or len(found[1]) != size or not size:
+        return None
+    return found[1], found[2]
 
 
 def _let_go(gone: list) -> None:

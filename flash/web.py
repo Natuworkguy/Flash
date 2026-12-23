@@ -101,6 +101,7 @@ from . import (
     pings,
     progress,
     providers,
+    quicktalk,
     remote_speech,
     rules,
     scope,
@@ -1178,6 +1179,8 @@ class Chat:
     # The turn running now came from voice mode: its reply is heard, so
     # the model is asked to keep it short and plain.
     heard: bool = False
+    # How many tools the turn running now, or the last one, has begun.
+    tools_begun: int = 0
     # The turn running now was asked to think harder: the model reasons
     # longer where it can, and is told to take its time.
     deep: bool = False
@@ -2812,6 +2815,10 @@ class Session:
         # Sentences Flash acts on while they are still being said, for a
         # chat's whiteboard (livetalk.Lines).
         self.lines = livetalk.Lines()
+        # The tools of each spoken conversation, by its chat, and how long
+        # its turns took (quicktalk).
+        self.kits: dict[str, quicktalk.Kit] = {}
+        self.times = quicktalk.Times()
         # Set to call off whichever of those is running.
         self.voice_stop = threading.Event()
         # "Hey Flash" heard on this computer's own microphone, with no
@@ -4276,7 +4283,10 @@ class Session:
                 extensions.turn_from[chat.id] = {
                     **dict(asked_from or {}), "said": str(text or "")}
                 chat.voice_ended = False
+                chat.tools_begun = 0
                 waiting = False
+                if heard:
+                    self.times.sent(chat.id)
 
         if live and hint:
             # Kept beside the message, for the model alone.
@@ -4536,6 +4546,69 @@ class Session:
         self.send(chat, text, mode="steer", heard=True, asked_from=asked)
         return {"did": "steer"}
 
+    def go_on(self, chat: Chat, text: str, speaker: Optional[dict] = None,
+              asked_from: Optional[dict] = None, note: Any = None) -> str:
+        """TEXT, said a moment after a message Flash took to be whole: they
+        had only stopped for breath. What was begun on the first half is
+        dropped, and the turn starts again with all of it, which is given
+        back. "" when it is too late for that, or no such thing: a tool
+        has run, it is somebody else talking, or it says to stop."""
+
+        if livetalk.sort(text) in ("", "stop"):
+            return ""
+        asked = {**dict(asked_from or {}),
+                 **({"speaker": speaker} if speaker else {})}
+        before = (extensions.turn_from.get(chat.id) or {}).get("speaker")
+        if speaker or before:
+            from . import voiceprint  # only there once voices are known
+
+            if any(v and voiceprint.limited(v) for v in (speaker, before)):
+                return ""
+        if self._anothers(chat):
+            return ""
+
+        def first_half() -> int:
+            """Where it is in the log, or -1 when it can't be taken back."""
+
+            if not chat.heard or chat.deep or chat.pending \
+                    or chat.tools_begun:
+                return -1
+            for i in range(len(chat.log) - 1, -1, -1):
+                entry = chat.log[i]
+                if entry["type"] == "user":
+                    return -1 if entry.get("steer") or entry.get("live") \
+                        or entry.get("chess") or entry.get("group") else i
+                if entry["type"] not in ("assistant", "speaker", "stats",
+                                         "note"):
+                    return -1
+            return -1
+
+        with self._lock:
+            at = first_half()
+            if at < 0:
+                return ""
+            # Only this turn, and only its words: no tool of it has run.
+            chat.stop.set()
+        until = time.monotonic() + 3
+        while (chat.busy or chat.queued) and time.monotonic() < until:
+            time.sleep(0.01)
+        with self._lock:
+            if chat.busy or chat.queued or first_half() != at:
+                return ""
+            entry = chat.log[at]
+            whole = livetalk.join(str(entry.get("text") or ""), text)
+            files = [str(f.get("id") or "") for f in entry.get("files") or []
+                     if isinstance(f, dict)]
+            cut = self._cut(chat, at)
+            del chat.log[at:]
+            del chat.messages[cut:]
+        self.hub.publish({"type": "rewound", "chat": chat.id, "keep": at,
+                          "tail": []})
+        self.voice_notes[chat.id] = humanvoice.note_for(note)
+        self.send(chat, whole, files=[f for f in files if f], heard=True,
+                  asked_from=asked)
+        return whole
+
     def _answer_aside(self, chat: Chat, question: str) -> str:
         """A short answer to QUESTION, given while CHAT's turn runs, from
         what is known already; "" when it is for the work itself."""
@@ -4573,6 +4646,72 @@ class Session:
                 chat.messages.append(
                     ai._message("user", side.aside(question, said)))
         return said
+
+    def quick_kit(self, chat: Chat, text: str) -> "Optional[quicktalk.Kit]":
+        """The tools of the spoken conversation CHAT, with those TEXT asks
+        for: None for a turn that has them all."""
+
+        if not chat.heard or chat.deep or not quicktalk.enabled():
+            return None
+        from . import whiteboard
+
+        with self._lock:
+            while len(self.kits) > 32:
+                del self.kits[next(iter(self.kits))]
+            quick = self.kits.setdefault(chat.id, quicktalk.Kit())
+        _quick_offer(quick, _tools().turn_tools() + chat_tools(chat))
+        names = quicktalk.brought(quick.waiting, text) \
+            | quicktalk.used(chat.messages)
+        if whiteboard.exists(chat.id):
+            names.add("whiteboard")
+        quick.bring(n for n in names if n in quick.waiting)
+        return quick
+
+    def warm_voice(self, chat_id: str = "", project: str = "") -> None:
+        """Voice mode opened, or is still open: what hears is loaded, and
+        a model on this computer reads what every turn of the conversation
+        starts with, before anything is said."""
+
+        from . import ai  # deferred: ai imports half of Flash
+
+        threading.Thread(target=voice.warm, daemon=True).start()
+        if not quicktalk.enabled():
+            return
+        known = self.chats.get(chat_id)
+        if known is not None and (known.busy or known.queued or known.spark):
+            return
+        chat = Chat(id=chat_id or "warm", heard=True,
+                    project=known.project if known else project,
+                    messages=list(known.messages) if known else [],
+                    model=known.model if known else "",
+                    worktree=known.worktree if known else "",
+                    incognito=known.incognito if known else False)
+        model = chat_model(chat) or ""
+        if not _model_here(model):
+            return
+        found = workspace.project(chat.project) if chat.project else None
+        prompt = _chat_prompt(
+            chat, found, ai._session_system_prompt(heard=True) + "\n\n"
+            + WEB_PROMPT)
+        quick = self.kits.get(chat_id) or quicktalk.Kit()
+        offered = _quick_offer(
+            quick, _tools().turn_tools() + chat_tools(chat)
+            + _tools().think_tools(_tools().think_auto()
+                                   and think_harder(model) is not None))
+        think = _quick_think(model)
+        client = ai._client()
+
+        def ask() -> None:
+            client.one(
+                model, messages=[ai._message("system", prompt),
+                                 *chat.messages, ai._message("user", "Hi.")],
+                tools=offered, stream=False,
+                options={**ai._chat_options(), "num_predict": 1},
+                **({"think": think} if think is not None else {}))
+
+        threading.Thread(
+            target=quicktalk.warm, daemon=True,
+            args=(f"{model} {chat_id}", ask, lambda: True)).start()
 
     # Side questions ------------------------------------------------
 
@@ -5170,6 +5309,10 @@ class Session:
             return
 
         def name() -> None:
+            if chat.heard and _model_here(model):
+                # One model on this computer does one thing at a time, and
+                # a title would hold up the next thing they say.
+                self._until_quiet(chat)
             try:
                 said = titles.write(
                     ai._client(), model, asked, answered, TITLE_CHARS,
@@ -5187,6 +5330,20 @@ class Session:
                 self.hub.publish({"type": "chats", "chat": chat.id})
 
         threading.Thread(target=name, daemon=True).start()
+
+    @staticmethod
+    def _until_quiet(chat: Chat, still: float = 45.0,
+                     longest: float = 1800.0) -> None:
+        """Waits until nothing has been said in the spoken conversation
+        CHAT for STILL seconds, LONGEST at most."""
+
+        began = last = time.monotonic()
+        length = len(chat.log)
+        while time.monotonic() - last < still and \
+                time.monotonic() - began < longest:
+            time.sleep(1)
+            if chat.busy or chat.queued or len(chat.log) != length:
+                last, length = time.monotonic(), len(chat.log)
 
     def _take_next(self, chat: Chat) -> Optional[dict]:
         """The next waiting message to run as a turn, if any. A steer
@@ -5421,7 +5578,8 @@ class Session:
                         chat.busy = False
                     self.emit(chat, {"type": "busy", "busy": False})
                     self.hub.publish({"type": "status"})
-            if chat.auto_title:
+            # Not after one cut short: the next turn's reply names it.
+            if chat.auto_title and not chat.stop.is_set():
                 self._title(chat)
             # A spark's report that came in while the turn ran.
             if following is None:
@@ -6515,6 +6673,11 @@ def _stream_once(
         think = think_harder(model or ai.Config.model or "")
         if think is not None:
             asked["think"] = think
+    elif chat.heard and quicktalk.enabled():
+        # Said out loud, with somebody waiting: the answer straight away.
+        think = _quick_think(model or ai.Config.model or "")
+        if think is not None:
+            asked["think"] = think
     options = ai._chat_options()
 
     def start():
@@ -6539,6 +6702,8 @@ def _stream_once(
             thought = getattr(message, "thinking", "") or ""
             text = getattr(message, "content", "") or ""
 
+            if chat.heard and (thought or text):
+                session.times.word(chat.id, thinking=not text)
             if thought:
                 thinking.append(thought)
                 chat.thinking += thought
@@ -7508,6 +7673,69 @@ def _resume_turn(
             computeruse.end(chat.id)
 
 
+def _chat_prompt(chat: Chat, found: "Optional[workspace.Project]",
+                 prompt: str) -> str:
+    """PROMPT, with what goes for CHAT on this turn: its project, the
+    folder it works in, and how it was asked."""
+
+    if found is not None:
+        prompt = f"{prompt}\n\n{project_prompt(found)}".strip()
+    if chat.worktree and os.path.isdir(chat.worktree):
+        from . import worktrees
+
+        prompt = f"{prompt}\n\n{worktrees.describe(chat.worktree)}"
+    if chat.deep:
+        prompt = f"{prompt}\n\n{THINK_HARDER_PROMPT}"
+    if chat.incognito:
+        prompt = f"{prompt}\n\n{incognito.PROMPT}"
+    return prompt
+
+
+def _quick_offer(quick: "quicktalk.Kit", tools: list[dict]) -> list[dict]:
+    chats = (TITLE_TOOL, WAIT_TOOL, EDIT_WAIT_TOOL, CANCEL_WAIT_TOOL,
+             START_CHAT_TOOL, MESSAGE_CHAT_TOOL, READ_CHAT_TOOL,
+             SWITCH_MODEL_TOOL, END_VOICE_TOOL, GUIDE_TOOL)
+    return quick.offer(tools, {*_tools().FUNCTIONS, *(
+        t["function"]["name"] for t in chats)})
+
+
+# What each model is asked for so it answers at once, by where it runs.
+_quick_levels: dict[tuple[str, str], Any] = {}
+
+
+def _quick_think(model: str) -> Any:
+    """What to ask MODEL for on a spoken turn (quicktalk.quick_think),
+    looked up once for each: None for nothing."""
+
+    from . import ai  # deferred: ai imports half of Flash
+    from .sysprompt import level_from
+
+    key = (ai.Config.host, model)
+    if key not in _quick_levels:
+        shown = _show_model(*key)
+        if not shown:
+            return None         # not known now: asked again next time
+        _quick_levels[key] = quicktalk.quick_think(level_from(shown, model))
+    return _quick_levels[key]
+
+
+def _model_here(model: str) -> bool:
+    """Whether MODEL answers from a server of the user's own, where it
+    costs nothing to ask and does one thing at a time."""
+
+    from . import ai, llamacpp, providers
+    from .sysprompt import is_remote
+
+    if not model or model.startswith("auto"):
+        return False
+    if providers.routed(model):
+        return model.startswith(f"{providers.PREFIX}{llamacpp.NAME}/")
+    try:
+        return not is_remote(ai.Config.host, model)
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def _resumable(kept: list[dict]) -> list[dict]:
     """KEPT, a broken turn's steps, cut back to where the model can be
     asked again: a step whose tools had not all answered is taken off."""
@@ -7594,17 +7822,7 @@ def _respond(
         else:
             prompt = ai._session_system_prompt(heard=chat.heard) \
                 + "\n\n" + WEB_PROMPT
-        if found is not None:
-            prompt = f"{prompt}\n\n{project_prompt(found)}".strip()
-        if chat.worktree and os.path.isdir(chat.worktree):
-            from . import worktrees
-
-            prompt = f"{prompt}\n\n{worktrees.describe(chat.worktree)}"
-        if chat.deep:
-            prompt = f"{prompt}\n\n{THINK_HARDER_PROMPT}"
-        if chat.incognito:
-            prompt = f"{prompt}\n\n{incognito.PROMPT}"
-        system = ai._message("system", prompt)
+        system = ai._message("system", _chat_prompt(chat, found, prompt))
         if first:
             checkpoint.start_turn(ai._turn_label(text))
             scope.set_request(text if isinstance(text, str) else "")
@@ -7614,11 +7832,19 @@ def _respond(
         can_think = spark is None and not chat.deep \
             and flash_tools.think_auto() \
             and think_harder(model or "") is not None
-        offered = flash_tools.turn_tools()
-        if kit is not None:
-            offered = kit.offer(offered)
-        offered = offered + chat_tools(chat) \
-            + flash_tools.think_tools(can_think)
+        # A spoken turn has the long tools by name, to be asked for.
+        quick = session.quick_kit(chat, text) \
+            if spark is None and first else None
+
+        def offer() -> list[dict]:
+            now = flash_tools.turn_tools()
+            if kit is not None:
+                now = kit.offer(now)
+            now = now + chat_tools(chat) + flash_tools.think_tools(
+                can_think, chat.thought_harder)
+            return _quick_offer(quick, now) if quick is not None else now
+
+        offered = offer()
         if guest:
             # A bit of the conversation, not all of it, and as a
             # transcript: whose words are whose stays plain, and a small
@@ -7641,6 +7867,12 @@ def _respond(
 
         def ask(messages: list, with_tools: bool) -> loop.Reply:
             nonlocal tokens, generating
+            if chat.heard:
+                session.times.asked(
+                    chat.id, (chat_model(chat) or model) if spark is None
+                    else model, len(offered) if with_tools else 0,
+                    len(json.dumps(offered, default=str)) + sum(
+                        len(str(m.get("content") or "")) for m in messages))
             # switch_model may have moved this chat to another model mid-turn.
             streamed = stream_reply(
                 session, chat, client, messages,
@@ -7661,6 +7893,9 @@ def _respond(
 
         def call(name: str, args: dict) -> str:
             nonlocal tool_count
+            chat.tools_begun += 1
+            if chat.heard:
+                session.times.tool(chat.id)
             if name != "reason":
                 used.append(name)
             guest = _guest_refusal(chat, name) or _not_theirs(name, args)
@@ -7676,6 +7911,8 @@ def _respond(
                     "text": str(args.get("thought", "")).strip(),
                 })
                 output = "(noted)"
+            elif name == quicktalk.MORE and quick is not None:
+                output = quick.more(args)
             elif name == "think_harder" and can_think:
                 # Every step after this one thinks first.
                 chat.thought_harder = True
@@ -7807,13 +8044,11 @@ def _respond(
 
         def after(messages: list, calls: list) -> None:
             nonlocal offered
-            if any(name == "refresh_tools" for name, _ in calls):
-                # New tools from the connected apps, from the next step.
-                offered = flash_tools.turn_tools()
-                if kit is not None:
-                    offered = kit.offer(offered)
-                offered = offered + chat_tools(chat) + flash_tools \
-                    .think_tools(can_think, chat.thought_harder)
+            if any(name in ("refresh_tools", quicktalk.MORE)
+                   for name, _ in calls):
+                # New tools from the connected apps, or those a spoken turn
+                # asked for, from the next step.
+                offered = offer()
             if chat.thought_harder:
                 # On already: not offered again.
                 offered = [t for t in offered
@@ -8164,6 +8399,8 @@ def status(ai) -> dict:
         # Whether an extension follows voice mode: if none does, the page
         # does not tell Flash of every moment of it.
         "voice_hooks": voicehooks.wanted(),
+        # The moments of it that wait for an extension to decide.
+        "voice_asks": voicehooks.deciding() if voicehooks.wanted() else [],
         "loaders": [loader.summary() for loader in loaders.all_loaders()],
         # Colour themes from extensions, beside the page's own.
         "themes": [t.summary() for t in themes.extension_themes()],
@@ -11181,6 +11418,19 @@ def command(session: Session, body: dict, browser: str = "",
         return {"languages": interpreter.choices(),
                 **(_interpret_ask(arg, body.get("lang")) if arg else {})}
 
+    if name == "voice-times":
+        # How long the last spoken turns took, part by part: a person's
+        # own chats only.
+        return {**session.times.listed(
+            lambda c: c in session.chats and session.visible(
+                session.chats[c])), "quick": quicktalk.enabled()}
+
+    if name == "voice-quick":
+        if arg not in ("on", "off"):
+            raise ValueError("on or off")
+        ai.set_config_var(quicktalk.SETTING, "1" if arg == "on" else "0")
+        return {"quick": quicktalk.enabled()}
+
     if name == "voice-disfluency":
         if arg not in humanvoice.DISFLUENCIES:
             raise ValueError("pick off, light or more")
@@ -12240,8 +12490,9 @@ MEMBER_COMMANDS = {
     "chat-projects", "pin", "archive", "chat-export", "clear", "compact",
     "review", "retry", "edit", "version", "stop", "pending-mode",
     "pending-remove", "voice-status", "notifications", "chat-view",
-    "browsers", "sign-out", "page-prefs", "usage", "memory", "profile",
-    "profile-save", "memory-preview", "memory-import", "memory-add",
+    "browsers", "sign-out", "page-prefs", "voice-times",
+    "usage", "memory", "profile", "profile-save", "memory-preview",
+    "memory-import", "memory-add",
     "memory-edit", "memory-forget", "context", "chat-json", "project-new",
     "project-update", "project-delete", "project-share", "project-merge",
     "dirs", "asset", "interpreter",
@@ -14512,20 +14763,29 @@ class Handler(BaseHTTPRequestHandler):
 
         if path == "/api/voice/hear":
             session.always.page_listening()
-            try:
-                pcm = base64.b64decode(
-                    str(body.get("data") or ""), validate=True
-                )
-            except (ValueError, TypeError):
-                raise ValueError(
-                    "that recording did not arrive whole"
-                ) from None
-            text, why = remote_speech.with_fallback(
-                "stt", pcm, voice.transcribe
-            )
-            if why:
-                raise ValueError(why)
             stream = str(body.get("id") or "")[:32]
+            size = _int(body.get("settled"))
+            if size:
+                # Heard whole already, at the pause that ended it: only
+                # what goes with the words is left to do.
+                kept = voice.take_settled(stream, size)
+                if kept is None:
+                    return {"again": True}
+                pcm, text = kept
+            else:
+                try:
+                    pcm = base64.b64decode(
+                        str(body.get("data") or ""), validate=True
+                    )
+                except (ValueError, TypeError):
+                    raise ValueError(
+                        "that recording did not arrive whole"
+                    ) from None
+                text, why = remote_speech.with_fallback(
+                    "stt", pcm, voice.transcribe
+                )
+                if why:
+                    raise ValueError(why)
             if stream:
                 # What the live words were, heard right: shown in place.
                 _voice_words(session, stream, text, final=True)
@@ -14584,8 +14844,15 @@ class Handler(BaseHTTPRequestHandler):
             # Words to show as they come, which the listening model's
             # (from /api/voice/hear) replace once the speaker stops; none
             # at all ("off") when the streaming model is set to none.
+            # A pause: all of it heard now, and how long the pause has to
+            # get to be the end of their turn (a part of the usual one).
+            whole = voice.settle(stream) if body.get("settle") \
+                and not end and not off else None
             return {
                 "text": words, "final": False, "off": off,
+                **({"settled": whole[0], "whole": whole[1],
+                    "wait": humanvoice.end_pause(whole[1], settled=True)}
+                   if whole else {}),
                 **(self._live_line(session, body, words, pcm)
                    if body.get("draw") and not end and not off else {}),
             }
@@ -14620,10 +14887,31 @@ class Handler(BaseHTTPRequestHandler):
             # Said while Flash works on something: into the work, an
             # answer at once, or stop (livetalk).
             chat = session.chat(str(body.get("chat") or ""))
-            return session.also(
-                chat, " ".join(str(body.get("text") or "").split())[:4000],
-                speaker=_not_the_one_signed_in(_speaker_for(body)),
-                asked_from=self._from_voice(body))
+            said = " ".join(str(body.get("text") or "").split())[:4000]
+            speaker = _not_the_one_signed_in(_speaker_for(body))
+            asked_from = self._from_voice(body)
+            if body.get("go_on") is True:
+                # Said right after a message taken to be whole: the rest
+                # of it, unless Flash has started on something already.
+                whole = session.go_on(chat, said, speaker, asked_from,
+                                      body.get("voice_note"))
+                if whole:
+                    return {"did": "went-on", "text": whole}
+            return session.also(chat, said, speaker=speaker,
+                                asked_from=asked_from)
+
+        if path == "/api/voice/ready":
+            # Voice mode opened on a page or a phone, and every few minutes
+            # while it is: everything it uses is kept ready.
+            session.always.page_listening()
+            session.warm_voice(str(body.get("chat") or ""),
+                               str(body.get("project") or ""))
+            return {}
+
+        if path == "/api/voice/timed":
+            # How long a spoken turn took, as whoever played it saw it.
+            chat = session.chat(str(body.get("chat") or ""))
+            return session.times.done(chat.id, body)
 
         if path == "/api/voice/wake":
             session.always.page_listening()
@@ -14691,12 +14979,17 @@ class Handler(BaseHTTPRequestHandler):
             talk = str(body.get("conversation") or "")
             data = {k: body[k] for k in ("text", "state", "how", "speaker")
                     if k in body}
-            if event == "words":
-                # Live words, or the listening model's in their place.
+            if event == "words" or event == "reply" and "final" in body:
+                # Live words, or the listening model's in their place; a
+                # reply so far, or all of it.
                 data["final"] = bool(body.get("final"))
             if event == "alive":
                 # The page is still there, its conversation still going.
                 voicehooks.alive(talk)
+                return {}
+            if event in voicehooks.DECIDED and body.get("told") is True:
+                # Nobody to wait for: only those following it, told.
+                voicehooks.tell(event, talk, **data)
                 return {}
             if event in voicehooks.ASKED:
                 return voicehooks.ask(event, talk, **data)

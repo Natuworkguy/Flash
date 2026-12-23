@@ -205,9 +205,29 @@ class TestTold:
 
     def test_asked_and_told_are_kept_apart(self):
         with pytest.raises(ValueError):
-            voicehooks.tell("heard", "c", text="x")
+            voicehooks.tell("wake", "c")
         with pytest.raises(ValueError):
             voicehooks.ask("words", "c", text="x")
+
+    def test_one_that_only_follows_is_told_and_never_waited_for(
+            self, tmp_path):
+        middle(tmp_path, "shows", {"heard": {"reply": "mine"}},
+               on=["heard", "reply"], follows=True)
+
+        assert voicehooks.wanted() and voicehooks.deciding() == []
+        assert voicehooks.ask("heard", "c", text="hi")["reply"] is None
+        voicehooks.tell("reply", "c", text="[warm] So far", final=False)
+
+        got = said(tmp_path, 2)
+        assert [(e["event"], e["text"]) for e in got] == [
+            ("heard", "hi"), ("reply", "So far")]
+        assert got[1]["final"] is False
+        middle(tmp_path, "changes", {}, on=["heard"])
+        assert voicehooks.deciding() == ["heard"]
+
+    def test_follows_is_yes_or_no(self, tmp_path):
+        with pytest.raises(ExtensionError, match="follows"):
+            middle(tmp_path, "odd", {}, follows="yes")
 
 
 class TestKeptGoing:

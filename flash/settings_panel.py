@@ -1106,6 +1106,11 @@ GENERAL = Page("general", "General", [
         _pref("general.voice-look", "Voice mode look",
               "The orb, or a companion with a face.", "voice-look", "orb",
               [("orb", "Orb"), ("companion", "Companion")]),
+        Setting("general.voice-quick", "Quick answers in voice mode",
+                "Flash answers right away instead of thinking first, and "
+                "asks for its bigger tools only when it needs them.",
+                read=lambda p: bool(p.read("voice-times").get("quick")),
+                write=lambda p, on: p.run("voice-quick", _onoff(on))),
         _pref_switch("general.voice-sounds", "Voice mode sounds",
                      "A soft note when Flash starts listening, has heard "
                      "you, or takes in what you say while it works.",

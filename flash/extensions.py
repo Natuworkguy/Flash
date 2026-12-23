@@ -225,6 +225,9 @@ class Voice:
     run: list[str]
     on: tuple[str, ...]
     timeout: int = 5
+    # It only shows or notes the conversation, and changes none of it: it
+    # is never waited for.
+    follows: bool = False
 
 
 @dataclass
@@ -1044,9 +1047,12 @@ def _voice(entry: Any, root: Path) -> Voice:
     if entry.get("timeout") is not None:
         # Someone is waiting to be answered: never as long as a tool.
         timeout = min(_timeout(entry.get("timeout"), where), 30)
+    follows = entry.get("follows", False)
+    if not isinstance(follows, bool):
+        raise ExtensionError(f'{where}: "follows" has to be true or false')
     return Voice(
         run=_argv(entry.get("run"), root, where),
-        on=tuple(dict.fromkeys(wanted)), timeout=timeout,
+        on=tuple(dict.fromkeys(wanted)), timeout=timeout, follows=follows,
     )
 
 

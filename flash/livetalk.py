@@ -63,6 +63,29 @@ def sort(text: str) -> str:
     return "steer"
 
 
+# Words that carry on a sentence, written small in the middle of one.
+_JOINS = {"and", "but", "so", "or", "because", "that", "which", "who", "with",
+          "to", "for", "from", "in", "on", "at", "of", "by", "about", "then",
+          "when", "where", "if", "like", "the", "a", "an", "my", "your",
+          "it", "is", "no", "wait", "actually", "also", "maybe", "please",
+          "not", "just", "tomorrow", "today", "tonight", "what", "how",
+          "can", "or", "as", "after", "before", "until", "into", "using"}
+
+
+def join(first: str, rest: str) -> str:
+    """Two halves of one sentence, heard apart because of a breath in the
+    middle, as one."""
+
+    first, rest = " ".join(first.split()), " ".join(rest.split())
+    if not first or not rest:
+        return first or rest
+    word = re.sub(r"[^a-z']", "", rest.split()[0].lower())
+    if word in _JOINS:
+        rest = rest[0].lower() + rest[1:]
+        first = first.rstrip(" .!?\u2026")
+    return f"{first} {rest}"
+
+
 PASS = "PASS"
 SIDE_PROMPT = (
     "You are in a spoken conversation. While you work on something for "

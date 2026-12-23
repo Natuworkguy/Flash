@@ -485,13 +485,51 @@ _FILLER = re.compile(r"(?:u+[hm]+|e+r+m*|h*m+|a+h+|e+h+|hm+m*)")
 # sentence can't end on: a filler is someone still finding the words.
 FILLER_PAUSE = 3.0
 OPEN_PAUSE = 1.8
+# And how much less once everything up to the pause has been heard, and it
+# is a whole question, or a whole sentence: about the gap people leave
+# each other (0.45 and 0.55 seconds of the usual 1.2).
+ASKED_PAUSE = 0.38
+SAID_PAUSE = 0.46
+# Words a sentence can end on but seldom does ("I want...", "a file
+# called..."), and ones that open a sentence with more to come ("if it
+# rains tomorrow...").
+_HANGING = {"called", "named", "want", "wanted", "need", "needed", "tell",
+            "show", "give", "think", "guess", "says", "saying", "said",
+            "mean", "means", "try", "put", "between", "without", "every"}
+_LEADING_IN = {"if", "when", "because", "since", "although", "though",
+               "while", "unless", "once", "after", "before", "whenever",
+               "as"}
+# And those no question ends on either.
+_NEVER_LAST = {"the", "a", "an", "and", "but", "or", "so", "because", "if",
+               "my", "your", "our", "their", "than", "of", "some"}
+# Numbers are read out in groups, with a breath between them.
+_NUMBERS = {"zero", "oh", "one", "two", "three", "four", "five", "six",
+            "seven", "eight", "nine", "ten", "double", "hundred",
+            "thousand", "point", "dot", "at", "dash", "slash"}
 
 
-def end_pause(heard: str) -> float:
+def _more_to_come(said: str, words: list[str]) -> bool:
+    """Whether SAID, a whole sentence by its last word, still sounds like
+    there is more of it."""
+
+    last = words[-1].strip("'")
+    if last in _HANGING:
+        return True
+    if (last in _NUMBERS or said.rstrip(".! ")[-1:].isdigit()) \
+            and len(said.split()) > 2:
+        return True
+    # Only the first half of a sentence: "when I get home".
+    return words[0] in _LEADING_IN and "," not in said and len(words) < 12
+
+
+def end_pause(heard: str, settled: bool = False) -> float:
     """How much longer than usual to wait, after a pause, before taking
     the user to be done: most after a filler ("so, umm"), more when what
     they said so far trails off ("and then I...", "the", "to"), less when
-    it sounds finished, a question above all."""
+    it sounds finished, a question above all. SETTLED: HEARD is all that
+    was said up to the pause, not words that may lag behind it, so a
+    finished sentence is answered after no more of a gap than a person
+    would leave."""
 
     said = (heard or "").rstrip()
     words = re.sub(r"[^a-z' ]", " ", said.lower()).split()
@@ -500,10 +538,19 @@ def end_pause(heard: str) -> float:
     last = words[-1].strip("'")
     if _FILLER.fullmatch(last):
         return FILLER_PAUSE
+    if settled and said.endswith("?") and last not in _NEVER_LAST:
+        # "What's it like?", "Who is it for?": whole, whatever it ends on.
+        return ASKED_PAUSE
     if last in _UNFINISHED or said.endswith(
         (",", "...", "\u2026", "-", "\u2014")
     ):
         return OPEN_PAUSE
+    if settled:
+        if _more_to_come(said, words):
+            return 1.0
+        if len(words) >= 3 and words[0] in _ASKING:
+            return ASKED_PAUSE
+        return SAID_PAUSE if len(words) >= 3 or said[-1] in ".!" else 0.7
     if len(words) >= 3 and words[0] in _ASKING:
         return 0.7
     if len(words) >= 4:

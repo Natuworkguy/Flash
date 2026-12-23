@@ -761,6 +761,11 @@ class Client:
             return self._inner.chat(model=model, **kwargs)
         return chat(model, **kwargs)
 
+    def one(self, model: str, **kwargs):
+        """MODEL asked once, by itself: no fallbacks, nothing counted."""
+
+        return self._one(model, **kwargs)
+
     def _asked(self, model: str, **kwargs):
         """MODEL's answer, asked again when the call breaks on the way (the
         server or the connection dropped it): only that one call, never

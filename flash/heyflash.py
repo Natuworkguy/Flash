@@ -26,6 +26,7 @@ import array
 import json
 import math
 import os
+import re
 import threading
 import time
 import uuid
@@ -60,7 +61,9 @@ REPORT_SECONDS = 5.0
 # one turn of it listens.
 REPLY_SECONDS = 600.0
 TURN_SECONDS = 30.0
-POLL_SECONDS = 0.25
+POLL_SECONDS = 0.05
+# Where a sentence of a reply still being written is whole.
+_SENTENCE_END = re.compile(r'[.!?\u2026]["\')\]]*\s|\n')
 
 WOKE = "woke"
 # A microphone the system will not let Flash use opens all the same, on a
@@ -544,6 +547,8 @@ class Listener:
                 "person": people.GUEST}}
         session.send(chat, text, heard=True, **heard)
         said = 0
+        # How much of the reply being written has been said already.
+        ahead = 0
 
         def replies() -> list[str]:
             return [
@@ -552,16 +557,35 @@ class Listener:
                 and str(event.get("text") or "").strip()
             ]
 
+        def whole_so_far() -> str:
+            """The sentences that are whole of the reply being written, so
+            it is said from its first one. None of one with a block of
+            code in it, which is only known for what it is at its end."""
+
+            partial = str(getattr(chat, "partial", "") or "")
+            if "```" in partial or len(partial) <= ahead:
+                return ""
+            ends = [m.end() for m in _SENTENCE_END.finditer(partial, ahead)]
+            return partial[ahead:ends[-1]] if ends else ""
+
         deadline = time.monotonic() + REPLY_SECONDS
         while time.monotonic() < deadline and not self._stop.is_set():
             time.sleep(POLL_SECONDS)
             found = replies()
             while said < len(found):
                 said += 1
-                if not say(found[said - 1]):
+                rest, ahead = found[said - 1][ahead:], 0
+                if rest.strip() and not say(rest):
                     return "", True
                 # Time spent saying it isn't time waiting on Flash.
                 deadline = time.monotonic() + REPLY_SECONDS
+            piece = whole_so_far()
+            if piece.strip() and len(replies()) == said:
+                ahead += len(piece)
+                if not say(piece):
+                    return "", True
+                deadline = time.monotonic() + REPLY_SECONDS
+                continue
             if any(ask.chat == chat.id and not ask.done.is_set()
                    for ask in list(session.asks.values())):
                 return WAITING, True
