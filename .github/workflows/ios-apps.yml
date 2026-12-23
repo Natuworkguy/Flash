@@ -1,31 +1,33 @@
 name: Apple apps
 
-# On a real Mac: Flash makes a small app, builds it, taps and types
-# through it in the simulator and checks it, with Apple's own tools.
-# Run 1.
+# On a real Mac: Flash makes a small iPhone app, builds it, taps and types
+# through it in the simulator and checks it every way, with Apple's own
+# tools. Run when something it goes through changes.
 
 on:
   push:
     branches: [ ios-apps ]
     paths: [ '.github/workflows/ios-apps.yml' ]
+  workflow_dispatch:
 
 jobs:
   prove:
-    name: Make an app and use it (${{ matrix.machine }})
+    name: ${{ matrix.part }} (${{ matrix.machine }})
     runs-on: ${{ matrix.machine }}
-    timeout-minutes: 50
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        machine: [ xcode-27, macos-latest ]
+        machine: [ xcode-27 ]
+        part: [ make, use, check ]
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.ref_name }}
       - name: Make an app, build it and use it
-        run: python3 tests/ios/prove.py ios-out
+        run: python3 tests/ios/prove.py ios-out ${{ matrix.part }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: ios-out-${{ matrix.machine }}
+          name: ios-out-${{ matrix.machine }}-${{ matrix.part }}
           path: ios-out

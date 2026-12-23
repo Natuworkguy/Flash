@@ -2,7 +2,11 @@
 new app made, built, broken, mended, tested, used and checked, and what
 Flash says of each. Needs nothing but Python and Xcode.
 
-    python3 tests/ios/prove.py OUT_DIR
+    python3 tests/ios/prove.py OUT_DIR [make|use|check]
+
+make: a new app, its tests, a mistake mended, its icon. use: everything a
+person does in it. check: every way of using it, and one that hangs. All
+three when none is named.
 
 Every picture and every word Apple's tools gave is kept in OUT_DIR, to
 fix from when something is off. It ends with how many things held.
@@ -22,6 +26,7 @@ from flash import iosapp, ioscheck, simhands, xcode  # noqa: E402
 
 OUT = Path(sys.argv[1] if len(sys.argv) > 1 else "ios-out").resolve()
 OUT.mkdir(parents=True, exist_ok=True)
+PART = sys.argv[2] if len(sys.argv) > 2 else ""
 held: list[tuple[str, bool, float]] = []
 ran: list[str] = []
 
@@ -38,10 +43,13 @@ def run(argv, seconds):
     return out, err, code
 
 
-def step(name):
-    """Do the function below, say what it gave, and carry on whatever."""
+def step(name, *parts):
+    """Do the function below, say what it gave, and carry on whatever.
+    PARTS: the parts of the proof it belongs to, every one when none."""
 
     def wrap(func):
+        if PART and parts and PART not in parts:
+            return func
         print(f"\n===== {name}", flush=True)
         started = time.time()
         try:
@@ -84,7 +92,8 @@ def use(steps, bundle="", quiet=False):
     return told
 
 
-@step("samples of what the tools say")
+@step("samples of what the tools say",
+      "make")
 def samples():
     for name, argv in {
         "sims": ["xcrun", "simctl", "list", "-j"],
@@ -99,7 +108,8 @@ def samples():
     print(x.status()[:3000])
 
 
-@step("nothing is said to be missing")
+@step("nothing is said to be missing",
+      "make")
 def nothing_missing():
     lacks = iosapp.missing("mac", run)
     print(json.dumps(lacks, indent=1))
@@ -123,7 +133,8 @@ def new_app():
          x.bundle_id(result["app"]))
 
 
-@step("its own tests pass as made")
+@step("its own tests pass as made",
+      "make")
 def own_tests():
     result = x.build(str(made["project"]), made["scheme"], made["where"],
                      test=True)
@@ -132,7 +143,8 @@ def own_tests():
          result.get("tests"))
 
 
-@step("a mistake comes back with its file and line")
+@step("a mistake comes back with its file and line",
+      "make")
 def broken():
     page = made["folder"] / made["scheme"] / "ContentView.swift"
     good = (HERE / "ContentView.swift").read_text(encoding="utf-8")
@@ -148,6 +160,8 @@ def broken():
 @step("mended, it builds and goes on the simulator")
 def mended():
     # A file nobody told the project about is in it all the same.
+    shutil.copy(HERE / "ContentView.swift",
+                made["folder"] / made["scheme"] / "ContentView.swift")
     (made["folder"] / made["scheme"] / "Extra.swift").write_text(
         "struct Extra { static let one = 1 }\n", encoding="utf-8")
     result = x.build(str(made["project"]), made["scheme"], made["where"])
@@ -158,7 +172,8 @@ def mended():
     x.install(made["where"], result["app"])
 
 
-@step("a picture becomes the icon")
+@step("a picture becomes the icon",
+      "make")
 def icon():
     rough = OUT / "rough.png"
     rough.write_bytes(iosapp.plain_icon("Rough", 700))
@@ -169,7 +184,8 @@ def icon():
     need("1024" in out and "hasAlpha: no" in out, out)
 
 
-@step("the hands start, and see the app by name")
+@step("the hands start, and see the app by name",
+      "use")
 def look():
     told = use([])
     names = [t.get("label") for t in told["answer"].get("things") or []]
@@ -177,7 +193,8 @@ def look():
     need(Path(told["shot"]).exists(), "no picture")
 
 
-@step("a drink is added as a person would")
+@step("a drink is added as a person would",
+      "use")
 def add():
     told = use([{"tap": "Add"}, {"type": "Cold tea", "into": "Drink"},
                 {"set": "With ice", "to": "on"},
@@ -187,28 +204,32 @@ def add():
     need(not told["error"], told["error"])
 
 
-@step("into its page and back")
+@step("into its page and back",
+      "use")
 def there_and_back():
     told = use([{"tap": "Cold tea"}, {"wait_for": "All about Cold tea"},
                 {"back": True}, {"expect": "Today"}])
     need(not told["error"], told["error"])
 
 
-@step("scrolling to what is far down, and up again")
+@step("scrolling to what is far down, and up again",
+      "use")
 def scroll():
     told = use([{"scroll_to": "Close by itself"}, {"swipe": "down"},
                 {"scroll_to": "Get a tip"}], quiet=True)
     need(not told["error"], told["error"])
 
 
-@step("the network answers")
+@step("the network answers",
+      "use")
 def network():
     told = use([{"tap": "Get a tip"},
                 {"wait_for": "Tip arrived", "seconds": 30}])
     need(not told["error"], told["error"])
 
 
-@step("clearing a field, sideways, the Home Screen and back")
+@step("clearing a field, sideways, the Home Screen and back",
+      "use")
 def more():
     told = use([{"tap": "Add"}, {"type": "Juce", "into": "Drink"},
                 {"type": "Juice", "into": "Drink", "clear": True},
@@ -219,13 +240,15 @@ def more():
     need(any("reads 'Juice'" in d for d in told["done"]), told["done"])
 
 
-@step("what is not there is said, not made up")
+@step("what is not there is said, not made up",
+      "use")
 def not_there():
     told = use([{"tap": "Pay now"}], quiet=True)
     need("Nothing on screen" in told["error"], told["error"])
 
 
-@step("a crash is caught, with its report")
+@step("a crash is caught, with its report",
+      "use")
 def crash():
     began = time.time()
     told = use([{"tap": "Close by itself"}], quiet=True)
@@ -242,14 +265,16 @@ def crash():
     need("ContentView" in report or "WaterLog" in report, "no report")
 
 
-@step("an app of Apple's can be used too")
+@step("an app of Apple's can be used too",
+      "use")
 def settings():
     told = use([{"tap": "General"}, {"wait_for": "About"}],
                bundle="com.apple.Preferences")
     need(not told["error"], told["error"])
 
 
-@step("tried every way people meet it")
+@step("tried every way people meet it",
+      "check")
 def every_way():
     folder = OUT / "check"
     folder.mkdir(exist_ok=True)
@@ -276,7 +301,8 @@ def every_way():
     need(len(checker.shots) >= 6, checker.shots)
 
 
-@step("an app that stops answering is said to hang")
+@step("an app that stops answering is said to hang",
+      "check")
 def hang():
     shot = str(shots / "hang.png")
     hands = simhands.hands(made["where"]["udid"], run, x.version())
