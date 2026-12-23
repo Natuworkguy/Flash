@@ -1582,7 +1582,7 @@ def _parakeet_free() -> None:
         import mlx.core as mx
 
         mx.clear_cache()
-    except Exception:  # noqa: BLE001  (MLX not here, or too old)
+    except Exception:  # noqa: BLE001, S110  (MLX not here, or too old)
         pass
 
 

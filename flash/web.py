@@ -58,9 +58,9 @@ import httpx
 import segno
 from rich.text import Text
 
+from . import access as rules_of_access
 from . import agent as subagents
 from . import (
-    access as rules_of_access,
     agentguard,
     asked_on,
     background,
@@ -113,6 +113,7 @@ from . import (
     sparks,
     speechdirect,
     speechworker,
+    store,
     systemone,
     teambrief,
     teamchat,
@@ -131,7 +132,6 @@ from . import (
     workspace,
 )
 from . import btw as btw_side
-from . import store
 from .emojis import EMOJIS
 from .models import full_name
 from .presets import asks_yes_or_no
@@ -983,7 +983,7 @@ type="password" autocomplete="new-password" minlength="8"></label>
     } catch (error) { said.textContent = error.message; go.disabled = false; }
   };
 })();
-</script></body></html>"""
+</script></body></html>"""  # noqa: E501
 
 
 # For a browser that reached Flash under a name Flash doesn't answer to:
@@ -2441,7 +2441,7 @@ def auto_pair(session: Any, only: str = "") -> None:
 def _auto_pair_quietly(session: Any, only: str = "") -> None:
     try:
         auto_pair(session, only)
-    except Exception:  # noqa: BLE001 -- pairing by link is a nicety
+    except Exception:  # noqa: BLE001, S110 -- pairing by link is a nicety
         pass
 
 
@@ -3331,21 +3331,37 @@ class Session:
             # and its place in the sidebar's roster: face, name, title,
             # and what it is doing.
             "sparks": [
-                {"id": s.id, "name": s.name, "handle": s.handle,
-                 "title": s.title, "colour": s.colour,
-                 "status": s.status, "paused": s.paused,
-                 "waiting": s.waiting, "answering": s.answering,
-                 "unread": s.unread, "activity": s.activity,
-                 "next_run": s.next_run, "waiting_on": s.waiting_on,
-                 "pending": {k: s.pending[k] for k in ("label", "detail")
-                             if k in s.pending},
-                 "project": s.project if sparks.project_of(s) else "",
-                 "project_ids": [p.id for p in sparks.projects_of(s)]}
-                for s in (sparks.all_sparks()
-                          if rules_of_access.has_panel("sparks") else [])
+                {
+                    "id": s.id,
+                    "name": s.name,
+                    "handle": s.handle,
+                    "title": s.title,
+                    "colour": s.colour,
+                    "status": s.status,
+                    "paused": s.paused,
+                    "waiting": s.waiting,
+                    "answering": s.answering,
+                    "unread": s.unread,
+                    "activity": s.activity,
+                    "next_run": s.next_run,
+                    "waiting_on": s.waiting_on,
+                    "pending": {
+                        k: s.pending[k]
+                        for k in ("label", "detail")
+                        if k in s.pending
+                    },
+                    "project": s.project if sparks.project_of(s) else "",
+                    "project_ids": [p.id for p in sparks.projects_of(s)],
+                }
+                for s in (
+                    sparks.all_sparks()
+                    if rules_of_access.has_panel("sparks")
+                    else []
+                )
             ],
             "status": {
-                **status(ai), "lan": self.lan,
+                **status(ai),
+                "lan": self.lan,
                 "tunnel": self.tunnel.status(),
                 "can_switch_lan": self.switch_lan is not None,
                 "update": self.updates.snapshot(),
@@ -3356,9 +3372,10 @@ class Session:
                 "briefing": briefing.enabled()
                 and rules_of_access.has_panel("briefing"),
                 "briefing_new": briefing.enabled()
-                and rules_of_access.has_panel("briefing") \
+                and rules_of_access.has_panel("briefing")
                 and briefing.new_waiting(
-                    self, lambda: self.hub.publish({"type": "status"})),
+                    self, lambda: self.hub.publish({"type": "status"})
+                ),
             },
         }
 
@@ -3394,8 +3411,13 @@ class Session:
             why = ""
             try:
                 why = voice.ensure_models(
-                    progress, self.voice_stop,
-                    **({} if local else _speech_model_options(_remote_speech_options())),
+                    progress,
+                    self.voice_stop,
+                    **(
+                        {}
+                        if local
+                        else _speech_model_options(_remote_speech_options())
+                    ),
                 )
             finally:
                 with self._lock:
@@ -4072,7 +4094,8 @@ class Session:
         me = people.current()
         return rules_of_access.offers("open_page") and any(
             chat.busy and turn_person(chat) == me
-                   for chat in list(self.chats.values()))
+            for chat in list(self.chats.values())
+        )
 
     def may_answer(self, ask_id: str) -> bool:
         """Whether whoever this thread works for may answer question
@@ -7687,11 +7710,19 @@ def _respond(
 
                 def run_digest():
                     with capture_tool_output(_sink(session, chat)):
-                        return iter([flash_tools.run_tool((name, args), stop=digest_stop)])
+                        return iter(
+                            [
+                                flash_tools.run_tool(
+                                    (name, args), stop=digest_stop
+                                )
+                            ]
+                        )
 
                 try:
-                    output = next(read_until_stopped(chat.stop, client, run_digest),
-                                  "Stopped by the user.")
+                    output = next(
+                        read_until_stopped(chat.stop, client, run_digest),
+                        "Stopped by the user.",
+                    )
                 finally:
                     if chat.stop.is_set():
                         digest_stop.set()
@@ -8893,7 +8924,9 @@ def _whiteboard_act(whiteboard, boardprint, printers, arg: str,
         with tempfile.TemporaryDirectory(prefix="flash-board-") as folder:
             path = Path(folder) / f"{whiteboard.file_name()}.pdf"
             path.write_bytes(made["pdf"])
-            used = printers.print_file(str(path), str(body.get("printer") or ""))
+            used = printers.print_file(
+                str(path), str(body.get("printer") or "")
+            )
         boardprint.printed(made["token"])
         return {"printed": used, "numbers": made["numbers"],
                 "count": made["count"], "todo": made["todo"]}
@@ -9170,7 +9203,8 @@ def command(session: Session, body: dict, browser: str = "",
 
     if name == "jingle-remove":
         from . import jingles
-        from .page_prefs import put as put_pref, read as read_prefs
+        from .page_prefs import put as put_pref
+        from .page_prefs import read as read_prefs
 
         value = jingles.check(arg)
         jingles.remove(value)
@@ -9799,7 +9833,9 @@ def command(session: Session, body: dict, browser: str = "",
             if name == "headphones-live":
                 return headphones.live()
             if name == "headphones-control":
-                return headphones.control(body.get("action"), body.get("value"), again=arg == "again")
+                return headphones.control(
+                    body.get("action"), body.get("value"), again=arg == "again"
+                )
             if name == "headphones-mode":
                 value = body.get("mode")
                 if not isinstance(value, int) or isinstance(value, bool):
@@ -10976,7 +11012,9 @@ def command(session: Session, body: dict, browser: str = "",
             elif arg == "direct":
                 address = str(body.get("address") or "")
                 if address not in tailnet_addresses() + lan_addresses():
-                    raise ValueError("Choose one of this computer's private addresses.")
+                    raise ValueError(
+                        "Choose one of this computer's private addresses."
+                    )
                 was_sharing = bool(speechworker.share_key())
                 speechworker.share(True)
                 try:
@@ -11005,20 +11043,31 @@ def command(session: Session, body: dict, browser: str = "",
                 return {"code": code}
             elif arg == "prepare":
                 if voice.web_missing():
-                    raise ValueError("Install the local voice packages below first.")
+                    raise ValueError(
+                        "Install the local voice packages below first."
+                    )
                 session.set_up_voice(local=True)
             elif arg in ("connect", "test"):
                 if body.get("trusted") is not True:
-                    raise ValueError("Confirm that you trust this speech server.")
+                    raise ValueError(
+                        "Confirm that you trust this speech server."
+                    )
                 ready = remote_speech.configure(
                     str(body.get("code") or ""), body.get("stt") is True,
                     body.get("tts") is True, test=arg == "test")
                 if arg == "test":
                     return ready
                 session.hub.publish({"type": "status"})
-            elif arg in ("add-fallback", "add-local", "move-fallback", "remove-fallback"):
+            elif arg in (
+                "add-fallback",
+                "add-local",
+                "move-fallback",
+                "remove-fallback",
+            ):
                 if arg == "add-fallback" and body.get("trusted") is not True:
-                    raise ValueError("Confirm that you trust this speech server.")
+                    raise ValueError(
+                        "Confirm that you trust this speech server."
+                    )
                 remote_speech.change_fallbacks(
                     arg, code=str(body.get("code") or ""),
                     stt=body.get("stt") is True, tts=body.get("tts") is True,
@@ -11035,7 +11084,10 @@ def command(session: Session, body: dict, browser: str = "",
             choices = [url for url in own_addresses()
                        if url.startswith("https://")]
             for host in tailnet_names():
-                if host.endswith(".ts.net") and "https://" + host not in choices:
+                if (
+                    host.endswith(".ts.net")
+                    and "https://" + host not in choices
+                ):
                     choices.append("https://" + host)
             direct = speechdirect.status()
             ips = [{"address": ip, "label": "Tailscale"} for ip in
@@ -12372,8 +12424,14 @@ def _browsers_mine() -> Optional[Callable[[dict], bool]]:
     return mine
 
 
-def _people_command(session: "Session", name: str, arg: str, body: dict,
-                  chat_id: str, browser: str) -> dict:
+def _people_command(
+    session: "Session",
+    name: str,
+    arg: str,
+    body: dict,
+    chat_id: str,
+    browser: str,
+) -> dict:
     """Settings, Team: sharing this Flash with people, and a chat with
     them."""
 
@@ -14218,11 +14276,20 @@ class Handler(BaseHTTPRequestHandler):
             raise ValueError("Not from a device everyone uses.")
         if path == "/api/voice/state" and people.device():
             pass
-        elif path in ("/api/voice/print", "/api/voice/wake-teach",
-                    "/api/voice/hook", "/api/voice/state",
-                    "/api/voice/identify",
-                    "/api/voice/people", "/api/voice/enroll",
-                    "/api/voice/hint") and not people.is_admin():
+        elif (
+            path
+            in (
+                "/api/voice/print",
+                "/api/voice/wake-teach",
+                "/api/voice/hook",
+                "/api/voice/state",
+                "/api/voice/identify",
+                "/api/voice/people",
+                "/api/voice/enroll",
+                "/api/voice/hint",
+            )
+            and not people.is_admin()
+        ):
             # Voices Flash knows, and the wake word, are this computer's.
             raise ValueError("Only the owner of this Flash or an admin can "
                              "do that.")
@@ -14439,7 +14506,9 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError(
                     "that recording did not arrive whole"
                 ) from None
-            text, why = remote_speech.with_fallback("stt", pcm, voice.transcribe)
+            text, why = remote_speech.with_fallback(
+                "stt", pcm, voice.transcribe
+            )
             if why:
                 raise ValueError(why)
             stream = str(body.get("id") or "")[:32]
@@ -14639,6 +14708,7 @@ class Handler(BaseHTTPRequestHandler):
                 # go back in, so it is said as it was meant.
                 said = humanvoice.recue(said, session.replies_lately())
             said = voice.speakable(said)
+
             def local_say(line):
                 return (voice.synthesize(line, speaker=own["voice"])
                         if own.get("voice") else voice.synthesize(line))
@@ -15442,6 +15512,7 @@ def _switch_lan(server: "Server", lan: bool) -> None:
 
 # A paired device seen this long ago is awake, though it holds no stream.
 AWAKE_SEEN = 60
+
 
 def clock_news(st: dict) -> dict:
     """The "clock" event: timers and alarms changed, with what rings now

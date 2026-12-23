@@ -441,7 +441,6 @@ def test_asked_on_a_phone_it_plays_on_the_computer_and_says_where_else(
     assert played == ["device"]
 
 
-
 def test_airplay_speakers_are_places_too(bot, monkeypatch, tmp_path):
     from flash import media
 
@@ -471,6 +470,7 @@ def test_airplay_speakers_are_places_too(bot, monkeypatch, tmp_path):
     played.clear()
     tools.play_music("a song", "youtube", device="kitchen homepod")
     assert played[0][0] == "airplay"
+
 
 def test_only_devices_whose_extension_plays_music_are_places(tmp_path):
     from flash import extensions as ext

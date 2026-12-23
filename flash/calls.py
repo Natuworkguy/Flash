@@ -197,10 +197,38 @@ NOISE_WORDS = {"uh", "um", "umm", "hm", "hmm", "mm", "mmm", "ah", "er",
                "erm", "eh", "the", "a"}
 # Said while someone else talks, to show they are listening: these never
 # stop Flash mid-sentence, as they would not stop a person.
-BACKCHANNEL = {"yeah", "yes", "yep", "yup", "ok", "okay", "right", "sure",
-               "mhm", "mhmm", "mm-hm", "mm-hmm", "uh-huh", "uhhuh", "huh", "oh", "alright", "cool",
-               "nice", "great", "i", "see", "got", "it", "ah", "wow",
-               "really", "true", "totally", "exactly"}
+BACKCHANNEL = {
+    "yeah",
+    "yes",
+    "yep",
+    "yup",
+    "ok",
+    "okay",
+    "right",
+    "sure",
+    "mhm",
+    "mhmm",
+    "mm-hm",
+    "mm-hmm",
+    "uh-huh",
+    "uhhuh",
+    "huh",
+    "oh",
+    "alright",
+    "cool",
+    "nice",
+    "great",
+    "i",
+    "see",
+    "got",
+    "it",
+    "ah",
+    "wow",
+    "really",
+    "true",
+    "totally",
+    "exactly",
+}
 # Said as someone picks up or answers a greeting: "Hello?" over Flash's
 # hello is not cutting in on it.
 GREETINGS = {"hello", "hi", "hey", "hiya", "hullo", "yo", "speaking",
@@ -1136,6 +1164,7 @@ def _confirmed(stopping: Callable[[], bool], want: str = "") -> bool:
         time.sleep(0.25)
     return False
 
+
 def _picked_up(call: Call, stopping: Callable[[], bool]) -> bool:
     """Waits for the call Flash placed to be picked up. False, with why in
     CALL.ended, when it never was."""
@@ -1308,7 +1337,7 @@ class _Barge:
     talked for a moment, what they said is written down, on a thread of
     its own, and Flash stops only if it was words of their own."""
 
-    def __init__(self, line: "Line", saying: str) -> None:
+    def __init__(self, line: Line, saying: str) -> None:
         self.line = line
         self.saying = saying
         self.heard = bytearray()

@@ -181,8 +181,7 @@ def test_no_like_or_dislike_means_no_dream(kept, monkeypatch):
     assert "rated" in dreams.status()  # nosec B101
 
 
-def test_a_day_with_no_rating_is_left_out_of_a_later_dream(kept,
-                                                         monkeypatch):
+def test_a_day_with_no_rating_is_left_out_of_a_later_dream(kept, monkeypatch):
     kept[dreams.SETTING] = "1"
     monkeypatch.setattr(dreams, "_conversations", lambda since: [
         (at(3, 12), convo("x", "Done.", "no, the other file")),

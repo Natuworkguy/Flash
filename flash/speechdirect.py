@@ -39,8 +39,7 @@ def private_ip(address: str) -> bool:
 
 def _certificate(address: str) -> tuple[str, str]:
     key = ec.generate_private_key(ec.SECP256R1())
-    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME,
-                                        "Flash Speech")])
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "Flash Speech")])
     now = datetime.datetime.now(datetime.timezone.utc)
     cert = (x509.CertificateBuilder().subject_name(name).issuer_name(name)
             .public_key(key.public_key()).serial_number(

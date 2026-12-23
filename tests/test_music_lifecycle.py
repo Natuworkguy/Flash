@@ -68,6 +68,7 @@ def test_settings_and_speaker_lookup_release_idle_music(monkeypatch):
 
 def test_probe_cleans_up_even_if_lookup_fails(monkeypatch):
     mac = FakeMusic(monkeypatch)
+
     def broken():
         mac.script('tell application "Music" to get player state')
         raise RuntimeError("discovery failed")
@@ -88,7 +89,7 @@ def test_airplay_stream_stop_quits_only_music_flash_opened(
     mac = FakeMusic(monkeypatch, running=already_open)
     player._now.clear()
     try:
-        player.play({"title": "Song", "src": "/tmp/song"},
+        player.play({"title": "Song", "src": "/tmp/song"},  # nosec B108
                     "airplay", speakers=["Kitchen"])
         assert mac.running and mac.state == "playing"
         assert mac.quits == 0
@@ -130,7 +131,7 @@ def test_manual_quit_is_not_undone_by_stop(monkeypatch):
     mac = FakeMusic(monkeypatch)
     player._now.clear()
     try:
-        player.play({"title": "Song", "src": "/tmp/song"},
+        player.play({"title": "Song", "src": "/tmp/song"},  # nosec B108
                     "airplay", speakers=["Kitchen"])
         mac.running = False
         player.control("stop")

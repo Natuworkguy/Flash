@@ -1,4 +1,5 @@
 # ruff: noqa: E501 -- browser fixture uses embedded JavaScript
+
 """Account aliases are presentation only, never a change to model routing."""
 
 import os

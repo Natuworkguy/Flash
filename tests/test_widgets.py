@@ -142,11 +142,10 @@ def test_tool_makes_and_lists(monkeypatch):
 
 
 def test_feed_over_http_takes_only_its_key():
-    from tests.test_web import request
-
     import threading
 
     from flash import web
+    from tests.test_web import request
 
     srv = web.Server(0)
     thread = threading.Thread(target=srv.serve_forever,

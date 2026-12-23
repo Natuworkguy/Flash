@@ -638,7 +638,10 @@ def _play(pcm: array.array) -> None:
         import sounddevice
 
         with sounddevice.RawOutputStream(
-            device=voice.output_device(), samplerate=CHIME_RATE, dtype="int16", channels=1,
+            device=voice.output_device(),
+            samplerate=CHIME_RATE,
+            dtype="int16",
+            channels=1,
         ) as out:
             out.write(pcm.tobytes())
     except Exception:  # noqa: BLE001

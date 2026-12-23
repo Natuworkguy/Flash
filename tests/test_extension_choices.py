@@ -1,3 +1,4 @@
+# ruff: noqa: E501 -- the page's own JavaScript, on lines as it has them
 """Saved profile lists are user-opened, not static manifest choices."""
 import json
 import os
@@ -11,12 +12,25 @@ from tests.test_web import request, server  # noqa: F401
 
 
 def fixture_folder(tmp_path, script=None, **extra):
-    return make(tmp_path / "choice-fixture", {
-        "name": "profile-test", "prompt": "prompt.md",
-        "settings": [{"id": "account", "label": "Account",
-                      "choices_run": ["python", "./accounts.py"],
-                      "choices_custom": True, **extra}],
-    }, {"prompt.md": "Account selector test fixture.", "accounts.py": script or """
+    return make(
+        tmp_path / "choice-fixture",
+        {
+            "name": "profile-test",
+            "prompt": "prompt.md",
+            "settings": [
+                {
+                    "id": "account",
+                    "label": "Account",
+                    "choices_run": ["python", "./accounts.py"],
+                    "choices_custom": True,
+                    **extra,
+                }
+            ],
+        },
+        {
+            "prompt.md": "Account selector test fixture.",
+            "accounts.py": script
+            or """
 import json
 import os
 from pathlib import Path
@@ -24,10 +38,12 @@ Path(os.environ["FLASH_EXTENSION_DIR"], "ran").touch()
 print(json.dumps([{"value": "", "label": "Default account"},
                   {"value": "personal", "label": "Personal"},
                   {"value": "work", "label": "Work"}]))
-"""})
+""",
+        },
+    )
 
 
-def test_choices_are_lazy_and_selected_value_is_not_reset(server, tmp_path):
+def test_choices_are_lazy_and_selected_value_is_not_reset(server, tmp_path):  # noqa: F811
     ext = install(tmp_path, fixture_folder(tmp_path))
     assert not (ext.path / "ran").exists()
     info = web._extension_info(ext)
@@ -56,31 +72,48 @@ def test_choices_are_lazy_and_selected_value_is_not_reset(server, tmp_path):
     [{"value": 1, "label": "A"}],
 ])
 def test_choice_program_output_is_validated_not_exposed(tmp_path, bad):
-    ext = extensions.load(fixture_folder(tmp_path, "print(" + repr(json.dumps(bad)) + ")"))
-    with pytest.raises(extensions.ExtensionError, match="Couldn't read the saved choices"):
+    ext = extensions.load(
+        fixture_folder(tmp_path, "print(" + repr(json.dumps(bad)) + ")")
+    )
+    with pytest.raises(
+        extensions.ExtensionError, match="Couldn't read the saved choices"
+    ):
         extensions.setting_choices(ext, "account")
 
 
-@pytest.mark.parametrize("extra", [{"secret": True}, {"hidden": True}, {"type": "number"}])
+@pytest.mark.parametrize(
+    "extra", [{"secret": True}, {"hidden": True}, {"type": "number"}]
+)
 def test_choices_cannot_be_added_to_secret_or_nontext_fields(tmp_path, extra):
-    with pytest.raises(extensions.ExtensionError, match="non-secret text setting"):
+    with pytest.raises(
+        extensions.ExtensionError, match="non-secret text setting"
+    ):
         extensions.load(fixture_folder(tmp_path, **extra))
 
 
-@pytest.mark.skipif(not os.getenv("FLASH_CHOICES_TEST_CHROME"), reason="requires Chromium")
+@pytest.mark.skipif(
+    not os.getenv("FLASH_CHOICES_TEST_CHROME"), reason="requires Chromium"
+)
 def test_real_settings_picker_and_login_order():
     from playwright.sync_api import sync_playwright
 
     html = (Path(__file__).parents[1] / "flash/web/index.html").read_text()
-    fns = html[html.index("function extensionPanel(ext)"):html.index("const SECRET_REF =")]
+    fns = html[
+        html.index("function extensionPanel(ext)"):html.index(
+            "const SECRET_REF ="
+        )
+    ]
     with sync_playwright() as p:
-        browser = p.chromium.launch(executable_path=os.environ["FLASH_CHOICES_TEST_CHROME"],
-                                    args=["--no-sandbox", "--disable-dev-shm-usage"])
+        browser = p.chromium.launch(
+            executable_path=os.environ["FLASH_CHOICES_TEST_CHROME"],
+            args=["--no-sandbox", "--disable-dev-shm-usage"],
+        )
         page = browser.new_page()
         page.set_content("<div id='panel'></div>")
         errors = []
         page.on("pageerror", lambda e: errors.append(str(e)))
-        page.add_script_tag(content="""
+        page.add_script_tag(
+            content="""
             const events=[];
             const values={account:"",backend:"Codex"};
             const names={Codex:[{value:"",label:"Default"},{value:"personal",label:"Personal"}],
@@ -116,8 +149,12 @@ def test_real_settings_picker_and_login_order():
                 {id:"backend",label:"Backend",type:"select",options:["Codex","Direct"]},
                 {id:"account",label:"Account",type:"text",dynamic_choices:true,choices_custom:true},
                 {id:"login",label:"Sign in",type:"button",button:"Log in"}]};
-        """ + fns)
-        page.evaluate("""() => {const panel=extensionPanel(ext);document.querySelector("#panel").appendChild(panel);panel.refreshChoices();}""")
+        """
+            + fns
+        )
+        page.evaluate(
+            """() => {const panel=extensionPanel(ext);document.querySelector("#panel").appendChild(panel);panel.refreshChoices();}"""
+        )
         account = page.get_by_label("Account", exact=True)
         page.wait_for_function("document.querySelector('[aria-label=Account]').options.length===3")
         account.select_option(label="Personal")
@@ -133,7 +170,9 @@ def test_real_settings_picker_and_login_order():
         page.get_by_label("New account name").fill("work")
         page.get_by_role("button", name="Log in").click()
         page.wait_for_function("events.some(e=>e[0]==='login')")
-        assert page.evaluate("events.filter(e=>e[0]==='login')") == [["login", "Direct", "work"]]
+        assert page.evaluate("events.filter(e=>e[0]==='login')") == [
+            ["login", "Direct", "work"]
+        ]
         page.wait_for_function("document.querySelector('[aria-label=Account]').selectedOptions[0].textContent==='work'")
         assert not errors, errors
         browser.close()

@@ -15,7 +15,7 @@ def slot(
 ):
     out = bytearray(length)
     out[:6] = bytes((index, 0, 11, int(editable), 1, 1))
-    out[6 : 6 + len(name)] = name.encode()
+    out[6:6 + len(name)] = name.encode()
     out[42:47] = bytes((6, int(active), spatial, 1, int(wind)))
     if length == 48:
         out[47] = 1

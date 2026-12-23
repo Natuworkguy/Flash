@@ -980,7 +980,7 @@ PREVIEW_CHARS = 2000
 _QUOTED = re.compile(
     r"^(?:On .{4,200}wrote:\s*$|-{2,} ?Original Message ?-{2,}|_{8,}\s*$"
     r"|From: .+\n(?:Sent|Date): )", re.M)
-_INVISIBLE = re.compile("[​-‏⁠﻿͏­ ]")
+_INVISIBLE = re.compile("[\u200b-\u200f\u2060\ufeff\u034f\u00ad\u2007]")
 
 # Query parameters that only tell a sender who clicked: taken off links.
 _TRACKING = re.compile(

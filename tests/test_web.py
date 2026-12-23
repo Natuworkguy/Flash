@@ -610,6 +610,7 @@ def request(srv, method, path, body=None, headers=None, token=True):
 
 def test_remote_speech_settings_share_connect_and_revoke(server, monkeypatch):
     import httpx
+
     from flash import remote_speech, speechworker, vault, voice
 
     secrets = {}
@@ -693,13 +694,15 @@ def test_remote_speech_settings_share_connect_and_revoke(server, monkeypatch):
         assert not remote_speech.enabled("stt")
         assert remote_speech.synthesize("hello") == (wav, "")
         assert action("new-code")[0] == 200
-        assert remote_speech.synthesize("hello")[1] == "Remote speech denied the key."
+        assert (
+            remote_speech.synthesize("hello")[1]
+            == "Remote speech denied the key."
+        )
         assert action("disconnect")[0] == 200
         assert not remote_speech.enabled("tts")
         assert action("stop-sharing")[1]["sharing"] is False
         assert request(server, "POST", remote_speech.CHECK_PATH, {},
                        headers=headers, token=False)[0] == 404
-
 
     # The GUI's automatic private link uses real TLS, no proxy or config file.
     from flash import speechdirect
@@ -766,6 +769,7 @@ def test_web_voice_uses_remote_speech_only_when_enabled(server, monkeypatch):
 
 def test_remote_speech_fallbacks_through_voice_endpoints(server, monkeypatch):
     import httpx
+
     from flash import remote_speech, vault, voice
 
     primary, backup = "https://primary.example", "https://backup.example"
@@ -776,10 +780,13 @@ def test_remote_speech_fallbacks_through_voice_endpoints(server, monkeypatch):
     monkeypatch.setattr(remote_speech, "_retry_at", {})
     secrets = {}
     monkeypatch.setattr(vault, "kept", lambda owner, name: secrets.get(name))
-    monkeypatch.setattr(vault, "keep",
-                        lambda owner, name, value: secrets.update({name: value}))
+    monkeypatch.setattr(
+        vault, "keep", lambda owner, name, value: secrets.update({name: value})
+    )
     monkeypatch.setattr(voice, "transcribe", lambda pcm: ("local heard", ""))
-    monkeypatch.setattr(voice, "synthesize", lambda text, **kw: (b"local wav", ""))
+    monkeypatch.setattr(
+        voice, "synthesize", lambda text, **kw: (b"local wav", "")
+    )
     key = "backup-" * 8
     code = remote_speech.encode_code(backup, key)
     seen = []
@@ -787,7 +794,9 @@ def test_remote_speech_fallbacks_through_voice_endpoints(server, monkeypatch):
     def wire(req):
         seen.append((req.url.host, req.url.path, json.loads(req.content)))
         if req.url.path == remote_speech.CHECK_PATH:
-            return httpx.Response(200, json={"speech": 1, "stt": True, "tts": True})
+            return httpx.Response(
+                200, json={"speech": 1, "stt": True, "tts": True}
+            )
         if req.url.host == "primary.example":
             return httpx.Response(503)
         return httpx.Response(200, json={"text": "backup heard"})
@@ -801,26 +810,38 @@ def test_remote_speech_fallbacks_through_voice_endpoints(server, monkeypatch):
         monkeypatch.setattr(remote_speech, "_client", client)
         assert action("add-fallback", code=code, stt=True, tts=False)[0] == 400
         assert not seen
-        status, state = action("add-fallback", code=code, stt=True, tts=False, trusted=True)
+        status, state = action(
+            "add-fallback", code=code, stt=True, tts=False, trusted=True
+        )
         assert status == 200
         assert key not in json.dumps(state)
         assert state["fallbacks"][0]["url"] == backup
         assert seen[-1][2] == {}
         seen.clear()
-        status, body = request(server, "POST", "/api/voice/hear", {"data": "AAA="})
+        status, body = request(
+            server, "POST", "/api/voice/hear", {"data": "AAA="}
+        )
         assert status == 200 and json.loads(body)["text"] == "backup heard"
         assert [r[0] for r in seen] == ["primary.example", "backup.example"]
         seen.clear()
-        status, body = request(server, "POST", "/api/voice/say", {"text": "Hello."})
+        status, body = request(
+            server, "POST", "/api/voice/say", {"text": "Hello."}
+        )
         assert status == 200 and json.loads(body)["audio"] == "bG9jYWwgd2F2"
         assert [r[0] for r in seen] == ["primary.example"]
         assert action("move-fallback", index=1, direction=-1)[0] == 200
-        status, body = request(server, "POST", "/api/voice/hear", {"data": "AAA="})
+        status, body = request(
+            server, "POST", "/api/voice/hear", {"data": "AAA="}
+        )
         assert status == 200 and json.loads(body)["text"] == "local heard"
         assert action("remove-fallback", index=0)[0] == 200
         assert action("remove-fallback", index=0)[0] == 200
-        status, body = request(server, "POST", "/api/voice/hear", {"data": "AAA="})
-        assert status == 400 and "Speech unavailable" in json.loads(body)["error"]
+        status, body = request(
+            server, "POST", "/api/voice/hear", {"data": "AAA="}
+        )
+        assert (
+            status == 400 and "Speech unavailable" in json.loads(body)["error"]
+        )
 
 
 class TestLocks:
@@ -7295,8 +7316,9 @@ class TestIncognito:
         assert child.incognito
 
 
-def test_an_installed_extension_shows_its_own_icon(server, monkeypatch,
-                                                    tmp_path):
+def test_an_installed_extension_shows_its_own_icon(
+    server, monkeypatch, tmp_path
+):
     import types
 
     icon = tmp_path / "icon.svg"

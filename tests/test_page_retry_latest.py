@@ -1,3 +1,4 @@
+# ruff: noqa: E501 -- the page's own JavaScript, on lines as it has them
 # pylint: disable=C0114,C0116
 
 import json

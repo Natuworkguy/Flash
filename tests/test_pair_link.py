@@ -35,16 +35,26 @@ def _session(paired_ext=""):
         def live(self):
             return {}
 
-    listed = [{"id": "a", "paired": True, "extension": paired_ext}] if paired_ext else []
-    access = SimpleNamespace(listing=lambda current, watching, only=None: listed)
+    listed = (
+        [{"id": "a", "paired": True, "extension": paired_ext}]
+        if paired_ext
+        else []
+    )
+    access = SimpleNamespace(
+        listing=lambda current, watching, only=None: listed
+    )
     return SimpleNamespace(pairing=Pairing(), access=access, port=7433,
                            hub=SimpleNamespace(owners=lambda: set()),
                            addresses=lambda: [], lan=False), codes
 
 
 def _ext(name, link):
-    return SimpleNamespace(name=name, description="", ui=None,
-                           device=extensions.Device(label=name, pair_link=link))
+    return SimpleNamespace(
+        name=name,
+        description="",
+        ui=None,
+        device=extensions.Device(label=name, pair_link=link),
+    )
 
 
 def test_auto_pair_hands_the_app_a_code(monkeypatch):

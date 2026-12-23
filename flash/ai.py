@@ -5807,7 +5807,8 @@ def _store_source(spec: str) -> str:
 
 
 def _store_command(rest: str) -> None:
-    """/extension store [words], store add <address>, store remove <address>."""
+    """/extension store [words], store add <address>, store remove
+    <address>."""
 
     action, _, address = rest.partition(" ")
     if action.lower() in ("add", "remove", "rm") and address.strip():

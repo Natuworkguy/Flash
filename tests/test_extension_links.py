@@ -68,8 +68,11 @@ def _ext(tmp_path, run):
     folder.mkdir()
     (folder / "prompt.md").write_text("Signs in.", encoding="utf-8")
     (folder / "flash-extension.json").write_text(
-        '{"name": "signer", "prompt": "prompt.md", "settings": [{"id": "login", "type": "button", '
-        '"button": "Sign in", "run": ' + run + '}]}', encoding="utf-8")
+        '{"name": "signer", "prompt": "prompt.md", "settings": [{"id": '
+        '"login", "type": "button", '
+        '"button": "Sign in", "run": ' + run + "}]}",
+        encoding="utf-8",
+    )
     return extensions.load(folder)
 
 

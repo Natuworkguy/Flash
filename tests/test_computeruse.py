@@ -313,7 +313,14 @@ ELEMENTS = [
 
 @pytest.fixture
 def fast(monkeypatch, screen):
-    monkeypatch.setattr("flash.notify._saved", lambda name: "0" if name == computeruse.HUMAN_SETTING else computeruse.os.environ.get(name, ""))
+    monkeypatch.setattr(
+        "flash.notify._saved",
+        lambda name: (
+            "0"
+            if name == computeruse.HUMAN_SETTING
+            else computeruse.os.environ.get(name, "")
+        ),
+    )
     monkeypatch.setattr(computeruse, "FAST_SETTLE", 0)
     # The fake pointer never moves: Flash's own clicks are not the user's.
     monkeypatch.setattr(computeruse, "_check_pointer", lambda owner: None)
@@ -334,7 +341,14 @@ def test_direct_input_is_default(monkeypatch, screen):
 
 
 def test_human_movement_is_opt_in(monkeypatch, screen):
-    monkeypatch.setattr("flash.notify._saved", lambda name: "1" if name == computeruse.HUMAN_SETTING else computeruse.os.environ.get(name, ""))
+    monkeypatch.setattr(
+        "flash.notify._saved",
+        lambda name: (
+            "1"
+            if name == computeruse.HUMAN_SETTING
+            else computeruse.os.environ.get(name, "")
+        ),
+    )
     assert not computeruse.fast()  # nosec B101
     schema = tools.computer_use_tools()[0]["function"]
     assert "steps" not in schema["parameters"]["properties"]  # nosec B101
@@ -428,7 +442,10 @@ def test_the_web_and_terminal_switch_fast_mode(monkeypatch):
     from flash import ai
 
     monkeypatch.setattr("flash.envfile.set_env_var", lambda *a: None)
-    monkeypatch.setattr("flash.notify._saved", lambda name: computeruse.os.environ.get(name, ""))
+    monkeypatch.setattr(
+        "flash.notify._saved",
+        lambda name: computeruse.os.environ.get(name, ""),
+    )
     monkeypatch.setenv(computeruse.HUMAN_SETTING, "1")
     ai._computer_use_command(["fast", "on"])
     assert computeruse.fast()  # nosec B101

@@ -1,4 +1,5 @@
-"""Live changes on one read-only connection, with a lease and crash isolation."""
+"""Live changes on one read-only connection, with a lease and crash
+isolation."""
 
 import json
 import subprocess
@@ -67,7 +68,8 @@ def test_live_lease_ends_process_and_next_request_opens_new_connection(
                 sys.executable,
                 "-u",
                 "-c",
-                'import sys; print(\'{"state":"live","details":{}}\',flush=True);sys.stdin.read()',
+                'import sys; print(\'{"state":"live","details":{}}\','
+                "flush=True);sys.stdin.read()",
             ],
             **kwargs,
         )

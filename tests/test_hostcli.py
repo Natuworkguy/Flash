@@ -64,6 +64,7 @@ web.webbrowser.open = opened
     for key in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY",
                 "http_proxy", "https_proxy", "all_proxy"):
         env.pop(key, None)
+
     def run(*args):
         return subprocess.run([sys.executable, "-m", "flash", *args],
                               env=env, cwd=root, capture_output=True,
@@ -114,6 +115,7 @@ web.webbrowser.open = opened
 @pytest.mark.skipif(os.name == "nt", reason="test POSIX lock contention")
 def test_simultaneous_run_refuses_second_launch(tmp_path, monkeypatch, capsys):
     import fcntl
+
     from flash import hostcli, web
 
     record = tmp_path / "running.json"

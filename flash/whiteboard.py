@@ -28,8 +28,9 @@ import tempfile
 import threading
 import time
 import zlib
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any, Callable, Optional
+from typing import Any, Optional
 
 from . import handwriting, paths
 
@@ -59,7 +60,9 @@ UNDO_DEPTH = 40
 # the board it was printed from (boardprint.py).
 _KEPT = ("items", "cursor", "groups", "title", "paper", "gen")
 # The chat whose board calls on this thread mean; "" for the shared one.
-_chat: contextvars.ContextVar[str] = contextvars.ContextVar("board_chat", default="")
+_chat: contextvars.ContextVar[str] = contextvars.ContextVar(
+    "board_chat", default=""
+)
 
 
 class BoardError(ValueError):
@@ -154,7 +157,11 @@ def _folder() -> Path:
 
 def _file(chat: Optional[str] = None) -> Path:
     key = _chat.get() if chat is None else chat
-    return _folder() / f"{key}.json" if key else paths.FLASH_DIR / "whiteboard.json"
+    return (
+        _folder() / f"{key}.json"
+        if key
+        else paths.FLASH_DIR / "whiteboard.json"
+    )
 
 
 def _empty() -> dict:
@@ -291,7 +298,7 @@ def on_change(fn: Callable[[dict], None]) -> None:
         _listeners.append(fn)
 
 
-# --- What clients read --------------------------------------------------------
+# --- What clients read -------------------------------------------------------
 
 
 def state(since: int = 0) -> dict:
@@ -310,15 +317,24 @@ def state(since: int = 0) -> dict:
         copy = boardprint.updates()
         if copy is not None and not (copy["print"] or copy["gone"]):
             copy = {**copy, "pages": []}
-        return {"rev": board["rev"], "chat": _chat.get(), "open": board["open"],
-                "paper": board["paper"], "title": board.get("title", ""),
-                "camera": dict(board["camera"]),
-                "page": {"w": PAGE_W, "h": PAGE_H, "gap": PAGE_GAP},
-                "pages": pages(), "items": newer,
-                "ids": [i["id"] for i in items], "since": since,
-                "notes": notes_list(), "opened_by": board.get("opened_by", ""),
-                "pace": PACE, "print": copy,
-                "kind": board_kind(_chat.get())}
+        return {
+            "rev": board["rev"],
+            "chat": _chat.get(),
+            "open": board["open"],
+            "paper": board["paper"],
+            "title": board.get("title", ""),
+            "camera": dict(board["camera"]),
+            "page": {"w": PAGE_W, "h": PAGE_H, "gap": PAGE_GAP},
+            "pages": pages(),
+            "items": newer,
+            "ids": [i["id"] for i in items],
+            "since": since,
+            "notes": notes_list(),
+            "opened_by": board.get("opened_by", ""),
+            "pace": PACE,
+            "print": copy,
+            "kind": board_kind(_chat.get()),
+        }
 
 
 def notes_list() -> list[dict]:
@@ -358,15 +374,23 @@ def read() -> str:
         if group and group not in seen_groups:
             seen_groups.add(group)
             members = [i for i in items if i.get("group") == group]
-            what = ("notes" if any(i.get("part") or i.get("kind") == "title"
-                                   for i in members) else members[0].get("art") or "writing")
+            what = (
+                "notes"
+                if any(
+                    i.get("part") or i.get("kind") == "title" for i in members
+                )
+                else members[0].get("art") or "writing"
+            )
             lines.append(f"{group} ({what}) {_where(members)}:")
         part = item.get("part")
         if group and part and (group, part) not in seen_parts:
             seen_parts.add((group, part))
             members = [i for i in items if i.get("group") == group
                        and i.get("part") == part]
-            lines.append(f"  {group}.{part} (a heading and its points) {_where(members)}")
+            lines.append(
+                f"  {group}.{part} (a heading and its points) "
+                f"{_where(members)}"
+            )
         text = item.get("text", "")
         if text and shown and shown[0]["text"].startswith(text.rstrip("-")):
             text = shown.pop(0)["text"]
@@ -383,17 +407,23 @@ def read() -> str:
         held = item.get("words") or " ".join(
             i.get("text", "") for i in items if i.get("in") == item["id"])
         if held:
-            lines.append(f"{indent}{item['id']} {kind} {where} holding {held!r}")
+            lines.append(
+                f"{indent}{item['id']} {kind} {where} holding {held!r}"
+            )
             continue
         if item.get("in"):
             continue
         if item.get("link"):
             a, b = item["link"]
-            lines.append(f"{indent}{item['id']} {kind} {where} from {a} to {b}")
+            lines.append(
+                f"{indent}{item['id']} {kind} {where} from {a} to {b}"
+            )
             continue
         if text:
             inside = f" inside {item['inside']}" if item.get("inside") else ""
-            lines.append(f"{indent}{item['id']} {kind} {where} {text!r}{inside}")
+            lines.append(
+                f"{indent}{item['id']} {kind} {where} {text!r}{inside}"
+            )
         elif item.get("by") == "you":
             lines.append(f"{indent}{item['id']} drawn by the user {where}")
         else:
@@ -410,9 +440,11 @@ def read() -> str:
     if drawn:
         right = max(b[2] for b in drawn)
         bottom = max(b[3] for b in drawn)
-        tail += (f"\nFree space: everything below y {bottom + 30:.0f}"
-                 + ("" if board["paper"] else f", and right of x {right + 40:.0f}")
-                 + ". diagram, graph and sketch find free space themselves.")
+        tail += (
+            f"\nFree space: everything below y {bottom + 30:.0f}"
+            + ("" if board["paper"] else f", and right of x {right + 40:.0f}")
+            + ". diagram, graph and sketch find free space themselves."
+        )
     if clash:
         tail += ("\nOverlapping now (fix with change or tidy): "
                  + boardart._pairs(clash) + ".")
@@ -433,7 +465,7 @@ def pages() -> int:
     return max(1, int(bottom // (PAGE_H + PAGE_GAP)) + 1)
 
 
-# --- Changing it ---------------------------------------------------------------
+# --- Changing it -------------------------------------------------------------
 
 
 def _add(kind: str, strokes: list, by: str = "flash", text: str = "",
@@ -511,13 +543,17 @@ def _write_lines(text: str, kind: str, color: str, indent: float = 0.0,
     left += indent
     room -= indent
     made = []
-    for n, part in enumerate(handwriting.wrap(text, size, room - (18 if bullet else 0))):
+    for n, part in enumerate(
+        handwriting.wrap(text, size, room - (18 if bullet else 0))
+    ):
         y = _line_y(size)
         x = left + (18 if bullet else 0)
         strokes, end = handwriting.write(part, x, y, size, _seed(part))
         if bullet and n == 0:
             dot_y = y - size * 0.45
-            strokes = [_circle(left + 6, dot_y, 1.7, _seed(part) + 1)] + strokes
+            strokes = [
+                _circle(left + 6, dot_y, 1.7, _seed(part) + 1)
+            ] + strokes
         pen = 2.2 if kind == "title" else 1.8 if kind == "heading" else 1.4
         item = _add(kind, strokes, text=part, color=color, pen=pen)
         item["base"] = [round(x, 1), round(y, 1), size]
@@ -527,8 +563,11 @@ def _write_lines(text: str, kind: str, color: str, indent: float = 0.0,
             item["cont"] = True
         made.append(item)
         if kind == "title":
-            under = handwriting.line([[x - 2, y + 7], [min(end + 6, left + room), y + 9]],
-                                     _seed(part) + 7, 0.8)
+            under = handwriting.line(
+                [[x - 2, y + 7], [min(end + 6, left + room), y + 9]],
+                _seed(part) + 7,
+                0.8,
+            )
             line_item = _add("underline", [under], color="clay", pen=1.6)
             line_item["under"] = item["id"]
             made.append(line_item)
@@ -655,20 +694,37 @@ def paper(on: bool = True) -> str:
 # is wrong; a correction is never written on it as one more line.
 _CORRECTS = re.compile(
     r"^\W*(?:(?:clarification|clarifying|clarified|correction|correcting|corrected|erratum"
-    r"|errata|disregard|scratch that|strike that|i meant|ignore (?:the )?(?:above|previous|last))"
-    r"\b|(?:clarifications?|corrections?)\W*$)", re.I)
+    r"|errata|disregard|scratch that|strike that|i meant|ignore (?:the "
+    r")?(?:above|previous|last))"
+    r"\b|(?:clarifications?|corrections?)\W*$)",
+    re.I,
+)
 _MAY_CORRECT = re.compile(
     r"^\W*(?:update|updated|edit|edited|revised|revision|actually|fix|fixed|note|not|instead)"
     r"\b\s*[:,\-(]", re.I)
 
 
-_SMALL = {"the", "and", "for", "are", "was", "that", "this", "with", "you", "not", "now"}
+_SMALL = {
+    "the",
+    "and",
+    "for",
+    "are",
+    "was",
+    "that",
+    "this",
+    "with",
+    "you",
+    "not",
+    "now",
+}
 
 
 def _check_words(texts: list[str]) -> None:
     """Refuse writing that corrects the board instead of changing it."""
 
-    lines = [ln for ln in _written(_load()["items"]) if ln[0].get("by") != "you"]
+    lines = [
+        ln for ln in _written(_load()["items"]) if ln[0].get("by") != "you"
+    ]
     if not lines:
         return
     for text in texts:
@@ -677,17 +733,43 @@ def _check_words(texts: list[str]) -> None:
             continue
         said = {w for w in re_words(" ".join(texts) if sure else text)
                 if len(w) > 2 and w not in _SMALL}
-        near = sorted(lines, key=lambda ln: -len(
-            said & {w for w in re_words(_words(ln)) if len(w) > 2 and w not in _SMALL}))
-        shared = len(said & {w for w in re_words(_words(near[0])) if len(w) > 2 and w not in _SMALL})
+        near = sorted(
+            lines,
+            key=lambda ln: (
+                -len(
+                    said
+                    & {
+                        w
+                        for w in re_words(_words(ln))
+                        if len(w) > 2 and w not in _SMALL
+                    }
+                )
+            ),
+        )
+        shared = len(
+            said
+            & {
+                w
+                for w in re_words(_words(near[0]))
+                if len(w) > 2 and w not in _SMALL
+            }
+        )
         if not sure and shared < 2:
             continue
-        closest = "; ".join(f"{ln[0]['id']} {_words(ln)[:70]!r}" for ln in near[:3])
+        closest = "; ".join(
+            f"{ln[0]['id']} {_words(ln)[:70]!r}" for ln in near[:3]
+        )
         raise BoardError(
-            f"Not written: {text[:80]!r} is a correction, and the board is put right in "
-            "place, never with a note about it. change the line that is wrong (id and its "
-            "new text), or erase it (id). Closest on the board: " + closest + ". If the "
-            "user asked for exactly these words, send it again with as_is true.")
+            f"Not written: {text[:80]!r} is a correction, and the board is "
+            f"put right in "
+            "place, never with a note about it. change the line that is "
+            "wrong (id and its "
+            "new text), or erase it (id). Closest on the board: "
+            + closest
+            + ". If the "
+            "user asked for exactly these words, send it again with as_is "
+            "true."
+        )
 
 
 def write(text: str, color: str = "ink", kind: str = "text", x: Any = None,
@@ -700,35 +782,61 @@ def write(text: str, color: str = "ink", kind: str = "text", x: Any = None,
     text = str(text or "").strip()
     if not text:
         raise BoardError("Nothing to write.")
-    num = lambda v: v not in (None, "") and str(v).replace(".", "", 1).lstrip("-").isdigit()  # noqa: E731
+    num = lambda v: (  # noqa: E731
+        v not in (None, "")
+        and str(v).replace(".", "", 1).lstrip("-").isdigit()
+    )
     with _lock:
         board = _load()
         board["open"] = True
         if inside not in (None, "", []):
             from . import boardart
             target = _targets(inside)
-            made, used = boardart.words_inside(target, text, color, by,
-                                               float(size) if num(size) else None)
+            made, used = boardart.words_inside(
+                target, text, color, by, float(size) if num(size) else None
+            )
             group = _group(made)
             _save()
             name = target[0].get("name") if len(target) == 1 else None
-            said = (f"Wrote {text!r} inside {target[0]['id'] if len(target) == 1 else 'them'}"
-                    + (f" ({name})" if name else "")
-                    + f" as {group} {_where(made)}, size {used:.1f}")
+            said = (
+                f"Wrote {text!r} inside "
+                f"{target[0]['id'] if len(target) == 1 else 'them'}"
+                + (f" ({name})" if name else "")
+                + f" as {group} {_where(made)}, size {used:.1f}"
+            )
             if used < 7:
-                said += ": small to fit, so a bigger shape or fewer words would read better"
+                said += (
+                    ": small to fit, so a bigger shape or fewer words would "
+                    "read better"
+                )
             return said + "."
         if num(x) and num(y):
-            size_ = float(size) if num(size) else SIZES.get(kind, SIZES["text"])
+            size_ = (
+                float(size) if num(size) else SIZES.get(kind, SIZES["text"])
+            )
             left, room = _room()
             x0, top = float(x), float(y)
-            wide = max(80.0, left + room - x0) if board["paper"] else max(80.0, BOARD_W - x0, 240.0)
+            wide = (
+                max(80.0, left + room - x0)
+                if board["paper"]
+                else max(80.0, BOARD_W - x0, 240.0)
+            )
             made = []
-            for n, part in enumerate(handwriting.wrap(text.replace("\n", " "), size_, wide)):
+            for n, part in enumerate(
+                handwriting.wrap(text.replace("\n", " "), size_, wide)
+            ):
                 base = top + size_ + n * size_ * 1.3
-                strokes, _ = handwriting.write(part, x0, base, size_, _seed(part))
-                item = _add(kind if kind in SIZES else "text", strokes, by=by, text=part,
-                            color=color, pen=1.4 if size_ < 18 else 2.0)
+                strokes, _ = handwriting.write(
+                    part, x0, base, size_, _seed(part)
+                )
+                item = _add(
+                    kind if kind in SIZES else "text",
+                    strokes,
+                    by=by,
+                    text=part,
+                    color=color,
+                    pen=1.4 if size_ < 18 else 2.0,
+                )
                 item["base"] = [round(x0, 1), round(base, 1), round(size_, 2)]
                 if n:
                     item["cont"] = True
@@ -740,8 +848,13 @@ def write(text: str, color: str = "ink", kind: str = "text", x: Any = None,
             _save()
             from . import boardart
             ids = {i["id"] for i in made}
-            clash = [p for p in boardart.overlaps() if p[0] in ids or p[1] in ids]
-            said = f"Wrote {len(made)} line{'s' if len(made) != 1 else ''} as {group} {_where(made)}"
+            clash = [
+                p for p in boardart.overlaps() if p[0] in ids or p[1] in ids
+            ]
+            said = (
+                f"Wrote {len(made)} line{'s' if len(made) != 1 else ''} as "
+                f"{group} {_where(made)}"
+            )
             if clash:
                 said += f". It overlaps {boardart._pairs(clash)}"
             return said + "."
@@ -750,8 +863,9 @@ def write(text: str, color: str = "ink", kind: str = "text", x: Any = None,
         made = []
         for para in text.split("\n"):
             if para.strip():
-                made += _write_lines(para.strip(), kind if kind in SIZES else "text",
-                                     color)
+                made += _write_lines(
+                    para.strip(), kind if kind in SIZES else "text", color
+                )
         group = _group(made)
         _follow(0, board["cursor"]["y"])
         _save()
@@ -775,10 +889,14 @@ def notes(title: str = "", sections: Any = None, points: Any = None,
             heading, items = str(sec).strip(), []
         if isinstance(items, str):
             items = [items]
-        groups.append((heading, [str(p).strip() for p in items if str(p).strip()]))
+        groups.append(
+            (heading, [str(p).strip() for p in items if str(p).strip()])
+        )
     if points:
         loose = [points] if isinstance(points, str) else list(points)
-        groups.insert(0, ("", [str(p).strip() for p in loose if str(p).strip()]))
+        groups.insert(
+            0, ("", [str(p).strip() for p in loose if str(p).strip()])
+        )
     if not title and not groups:
         raise BoardError("Give a title, sections or points.")
     with _lock:
@@ -786,8 +904,15 @@ def notes(title: str = "", sections: Any = None, points: Any = None,
         board["open"] = True
         if replace in (None, "", []):
             replace = _same_notes(title, groups)
-        old_title = next((i for i in board["items"] if i.get("kind") == "title"), None)
-        if title and not groups and old_title is not None and replace in (None, "", []):
+        old_title = next(
+            (i for i in board["items"] if i.get("kind") == "title"), None
+        )
+        if (
+            title
+            and not groups
+            and old_title is not None
+            and replace in (None, "", [])
+        ):
             # Only a title, and the board has one: a new title, in place.
             from . import boardart
             made = boardart._rewrite(old_title, title)
@@ -798,14 +923,22 @@ def notes(title: str = "", sections: Any = None, points: Any = None,
         if replace not in (None, "", []):
             hit = _targets(replace)
             names = {i.get("group") for i in hit if i.get("group")}
-            gone = [i for i in board["items"]
-                    if i in hit or (i.get("group") and i.get("group") in names)]
+            gone = [
+                i
+                for i in board["items"]
+                if i in hit or (i.get("group") and i.get("group") in names)
+            ]
             old_group = next(iter(names)) if len(names) == 1 else ""
             old_box = bounds(gone)
             for i in gone:
                 board["items"].remove(i)
-            first = SIZES["title" if title else "heading" if groups and groups[0][0]
-                          else "point"]
+            first = SIZES[
+                "title"
+                if title
+                else "heading"
+                if groups and groups[0][0]
+                else "point"
+            ]
             board["cursor"] = {"x": 0.0, "y": old_box[1] - first * 0.25}
             top = next((i for i in gone if i.get("text")), None)
             if top is not None and top.get("base") and top["base"][2] == first:
@@ -863,7 +996,10 @@ def notes(title: str = "", sections: Any = None, points: Any = None,
                 default=0.0) + 4}
         _follow(0, bounds(made)[3] if made else board["cursor"]["y"])
         _save()
-        said = [f"{'Rewrote' if old_box else 'Wrote'} the notes as {group} {_where(made)}"]
+        said = [
+            f"{'Rewrote' if old_box else 'Wrote'} the notes as {group} "
+            f"{_where(made)}"
+        ]
         for n, part in enumerate(parts, 1):
             if part:
                 said.append(f"{group}.{n} {_where(part)}")
@@ -874,13 +1010,22 @@ def _same_notes(title: str, groups: list) -> str:
     """The notes already on the board that these are a newer version of:
     most of their lines are in them. "" when there are none."""
 
-    fresh = {_plainly(w) for heading, points in groups for w in [heading, *points] if w}
+    fresh = {
+        _plainly(w)
+        for heading, points in groups
+        for w in [heading, *points]
+        if w
+    }
     found: dict[str, list[str]] = {}
     for line in _written(_load()["items"]):
         if line[0].get("part") and line[0].get("group"):
-            found.setdefault(line[0]["group"], []).append(_plainly(_words(line)))
+            found.setdefault(line[0]["group"], []).append(
+                _plainly(_words(line))
+            )
     for group, lines in reversed(found.items()):
-        if len(lines) > 1 and sum(w in fresh for w in lines) >= 0.75 * len(lines):
+        if len(lines) > 1 and sum(w in fresh for w in lines) >= 0.75 * len(
+            lines
+        ):
             return group
     return ""
 
@@ -919,8 +1064,9 @@ def _keep_lines(gone: list[dict], made: list[dict]) -> None:
 
     old, new = _written(gone), _written(made)
     key = lambda line: (line[0].get("kind"), _words(line))  # noqa: E731
-    match = difflib.SequenceMatcher(None, [key(o) for o in old], [key(n) for n in new],
-                                    autojunk=False)
+    match = difflib.SequenceMatcher(
+        None, [key(o) for o in old], [key(n) for n in new], autojunk=False
+    )
     rules = {i["under"]: i for i in made if i.get("under")}
     old_rules = {i["under"]: i for i in gone if i.get("under")}
     for what, a0, a1, b0, b1 in match.get_opcodes():
@@ -939,22 +1085,31 @@ def _keep_lines(gone: list[dict], made: list[dict]) -> None:
                     if old_rule is not None:
                         rule["id"] = old_rule["id"]
                         if stays:
-                            rule.update(strokes=old_rule["strokes"], at=old_rule["at"],
-                                        rev=old_rule["rev"])
+                            rule.update(
+                                strokes=old_rule["strokes"],
+                                at=old_rule["at"],
+                                rev=old_rule["rev"],
+                            )
 
 
 def _keep_strokes(o: dict, n: dict) -> bool:
     """N, the same words as O, takes O's strokes to where N goes. True
     when that is where they were, so nothing about it changed."""
 
-    if not o.get("base") or o["base"][2] != n["base"][2] or o.get("color") != n.get("color"):
+    if (
+        not o.get("base")
+        or o["base"][2] != n["base"][2]
+        or o.get("color") != n.get("color")
+    ):
         return False
     dx = round(n["base"][0] - o["base"][0], 1)
     dy = round(n["base"][1] - o["base"][1], 1)
     n["at"] = o.get("at", n["at"])
     if dx or dy:
-        n["strokes"] = [[[round(p[0] + dx, 1), round(p[1] + dy, 1)] for p in st]
-                        for st in o["strokes"]]
+        n["strokes"] = [
+            [[round(p[0] + dx, 1), round(p[1] + dy, 1)] for p in st]
+            for st in o["strokes"]
+        ]
         return False
     n["strokes"], n["rev"] = o["strokes"], o.get("rev", n["rev"])
     return True
@@ -1009,9 +1164,18 @@ def _targets(what: Any) -> list[dict]:
             hit = [title] if title else []
         elif low == "last":
             last = items[-1] if items else None
-            hit = [i for i in items if last and last.get("group")
-                   and i.get("group") == last["group"]] or ([last] if last else [])
-        elif low.startswith("g") and "." in low and low.partition(".")[0][1:].isdigit():
+            hit = [
+                i
+                for i in items
+                if last
+                and last.get("group")
+                and i.get("group") == last["group"]
+            ] or ([last] if last else [])
+        elif (
+            low.startswith("g")
+            and "." in low
+            and low.partition(".")[0][1:].isdigit()
+        ):
             group, _, part = low.partition(".")
             hit = [i for i in items if i.get("group") == group
                    and (str(i.get("part", "")) == part
@@ -1133,9 +1297,14 @@ def draw(shape: str, points: Any = None, x: Any = None, y: Any = None,
         box = bounds(target) if target else None
 
         ends = None
-        if shape in ("line", "arrow") and not points and between in (None, "", []) \
-                and x not in (None, "") and y not in (None, "") \
-                and (w not in (None, "") or h not in (None, "")):
+        if (
+            shape in ("line", "arrow")
+            and not points
+            and between in (None, "", [])
+            and x not in (None, "")
+            and y not in (None, "")
+            and (w not in (None, "") or h not in (None, ""))
+        ):
             # From (x, y) across by w and down by h.
             points = [[num(x, 0), num(y, 0)],
                       [num(x, 0) + num(w, 0), num(y, 0) + num(h, 0)]]
@@ -1157,7 +1326,10 @@ def draw(shape: str, points: Any = None, x: Any = None, y: Any = None,
                 x0, _, x1, y1 = box
                 given = [[x0 - 2, y1 + 5], [x1 + 2, y1 + 6]]
             elif shape == "underline" and len(given) < 2:
-                last = next((i for i in reversed(board["items"]) if i.get("text")), None)
+                last = next(
+                    (i for i in reversed(board["items"]) if i.get("text")),
+                    None,
+                )
                 if last is None:
                     raise BoardError("Nothing written to underline.")
                 x0, _, x1, y1 = bounds([last])
@@ -1166,9 +1338,11 @@ def draw(shape: str, points: Any = None, x: Any = None, y: Any = None,
                 raise BoardError(f"A {shape} next to something needs between "
                                  "(from and to) or points.")
             if len(given) < 2:
-                raise BoardError(f"{_a(shape).capitalize()} needs two ends: give "
-                                 "between (from and to, like ['i4', 'g2']) or "
-                                 "points [[x, y], [x, y]].")
+                raise BoardError(
+                    f"{_a(shape).capitalize()} needs two ends: give "
+                    "between (from and to, like ['i4', 'g2']) or "
+                    "points [[x, y], [x, y]]."
+                )
             strokes.append(handwriting.line(given, seed))
             if shape == "arrow":
                 import math
@@ -1176,13 +1350,25 @@ def draw(shape: str, points: Any = None, x: Any = None, y: Any = None,
                 ang = math.atan2(y1 - y0, x1 - x0)
                 for side in (-1, 1):
                     a = ang + math.pi + side * 0.45
-                    strokes.append(handwriting.line(
-                        [[x1, y1], [x1 + 12 * math.cos(a), y1 + 12 * math.sin(a)]],
-                        seed + side, 0.5))
+                    strokes.append(
+                        handwriting.line(
+                            [
+                                [x1, y1],
+                                [x1 + 12 * math.cos(a), y1 + 12 * math.sin(a)],
+                            ],
+                            seed + side,
+                            0.5,
+                        )
+                    )
         elif shape == "box":
             if box:
                 x0, y0, x1, y1 = box
-                bx, by_, bw, bh = x0 - pad, y0 - pad, x1 - x0 + 2 * pad, y1 - y0 + 2 * pad
+                bx, by_, bw, bh = (
+                    x0 - pad,
+                    y0 - pad,
+                    x1 - x0 + 2 * pad,
+                    y1 - y0 + 2 * pad,
+                )
             else:
                 bw, bh = num(w, 200.0), num(h, 90.0)
                 if label:
@@ -1200,13 +1386,19 @@ def draw(shape: str, points: Any = None, x: Any = None, y: Any = None,
                 x0, y0, x1, y1 = box
                 rx = ((x1 - x0) / 2 + pad) * 1.415
                 ry = ((y1 - y0) / 2 + pad) * 1.415
-                strokes.append(_ellipse((x0 + x1) / 2, (y0 + y1) / 2, rx, ry, seed))
+                strokes.append(
+                    _ellipse((x0 + x1) / 2, (y0 + y1) / 2, rx, ry, seed)
+                )
             else:
                 rr = num(r, 50.0)
                 left_x = num(x, None)
                 top_y = num(y, None)
-                fx, fy = _free(None if left_x is None else left_x - rr,
-                               None if top_y is None else top_y - rr, 2 * rr, 2 * rr)
+                fx, fy = _free(
+                    None if left_x is None else left_x - rr,
+                    None if top_y is None else top_y - rr,
+                    2 * rr,
+                    2 * rr,
+                )
                 strokes.append(_circle(fx + rr, fy + rr, rr, seed))
         elif shape == "highlight":
             if not box:
@@ -1239,7 +1431,9 @@ def draw(shape: str, points: Any = None, x: Any = None, y: Any = None,
             if box and shape in ("box", "circle"):
                 # Beside what it marks, not over it.
                 lx, ly = max(xs) + 12, min(ys) + size + 4
-                text_strokes, _ = handwriting.write(label, lx, ly, size, _seed(label))
+                text_strokes, _ = handwriting.write(
+                    label, lx, ly, size, _seed(label)
+                )
                 lab = _add("label", text_strokes, by=by,
                            text=handwriting.plain(label), color=color, pen=1.4)
                 lab["base"] = [lx, ly, size]
@@ -1253,21 +1447,34 @@ def draw(shape: str, points: Any = None, x: Any = None, y: Any = None,
                 for j, ln in enumerate(lines):
                     lw = handwriting.width(ln, size)
                     lx, ly = cx_ - lw / 2, top + j * lh + size * 1.18
-                    text_strokes, _ = handwriting.write(ln, lx, ly, size, _seed(ln))
-                    lab = _add("label", text_strokes, by=by,
-                               text=handwriting.plain(ln), color=color, pen=1.4)
+                    text_strokes, _ = handwriting.write(
+                        ln, lx, ly, size, _seed(ln)
+                    )
+                    lab = _add(
+                        "label",
+                        text_strokes,
+                        by=by,
+                        text=handwriting.plain(ln),
+                        color=color,
+                        pen=1.4,
+                    )
                     lab["base"] = [round(lx, 1), round(ly, 1), size]
                     lab["in"] = item["id"]
             else:
                 lx, ly = min(xs) + 10, (min(ys) + max(ys)) / 2 - 8
-                text_strokes, _ = handwriting.write(label, lx, ly, size, _seed(label))
+                text_strokes, _ = handwriting.write(
+                    label, lx, ly, size, _seed(label)
+                )
                 lab = _add("label", text_strokes, by=by,
                            text=handwriting.plain(label), color=color, pen=1.4)
                 lab["base"] = [lx, ly, size]
                 lab["on"] = item["id"]
         if ends:
-            item["link"] = [_targets(pair[0])[0]["id"], _targets(pair[1])[0]["id"]] \
-                if len(_targets(pair[0])) == 1 and len(_targets(pair[1])) == 1 else None
+            item["link"] = (
+                [_targets(pair[0])[0]["id"], _targets(pair[1])[0]["id"]]
+                if len(_targets(pair[0])) == 1 and len(_targets(pair[1])) == 1
+                else None
+            )
             if not item["link"]:
                 item.pop("link")
             item["head"] = shape == "arrow"
@@ -1275,15 +1482,21 @@ def draw(shape: str, points: Any = None, x: Any = None, y: Any = None,
         if bottom > board["cursor"]["y"]:
             board["cursor"] = {"x": 0.0, "y": bottom + 10}
         _save()
-        place = f" around {_where(target)}" if target and shape != "underline" else ""
+        place = (
+            f" around {_where(target)}"
+            if target and shape != "underline"
+            else ""
+        )
         said = (f"Drew the {shape} {item['id']}{place} "
                 f"{_where([item])}" + (f" with {label!r}" if label else ""))
         from . import boardart
         others = sorted({o for p in boardart.overlaps() if item["id"] in p
                          for o in p if o != item["id"]})
         if others:
-            said += (f". It crosses {', '.join(others[:6])}: move it with change, "
-                     "or use diagram, which finds free space")
+            said += (
+                f". It crosses {', '.join(others[:6])}: move it with change, "
+                "or use diagram, which finds free space"
+            )
         return said + "."
 
 
@@ -1340,9 +1553,20 @@ def camera(x: Any = None, y: Any = None, zoom: Any = None,
         if to in ("fit", "all") and items:
             xs = [p[0] for i in items for s in i["strokes"] for p in s]
             ys = [p[1] for i in items for s in i["strokes"] for p in s]
-            cam = {"x": (min(xs) + max(xs)) / 2, "y": (min(ys) + max(ys)) / 2,
-                   "zoom": max(0.2, min(2.0, 700 / max(1.0, max(xs) - min(xs),
-                                                       (max(ys) - min(ys)) * 0.6)))}
+            cam = {
+                "x": (min(xs) + max(xs)) / 2,
+                "y": (min(ys) + max(ys)) / 2,
+                "zoom": max(
+                    0.2,
+                    min(
+                        2.0,
+                        700
+                        / max(
+                            1.0, max(xs) - min(xs), (max(ys) - min(ys)) * 0.6
+                        ),
+                    ),
+                ),
+            }
         elif to == "top":
             left, room = _room()
             cam.update({"x": left + room / 2, "y": 300.0})
@@ -1358,15 +1582,21 @@ def camera(x: Any = None, y: Any = None, zoom: Any = None,
         board["camera"] = {k: round(float(v), 2) for k, v in cam.items()}
         _save()
         c = board["camera"]
-        return f"The view is at {c['x']:.0f}, {c['y']:.0f}, zoom {c['zoom']:.2f}."
+        return (
+            f"The view is at {c['x']:.0f}, {c['y']:.0f}, zoom {c['zoom']:.2f}."
+        )
 
 
 def _names(what: Any) -> Any:
     """"i4, g1.2 and i7" as a list; anything else as it is."""
 
     if isinstance(what, str):
-        parts = [p for p in re.split(r"\s*(?:,|\band\b)\s*", what.strip()) if p]
-        if len(parts) > 1 and all(re.fullmatch(r"i\d+|g\d+(?:\.\w+)?", p) for p in parts):
+        parts = [
+            p for p in re.split(r"\s*(?:,|\band\b)\s*", what.strip()) if p
+        ]
+        if len(parts) > 1 and all(
+            re.fullmatch(r"i\d+|g\d+(?:\.\w+)?", p) for p in parts
+        ):
             return parts
     return what
 
@@ -1414,7 +1644,7 @@ def clear(by: str = "flash") -> str:
         return "Cleared the board."
 
 
-# --- Boards in other chats ---------------------------------------------------------
+# --- Boards in other chats ---------------------------------------------------
 
 
 def _read_board(chat: str) -> Optional[dict]:
@@ -1521,7 +1751,7 @@ def bring(chat: str) -> str:
                 "board as it was.")
 
 
-# --- PDF ------------------------------------------------------------------------
+# --- PDF ---------------------------------------------------------------------
 
 
 INK = {"ink": (0.12, 0.11, 0.10), "clay": (0.64, 0.31, 0.18),
@@ -1555,15 +1785,23 @@ def pdf_document(streams: list[str], title: str,
     kids = []
     for stream in streams:
         data = zlib.compress(("1 J 1 j\n" + stream).encode("latin-1"))
-        content = obj(b"<< /Length %d /Filter /FlateDecode >>\nstream\n" % len(data)
-                      + data + b"\nendstream")
+        content = obj(
+            b"<< /Length %d /Filter /FlateDecode >>\nstream\n" % len(data)
+            + data
+            + b"\nendstream"
+        )
         kids.append(obj(b"<< /Type /Page /Parent %d 0 R /MediaBox [0 0 %d %d] "
                         b"/Contents %d 0 R /Resources << >> >>"
                         % (pages_ref, size[0], size[1], content)))
     objects[catalog - 1] = b"<< /Type /Catalog /Pages %d 0 R >>" % pages_ref
     objects[pages_ref - 1] = (b"<< /Type /Pages /Kids [" + b" ".join(
         b"%d 0 R" % k for k in kids) + b"] /Count %d >>" % len(kids))
-    safe = handwriting.plain(title).replace("\\", "").replace("(", "").replace(")", "")
+    safe = (
+        handwriting.plain(title)
+        .replace("\\", "")
+        .replace("(", "")
+        .replace(")", "")
+    )
     info = obj(b"<< /Title (" + safe.encode("latin-1") + b") /Producer (Flash)"
                + (b" /Creator (Flash whiteboard)" if keep else b"") + b" >>")
     out = bytearray(b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n")
@@ -1575,16 +1813,24 @@ def pdf_document(streams: list[str], title: str,
     out += b"xref\n0 %d\n0000000000 65535 f \n" % (len(objects) + 1)
     for off in offsets:
         out += b"%010d 00000 n \n" % off
-    out += (b"trailer\n<< /Size %d /Root %d 0 R /Info %d 0 R >>\nstartxref\n%d\n%%%%EOF\n"
-            % (len(objects) + 1, catalog, info, xref))
+    out += (
+        b"trailer\n<< /Size %d /Root %d 0 R /Info %d 0 R "
+        b">>\nstartxref\n%d\n%%%%EOF\n"
+        % (len(objects) + 1, catalog, info, xref)
+    )
     return bytes(out)
 
 
 def file_name() -> str:
     """The board's title as a file name, with no ending."""
 
-    name = handwriting.plain(_load().get("title") or "Notes").strip() or "Notes"
-    return "".join(ch for ch in name if ch.isalnum() or ch in " -_")[:60].strip() or "Notes"
+    name = (
+        handwriting.plain(_load().get("title") or "Notes").strip() or "Notes"
+    )
+    return (
+        "".join(ch for ch in name if ch.isalnum() or ch in " -_")[:60].strip()
+        or "Notes"
+    )
 
 
 def _keep_folder() -> Path:
@@ -1617,16 +1863,40 @@ def save_png() -> Path:
         page = Path(folder) / "board.pdf"
         page.write_bytes(data)
         if shutil.which("pdftoppm"):
-            command = ["pdftoppm", "-png", "-singlefile", "-r", "144", str(page),
-                       str(Path(folder) / "board")]
+            command = [
+                "pdftoppm",
+                "-png",
+                "-singlefile",
+                "-r",
+                "144",
+                str(page),
+                str(Path(folder) / "board"),
+            ]
         elif shutil.which("sips"):
-            command = ["sips", "-s", "format", "png", "-s", "dpiWidth", "144", "-s",
-                       "dpiHeight", "144", str(page), "--out", str(Path(folder) / "board.png")]
+            command = [
+                "sips",
+                "-s",
+                "format",
+                "png",
+                "-s",
+                "dpiWidth",
+                "144",
+                "-s",
+                "dpiHeight",
+                "144",
+                str(page),
+                "--out",
+                str(Path(folder) / "board.png"),
+            ]
         else:
-            raise BoardError("This computer can't make the picture itself. The user can: "
-                             "Save, then Picture (PNG), at the top of the board.")
+            raise BoardError(
+                "This computer can't make the picture itself. The user can: "
+                "Save, then Picture (PNG), at the top of the board."
+            )
         try:
-            subprocess.run(command, capture_output=True, timeout=60, check=True)  # nosec B603
+            subprocess.run(
+                command, capture_output=True, timeout=60, check=True
+            )  # nosec B603
             made = (Path(folder) / "board.png").read_bytes()
         except (OSError, subprocess.SubprocessError) as exc:
             raise BoardError(f"Could not make the picture: {exc}") from None
@@ -1634,7 +1904,7 @@ def save_png() -> Path:
     return target
 
 
-# --- The tool -------------------------------------------------------------------
+# --- The tool ----------------------------------------------------------------
 
 
 SCHEMA = {
@@ -1669,7 +1939,8 @@ SCHEMA = {
             "back the last change. Never erase and write again to change "
             "something; change it. When something on the board is wrong or "
             "out of date, put it right there: never write a clarification, "
-            "correction or update as text on the board. Never guess coordinates: name "
+            "correction or update as text on the board. Never guess "
+            "coordinates: name "
             "things by id (i4), group (g1), part (g1.2 or g1.window), a "
             "part's name, 'title', 'last', 'all' or words on the board.\n\n"
             "Every result gives ids, boxes [left,top to right,bottom] and "
@@ -1692,176 +1963,298 @@ SCHEMA = {
         "parameters": {
             "type": "object",
             "properties": {
-                "action": {"type": "string",
-                           "enum": ["read", "notes", "diagram", "graph", "sketch",
-                                    "draw", "write", "change", "replace", "erase", "tidy",
-                                    "undo", "open", "close", "camera", "clear",
-                                    "paper", "pdf", "png", "print", "find", "bring"]},
-                "kind": {"type": "string",
-                         "description": "diagram: flowchart, mind, tree, timeline "
-                                        "or boxes; graph: line, bar, pie, "
-                                        "scatter or function."},
-                "nodes": {"type": "array",
-                          "description": "diagram: the things in it, as short "
-                                         "words, or {id, text, shape (box, round, "
-                                         "diamond, circle), color, when (timeline), "
-                                         "parent (tree)}. The first is the centre "
-                                         "of a mind map.",
-                          "items": {}},
-                "edges": {"type": "array",
-                          "description": "diagram: links, each [from, to] or "
-                                         "[from, to, label], naming nodes by id "
-                                         "or words.",
-                          "items": {}},
-                "direction": {"type": "string", "enum": ["down", "right"],
-                              "description": "diagram: which way a flowchart runs."},
-                "near": {"type": "string",
-                         "description": "diagram, graph, sketch, change: put it "
-                                        "beside this (an id, group or words), in "
-                                        "free space."},
-                "replace": {"type": "string",
-                            "description": "notes: the notes to write these in "
-                                           "place of (a group like g1)."},
-                "labels": {"type": "array", "items": {"type": "string"},
-                           "description": "graph: the names along the bottom, or "
-                                          "of a pie's slices."},
-                "values": {"type": "array", "items": {"type": "number"},
-                           "description": "graph: one set of numbers."},
-                "series": {"type": "array",
-                           "description": "graph: several sets, each {name, values}.",
-                           "items": {"type": "object"}},
-                "fn": {"type": "string",
-                       "description": "graph function: y in terms of x, like "
-                                      "'x^2 - 2' or 'sin(x)'."},
-                "x_min": {"type": "number"}, "x_max": {"type": "number"},
-                "x_label": {"type": "string"}, "y_label": {"type": "string"},
-                "figure": {"type": "string",
-                           "description": "sketch: star, heart, triangle, cloud, "
-                                          "person, house, sun, check, cross, "
-                                          "lightning, smile or arrow."},
+                "action": {
+                    "type": "string",
+                    "enum": [
+                        "read",
+                        "notes",
+                        "diagram",
+                        "graph",
+                        "sketch",
+                        "draw",
+                        "write",
+                        "change",
+                        "replace",
+                        "erase",
+                        "tidy",
+                        "undo",
+                        "open",
+                        "close",
+                        "camera",
+                        "clear",
+                        "paper",
+                        "pdf",
+                        "png",
+                        "print",
+                        "find",
+                        "bring",
+                    ],
+                },
+                "kind": {
+                    "type": "string",
+                    "description": "diagram: flowchart, mind, tree, timeline "
+                    "or boxes; graph: line, bar, pie, "
+                    "scatter or function.",
+                },
+                "nodes": {
+                    "type": "array",
+                    "description": "diagram: the things in it, as short "
+                    "words, or {id, text, shape (box, round, "
+                    "diamond, circle), color, when (timeline), "
+                    "parent (tree)}. The first is the centre "
+                    "of a mind map.",
+                    "items": {},
+                },
+                "edges": {
+                    "type": "array",
+                    "description": "diagram: links, each [from, to] or "
+                    "[from, to, label], naming nodes by id "
+                    "or words.",
+                    "items": {},
+                },
+                "direction": {
+                    "type": "string",
+                    "enum": ["down", "right"],
+                    "description": "diagram: which way a flowchart runs.",
+                },
+                "near": {
+                    "type": "string",
+                    "description": "diagram, graph, sketch, change: put it "
+                    "beside this (an id, group or words), in "
+                    "free space.",
+                },
+                "replace": {
+                    "type": "string",
+                    "description": "notes: the notes to write these in "
+                    "place of (a group like g1).",
+                },
+                "labels": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "graph: the names along the bottom, or "
+                    "of a pie's slices.",
+                },
+                "values": {
+                    "type": "array",
+                    "items": {"type": "number"},
+                    "description": "graph: one set of numbers.",
+                },
+                "series": {
+                    "type": "array",
+                    "description": "graph: several sets, each {name, values}.",
+                    "items": {"type": "object"},
+                },
+                "fn": {
+                    "type": "string",
+                    "description": "graph function: y in terms of x, like "
+                    "'x^2 - 2' or 'sin(x)'.",
+                },
+                "x_min": {"type": "number"},
+                "x_max": {"type": "number"},
+                "x_label": {"type": "string"},
+                "y_label": {"type": "string"},
+                "figure": {
+                    "type": "string",
+                    "description": "sketch: star, heart, triangle, cloud, "
+                    "person, house, sun, check, cross, "
+                    "lightning, smile or arrow.",
+                },
                 "parts": {
                     "type": "array",
                     "description": "sketch: a drawing built from parts, in "
-                                   "the drawing's own units (it is sized by "
-                                   "w, 260 if left out). Each part: name "
-                                   "(to find it later, like 'window'), shape "
-                                   "(line, arrow, path, curve, polygon, box, "
-                                   "round, circle, ellipse, arc), points "
-                                   "[[x, y], ...] for line, arrow, path, "
-                                   "curve and polygon (closed: true closes a "
-                                   "path or curve), x, y, w, h for box and "
-                                   "round (top left), x, y and r, or w and h, "
-                                   "for circle, ellipse and arc (centre; arc "
-                                   "from and to in degrees, 0 right, 90 "
-                                   "down), color, width, and text to write "
-                                   "inside it.",
-                    "items": {"type": "object"}},
-                "inside": {"type": "string",
-                           "description": "write: put the words in the middle "
-                                          "of this (a part's name like "
-                                          "'window', an id, a group), sized "
-                                          "to fit; change: move it into the "
-                                          "middle of this, made smaller to "
-                                          "fit."},
-                "size": {"type": "number",
-                         "description": "write: how big the letters are; 13.5 "
-                                        "if left out (made smaller to fit "
-                                        "inside a shape)."},
-                "strokes": {"type": "array",
-                            "description": "sketch: your own drawing, lists of "
-                                           "[x, y] in any units; it is sized by w.",
-                            "items": {}},
-                "from": {"type": "string",
-                         "description": "draw arrow or line: from this (id or words)."},
-                "to": {"type": "string",
-                       "description": "draw arrow or line: to this; camera: "
-                                      "'fit', 'top', or an id."},
-                "dx": {"type": "number"}, "dy": {"type": "number"},
-                "scale": {"type": "number",
-                          "description": "change: 2 is twice as big."},
-                "width": {"type": "number",
-                          "description": "change: pen width."},
-                "query": {"type": "string",
-                          "description": "find: what the other chat or its "
-                                         "board was about."},
-                "chat": {"type": "string",
-                         "description": "bring: the chat id that find gave, "
-                                        "whose board to copy onto this one."},
-                "title": {"type": "string",
-                          "description": "notes: the title; open: the board's name."},
+                    "the drawing's own units (it is sized by "
+                    "w, 260 if left out). Each part: name "
+                    "(to find it later, like 'window'), shape "
+                    "(line, arrow, path, curve, polygon, box, "
+                    "round, circle, ellipse, arc), points "
+                    "[[x, y], ...] for line, arrow, path, "
+                    "curve and polygon (closed: true closes a "
+                    "path or curve), x, y, w, h for box and "
+                    "round (top left), x, y and r, or w and h, "
+                    "for circle, ellipse and arc (centre; arc "
+                    "from and to in degrees, 0 right, 90 "
+                    "down), color, width, and text to write "
+                    "inside it.",
+                    "items": {"type": "object"},
+                },
+                "inside": {
+                    "type": "string",
+                    "description": "write: put the words in the middle "
+                    "of this (a part's name like "
+                    "'window', an id, a group), sized "
+                    "to fit; change: move it into the "
+                    "middle of this, made smaller to "
+                    "fit.",
+                },
+                "size": {
+                    "type": "number",
+                    "description": "write: how big the letters are; 13.5 "
+                    "if left out (made smaller to fit "
+                    "inside a shape).",
+                },
+                "strokes": {
+                    "type": "array",
+                    "description": "sketch: your own drawing, lists of "
+                    "[x, y] in any units; it is sized by w.",
+                    "items": {},
+                },
+                "from": {
+                    "type": "string",
+                    "description": "draw arrow or line: from this (id or "
+                                   "words).",
+                },
+                "to": {
+                    "type": "string",
+                    "description": "draw arrow or line: to this; camera: "
+                    "'fit', 'top', or an id.",
+                },
+                "dx": {"type": "number"},
+                "dy": {"type": "number"},
+                "scale": {
+                    "type": "number",
+                    "description": "change: 2 is twice as big.",
+                },
+                "width": {
+                    "type": "number",
+                    "description": "change: pen width.",
+                },
+                "query": {
+                    "type": "string",
+                    "description": "find: what the other chat or its "
+                    "board was about.",
+                },
+                "chat": {
+                    "type": "string",
+                    "description": "bring: the chat id that find gave, "
+                    "whose board to copy onto this one.",
+                },
+                "title": {
+                    "type": "string",
+                    "description": "notes: the title; open: the board's name.",
+                },
                 "sections": {
                     "type": "array",
                     "description": "notes: each part's heading and points.",
-                    "items": {"type": "object", "properties": {
-                        "heading": {"type": "string"},
-                        "points": {"type": "array", "items": {"type": "string"}}}},
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "heading": {"type": "string"},
+                            "points": {
+                                "type": "array",
+                                "items": {"type": "string"},
+                            },
+                        },
+                    },
                 },
-                "points": {"type": "array",
-                           "description": "notes: points with no heading; "
-                                          "draw: [[x, y], ...] for a line, "
-                                          "arrow, path or underline; change: "
-                                          "new points for a line, arrow or "
-                                          "path, drawn again in place.",
-                           "items": {}},
-                "text": {"type": "string",
-                         "description": "write: the words; change: the new words."},
-                "shape": {"type": "string",
-                          "enum": ["line", "arrow", "box", "circle", "path",
-                                   "underline", "highlight"]},
-                "around": {"type": "array", "items": {"type": "string"},
-                           "description": "draw: what the box, circle, "
-                                          "underline or highlight is for: "
-                                          "ids (i4), groups (g1), parts "
-                                          "(g1.2), 'last', 'all' or words "
-                                          "on the board. Fitted to their "
-                                          "real bounds."},
-                "between": {"type": "array", "items": {"type": "string"},
-                            "minItems": 2, "maxItems": 2,
-                            "description": "draw: an arrow or line from the "
-                                           "first thing to the second, named "
-                                           "as for around; it runs edge to "
-                                           "edge."},
-                "padding": {"type": "number",
-                            "description": "draw: room left between a box or "
-                                           "circle and what it is around; 12 "
-                                           "if left out."},
-                "x": {"type": "number",
-                      "description": "write, sketch, draw, change: an exact "
-                                     "spot, x right and y down (the top left)."},
+                "points": {
+                    "type": "array",
+                    "description": "notes: points with no heading; "
+                    "draw: [[x, y], ...] for a line, "
+                    "arrow, path or underline; change: "
+                    "new points for a line, arrow or "
+                    "path, drawn again in place.",
+                    "items": {},
+                },
+                "text": {
+                    "type": "string",
+                    "description": "write: the words; change: the new words.",
+                },
+                "shape": {
+                    "type": "string",
+                    "enum": [
+                        "line",
+                        "arrow",
+                        "box",
+                        "circle",
+                        "path",
+                        "underline",
+                        "highlight",
+                    ],
+                },
+                "around": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "draw: what the box, circle, "
+                    "underline or highlight is for: "
+                    "ids (i4), groups (g1), parts "
+                    "(g1.2), 'last', 'all' or words "
+                    "on the board. Fitted to their "
+                    "real bounds.",
+                },
+                "between": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "minItems": 2,
+                    "maxItems": 2,
+                    "description": "draw: an arrow or line from the "
+                    "first thing to the second, named "
+                    "as for around; it runs edge to "
+                    "edge.",
+                },
+                "padding": {
+                    "type": "number",
+                    "description": "draw: room left between a box or "
+                    "circle and what it is around; 12 "
+                    "if left out.",
+                },
+                "x": {
+                    "type": "number",
+                    "description": "write, sketch, draw, change: an exact "
+                    "spot, x right and y down (the top left).",
+                },
                 "y": {"type": "number"},
-                "w": {"type": "number"}, "h": {"type": "number"},
+                "w": {"type": "number"},
+                "h": {"type": "number"},
                 "r": {"type": "number", "description": "circle: radius."},
-                "label": {"type": "string",
-                          "description": "draw: words written inside it."},
+                "label": {
+                    "type": "string",
+                    "description": "draw: words written inside it.",
+                },
                 "color": {"type": "string", "enum": list(COLORS)},
-                "zoom": {"type": "number",
-                         "description": "camera: 1 is actual size."},
-                "id": {"type": "string",
-                       "description": "change, erase, tidy: which item, group or "
-                                      "part (i4, g1, g1.2, 'title', or words); "
-                                      "erase takes several: 'i4, i7'."},
-                "on": {"type": "boolean",
-                       "description": "paper: on for a sheet, off for the board; "
-                                      "open: start on paper."},
-                "printer": {"type": "string",
-                            "description": "print: which printer; the "
-                                           "default if left out."},
-                "pages": {"type": "string",
-                          "description": "print: 'changed' (what differs from "
-                                         "the copy they have, the default when "
-                                         "there is one out of date), 'all', or "
-                                         "numbers like '2,4'."},
-                "window": {"type": "boolean",
-                           "description": "print: open the print window on "
-                                          "their screen instead of printing."},
-                "printed_at": {"type": "string",
-                               "description": "print: when they printed the "
-                                              "copy they have, for a board "
-                                              "with no print on record, like "
-                                              "'2026-03-04 21:40' or '9:40 PM'."},
-                "as_is": {"type": "boolean",
-                          "description": "write, notes: the user asked for "
-                                         "exactly these words."},
+                "zoom": {
+                    "type": "number",
+                    "description": "camera: 1 is actual size.",
+                },
+                "id": {
+                    "type": "string",
+                    "description": "change, erase, tidy: which item, group or "
+                    "part (i4, g1, g1.2, 'title', or words); "
+                    "erase takes several: 'i4, i7'.",
+                },
+                "on": {
+                    "type": "boolean",
+                    "description": "paper: on for a sheet, off for the board; "
+                    "open: start on paper.",
+                },
+                "printer": {
+                    "type": "string",
+                    "description": "print: which printer; the "
+                    "default if left out.",
+                },
+                "pages": {
+                    "type": "string",
+                    "description": "print: 'changed' (what differs from "
+                    "the copy they have, the default when "
+                    "there is one out of date), 'all', or "
+                    "numbers like '2,4'.",
+                },
+                "window": {
+                    "type": "boolean",
+                    "description": "print: open the print window on "
+                    "their screen instead of printing.",
+                },
+                "printed_at": {
+                    "type": "string",
+                    "description": "print: when they printed the "
+                    "copy they have, for a board "
+                    "with no print on record, like "
+                    "'2026-03-04 21:40' or '9:40 PM'.",
+                },
+                "as_is": {
+                    "type": "boolean",
+                    "description": "write, notes: the user asked for "
+                    "exactly these words.",
+                },
             },
             "required": ["action"],
         },
@@ -1887,13 +2280,31 @@ def _there_already(args: dict) -> str:
         return ""
     for line in _written(_load()["items"]):
         if _plainly(_words(line)) == text:
-            return (f"That is on the board already, as {line[0]['id']} {_where(line)}: "
-                    "not written twice.")
+            return (
+                f"That is on the board already, as {line[0]['id']} "
+                f"{_where(line)}: "
+                "not written twice."
+            )
     return ""
 
 
-_CHANGES = ("notes", "write", "draw", "diagram", "graph", "sketch", "change", "edit",
-            "move", "replace", "tidy", "undo", "erase", "clear", "bring")
+_CHANGES = (
+    "notes",
+    "write",
+    "draw",
+    "diagram",
+    "graph",
+    "sketch",
+    "change",
+    "edit",
+    "move",
+    "replace",
+    "tidy",
+    "undo",
+    "erase",
+    "clear",
+    "bring",
+)
 
 
 def _paper_note() -> str:
@@ -1905,10 +2316,15 @@ def _paper_note() -> str:
     up = boardprint.updates()
     if up is None or not (up["print"] or up["gone"]):
         return ""
-    return (f"\nThe user has this board on paper, printed {boardprint.when(up['at'])}, and "
-            f"it is out of date now: {up['say']} Once you are done changing the board, print "
-            "the pages that changed (action print, pages 'changed') and tell them what to "
-            "change on paper.")
+    return (
+        f"\nThe user has this board on paper, printed "
+        f"{boardprint.when(up['at'])}, and "
+        f"it is out of date now: {up['say']} Once you are done changing the "
+        f"board, print "
+        "the pages that changed (action print, pages 'changed') and tell "
+        "them what to "
+        "change on paper."
+    )
 
 
 def tool(**args: Any) -> str:
@@ -1939,9 +2355,15 @@ def _tool(args: dict) -> str:
             if pts and all(isinstance(p, (list, tuple)) for p in pts):
                 pts = None
             if not args.get("as_is"):
-                _check_words(_all_words([args.get("title"), pts, args.get("sections")]))
-            return notes(str(args.get("title") or ""), args.get("sections"), pts,
-                         replace=args.get("replace"))
+                _check_words(
+                    _all_words([args.get("title"), pts, args.get("sections")])
+                )
+            return notes(
+                str(args.get("title") or ""),
+                args.get("sections"),
+                pts,
+                replace=args.get("replace"),
+            )
         if action == "write":
             if not args.get("as_is"):
                 _check_words([str(args.get("text") or "")])
@@ -1979,23 +2401,38 @@ def _tool(args: dict) -> str:
                                   str(args.get("y_label") or ""),
                                   args.get("near"), by)
         if action == "sketch":
-            return boardart.sketch(str(args.get("figure") or args.get("kind") or ""),
-                                   args.get("strokes"), args.get("w"),
-                                   str(args.get("label") or ""),
-                                   str(args.get("color") or "ink"),
-                                   args.get("near"), by, parts=args.get("parts"),
-                                   x=args.get("x"), y=args.get("y"))
+            return boardart.sketch(
+                str(args.get("figure") or args.get("kind") or ""),
+                args.get("strokes"),
+                args.get("w"),
+                str(args.get("label") or ""),
+                str(args.get("color") or "ink"),
+                args.get("near"),
+                by,
+                parts=args.get("parts"),
+                x=args.get("x"),
+                y=args.get("y"),
+            )
         if action in ("change", "edit", "move", "replace"):
             what = args.get("id") or args.get("around")
             if not what:
                 raise BoardError("Say what to change with id (i4, g1, g1.2, "
                                  "'title' or words on the board).")
-            return boardart.change(what, args.get("text"), args.get("color"),
-                                   args.get("width"), args.get("dx"),
-                                   args.get("dy"), args.get("x"), args.get("y"),
-                                   args.get("scale"), args.get("near"), by,
-                                   inside=args.get("inside"),
-                                   points=args.get("points"))
+            return boardart.change(
+                what,
+                args.get("text"),
+                args.get("color"),
+                args.get("width"),
+                args.get("dx"),
+                args.get("dy"),
+                args.get("x"),
+                args.get("y"),
+                args.get("scale"),
+                args.get("near"),
+                by,
+                inside=args.get("inside"),
+                points=args.get("points"),
+            )
         if action == "tidy":
             return boardart.tidy(args.get("id") or "all", by)
         if action == "undo":

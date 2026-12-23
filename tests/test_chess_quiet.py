@@ -8,7 +8,6 @@ import ollama
 import pytest
 
 from flash import ai, chess, extensions, plan, progress, theme, tools, web
-
 from tests.test_progress import RECORDER, FakeClient, install, part
 
 

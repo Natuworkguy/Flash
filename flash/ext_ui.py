@@ -523,8 +523,7 @@ def _dropdowns(entry: Any, settings: list) -> list[Dropdown]:
         apart = item.get("apart", [])
         if isinstance(apart, str):
             apart = [apart]
-        if not isinstance(apart, list) or any(a not in options
-                                               for a in apart):
+        if not isinstance(apart, list) or any(a not in options for a in apart):
             raise ExtensionError(
                 f'{where}: "apart" has to list some of the setting\'s '
                 "options")

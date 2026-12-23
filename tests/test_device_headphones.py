@@ -117,7 +117,9 @@ def test_pick_value():
 
 
 def test_describe():
-    text = dh.describe("Phone", dh.clean_headphones(phone_report()["headphones"]))
+    text = dh.describe(
+        "Phone", dh.clean_headphones(phone_report()["headphones"])
+    )
     assert "Work headphones (bluetooth) [h1], battery 80%" in text
     assert "Listening mode [mode]: Quiet (choices: Quiet, Aware)" in text
     assert "Bass [bass]: 2 (-10 to 10)" in text

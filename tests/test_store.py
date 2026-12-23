@@ -227,8 +227,9 @@ def test_branch_names_that_can_be_followed():
 
 
 def test_branches_are_ordered_releases_then_dev():
-    assert updater.order_branches(["zed", "dev", "alpha", "main", "bad name"]) \
-        == ["main", "dev", "alpha", "zed"]
+    assert updater.order_branches(
+        ["zed", "dev", "alpha", "main", "bad name"]
+    ) == ["main", "dev", "alpha", "zed"]
 
 
 def test_a_picked_branch_is_followed(monkeypatch):
@@ -356,6 +357,7 @@ def test_the_online_list_is_used_and_kept(monkeypatch):
     assert [e["name"] for e in listed["extensions"]] == ["made"]
     assert listed["problem"] == ""
     # Out of reach later: the one kept, not the copy that came with Flash.
+
     def offline(url):
         raise store.StoreError("offline")
 

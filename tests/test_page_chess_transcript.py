@@ -1,3 +1,4 @@
+# ruff: noqa: E501 -- the page's own JavaScript, on lines as it has them
 # pylint: disable=C0114,C0116
 
 import json
@@ -34,11 +35,14 @@ def run(script, names):
 
 
 def test_the_game_is_written_down_a_row_a_move():
-    rows = run("""
+    rows = run(
+        """
 const game = { start: "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
   moves: [{ san: "e4" }, { san: "e5" }, { san: "Nf3" }] };
 console.log(JSON.stringify(chessTranscript(game)));
-""", ["chessTranscript"])
+""",
+        ["chessTranscript"],
+    )
     assert rows == [  # nosec B101
         {"n": 1, "white": "e4", "black": "e5"},
         {"n": 2, "white": "Nf3", "black": "", "last": "white"},
@@ -70,7 +74,8 @@ console.log(JSON.stringify(chessMoveMessage(game)));
 
 
 def test_a_move_and_its_reply_stay_out_of_the_chat():
-    drawn = run("""
+    drawn = run(
+        """
 const drawn = [], remarks = [];
 const messagesEl = { appendChild: (n) => { drawn.push(n.what); return n; }, querySelector: () => ({}), querySelectorAll: () => [] };
 const userBlock = (e) => ({ what: "user:" + e.text, dataset: {} });
@@ -96,7 +101,9 @@ const log = [
 ];
 log.forEach((e, i) => { ctx.index = i; drawEntry(e, ctx); });
 console.log(JSON.stringify({ drawn, remarks }));
-""", ["chessMoveOf", "drawEntry"])
+""",
+        ["chessMoveOf", "drawEntry"],
+    )
     assert drawn["drawn"] == [  # nosec B101
         "user:Play chess with me", "tool:ChessGame(new)",
         "reply:The game is on.", "user:Who is winning?", "reply:You are.",

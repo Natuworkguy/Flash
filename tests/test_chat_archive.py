@@ -14,7 +14,9 @@ def test_an_archived_chat_stays_archived_and_leaves_pinned():
     chat = session.new_chat()
     web.command(session, {"name": "pin", "arg": "on", "chat": chat.id})
 
-    said = web.command(session, {"name": "archive", "arg": "", "chat": chat.id})
+    said = web.command(
+        session, {"name": "archive", "arg": "", "chat": chat.id}
+    )
     assert said == {"archived": True, "pinned": False}  # nosec B101
     assert chat.summary()["archived"] is True  # nosec B101
     assert web.Chat.restore(chat.saved()).archived  # nosec B101

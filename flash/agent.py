@@ -107,7 +107,9 @@ class SubAgent:
     steps: list[Step] = field(default_factory=list)
     delivered: bool = False
     stop_asked: bool = False
-    stop_event: threading.Event = field(default_factory=threading.Event, repr=False)
+    stop_event: threading.Event = field(
+        default_factory=threading.Event, repr=False
+    )
     read_only: bool = False
     # Whom it works for, on a Flash shared by a team (people.py).
     person: str = ""
@@ -235,7 +237,8 @@ def _run(entry: SubAgent) -> None:
         ]
         if entry.read_only:
             messages[0]["content"] += (
-                "\n\nThis is a read-only task. Inspect and report your findings "
+                "\n\nThis is a read-only task. Inspect and report your "
+                "findings "
                 "without changing files, services, or external state."
             )
         # What System One holds this sub-agent's calls up against.
@@ -255,7 +258,9 @@ def _run(entry: SubAgent) -> None:
                     options=chat_options(),
                 )])
 
-            response = next(read_until_stopped(entry.stop_event, client, request), None)
+            response = next(
+                read_until_stopped(entry.stop_event, client, request), None
+            )
             if response is None or entry.stop_event.is_set():
                 return loop.Reply(stopped=True)
             message = getattr(response, "message", None)
@@ -627,7 +632,9 @@ def _live(
         console.keep(view())
 
 
-def follow(agent_id: str, timeout: float, stop: Optional[threading.Event] = None) -> Optional[SubAgent]:
+def follow(
+    agent_id: str, timeout: float, stop: Optional[threading.Event] = None
+) -> Optional[SubAgent]:
     """Wait up to TIMEOUT seconds for a sub-agent, drawing it live."""
 
     if status(agent_id) is None:

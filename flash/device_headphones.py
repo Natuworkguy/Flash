@@ -23,7 +23,8 @@ from __future__ import annotations
 import secrets
 import threading
 import time
-from typing import Any, Callable, Optional
+from collections.abc import Callable
+from typing import Any, Optional
 
 # Set by the web server as it starts: how to tell a device.
 publish: Optional[Callable[[dict], None]] = None
@@ -132,7 +133,9 @@ def report(device: str, name: str, body: dict,
     """What DEVICE (its id, NAME as the user knows it) says is connected."""
 
     if not device:
-        raise ValueError("Only a paired device can say what headphones it has.")
+        raise ValueError(
+            "Only a paired device can say what headphones it has."
+        )
     said = {"device": device, "name": _text(name, 40) or "Device",
             "kind": _text(body.get("kind"), 20),
             "headphones": clean_headphones(body.get("headphones")),

@@ -173,7 +173,7 @@ def screen_locked() -> bool:
 
     try:
         return bool(presence._readers()[1]())
-    except Exception:
+    except Exception:  # noqa: BLE001 -- a guess is no reason to fail
         return False
 
 

@@ -169,7 +169,7 @@ class TestTheFeed:
                 request += conn.recv(1024)
             key = [line.split(b": ", 1)[1] for line in request.split(b"\r\n")
                    if line.lower().startswith(b"sec-websocket-key")][0]
-            accept = base64.b64encode(hashlib.sha1(
+            accept = base64.b64encode(hashlib.sha1(  # nosec B324 -- the protocol
                 key + b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11").digest())
             assert request.startswith(b"GET /api/websocket ")
             conn.sendall(b"HTTP/1.1 101 Switching Protocols\r\n"

@@ -24,7 +24,9 @@ def test_device_kind_refuses_others(kind):
 
 
 def _session(listed):
-    access = SimpleNamespace(listing=lambda current, watching, only=None: listed)
+    access = SimpleNamespace(
+        listing=lambda current, watching, only=None: listed
+    )
     pairing = SimpleNamespace(live=lambda: {})
     return SimpleNamespace(pairing=pairing, access=access, port=7433,
                            hub=SimpleNamespace(owners=lambda: set()),
@@ -95,12 +97,22 @@ def test_a_devices_extension_lists_its_pages_with_their_addresses(monkeypatch):
 
     panels = [SimpleNamespace(id="face", label="Face", icon="smile"),
               SimpleNamespace(id="moves", label="Moves", icon="")]
-    ext = SimpleNamespace(name="bot", description="", ui=SimpleNamespace(panels=panels),
-                          device=extensions.Device(label="Bot"))
+    ext = SimpleNamespace(
+        name="bot",
+        description="",
+        ui=SimpleNamespace(panels=panels),
+        device=extensions.Device(label="Bot"),
+    )
     monkeypatch.setattr(extensions, "installed", lambda: [ext])
     group = web.devices_page(_session([]), "")["groups"][0]
     assert group["panel"] == "face"
     assert group["pages"] == [
-        {"id": "face", "label": "Face", "icon": "smile", "route": "/x/bot/face"},
-        {"id": "moves", "label": "Moves", "icon": "", "route": "/x/bot/moves"}]
+        {
+            "id": "face",
+            "label": "Face",
+            "icon": "smile",
+            "route": "/x/bot/face",
+        },
+        {"id": "moves", "label": "Moves", "icon": "", "route": "/x/bot/moves"},
+    ]
     assert web.PAGE_PATHS.match(group["pages"][1]["route"])

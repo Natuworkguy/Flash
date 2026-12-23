@@ -1,3 +1,4 @@
+# ruff: noqa: E501 -- the page's own JavaScript, on lines as it has them
 # pylint: disable=C0114,C0115,C0116
 """An extension button's links in its panel: the whole link as text, Open
 in browser and Copy link, the Mac app handed links to open, and the log

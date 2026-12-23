@@ -61,7 +61,9 @@ def listing() -> dict:
             devices = _run(["lpstat", "-v"])
             every = _run(["lpstat", "-e"])
         except (OSError, subprocess.SubprocessError) as exc:
-            out["error"] = f"Could not ask the computer for its printers: {exc}"
+            out["error"] = (
+                f"Could not ask the computer for its printers: {exc}"
+            )
             return out
         uris: dict[str, str] = {}
         for line in (devices.stdout or "").splitlines():
@@ -96,16 +98,25 @@ def listing() -> dict:
             return out
         for p in got if isinstance(got, list) else [got]:
             port = str(p.get("PortName") or "")
-            out["printers"].append({
-                "name": str(p.get("Name") or ""),
-                "state": "ready",
-                "where": "network" if port.upper().startswith(("WSD", "IP_", "HTTP"))
-                or re.match(r"\d+\.\d+\.\d+\.\d+", port) else "other"})
-        out["error"] = "Flash lists Windows printers but can't print on them yet."
+            out["printers"].append(
+                {
+                    "name": str(p.get("Name") or ""),
+                    "state": "ready",
+                    "where": "network"
+                    if port.upper().startswith(("WSD", "IP_", "HTTP"))
+                    or re.match(r"\d+\.\d+\.\d+\.\d+", port)
+                    else "other",
+                }
+            )
+        out["error"] = (
+            "Flash lists Windows printers but can't print on them yet."
+        )
     else:
         out["error"] = "This computer has no printing system Flash can use."
     chosen = os.environ.get(SETTING, "").strip()
-    known = {p["name"] for p in out["printers"]} | {p["name"] for p in out["found"]}
+    known = {p["name"] for p in out["printers"]} | {
+        p["name"] for p in out["found"]
+    }
     out["default"] = chosen if chosen in known else out["system_default"]
     for p in out["printers"]:
         p["default"] = p["name"] == out["default"]
@@ -206,5 +217,7 @@ def print_file(path: str, printer: str = "", copies: int = 1,
     except (OSError, subprocess.SubprocessError) as exc:
         raise PrinterError(f"Could not run lp: {exc}") from None
     if run.returncode != 0:
-        raise PrinterError("Printing failed: " + (run.stderr or run.stdout).strip())
+        raise PrinterError(
+            "Printing failed: " + (run.stderr or run.stdout).strip()
+        )
     return printer or "the default printer"

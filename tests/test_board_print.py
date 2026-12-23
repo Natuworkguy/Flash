@@ -26,9 +26,18 @@ def fresh(tmp_path, monkeypatch):
 
 
 def fill(parts=8):
-    whiteboard.notes("Launch plan", [
-        {"heading": f"Part {n}", "points": [f"Point {n}.{k} about the launch" for k in range(6)]}
-        for n in range(parts)])
+    whiteboard.notes(
+        "Launch plan",
+        [
+            {
+                "heading": f"Part {n}",
+                "points": [
+                    f"Point {n}.{k} about the launch" for k in range(6)
+                ],
+            }
+            for n in range(parts)
+        ],
+    )
 
 
 def print_it(which=""):
@@ -49,23 +58,39 @@ def as_printed_before(items, paper):
     def op(item, stroke, dx, dy, s):
         r, g, b = boardprint._ink(item)
         pts = [((p[0] - dx) * s, 792 - (p[1] - dy) * s) for p in stroke]
-        return (f"{r:.2f} {g:.2f} {b:.2f} RG {item['w'] * s:.2f} w {pts[0][0]:.1f} "
-                f"{pts[0][1]:.1f} m " + " ".join(f"{x:.1f} {y:.1f} l" for x, y in pts[1:]) + " S")
+        return (
+            f"{r:.2f} {g:.2f} {b:.2f} RG {item['w'] * s:.2f} w "
+            f"{pts[0][0]:.1f} "
+            f"{pts[0][1]:.1f} m "
+            + " ".join(f"{x:.1f} {y:.1f} l" for x, y in pts[1:])
+            + " S"
+        )
 
     x0, y0, x1, y1 = whiteboard.bounds(items)
     if paper:
         for n in range(whiteboard.pages()):
             top = n * 832
-            streams.append("\n".join(op(i, s, 0, top, 1.0) for i in items for s in i["strokes"]
-                                     if any(top <= p[1] <= top + 792 for p in s)))
+            streams.append(
+                "\n".join(
+                    op(i, s, 0, top, 1.0)
+                    for i in items
+                    for s in i["strokes"]
+                    if any(top <= p[1] <= top + 792 for p in s)
+                )
+            )
     else:
         left, y = x0 - 10, y0 - 10
         scale = min(1.0, 504 / (x1 - left + 10))
         room = 684 / scale
         while y < y1 + 10:
-            streams.append("\n".join(
-                op(i, s, left - 54 / scale, y - 54 / scale, scale) for i in items
-                for s in i["strokes"] if any(y <= p[1] <= y + room for p in s)))
+            streams.append(
+                "\n".join(
+                    op(i, s, left - 54 / scale, y - 54 / scale, scale)
+                    for i in items
+                    for s in i["strokes"]
+                    if any(y <= p[1] <= y + room for p in s)
+                )
+            )
             y += room
     return whiteboard.pdf_document(streams, "Launch plan")
 
@@ -78,13 +103,18 @@ def test_only_the_pages_that_changed_print_again(paper):
     first = print_it()
     assert first["numbers"] == [1, 2, 3] and first["todo"] == ""  # nosec B101
     assert boardprint.updates()["print"] == []  # nosec B101
-    whiteboard.tool(action="change", id="Point 6.2", text="Point 6.2 moved to May")
+    whiteboard.tool(
+        action="change", id="Point 6.2", text="Point 6.2 moved to May"
+    )
     whiteboard.tool(action="erase", id="Point 7.0")
     whiteboard.write("One more thing")
     up = boardprint.updates()
     assert up["print"] == [3] and up["same"] == [1, 2]  # nosec B101
     words = page(up, 3)["changes"]
-    assert "Change “Point 6.2 about the launch” to “Point 6.2 moved to May”." in words  # nosec B101
+    assert (
+        "Change “Point 6.2 about the launch” to “Point 6.2 moved to May”."
+        in words
+    )  # nosec B101
     assert "Cross out “Point 7.0 about the launch”." in words  # nosec B101
     assert "Add “One more thing” under “Point 7.5 about the launch”." in words  # nosec B101
     again = print_it()
@@ -101,7 +131,10 @@ def test_a_board_stopped_halfway_gets_its_new_pages_later():
     up = boardprint.updates()
     whats = [p["what"] for p in up["pages"]]
     assert whats[0] == "changed" and set(whats[1:]) == {"new"}  # nosec B101
-    assert "Add " in page(up, 1)["changes"][0] and "lines under" in page(up, 1)["changes"][0]  # nosec B101
+    assert (
+        "Add " in page(up, 1)["changes"][0]
+        and "lines under" in page(up, 1)["changes"][0]
+    )  # nosec B101
     # The first page is split just where it was, so it still fits the rest.
     assert boardprint.sheets("")["count"] == len(whats)  # nosec B101
 
@@ -112,10 +145,12 @@ def test_the_split_stays_put_when_the_board_grows_wider():
     whiteboard.write("Off to the side", x=1500, y=60)
     up = boardprint.updates()
     assert up["same"] == [1, 2, 3] and up["print"] == [4]  # nosec B101
-    assert "right of page 1" in page(up, 4)["place"] or page(up, 4)["place"] == ""  # nosec B101
+    assert (
+        "right of page 1" in page(up, 4)["place"] or page(up, 4)["place"] == ""
+    )  # nosec B101
 
 
-def test_undo_makes_the_copy_good_again_and_so_does_a_print_that_never_came_out():
+def test_undo_makes_the_copy_good_again_and_so_does_a_print_that_failed():
     fill()
     made = print_it()
     whiteboard.tool(action="change", id="Part 0", text="Part zero")
@@ -149,25 +184,42 @@ def test_flash_writing_the_board_over_still_counts_against_the_copy():
     assert "Add “Another plan”" in said and "again" not in said  # nosec B101
 
 
-@pytest.mark.parametrize("paper,nudged", [(False, False), (True, False), (False, True)])
-def test_an_old_board_finds_the_copy_flash_printed_it_from(fresh, paper, nudged):
+@pytest.mark.parametrize(
+    "paper,nudged", [(False, False), (True, False), (False, True)]
+)
+def test_an_old_board_finds_the_copy_flash_printed_it_from(
+    fresh, paper, nudged
+):
     if paper:
         whiteboard.paper(True)
     fill()
-    whiteboard.tool(action="diagram", kind="flowchart", near="g1", nodes=["Start", "Ship"],
-                    edges=[["Start", "Ship"]])
+    whiteboard.tool(
+        action="diagram",
+        kind="flowchart",
+        near="g1",
+        nodes=["Start", "Ship"],
+        edges=[["Start", "Ship"]],
+    )
     folder = fresh / "Documents" / "Flash"
     folder.mkdir()
     (folder / "Launch plan.pdf").write_bytes(
         as_printed_before(whiteboard._load()["items"], paper))
-    whiteboard.tool(action="change", id="Point 6.2", text="Point 6.2 moved to May")
+    whiteboard.tool(
+        action="change", id="Point 6.2", text="Point 6.2 moved to May"
+    )
     whiteboard.tool(action="erase", id="Point 7.1")
     if nudged:
         # As a reword used to leave what is under it: a hair lower.
         items = whiteboard._load()["items"]
-        at = next(n for n, i in enumerate(items) if i.get("text") == "Point 6.2 moved to May")
+        at = next(
+            n
+            for n, i in enumerate(items)
+            if i.get("text") == "Point 6.2 moved to May"
+        )
         low = whiteboard.bounds([items[at]])[3]
-        boardart._move([i for i in items if whiteboard.bounds([i])[1] > low], 0, 1.7)
+        boardart._move(
+            [i for i in items if whiteboard.bounds([i])[1] > low], 0, 1.7
+        )
     whiteboard._load().pop("print", None)
     seen = whiteboard.state()["print"]
     assert seen["known"] == "file"  # nosec B101
@@ -175,8 +227,10 @@ def test_an_old_board_finds_the_copy_flash_printed_it_from(fresh, paper, nudged)
     assert changed == seen["print"] and len(changed) == 1  # nosec B101
     words = page(seen, changed[0])["changes"]
     assert words == [  # nosec B101
-        "The line under “Point 6.1 about the launch” now reads “Point 6.2 moved to May”.",
-        "Cross out the line under “Point 7.0 about the launch”."]
+        "The line under “Point 6.1 about the launch” now reads “Point 6.2 "
+        "moved to May”.",
+        "Cross out the line under “Point 7.0 about the launch”.",
+    ]
 
 
 def test_another_boards_file_or_one_saved_to_keep_is_not_taken_for_a_copy():
@@ -185,7 +239,9 @@ def test_another_boards_file_or_one_saved_to_keep_is_not_taken_for_a_copy():
     assert not boardprint.read_copy(keep, time.time())  # nosec B101
     other = as_printed_before(whiteboard._load()["items"], False)
     whiteboard.clear(by="you")
-    whiteboard.notes("Shopping", points=["Milk", "Eggs", "Bread and butter for Sunday"])
+    whiteboard.notes(
+        "Shopping", points=["Milk", "Eggs", "Bread and butter for Sunday"]
+    )
     assert not boardprint.read_copy(other, time.time())  # nosec B101
 
 
@@ -224,19 +280,25 @@ def test_flash_prints_the_changed_pages_and_says_what_to_change(monkeypatch):
     fill()
     sent = []
     monkeypatch.setattr(tools, "_printers", lambda: (["Desk"], "Desk"))
-    monkeypatch.setattr(tools, "remote_answer", lambda q: sent.append(q) or "y")
+    monkeypatch.setattr(
+        tools, "remote_answer", lambda q: sent.append(q) or "y"
+    )
     real = tools.subprocess.run
 
     def run(command, **kw):
         if command[0] != "lp":
             return real(command, **kw)
         assert Path(command[-1]).read_bytes().startswith(b"%PDF")  # nosec B101
-        return tools.subprocess.CompletedProcess(command, 0, "request id is Desk-1", "")
+        return tools.subprocess.CompletedProcess(
+            command, 0, "request id is Desk-1", ""
+        )
 
     monkeypatch.setattr(tools.subprocess, "run", run)
     said = tools.whiteboard_tool(action="print")
     assert said.startswith("Sent to Desk") and "every page of 3" in said  # nosec B101
-    said = tools.whiteboard_tool(action="change", id="Point 6.2", text="Point 6.2 moved to May")
+    said = tools.whiteboard_tool(
+        action="change", id="Point 6.2", text="Point 6.2 moved to May"
+    )
     assert "out of date now: Page 3 changed. Keep pages 1 and 2." in said  # nosec B101
     said = tools.whiteboard_tool(action="print")
     assert "page 3 of 3" in sent[-1] and "Page 3 (it starts with" in said  # nosec B101
@@ -255,7 +317,11 @@ def test_with_no_printer_the_print_window_is_asked_for(monkeypatch):
     monkeypatch.setattr(tools, "_printers", lambda: ([], ""))
     said = tools.whiteboard_tool(action="print")
     assert "print window" in said and "don't say it has printed" in said  # nosec B101
-    assert heard[-1] == {"type": "whiteboard-print", "chat": "", "pages": "all"}  # nosec B101
+    assert heard[-1] == {
+        "type": "whiteboard-print",
+        "chat": "",
+        "pages": "all",
+    }  # nosec B101
     assert boardprint.updates() is None  # nosec B101
 
 
@@ -269,10 +335,19 @@ def test_a_page_cut_falls_between_lines():
 
 def test_paper_keeps_every_line_on_a_sheet_after_changes():
     fill()
-    whiteboard.tool(action="diagram", kind="flowchart", near="g1", nodes=["Start", "Ship"],
-                    edges=[["Start", "Ship"]])
+    whiteboard.tool(
+        action="diagram",
+        kind="flowchart",
+        near="g1",
+        nodes=["Start", "Ship"],
+        edges=[["Start", "Ship"]],
+    )
     whiteboard.paper(True)
-    whiteboard.tool(action="change", id="Point 1.1", text="Point 1.1 " + "goes on and on " * 12)
+    whiteboard.tool(
+        action="change",
+        id="Point 1.1",
+        text="Point 1.1 " + "goes on and on " * 12,
+    )
     step = whiteboard.PAGE_H + whiteboard.PAGE_GAP
     for item in whiteboard._load()["items"]:
         x0, y0, x1, y1 = whiteboard.bounds([item])
@@ -289,6 +364,10 @@ def test_the_pdf_holds_every_stroke():
     fill()
     data = whiteboard.pdf()
     drawn = 0
-    for m in re.finditer(rb"/Length (\d+) /Filter /FlateDecode >>\nstream\n", data):
-        drawn += zlib.decompress(data[m.end():m.end() + int(m[1])]).count(b" RG ")
+    for m in re.finditer(
+        rb"/Length (\d+) /Filter /FlateDecode >>\nstream\n", data
+    ):
+        drawn += zlib.decompress(data[m.end():m.end() + int(m[1])]).count(
+            b" RG "
+        )
     assert drawn == sum(len(i["strokes"]) for i in whiteboard._load()["items"])  # nosec B101

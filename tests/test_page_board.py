@@ -1,3 +1,4 @@
+# ruff: noqa: E501 -- the page's own JavaScript, on lines as it has them
 """The whiteboard on the page: what is written and rubbed out, and how fast."""
 
 # pylint: disable=C0114,C0116
@@ -32,10 +33,18 @@ def part(page, name):
 def run(script):
     page = PAGE.read_text(encoding="utf-8")
     code = "const BOARD_PACE = 2.4;\n" + "".join(
-        part(page, name) for name in ("boardLength", "boardBounds", "boardTake", "boardWrite"))
+        part(page, name)
+        for name in ("boardLength", "boardBounds", "boardTake", "boardWrite")
+    )
     done = subprocess.run(  # nosec B603
-        [node, "-"], input=HEAD + code + script, capture_output=True, text=True,
-        encoding="utf-8", errors="replace", check=True)
+        [node, "-"],
+        input=HEAD + code + script,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=True,
+    )
     return json.loads(done.stdout)
 
 

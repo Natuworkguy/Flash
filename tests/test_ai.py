@@ -263,19 +263,22 @@ def test_run_update_already_on_the_newest_dev_commit(monkeypatch):
     ("0.0.1", True, 0, 0),
     (None, True, 1, 0),
 ])
-def test_cli_update_yes_does_not_prompt_or_force(monkeypatch, latest,
-                                                install_result, expected_code,
-                                                install_count):
+def test_cli_update_yes_does_not_prompt_or_force(
+    monkeypatch, latest, install_result, expected_code, install_count
+):
     import sys
+
     from flash import ai, theme, updater
 
     monkeypatch.setattr(theme, "ASSUME_YES", False)
     monkeypatch.setattr(sys, "argv", ["flash", "--update", "-y"])
     monkeypatch.setattr(updater, "fetch_latest_version", lambda: latest)
+
     def no_input():
         raise AssertionError("-y must not read stdin")
     monkeypatch.setattr("builtins.input", no_input)
     called = []
+
     def install(**kw):
         called.append(kw["branch"])
         return install_result, "fixture update"

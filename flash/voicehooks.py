@@ -321,5 +321,7 @@ def tell(event: str, conversation: str = "", **data: Any) -> None:
     if not _listeners(event):
         return
     payload = _payload(event, conversation, data)
-    _follow(event, payload["conversation"], {**data, "source": payload["source"]})
+    _follow(
+        event, payload["conversation"], {**data, "source": payload["source"]}
+    )
     _queue_payload(payload)

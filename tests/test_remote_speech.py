@@ -124,7 +124,8 @@ def test_private_link_pairs_with_certificate_and_revokes(monkeypatch):
                                json={"name": "model"}).status_code == 404
             assert client.post(url + remote_speech.SAY_PATH, headers=headers,
                                json={"text": "hello"}).status_code == 200
-        speechdirect._close()  # Like a restart: saved key, port and cert remain.
+        # Like a restart: saved key, port and cert remain.
+        speechdirect._close()
         speechdirect.resume()
         assert speechdirect.status()["url"] == url
         assert remote_speech.check(*paired) == {"stt": True, "tts": True}
@@ -136,7 +137,8 @@ def test_private_link_pairs_with_certificate_and_revokes(monkeypatch):
         speechdirect.stop()
 
 
-@pytest.mark.parametrize("address", ["8.8.8.8", "0.0.0.0", "224.0.0.1"])
+@pytest.mark.parametrize("address", ["8.8.8.8", "0.0.0.0",  # nosec B104
+                                     "224.0.0.1"])
 def test_private_link_never_binds_public_or_wildcard_addresses(address):
     from flash import speechdirect
     assert not speechdirect.private_ip(address)

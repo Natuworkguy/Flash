@@ -268,7 +268,9 @@ def _edit_fallback(action: str, *, trusted=False, **extra) -> None:
     if action == "add-fallback" and not trusted:
         raise ValueError("Confirm that you trust this speech server.")
     if _fallback_host() is not None:
-        fields = {**extra, "trusted": True} if action == "add-fallback" else extra
+        fields = (
+            {**extra, "trusted": True} if action == "add-fallback" else extra
+        )
         if _live_command(action, **fields) is not None:
             return
     # No live host, an older host, or one that exited after the status check.
@@ -277,7 +279,9 @@ def _edit_fallback(action: str, *, trusted=False, **extra) -> None:
 
 def _configure(action: str, mode: str) -> None:
     code = ""
-    if action in ("connect", "add-fallback") or not os.environ.get("FLASH_REMOTE_SPEECH_URL"):
+    if action in ("connect", "add-fallback") or not os.environ.get(
+        "FLASH_REMOTE_SPEECH_URL"
+    ):
         print("Get the connection code from the other Flash.")
         code = getpass.getpass("Paste connection code: ").strip()
         if not code:
@@ -330,7 +334,11 @@ def run(args) -> int:
                   (url if remote_speech.enabled("tts") else "off"))
         elif target == "fallbacks":
             found = _fallback_host()
-            routes = found["fallbacks"] if found is not None else remote_speech.fallbacks()
+            routes = (
+                found["fallbacks"]
+                if found is not None
+                else remote_speech.fallbacks()
+            )
             for i, route in enumerate(routes, 1):
                 modes = ", ".join(name for kind, name in
                                   (("stt", "Listening"), ("tts", "Speaking"))

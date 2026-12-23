@@ -618,7 +618,7 @@ def _parse_time(value: Any) -> float:
 
 def _key(*parts: Any) -> str:
     return hashlib.sha1("\x1f".join(str(p) for p in parts).encode(
-        "utf-8", "replace")).hexdigest()[:16]
+        "utf-8", "replace"), usedforsecurity=False).hexdigest()[:16]
 
 
 def _add_chat(found: Found, title: Any, messages: list[dict], key: str,

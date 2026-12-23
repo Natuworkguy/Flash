@@ -1,4 +1,5 @@
 # ruff: noqa: E501 -- embedded browser fixture
+
 """The user-facing remote speech settings, in a real browser."""
 
 import os

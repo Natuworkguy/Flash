@@ -122,7 +122,11 @@ def _wanted(query: str) -> tuple[str, str, set[str]]:
     bare = without_version(bare)
     title, by, artist = bare.casefold().rpartition(" by ")
     if by and title and artist:
-        return _title_words(without_version(title)), _title_words(artist), versions
+        return (
+            _title_words(without_version(title)),
+            _title_words(artist),
+            versions,
+        )
     return _title_words(bare), "", versions
 
 
@@ -136,10 +140,20 @@ def _pick(query: str, candidates) -> Optional[dict]:
         words = _title_words(title)
         if not _phrase(wanted, words):
             continue
-        if artist and not (_phrase(full, words) or any(
+        if artist and not (
+            _phrase(full, words)
+            or any(
                 _phrase(artist, _title_words(str(item.get(key) or "")))
-                for key in ("title", "artist", "creator", "uploader", "channel",
-                            "publisher"))):
+                for key in (
+                    "title",
+                    "artist",
+                    "creator",
+                    "uploader",
+                    "channel",
+                    "publisher",
+                )
+            )
+        ):
             continue
         remaining = f" {words} ".replace(f" {wanted} ", " ", 1)
         variants = {key for key, pattern in _VERSIONS.items()
@@ -169,8 +183,9 @@ def _search_once(query: str, original: str) -> Optional[dict]:
     ))
 
 
-def _search_ytdlp(query: str, original: str,
-                   songs: bool = False) -> Optional[dict]:
+def _search_ytdlp(
+    query: str, original: str, songs: bool = False
+) -> Optional[dict]:
     """YouTube's own search, through yt-dlp, when it is there; with SONGS,
     YouTube Music's search for songs, which finds a song by its title
     better than a search of every video."""

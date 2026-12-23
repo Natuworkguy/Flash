@@ -36,7 +36,7 @@ SITTING = 240.0                  # a pause this long (seconds) ends a sitting
 KEPT_MARK = b"/Creator (Flash whiteboard)"
 
 
-# --- Sheets ----------------------------------------------------------------------
+# --- Sheets ------------------------------------------------------------------
 
 
 def _drawn(board: dict) -> list[dict]:
@@ -82,7 +82,9 @@ def _between(boxes: list[tuple], top: float, end: float, tall: float) -> float:
 
     cut = end
     for _ in range(60):
-        across = [b for b in boxes if b[1] < cut < b[3] and b[3] - b[1] < tall * 0.45]
+        across = [
+            b for b in boxes if b[1] < cut < b[3] and b[3] - b[1] < tall * 0.45
+        ]
         if not across:
             return cut
         cut = min(b[1] for b in across) - 2
@@ -117,8 +119,13 @@ def _spans(layout: dict, box: tuple) -> list[list[int]]:
     slack = 0.0 if layout["paper"] else SLACK / layout["scale"]
     middle = (y0 + y1) / 2
     if layout["paper"]:
-        found = [n for n in range(max(0, int(y0 // STEP)), max(0, int(y1 // STEP)) + 1)
-                 if min(y1, n * STEP + wb.PAGE_H) >= max(y0, n * STEP)]
+        found = [
+            n
+            for n in range(
+                max(0, int(y0 // STEP)), max(0, int(y1 // STEP)) + 1
+            )
+            if min(y1, n * STEP + wb.PAGE_H) >= max(y0, n * STEP)
+        ]
         return [[0, n] for n in found]
     known = sorted(int(k) for k in layout["rows"])
     first, last = known[0], known[-1]
@@ -134,7 +141,10 @@ def _spans(layout: dict, box: tuple) -> list[list[int]]:
     wide = (wb.PAGE_W - 2 * SIDE) / layout["scale"]
     at = (x0 + x1) / 2 - layout["left"]
     cols = {int(at // wide)}
-    for n in range(int((x0 - layout["left"]) // wide), int((x1 - layout["left"]) // wide) + 1):
+    for n in range(
+        int((x0 - layout["left"]) // wide),
+        int((x1 - layout["left"]) // wide) + 1,
+    ):
         start = layout["left"] + n * wide
         if min(x1, start + wide) - max(x0, start) > slack:
             cols.add(n)
@@ -147,12 +157,16 @@ def _spread(board: dict, layout: dict) -> list[list[dict]]:
 
     where = [(i, _spans(layout, wb.bounds([i]))) for i in _drawn(board)]
     if layout["paper"]:
-        need = [[0, n] for n in range(wb.pages())] if board.get("paper") else []
+        need = (
+            [[0, n] for n in range(wb.pages())] if board.get("paper") else []
+        )
         need += [c for _, cells in where for c in cells]
     else:
         need = [c for _, cells in where for c in cells]
     known = {tuple(c) for c in layout["cells"]}
-    for cell in sorted({tuple(c) for c in need} - known, key=lambda c: (c[1], c[0])):
+    for cell in sorted(
+        {tuple(c) for c in need} - known, key=lambda c: (c[1], c[0])
+    ):
         layout["cells"].append(list(cell))
     if not layout["cells"]:
         layout["cells"].append([0, 0])
@@ -193,12 +207,21 @@ def _marks(layout: dict, cell: list, items: list[dict]) -> list[dict]:
     dx, dy, s = _place(layout, cell)
     out = []
     for item in items:
-        cut = not layout["paper"] and len(_spans(layout, wb.bounds([item]))) > 1
+        cut = (
+            not layout["paper"] and len(_spans(layout, wb.bounds([item]))) > 1
+        )
         for stroke in item["strokes"]:
             if stroke:
-                out.append({"rgb": _ink(item), "w": float(item.get("w", 1.5)) * s,
-                            "points": [((p[0] - dx) * s, (p[1] - dy) * s)
-                                       for p in stroke], "cut": cut})
+                out.append(
+                    {
+                        "rgb": _ink(item),
+                        "w": float(item.get("w", 1.5)) * s,
+                        "points": [
+                            ((p[0] - dx) * s, (p[1] - dy) * s) for p in stroke
+                        ],
+                        "cut": cut,
+                    }
+                )
     return out
 
 
@@ -231,10 +254,15 @@ def _pdf_page(marks: list[dict]) -> str:
 def _svg_page(marks: list[dict]) -> str:
     """One sheet as a drawing a web page can print."""
 
-    out = [f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {wb.PAGE_W:.0f} '
-           f'{wb.PAGE_H:.0f}" fill="none" stroke-linecap="round" stroke-linejoin="round">'
-           f'<clipPath id="sheet"><rect x="0" y="{EDGE - 8:.0f}" width="{wb.PAGE_W:.0f}" '
-           f'height="{wb.PAGE_H - 2 * EDGE + 16:.0f}"/></clipPath>']
+    out = [
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 '
+        f'{wb.PAGE_W:.0f} '
+        f'{wb.PAGE_H:.0f}" fill="none" stroke-linecap="round" '
+        f'stroke-linejoin="round">'
+        f'<clipPath id="sheet"><rect x="0" y="{EDGE - 8:.0f}" '
+        f'width="{wb.PAGE_W:.0f}" '
+        f'height="{wb.PAGE_H - 2 * EDGE + 16:.0f}"/></clipPath>'
+    ]
     for m in marks:
         r, g, b = (round(v * 255) for v in m["rgb"])
         points = " ".join(f"{x:.1f},{y:.1f}" for x, y in m["points"])
@@ -271,21 +299,33 @@ def one_page_pdf() -> bytes:
             r, g, b = _ink(item)
             for stroke in item["strokes"]:
                 if stroke:
-                    pts = [(p[0] - x0 + 40, h - (p[1] - y0 + 40)) for p in stroke]
-                    ops.append(f"{r:.2f} {g:.2f} {b:.2f} RG {float(item.get('w', 1.5)):.2f} w "
-                               f"{pts[0][0]:.1f} {pts[0][1]:.1f} m "
-                               + " ".join(f"{x:.1f} {y:.1f} l" for x, y in pts[1:]) + " S")
+                    pts = [
+                        (p[0] - x0 + 40, h - (p[1] - y0 + 40)) for p in stroke
+                    ]
+                    ops.append(
+                        f"{r:.2f} {g:.2f} {b:.2f} RG "
+                        f"{float(item.get('w', 1.5)):.2f} w "
+                        f"{pts[0][0]:.1f} {pts[0][1]:.1f} m "
+                        + " ".join(f"{x:.1f} {y:.1f} l" for x, y in pts[1:])
+                        + " S"
+                    )
         return wb.pdf_document(["\n".join(ops)], board.get("title") or "Notes",
                                size=(w, h), keep=True)
 
 
-# --- What is on a sheet, piece by piece -------------------------------------------
+# --- What is on a sheet, piece by piece --------------------------------------
 
 
 def _hash(items: list[dict]) -> int:
-    return zlib.crc32(json.dumps(
-        [[i["strokes"], i.get("color"), i.get("w"), i.get("a")] for i in items],
-        separators=(",", ":")).encode("utf-8"))
+    return zlib.crc32(
+        json.dumps(
+            [
+                [i["strokes"], i.get("color"), i.get("w"), i.get("a")]
+                for i in items
+            ],
+            separators=(",", ":"),
+        ).encode("utf-8")
+    )
 
 
 def _pieces(items: list[dict]) -> list[dict]:
@@ -343,16 +383,20 @@ def _said(piece: dict, cut: int = 60) -> str:
 
     if piece.get("t"):
         text = piece["t"]
-        return f"“{text if len(text) <= cut else text[:cut - 1].rstrip() + '…'}”"
+        return (
+            f"“{text if len(text) <= cut else text[: cut - 1].rstrip() + '…'}”"
+        )
     if piece.get("n"):
         return f"the {piece['n']}"
     if piece.get("you"):
         return "your drawing"
-    kind = {"pen": "drawing", "path": "line"}.get(piece.get("k", ""), piece.get("k") or "mark")
+    kind = {"pen": "drawing", "path": "line"}.get(
+        piece.get("k", ""), piece.get("k") or "mark"
+    )
     return f"the {kind}"
 
 
-# --- The printed copy, and what changed since ---------------------------------------
+# --- The printed copy, and what changed since --------------------------------
 
 
 def _record(board: dict) -> Optional[dict]:
@@ -397,8 +441,15 @@ def _compare(board: dict, kept: dict) -> dict:
     for n, now in enumerate(sheets):
         if n not in old:
             if now:
-                pages.append({"n": n + 1, "what": "new", "changes": [], "more": 0,
-                              "place": _goes(layout, n)})
+                pages.append(
+                    {
+                        "n": n + 1,
+                        "what": "new",
+                        "changes": [],
+                        "more": 0,
+                        "place": _goes(layout, n),
+                    }
+                )
             continue
         page = {"n": n + 1, "at": kept["pages"][str(n)]["at"], "place": ""}
         changes, check = _changes(n, old[n], now, match)
@@ -406,19 +457,34 @@ def _compare(board: dict, kept: dict) -> dict:
                         "changed" if changes else "same")
         if page["what"] == "gone":
             changes = []
-        page["changes"], page["more"] = changes[:SHOWN], max(0, len(changes) - SHOWN)
+        page["changes"], page["more"] = (
+            changes[:SHOWN],
+            max(0, len(changes) - SHOWN),
+        )
         if check:
             page["check"] = check
         pages.append(page)
     for page in pages:
-        shown = sheets[page["n"] - 1] if page["what"] != "gone" else old[page["n"] - 1]
-        words = [p for p in sorted(shown, key=lambda p: (p["b"][1], p["b"][0])) if p.get("t")]
+        shown = (
+            sheets[page["n"] - 1]
+            if page["what"] != "gone"
+            else old[page["n"] - 1]
+        )
+        words = [
+            p
+            for p in sorted(shown, key=lambda p: (p["b"][1], p["b"][0]))
+            if p.get("t")
+        ]
         page["starts"] = _said(words[0], 40) if words else ""
-    out = {"at": kept["at"], "known": kept.get("known", "print"), "pages": pages,
-           "count": len(sheets),
-           "print": [p["n"] for p in pages if p["what"] in ("changed", "new")],
-           "gone": [p["n"] for p in pages if p["what"] == "gone"],
-           "same": [p["n"] for p in pages if p["what"] == "same"]}
+    out = {
+        "at": kept["at"],
+        "known": kept.get("known", "print"),
+        "pages": pages,
+        "count": len(sheets),
+        "print": [p["n"] for p in pages if p["what"] in ("changed", "new")],
+        "gone": [p["n"] for p in pages if p["what"] == "gone"],
+        "same": [p["n"] for p in pages if p["what"] == "same"],
+    }
     out["say"] = _summary(out)
     return out
 
@@ -429,7 +495,9 @@ def _matched(old: dict[int, list[dict]], sheets: list[list[dict]]) -> dict:
     By id, then by the same words, then by the place it is in."""
 
     before = [(n, k, p) for n, ps in old.items() for k, p in enumerate(ps)]
-    after = [(n, k, p) for n, ps in enumerate(sheets) for k, p in enumerate(ps)]
+    after = [
+        (n, k, p) for n, ps in enumerate(sheets) for k, p in enumerate(ps)
+    ]
     now: dict = {}
     was: dict = {}
 
@@ -453,7 +521,10 @@ def _matched(old: dict[int, list[dict]], sheets: list[list[dict]]) -> dict:
     sweep(by_id, False)
     sweep(words, True)
     sweep(words, False)
-    sweep(lambda a, b: not a["id"] and bool(b["t"]) and _over(a["b"], b["b"]), True)
+    sweep(
+        lambda a, b: not a["id"] and bool(b["t"]) and _over(a["b"], b["b"]),
+        True,
+    )
     return {"now": now, "old": was}
 
 
@@ -520,27 +591,45 @@ def _changes(n: int, old: list[dict], now: list[dict], match: dict
         elif was is None:
             note(piece, f"Add {_said(piece)} {spot}.")
         elif where != n:
-            note(piece, f"Add {_said(piece)} {spot}: it was on page {where + 1}.")
+            note(
+                piece,
+                f"Add {_said(piece)} {spot}: it was on page {where + 1}.",
+            )
         elif was.get("q") == "maybe":
             check += 1
         elif was.get("q") == "changed":
-            note(piece, f"One line now reads {_said(piece)}, {spot}: fix the old one."
-                 if piece["t"] else f"Draw {_said(piece)} again.")
+            note(
+                piece,
+                f"One line now reads {_said(piece)}, {spot}: fix the old one."
+                if piece["t"]
+                else f"Draw {_said(piece)} again.",
+            )
         elif was["h"] == piece["h"] or _nudged(was, piece):
             pass
         elif not was["id"] and not was["t"]:
-            note(piece, f"The line {spot} now reads {_said(piece)}." if piece["t"]
-                 else f"Draw {_said(piece)} again.")
+            note(
+                piece,
+                f"The line {spot} now reads {_said(piece)}."
+                if piece["t"]
+                else f"Draw {_said(piece)} again.",
+            )
         elif was["t"] != piece["t"]:
             note(piece, f"Change {_said(was)} to {_said(piece)}." if was["t"]
                  else f"Write {_said(piece)} on {_said(was)}.")
         elif _still(was, piece):
             shifted.append((was, piece))
-        elif was["c"] != piece["c"] and _still({**was, "c": piece["c"]}, piece):
+        elif was["c"] != piece["c"] and _still(
+            {**was, "c": piece["c"]}, piece
+        ):
             note(piece, f"{_cap(_said(piece))} is {piece['c']} now.")
         else:
             note(piece, f"Draw {_said(piece)} again.")
-        if piece["t"] and not piece.get("art") and was is not None and where == n:
+        if (
+            piece["t"]
+            and not piece.get("art")
+            and was is not None
+            and where == n
+        ):
             anchor = _said(piece, 40)
     last = None
     for k in sorted(range(len(old)), key=lambda k: _reads(old[k])):
@@ -550,7 +639,10 @@ def _changes(n: int, old: list[dict], now: list[dict], match: dict
             last = None if piece["t"] else last
             continue
         if got is not None:
-            note(piece, f"Cross out {_said(piece)}: it is on page {got[0] + 1} now.")
+            note(
+                piece,
+                f"Cross out {_said(piece)}: it is on page {got[0] + 1} now.",
+            )
         elif piece["t"] and not piece.get("art"):
             if last is None:
                 last = {"do": "Cross out", "spot": "", "lines": []}
@@ -561,28 +653,51 @@ def _changes(n: int, old: list[dict], now: list[dict], match: dict
         else:
             above = [p for p in old if p["t"] and _reads(p) < _reads(piece)
                      and bool(p.get("art")) == bool(piece.get("art"))]
-            note(piece, "Cross out the line " + (
-                f"under {_said(max(above, key=_reads), 40)}." if above else "at the top."))
+            note(
+                piece,
+                "Cross out the line "
+                + (
+                    f"under {_said(max(above, key=_reads), 40)}."
+                    if above
+                    else "at the top."
+                ),
+            )
     for run in runs:
         lines, spot = run["lines"], f" {run['spot']}" if run["spot"] else ""
         top = lines[0]["b"][1]
         if len(lines) > 3:
-            said.append((top, f"{run['do']} {len(lines)} lines{spot}, from "
-                              f"{_said(lines[0], 40)} to {_said(lines[-1], 40)}."))
+            said.append(
+                (
+                    top,
+                    f"{run['do']} {len(lines)} lines{spot}, from "
+                    f"{_said(lines[0], 40)} to {_said(lines[-1], 40)}.",
+                )
+            )
         else:
-            said += [(p["b"][1], f"{run['do']} {_said(p)}{spot}.") for p in lines]
+            said += [
+                (p["b"][1], f"{run['do']} {_said(p)}{spot}.") for p in lines
+            ]
     for group, notes in drawn.items():
         every = [p for p in now if p.get("g") == group]
         what = _ART.get(notes[0][0]["art"], notes[0][0]["art"])
         top = min(p["b"][1] for p, _ in notes)
-        if every and len(notes) >= len(every) and all(w.startswith("Add") for _, w in notes):
+        if (
+            every
+            and len(notes) >= len(every)
+            and all(w.startswith("Add") for _, w in notes)
+        ):
             named = [p["t"] for p in every if p["t"]][:3]
             said.append((top, f"Add the {what}" + (
                 f" ({', '.join(named)})" if named else "") + "."))
         elif not every:
             said.append((top, f"Cross out the {what}."))
         elif len(notes) > 3:
-            said.append((top, f"The {what} was drawn again: take it from the new page."))
+            said.append(
+                (
+                    top,
+                    f"The {what} was drawn again: take it from the new page.",
+                )
+            )
         else:
             said += [(p["b"][1], w) for p, w in notes]
     # Pushed down or up together, in the same order, the sheet still reads
@@ -592,7 +707,9 @@ def _changes(n: int, old: list[dict], now: list[dict], match: dict
     for was, piece in shifted:
         if abs(piece["b"][0] - was["b"][0]) > 12 \
                 or before.index(was["id"]) != after.index(piece["id"]):
-            said.append((piece["b"][1], f"Move {_said(piece)} to its new place."))
+            said.append(
+                (piece["b"][1], f"Move {_said(piece)} to its new place.")
+            )
     said.sort(key=lambda s: s[0])
     return [w for _, w in said], check
 
@@ -638,7 +755,14 @@ def _summary(up: dict) -> str:
         parts.append(f"{numbers(up['gone'])} can go")
     if not parts:
         return "Your printed copy is up to date."
-    said = _cap(", ".join(parts[:-1]) + (" and " if len(parts) > 1 else "") + parts[-1]) + "."
+    said = (
+        _cap(
+            ", ".join(parts[:-1])
+            + (" and " if len(parts) > 1 else "")
+            + parts[-1]
+        )
+        + "."
+    )
     if up["same"]:
         said += f" Keep {numbers(up['same'])}."
     return said
@@ -648,7 +772,10 @@ def when(at: float) -> str:
     """AT as "today at 9:41 PM" or "Dec 22 at 9:41 PM"."""
 
     t, now = time.localtime(at), time.localtime()
-    clock = f"{t.tm_hour % 12 or 12}:{t.tm_min:02d} {'AM' if t.tm_hour < 12 else 'PM'}"
+    clock = (
+        f"{t.tm_hour % 12 or 12}:{t.tm_min:02d} "
+        f"{'AM' if t.tm_hour < 12 else 'PM'}"
+    )
     if t[:3] == now[:3]:
         return f"today at {clock}"
     year = f", {t.tm_year}" if t.tm_year != now.tm_year else ""
@@ -664,28 +791,45 @@ def to_do(up: Optional[dict] = None) -> str:
         return ""
     lines = []
     for page in up["pages"]:
-        starts = f" (it starts with {page['starts']})" if page["starts"] else ""
+        starts = (
+            f" (it starts with {page['starts']})" if page["starts"] else ""
+        )
         if page["what"] == "changed":
             more = f" And {page['more']} more." if page["more"] else ""
-            lines.append(f"Page {page['n']}{starts}: swap it for the new one, or fix it by "
-                         f"hand: {' '.join(page['changes'])}{more}")
+            lines.append(
+                f"Page {page['n']}{starts}: swap it for the new one, or fix "
+                f"it by "
+                f"hand: {' '.join(page['changes'])}{more}"
+            )
         elif page["what"] == "new":
             goes = page["place"]
-            lines.append(f"Page {page['n']}{starts}: new" + (f", it goes {goes}." if goes else "."))
+            lines.append(
+                f"Page {page['n']}{starts}: new"
+                + (f", it goes {goes}." if goes else ".")
+            )
         elif page["what"] == "gone":
-            lines.append(f"Page {page['n']}{starts}: throw it away, nothing on it is left.")
+            lines.append(
+                f"Page {page['n']}{starts}: throw it away, nothing on it is "
+                f"left."
+            )
         else:
             lines.append(f"Page {page['n']}: keep it.")
         if page.get("check"):
-            lines.append(f"  Page {page['n']} has {page['check']} shape(s) that may have been "
-                         "moved or drawn again since: compare them.")
+            lines.append(
+                f"  Page {page['n']} has {page['check']} shape(s) that may "
+                f"have been "
+                "moved or drawn again since: compare them."
+            )
     if up["known"] == "time":
-        lines.append("This board was printed before Flash kept track of prints, so anything "
-                     "erased since then can't be named.")
+        lines.append(
+            "This board was printed before Flash kept track of prints, so "
+            "anything "
+            "erased since then can't be named."
+        )
     return "\n".join(lines)
 
 
-# --- Printing -------------------------------------------------------------------------
+# --- Printing ----------------------------------------------------------------
 
 
 # Sheets made for a printer or a print window, until it says they printed:
@@ -697,25 +841,38 @@ def ask_window(found: Any = "") -> None:
     """Ask the screens showing this board to open the system's print
     window with the sheets FOUND ("" lets the board choose)."""
 
-    news = {"type": "whiteboard-print", "chat": wb.current(),
-            "pages": found if isinstance(found, str) else ",".join(str(n) for n in found)}
+    news = {
+        "type": "whiteboard-print",
+        "chat": wb.current(),
+        "pages": found
+        if isinstance(found, str)
+        else ",".join(str(n) for n in found),
+    }
     wb.tell(news)
 
 
 def _wanted(which: Any, count: int) -> list[int]:
     """"2, 4-5" as [2, 4, 5], each a sheet there is."""
 
-    text = ",".join(str(w) for w in which) if isinstance(which, (list, tuple)) else str(which)
+    text = (
+        ",".join(str(w) for w in which)
+        if isinstance(which, (list, tuple))
+        else str(which)
+    )
     found: list[int] = []
     for part in re.split(r"[\s,]+", text.strip()):
         m = re.fullmatch(r"(\d+)(?:-(\d+))?", part)
         if not m:
-            raise wb.BoardError(f"{text!r} are not pages: give changed, all, or numbers "
-                                "like 2,3.")
+            raise wb.BoardError(
+                f"{text!r} are not pages: give changed, all, or numbers "
+                "like 2,3."
+            )
         found += range(int(m[1]), min(int(m[2] or m[1]), count + 1) + 1)
     found = sorted(set(found))
     if not found or found[0] < 1 or found[-1] > count:
-        raise wb.BoardError(f"The board has {count} page{'s' if count != 1 else ''}.")
+        raise wb.BoardError(
+            f"The board has {count} page{'s' if count != 1 else ''}."
+        )
     return found
 
 
@@ -730,7 +887,9 @@ def sheets(which: Any = "") -> dict:
     with wb._lock:
         board = wb._load()
         if not _drawn(board):
-            raise wb.BoardError("The board is empty, so there is nothing to print.")
+            raise wb.BoardError(
+                "The board is empty, so there is nothing to print."
+            )
         which = "" if which in (None, [], ()) else which
         name = which.strip().lower() if isinstance(which, str) else which
         up = updates()
@@ -749,14 +908,18 @@ def sheets(which: Any = "") -> dict:
         else:
             wanted = _wanted(which, up["count"] if up else 10_000)
         kept = _record(board)
-        layout = copy.deepcopy(kept["layout"]) if up and kept else layout_of(board)
+        layout = (
+            copy.deepcopy(kept["layout"]) if up and kept else layout_of(board)
+        )
         spread = _spread(board, layout)
         count = len(spread)
         if not wanted:
             wanted = list(range(1, count + 1))
         elif wanted[-1] > count:
             wanted = _wanted(which, count)
-        replaced = [n for n in wanted if up and kept and str(n - 1) in kept["pages"]]
+        replaced = [
+            n for n in wanted if up and kept and str(n - 1) in kept["pages"]
+        ]
         day = time.localtime()
         date = f"{time.strftime('%b', day)} {day.tm_mday}"
         pages = []
@@ -764,28 +927,50 @@ def sheets(which: Any = "") -> dict:
             marks = _marks(layout, layout["cells"][n - 1], spread[n - 1])
             foot = f"{n} of {count}" if count > 1 or up else ""
             if up:
-                foot += f"  ·  {date}" + (f", instead of the old page {n}" if n in replaced else ", new")
+                foot += f"  ·  {date}" + (
+                    f", instead of the old page {n}"
+                    if n in replaced
+                    else ", new"
+                )
             pages.append(marks + (_foot(foot) if foot else []))
         now = time.time()
-        record = {"gen": int(board.get("gen") or 0), "at": now, "known": "print",
-                  "stamp": secrets.token_hex(4), "layout": layout,
-                  "pages": copy.deepcopy(kept["pages"]) if up and kept else {}}
+        record = {
+            "gen": int(board.get("gen") or 0),
+            "at": now,
+            "known": "print",
+            "stamp": secrets.token_hex(4),
+            "layout": layout,
+            "pages": copy.deepcopy(kept["pages"]) if up and kept else {},
+        }
         for n in wanted:
-            record["pages"][str(n - 1)] = {"at": now, "pieces": _pieces(spread[n - 1])}
+            record["pages"][str(n - 1)] = {
+                "at": now,
+                "pieces": _pieces(spread[n - 1]),
+            }
         if up and set(up["print"]) <= set(wanted):
             for n in up["gone"]:
                 record["pages"].pop(str(n - 1), None)
         token = secrets.token_hex(8)
         while len(_made) > 20:
             _made.pop(next(iter(_made)))
-        _made[token] = {"file": str(wb._file()), "record": record, "before": None}
+        _made[token] = {
+            "file": str(wb._file()),
+            "record": record,
+            "before": None,
+        }
         title = board.get("title") or "Notes"
-        return {"token": token, "name": f"{title}.pdf",
-                "pdf": wb.pdf_document([_pdf_page(p) for p in pages], title),
-                "svg": [_svg_page(p) for p in pages], "numbers": wanted,
-                "count": count, "again": replaced,
-                "after": _swap(wanted, replaced, up) if up else "",
-                "todo": to_do(up) if up else "", "say": up["say"] if up else ""}
+        return {
+            "token": token,
+            "name": f"{title}.pdf",
+            "pdf": wb.pdf_document([_pdf_page(p) for p in pages], title),
+            "svg": [_svg_page(p) for p in pages],
+            "numbers": wanted,
+            "count": count,
+            "again": replaced,
+            "after": _swap(wanted, replaced, up) if up else "",
+            "todo": to_do(up) if up else "",
+            "say": up["say"] if up else "",
+        }
 
 
 def _swap(wanted: list[int], replaced: list[int], up: dict) -> str:
@@ -799,7 +984,9 @@ def _swap(wanted: list[int], replaced: list[int], up: dict) -> str:
         parts.append(f"add {numbers(new)}")
     if up["gone"] and set(up["print"]) <= set(wanted):
         parts.append(f"throw away {numbers(up['gone'])}")
-    said = ", ".join(parts[:-1]) + (" and " if len(parts) > 1 else "") + parts[-1]
+    said = (
+        ", ".join(parts[:-1]) + (" and " if len(parts) > 1 else "") + parts[-1]
+    )
     keep = [n for n in up["same"] if n not in wanted]
     return _cap(said) + "." + (f" Keep {numbers(keep)}." if keep else "")
 
@@ -825,7 +1012,11 @@ def not_printed(token: str) -> bool:
 
     with wb._lock:
         made = _made.pop(str(token or ""), None)
-        if made is None or not made["before"] or made["file"] != str(wb._file()):
+        if (
+            made is None
+            or not made["before"]
+            or made["file"] != str(wb._file())
+        ):
             return False
         board = wb._load()
         if made["before"][0] is None:
@@ -844,17 +1035,22 @@ def forget() -> None:
         wb._save(remember=False)
 
 
-# --- Boards printed before this was kept ----------------------------------------------
+# --- Boards printed before this was kept -------------------------------------
 
 
 def _ask_when() -> str:
     spots = sittings()
     if not spots:
         return "Nothing is on the board."
-    listed = "; ".join(f"{when(s['at'])} ({s['marks']} marks, last {s['last']})"
-                       for s in spots[-6:])
-    return ("Ask the user when they printed it, then print again with printed_at set to "
-            f"that time. It was written in these sittings, each ending: {listed}.")
+    listed = "; ".join(
+        f"{when(s['at'])} ({s['marks']} marks, last {s['last']})"
+        for s in spots[-6:]
+    )
+    return (
+        "Ask the user when they printed it, then print again with printed_at "
+        "set to "
+        f"that time. It was written in these sittings, each ending: {listed}."
+    )
 
 
 def sittings() -> list[dict]:
@@ -868,9 +1064,20 @@ def sittings() -> list[dict]:
         for n, item in enumerate(items):
             if not out or item["at"] - out[-1]["at"] > SITTING:
                 out.append({})
-            out[-1].update({"at": item["at"], "marks": n + 1,
-                            "last": _said({"t": item.get("text") or "", "k": item.get("kind"),
-                                           "you": item.get("by") == "you"}, 40)})
+            out[-1].update(
+                {
+                    "at": item["at"],
+                    "marks": n + 1,
+                    "last": _said(
+                        {
+                            "t": item.get("text") or "",
+                            "k": item.get("kind"),
+                            "you": item.get("by") == "you",
+                        },
+                        40,
+                    ),
+                }
+            )
         return out
 
 
@@ -878,15 +1085,26 @@ def moment(text: Any) -> float:
     """When the user says they printed it, as a time: "2026-03-04 21:40",
     "Mar 4 9:40 PM", or just "9:40 PM" (the last one there was)."""
 
-    said = re.sub(r"\s+", " ", str(text or "").strip().replace("T", " ").replace(" at ", " "))
+    said = re.sub(
+        r"\s+",
+        " ",
+        str(text or "").strip().replace("T", " ").replace(" at ", " "),
+    )
     said = re.sub(r"(?i)(\d)\s*([ap])\.?m\.?$", r"\1 \2M", said).strip()
     now = time.localtime()
-    for day, dated in (("%Y-%m-%d ", ""), ("%b %d %Y ", ""), ("%b %d, %Y ", ""),
-                       ("%Y %b %d ", f"{now.tm_year} "), ("%Y %m/%d ", f"{now.tm_year} "),
-                       ("%Y-%m-%d ", time.strftime("%Y-%m-%d ", now))):
+    for day, dated in (
+        ("%Y-%m-%d ", ""),
+        ("%b %d %Y ", ""),
+        ("%b %d, %Y ", ""),
+        ("%Y %b %d ", f"{now.tm_year} "),
+        ("%Y %m/%d ", f"{now.tm_year} "),
+        ("%Y-%m-%d ", time.strftime("%Y-%m-%d ", now)),
+    ):
         for clock in ("%H:%M:%S", "%H:%M", "%I:%M %p", "%I %p"):
             try:
-                at = time.mktime(time.strptime(dated + said, day + clock)[:8] + (-1,))
+                at = time.mktime(
+                    time.strptime(dated + said, day + clock)[:8] + (-1,)
+                )
             except (ValueError, OverflowError):
                 continue
             if at > time.time() + 60 and dated:
@@ -894,7 +1112,9 @@ def moment(text: Any) -> float:
                 at = (at - 86400 if "-" in dated else time.mktime(
                     (back.tm_year - 1,) + tuple(back)[1:8] + (-1,)))
             return at
-    raise wb.BoardError(f"{text!r} is not a time: give it like 2026-03-04 21:40.")
+    raise wb.BoardError(
+        f"{text!r} is not a time: give it like 2026-03-04 21:40."
+    )
 
 
 def printed_at(at: float) -> dict:
@@ -908,15 +1128,20 @@ def printed_at(at: float) -> dict:
         at = float(at) + 1
         later = [i for i in items if float(i.get("at") or 0) > at]
         if len(later) == len(items):
-            raise wb.BoardError("Everything on the board was written after that. "
-                                + _ask_when())
+            raise wb.BoardError(
+                "Everything on the board was written after that. "
+                + _ask_when()
+            )
         order = lambda i: int(str(i["id"])[1:] or 0)  # noqa: E731
-        first_after = min((int(i.get("rev") or 0) for i in later), default=None)
+        first_after = min(
+            (int(i.get("rev") or 0) for i in later), default=None
+        )
         newest_before = max(order(i) for i in items if i not in later)
-        there: dict[str, str] = {}      # id -> how it stood: "", changed, maybe
+        there: dict[str, str] = {}  # id -> how it stood: "", changed, maybe
         for item in items:
             if item in later:
-                # New words in place: its number is from before, its time after.
+                # New words in place: its number is from before, its time
+                # after.
                 if order(item) < newest_before:
                     there[item["id"]] = "changed"
             elif not item.get("text") and first_after is not None \
@@ -944,8 +1169,14 @@ def printed_at(at: float) -> dict:
 
 def _keep_old(board: dict, layout: dict, pages: dict, at: float, known: str,
               quiet: bool = False) -> None:
-    board["print"] = {"gen": int(board.get("gen") or 0), "at": at, "known": known,
-                      "stamp": secrets.token_hex(4), "layout": layout, "pages": pages}
+    board["print"] = {
+        "gen": int(board.get("gen") or 0),
+        "at": at,
+        "known": known,
+        "stamp": secrets.token_hex(4),
+        "layout": layout,
+        "pages": pages,
+    }
     if not quiet:
         wb._save(remember=False)
 
@@ -963,7 +1194,10 @@ def find_copy() -> None:
         if key in _looked or board.get("print") or not _drawn(board):
             return
         _looked.add(key)
-        for folder in (Path.home() / "Documents" / "Flash", Path.home() / "Flash"):
+        for folder in (
+            Path.home() / "Documents" / "Flash",
+            Path.home() / "Flash",
+        ):
             path = folder / f"{wb.file_name()}.pdf"
             try:
                 data = path.read_bytes() if path.is_file() else b""
@@ -973,23 +1207,33 @@ def find_copy() -> None:
                 continue
 
 
-_OP = re.compile(r"([\d.]+) ([\d.]+) ([\d.]+) RG ([\d.]+) w (-?[\d.]+ -?[\d.]+ m[^S]*)S")
+_OP = re.compile(
+    r"([\d.]+) ([\d.]+) ([\d.]+) RG ([\d.]+) w (-?[\d.]+ -?[\d.]+ m[^S]*)S"
+)
 
 
 def _pdf_strokes(data: bytes) -> list[list[tuple]]:
     """Each page of a PDF Flash made from a board: its strokes as (rgb
     text, pen, points), y down from the page's top. [] when it is not one."""
 
-    if b"/Producer (Flash)" not in data or KEPT_MARK in data or len(data) > 60_000_000:
+    if (
+        b"/Producer (Flash)" not in data
+        or KEPT_MARK in data
+        or len(data) > 60_000_000
+    ):
         return []
     pages = []
-    for m in re.finditer(rb"/Length (\d+) /Filter /FlateDecode >>\nstream\n", data):
+    for m in re.finditer(
+        rb"/Length (\d+) /Filter /FlateDecode >>\nstream\n", data
+    ):
         raw = zlib.decompressobj().decompress(
             data[m.end():m.end() + int(m[1])], 80_000_000).decode("latin-1")
         page = []
         for op in _OP.finditer(raw):
             nums = [float(v) for v in re.findall(r"-?\d+(?:\.\d+)?", op[5])]
-            points = [(x, wb.PAGE_H - y) for x, y in zip(nums[::2], nums[1::2])]
+            points = [
+                (x, wb.PAGE_H - y) for x, y in zip(nums[::2], nums[1::2])
+            ]
             page.append((" ".join(op.group(1, 2, 3)), float(op[4]), points))
         pages.append(page)
     return pages
@@ -1030,7 +1274,10 @@ def read_copy(data: bytes, at: float, quiet: bool = False) -> bool:
         for n, page in enumerate(pages):
             lost.append(_Strokes(0.45 / scale))
             for k, (tag, _, points) in enumerate(page):
-                stroke = [[p[0] / scale + left, p[1] / scale + tops[n]] for p in points]
+                stroke = [
+                    [p[0] / scale + left, p[1] / scale + tops[n]]
+                    for p in points
+                ]
                 hit = there.find(tag, stroke)
                 if hit is None:
                     lost[n].add(k, tag, stroke)
@@ -1041,31 +1288,57 @@ def read_copy(data: bytes, at: float, quiet: bool = False) -> bool:
         paper = scale == 1.0 and left == 0.0 and all(
             abs(t - n * STEP) < 0.5 for n, t in enumerate(tops))
         if paper:
-            layout: dict = {"paper": True, "left": 0.0, "scale": 1.0, "rows": {},
-                            "cells": [[0, n] for n in range(len(pages))]}
+            layout: dict = {
+                "paper": True,
+                "left": 0.0,
+                "scale": 1.0,
+                "rows": {},
+                "cells": [[0, n] for n in range(len(pages))],
+            }
         else:
             tall = (wb.PAGE_H - 2 * EDGE) / scale
-            layout = {"paper": False, "left": left + SIDE / scale, "scale": scale,
-                      "rows": {str(n): [t + EDGE / scale, t + EDGE / scale + tall]
-                               for n, t in enumerate(tops)},
-                      "cells": [[0, n] for n in range(len(pages))]}
-        whole = {i["id"] for i in _drawn(board)
-                 if all((i["id"], k) in found for k, st in enumerate(i["strokes"]) if st)}
+            layout = {
+                "paper": False,
+                "left": left + SIDE / scale,
+                "scale": scale,
+                "rows": {
+                    str(n): [t + EDGE / scale, t + EDGE / scale + tall]
+                    for n, t in enumerate(tops)
+                },
+                "cells": [[0, n] for n in range(len(pages))],
+            }
+        whole = {
+            i["id"]
+            for i in _drawn(board)
+            if all(
+                (i["id"], k) in found
+                for k, st in enumerate(i["strokes"])
+                if st
+            )
+        }
         art: dict[str, list[dict]] = {}
         for item in _drawn(board):
             if item.get("art"):
                 art.setdefault(item.get("group", ""), []).append(item)
-        areas = [(group, items[0]["art"], wb.bounds(items)) for group, items in art.items()]
+        areas = [
+            (group, items[0]["art"], wb.bounds(items))
+            for group, items in art.items()
+        ]
         count, kept = len(pages), {}
         by_id = {i["id"]: i for i in _drawn(board)}
         every, moved = _pieces(_drawn(board)), set()
-        for n, sheet in enumerate(_spread({**board, "paper": False}, layout)[:count]):
+        for n, sheet in enumerate(
+            _spread({**board, "paper": False}, layout)[:count]
+        ):
             pieces = [p for p in _pieces(sheet) if set(p["all"]) <= whole]
             gone = lost[n]
             for piece in every:
                 # The same strokes a little higher or lower: only pushed along.
-                by = None if set(piece["all"]) <= whole or piece["id"] in moved else \
-                    gone.pushed(piece, by_id)
+                by = (
+                    None
+                    if set(piece["all"]) <= whole or piece["id"] in moved
+                    else gone.pushed(piece, by_id)
+                )
                 if by is not None:
                     moved.add(piece["id"])
                     box = piece["b"]
@@ -1074,11 +1347,21 @@ def read_copy(data: bytes, at: float, quiet: bool = False) -> bool:
             for box in _lines([[min(p[0] for p in s), min(p[1] for p in s),
                                 max(p[0] for p in s), max(p[1] for p in s)]
                                for _, s in gone.held.values()]):
-                piece = {"id": "", "k": "text", "t": "", "b": box, "h": 0, "c": "ink",
-                         "all": []}
+                piece = {
+                    "id": "",
+                    "k": "text",
+                    "t": "",
+                    "b": box,
+                    "h": 0,
+                    "c": "ink",
+                    "all": [],
+                }
                 x, y = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
                 for group, what, area in areas:
-                    if area[0] - 9 < x < area[2] + 9 and area[1] - 9 < y < area[3] + 9:
+                    if (
+                        area[0] - 9 < x < area[2] + 9
+                        and area[1] - 9 < y < area[3] + 9
+                    ):
                         piece["g"], piece["art"] = group, what
                 pieces.append(piece)
             kept[str(n)] = {"at": at, "pieces": pieces}
@@ -1118,10 +1401,15 @@ class _Strokes:
 
     def _same(self, a: list, b: list, dx: float, dy: float) -> bool:
         every = max(1, len(a) // 6)
-        return all(abs(p[0] + dx - q[0]) < self.slack and abs(p[1] + dy - q[1]) < self.slack
-                   for p, q in zip(a[::every], b[::every]))
+        return all(
+            abs(p[0] + dx - q[0]) < self.slack
+            and abs(p[1] + dy - q[1]) < self.slack
+            for p, q in zip(a[::every], b[::every])
+        )
 
-    def pushed(self, piece: dict, by_id: dict) -> Optional[tuple[float, float]]:
+    def pushed(
+        self, piece: dict, by_id: dict
+    ) -> Optional[tuple[float, float]]:
         """How far off the whole of PIECE is here, taken out if it is;
         None when it is not. What was pushed along with others comes
         first, as a change pushes everything under it the same way."""
@@ -1162,7 +1450,10 @@ def _lines(boxes: list[list]) -> list[list]:
     out: list[list] = []
     for box in sorted(boxes, key=lambda b: b[0]):
         for line in out:
-            if min(line[3], box[3]) >= max(line[1], box[1]) - 1 and box[0] < line[2] + 30:
+            if (
+                min(line[3], box[3]) >= max(line[1], box[1]) - 1
+                and box[0] < line[2] + 30
+            ):
                 line[:] = [min(line[0], box[0]), min(line[1], box[1]),
                            max(line[2], box[2]), max(line[3], box[3])]
                 break
@@ -1191,7 +1482,9 @@ def _fit(pages: list[list[tuple]], marks: dict) -> Optional[tuple]:
     return None
 
 
-def _fit_at(pages: list[list[tuple]], marks: dict, rough: float) -> Optional[tuple]:
+def _fit_at(
+    pages: list[list[tuple]], marks: dict, rough: float
+) -> Optional[tuple]:
     """_fit with the board shrunk by about ROUGH: every stroke votes for
     where its page lies, and the votes that agree give it finely."""
 
@@ -1204,10 +1497,21 @@ def _fit_at(pages: list[list[tuple]], marks: dict, rough: float) -> Optional[tup
         for tag, _, points in tell:
             for _, _, stroke, _ in marks.get((tag, len(points)), []):
                 p, q = points[0], stroke[0]
-                if abs((stroke[-1][0] - q[0]) * rough - (points[-1][0] - p[0])) > 0.8 \
-                        or abs((stroke[-1][1] - q[1]) * rough - (points[-1][1] - p[1])) > 0.8:
+                if (
+                    abs(
+                        (stroke[-1][0] - q[0]) * rough - (points[-1][0] - p[0])
+                    )
+                    > 0.8
+                    or abs(
+                        (stroke[-1][1] - q[1]) * rough - (points[-1][1] - p[1])
+                    )
+                    > 0.8
+                ):
                     continue
-                at = (round((q[0] - p[0] / rough) / 8), round((q[1] - p[1] / rough) / 8))
+                at = (
+                    round((q[0] - p[0] / rough) / 8),
+                    round((q[1] - p[1] / rough) / 8),
+                )
                 votes.setdefault(at, []).append((p, q))
         best = max(votes, key=lambda k: len(votes[k]), default=None)
         if best is None:
@@ -1230,12 +1534,17 @@ def _fit_at(pages: list[list[tuple]], marks: dict, rough: float) -> Optional[tup
             third = max(1, len(order) // 3)
             for a, b in zip(order[:third], order[-third:]):
                 if b[1][axis] - a[1][axis] > 150:
-                    slopes.append((b[0][axis] - a[0][axis]) / (b[1][axis] - a[1][axis]))
+                    slopes.append(
+                        (b[0][axis] - a[0][axis]) / (b[1][axis] - a[1][axis])
+                    )
         scale = middle(slopes) if slopes else rough
     left = middle([q[0] - p[0] / scale for p, q in most])
     if scale == 1.0 and abs(left) < 0.3:
         left = 0.0
-    tops = [middle([q[1] - p[1] / scale for p, q in got]) if got else None for got in agreed]
+    tops = [
+        middle([q[1] - p[1] / scale for p, q in got]) if got else None
+        for got in agreed
+    ]
     # Its sheets were cut at even heights: the surest one places the rest.
     known = max(range(len(agreed)), key=lambda n: len(agreed[n]))
     first = tops[known] or 0.0

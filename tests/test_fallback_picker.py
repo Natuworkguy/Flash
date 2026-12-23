@@ -1,4 +1,5 @@
 # ruff: noqa: E501 -- embedded browser fixture and assertions
+
 """Exercise the shared rich fallback chooser used by chat and Spark forms."""
 
 import os

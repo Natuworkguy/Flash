@@ -27,15 +27,22 @@ def _helper_runs(monkeypatch, code):
 
 
 def test_a_crashing_helper_is_an_error_not_a_crash(on_mac, monkeypatch):
-    _helper_runs(monkeypatch, "import os, signal; os.kill(os.getpid(), signal.SIGSEGV)")
+    _helper_runs(
+        monkeypatch, "import os, signal; os.kill(os.getpid(), signal.SIGSEGV)"
+    )
     with pytest.raises(headphones.HeadphoneError, match="Flash kept running"):
         headphones.status()
 
 
 def test_the_helpers_answer_and_its_errors_come_back(on_mac, monkeypatch):
-    _helper_runs(monkeypatch, 'print(\'{"connected": false, "available": true}\')')
+    _helper_runs(
+        monkeypatch, 'print(\'{"connected": false, "available": true}\')'
+    )
     assert headphones.status() == {"connected": False, "available": True}
-    _helper_runs(monkeypatch, 'print(\'{"error": "Connect supported headphones and try again."}\')')
+    _helper_runs(
+        monkeypatch,
+        'print(\'{"error": "Connect supported headphones and try again."}\')',
+    )
     with pytest.raises(headphones.HeadphoneError, match="Connect supported"):
         headphones.status(1)
 
@@ -49,7 +56,10 @@ def test_a_bad_mode_is_refused_before_any_helper(on_mac, monkeypatch):
 def test_the_helper_itself_answers_in_json(monkeypatch, capsys):
     monkeypatch.setattr(headphones, "_device", lambda: None)
     headphones.main([])
-    assert capsys.readouterr().out.strip() == '{"connected": false, "available": true}'
+    assert (
+        capsys.readouterr().out.strip()
+        == '{"connected": false, "available": true}'
+    )
     headphones.main(["2"])
     assert "Connect supported" in capsys.readouterr().out
 
@@ -61,16 +71,25 @@ def test_away_from_a_mac_nothing_runs():
 
 
 def test_after_a_crash_it_waits_for_check_again(on_mac, monkeypatch):
-    _helper_runs(monkeypatch, "import os, signal; os.kill(os.getpid(), signal.SIGABRT)")
+    _helper_runs(
+        monkeypatch, "import os, signal; os.kill(os.getpid(), signal.SIGABRT)"
+    )
     with pytest.raises(headphones.HeadphoneError, match="stopped trying"):
         headphones.status()
     assert headphones.crashed()
     # Drawing Settings again runs nothing: no second crash, no popup.
     _helper_runs(monkeypatch, "raise SystemExit('should not run')")
-    with pytest.raises(headphones.HeadphoneError, match="crashed on this Mac before"):
+    with pytest.raises(
+        headphones.HeadphoneError, match="crashed on this Mac before"
+    ):
         headphones.status()
-    _helper_runs(monkeypatch, 'print(\'{"connected": false, "available": true}\')')
-    assert headphones.status(again=True) == {"connected": False, "available": True}
+    _helper_runs(
+        monkeypatch, 'print(\'{"connected": false, "available": true}\')'
+    )
+    assert headphones.status(again=True) == {
+        "connected": False,
+        "available": True,
+    }
     assert not headphones.crashed()
     # A fresh answer is kept a little while, so Settings doesn't ask again.
     _helper_runs(monkeypatch, "raise SystemExit('should not run')")
@@ -82,7 +101,9 @@ def test_bluetooth_is_left_alone_without_macos_allowing_it(monkeypatch):
     monkeypatch.setattr(headphones.sys, "platform", "darwin")
     monkeypatch.setattr(headphones, "_connected_addresses", lambda: {"test"})
     monkeypatch.setattr(headphones, "_bluetooth_allowed", lambda: False)
-    with pytest.raises(headphones.HeadphoneError, match="Privacy & Security > Bluetooth"):
+    with pytest.raises(
+        headphones.HeadphoneError, match="Privacy & Security > Bluetooth"
+    ):
         headphones._device()
 
 
@@ -96,9 +117,26 @@ def test_with_no_headphones_connected_bluetooth_is_never_touched(monkeypatch):
 
 @pytest.mark.parametrize("vendor", ["0x05A7", "0x009E"])
 def test_system_information_finds_a_supported_pair(monkeypatch, vendor):
-    said = {"SPBluetoothDataType": [{"device_connected": [
-        {"Mouse": {"device_vendorID": "0x004C", "device_productID": "0x0269"}},
-        {"QC Ultra": {"device_vendorID": vendor, "device_productID": "0x4082"}}]}]}
+    said = {
+        "SPBluetoothDataType": [
+            {
+                "device_connected": [
+                    {
+                        "Mouse": {
+                            "device_vendorID": "0x004C",
+                            "device_productID": "0x0269",
+                        }
+                    },
+                    {
+                        "QC Ultra": {
+                            "device_vendorID": vendor,
+                            "device_productID": "0x4082",
+                        }
+                    },
+                ]
+            }
+        ]
+    }
 
     class Done:
         stdout = __import__("json").dumps(said)
@@ -122,8 +160,15 @@ def test_system_connected_address_overrides_stale_iobluetooth(monkeypatch):
     monkeypatch.setattr(headphones, "_connected_addresses",
                         lambda: {"bc-87-fa-25-4c-cd"})
     monkeypatch.setattr(headphones, "_bluetooth_allowed", lambda: True)
-    monkeypatch.setitem(sys.modules, "IOBluetooth", SimpleNamespace(
-        IOBluetoothDevice=SimpleNamespace(pairedDevices=lambda: [device, device])))
+    monkeypatch.setitem(
+        sys.modules,
+        "IOBluetooth",
+        SimpleNamespace(
+            IOBluetoothDevice=SimpleNamespace(
+                pairedDevices=lambda: [device, device]
+            )
+        ),
+    )
     assert headphones._device() is device
 
 
@@ -154,7 +199,9 @@ class FakeBose:
             self.discovering = None
             self.events.append("SDP finished")
 
-    def openRFCOMMChannelSync_withChannelID_delegate_(self, unused, port, delegate):
+    def openRFCOMMChannelSync_withChannelID_delegate_(
+        self, unused, port, delegate
+    ):
         self.events.append(port)
         outcome = next(self.outcomes)
         if callable(outcome):
@@ -175,7 +222,9 @@ def test_qc_ultra_waits_for_sdp_and_can_use_its_alternate_port(monkeypatch):
 
 
 @pytest.mark.parametrize("product, port", [(0x4082, 2), (0x4075, 8)])
-def test_other_models_retry_only_their_documented_port(monkeypatch, product, port):
+def test_other_models_retry_only_their_documented_port(
+    monkeypatch, product, port
+):
     from types import SimpleNamespace
 
     channel = object()
@@ -193,12 +242,16 @@ def test_permanent_rejection_does_not_try_another_port(monkeypatch):
     device = FakeBose(0x4066, [(0xE00002E2, None)])  # kIOReturnNotPermitted
     monkeypatch.setattr(headphones.time, "monotonic", lambda: device.clock)
     with pytest.raises(headphones.HeadphoneError, match="Check again"):
-        headphones._open_control(device, lambda: SimpleNamespace(sdp_status=None), device.tick)
+        headphones._open_control(
+            device, lambda: SimpleNamespace(sdp_status=None), device.tick
+        )
     assert device.events == ["starting SDP", "SDP finished", 2]
 
 
 @pytest.mark.parametrize("speaks_bmap", [True, False])
-def test_alternate_endpoint_is_validated_before_mode_change(monkeypatch, speaks_bmap):
+def test_alternate_endpoint_is_validated_before_mode_change(
+    monkeypatch, speaks_bmap
+):
     from queue import Queue
     from types import SimpleNamespace
 
@@ -211,7 +264,11 @@ def test_alternate_endpoint_is_validated_before_mode_change(monkeypatch, speaks_
             function, operation = data[1:3]
             requests.append((function, operation))
             if function == 3 and operation == 1:
-                response = bytes((31, 3, 3, 1, 1)) if speaks_bmap else bytes((7, 3, 3, 1, 1))
+                response = (
+                    bytes((31, 3, 3, 1, 1))
+                    if speaks_bmap
+                    else bytes((7, 3, 3, 1, 1))
+                )
             elif function == 3 and operation == 5:
                 response = bytes((31, 3, 6, 0))
             else:
@@ -219,7 +276,9 @@ def test_alternate_endpoint_is_validated_before_mode_change(monkeypatch, speaks_
             delegate.data.put(response)
             return 0
 
-        return 0, SimpleNamespace(writeSync_length_=write, closeChannel=lambda: closed.append(True))
+        return 0, SimpleNamespace(
+            writeSync_length_=write, closeChannel=lambda: closed.append(True)
+        )
 
     device = FakeBose(0x4066, [(-536870212, None), accepted])
     monkeypatch.setattr(headphones.time, "monotonic", lambda: device.clock)
@@ -228,10 +287,22 @@ def test_alternate_endpoint_is_validated_before_mode_change(monkeypatch, speaks_
         _C_PTR=b"^", _C_ID=b"@", _C_OUT=b"o", _C_USHT=b"S"))
     date = SimpleNamespace(dateWithTimeIntervalSinceNow_=lambda _: None)
     loop = SimpleNamespace(runMode_beforeDate_=lambda *a: device.tick())
-    monkeypatch.setitem(sys.modules, "Foundation", SimpleNamespace(
-        NSDate=date, NSDefaultRunLoopMode=None, NSRunLoop=SimpleNamespace(currentRunLoop=lambda: loop)))
-    delegate_cls = SimpleNamespace(alloc=lambda: SimpleNamespace(
-        init=lambda: SimpleNamespace(sdp_status=None, data=Queue(), closed=False)))
+    monkeypatch.setitem(
+        sys.modules,
+        "Foundation",
+        SimpleNamespace(
+            NSDate=date,
+            NSDefaultRunLoopMode=None,
+            NSRunLoop=SimpleNamespace(currentRunLoop=lambda: loop),
+        ),
+    )
+    delegate_cls = SimpleNamespace(
+        alloc=lambda: SimpleNamespace(
+            init=lambda: SimpleNamespace(
+                sdp_status=None, data=Queue(), closed=False
+            )
+        )
+    )
     monkeypatch.setattr(headphones, "_delegate_class", lambda: delegate_cls)
     monkeypatch.setattr(headphones, "_device", lambda: device)
     if speaks_bmap:
@@ -246,7 +317,9 @@ def test_alternate_endpoint_is_validated_before_mode_change(monkeypatch, speaks_
 
 
 @pytest.mark.parametrize("missing_slot", [False, True])
-def test_bulk_mode_burst_and_fragmented_frames_finish_without_idle_wait(monkeypatch, missing_slot):
+def test_bulk_mode_burst_and_fragmented_frames_finish_without_idle_wait(
+    monkeypatch, missing_slot
+):
     from queue import Queue
     from types import SimpleNamespace
 
@@ -292,7 +365,9 @@ def test_bulk_mode_burst_and_fragmented_frames_finish_without_idle_wait(monkeypa
     got = headphones._exchange(device)
     assert got["current"] == 3
     assert got["modes"][-1] == {"id": 3, "name": "Work"}
-    assert requests == ([(31, 1, 5), (31, 6, 1)] if missing_slot else [(31, 1, 5)])
+    assert requests == (
+        [(31, 1, 5), (31, 6, 1)] if missing_slot else [(31, 1, 5)]
+    )
     assert device.clock < (2.8 if missing_slot else 1.7)  # no fixed idle drain
     assert closed == [True]
 
@@ -300,7 +375,9 @@ def test_bulk_mode_burst_and_fragmented_frames_finish_without_idle_wait(monkeypa
 def test_advanced_control_uses_same_crash_isolation(on_mac, monkeypatch):
     _helper_runs(monkeypatch, 'print(\'{"eq": []}\')')
     assert headphones.control("details", again=True) == {"eq": []}
-    _helper_runs(monkeypatch, "import os, signal; os.kill(os.getpid(), signal.SIGSEGV)")
+    _helper_runs(
+        monkeypatch, "import os, signal; os.kill(os.getpid(), signal.SIGSEGV)"
+    )
     with pytest.raises(headphones.HeadphoneError, match="Flash kept running"):
         headphones.control("eq", [0, 0, 0])
     assert headphones.crashed()
@@ -308,13 +385,18 @@ def test_advanced_control_uses_same_crash_isolation(on_mac, monkeypatch):
         headphones.control("details")
 
 
-def test_live_cache_uses_confirmed_snapshot_and_clears_when_disconnected(on_mac, monkeypatch):
+def test_live_cache_uses_confirmed_snapshot_and_clears_when_disconnected(
+    on_mac, monkeypatch
+):
     from flash import headphone_live
     headphones._details_kept.clear()
     basic = {"connected": True, "current": 1, "modes": []}
     details = {"battery": {"Headphones": 55}}
-    monkeypatch.setattr(headphone_live, "snapshot",
-                        lambda env: {"state": "live", "basic": basic, "details": details})
+    monkeypatch.setattr(
+        headphone_live,
+        "snapshot",
+        lambda env: {"state": "live", "basic": basic, "details": details},
+    )
     headphones.live()
     assert headphones.status() == basic
     assert headphones.control("details") == details
@@ -325,7 +407,9 @@ def test_live_cache_uses_confirmed_snapshot_and_clears_when_disconnected(on_mac,
     assert not headphones._details_kept
 
 
-def test_invalid_nonobject_helper_answer_is_not_treated_as_device(on_mac, monkeypatch):
+def test_invalid_nonobject_helper_answer_is_not_treated_as_device(
+    on_mac, monkeypatch
+):
     _helper_runs(monkeypatch, 'print("[]")')
     with pytest.raises(headphones.HeadphoneError, match="invalid response"):
         headphones.status()
@@ -337,6 +421,7 @@ def test_mode_change_rejects_empty_custom_slots(monkeypatch, configured):
     from types import SimpleNamespace
 
     requests = []
+
     def accepted(delegate):
         def write(packet, length):
             requests.append(tuple(packet[:3]))
@@ -359,22 +444,56 @@ def test_mode_change_rejects_empty_custom_slots(monkeypatch, configured):
             elif (fn, op) == (3, 1):
                 delegate.data.put(bytes((31, 3, 3, 1, 3)))
             return 0
-        return 0, SimpleNamespace(writeSync_length_=write, closeChannel=lambda: None)
+
+        return 0, SimpleNamespace(
+            writeSync_length_=write, closeChannel=lambda: None
+        )
 
     device = FakeBose(0x4066, [accepted])
     monkeypatch.setattr(headphones.time, "monotonic", lambda: device.clock)
-    monkeypatch.setitem(sys.modules, "objc", SimpleNamespace(
-        registerMetaDataForSelector=lambda *a: None, _C_PTR=b"^", _C_ID=b"@", _C_OUT=b"o", _C_USHT=b"S"))
-    monkeypatch.setitem(sys.modules, "Foundation", SimpleNamespace(
-        NSDate=SimpleNamespace(dateWithTimeIntervalSinceNow_=lambda _: None),
-        NSDefaultRunLoopMode=None, NSRunLoop=SimpleNamespace(currentRunLoop=lambda:
-            SimpleNamespace(runMode_beforeDate_=lambda *a: device.tick()))))
-    monkeypatch.setattr(headphones, "_delegate_class", lambda: SimpleNamespace(
-        alloc=lambda: SimpleNamespace(init=lambda: SimpleNamespace(sdp_status=None, data=Queue(), closed=False))))
+    monkeypatch.setitem(
+        sys.modules,
+        "objc",
+        SimpleNamespace(
+            registerMetaDataForSelector=lambda *a: None,
+            _C_PTR=b"^",
+            _C_ID=b"@",
+            _C_OUT=b"o",
+            _C_USHT=b"S",
+        ),
+    )
+    monkeypatch.setitem(
+        sys.modules,
+        "Foundation",
+        SimpleNamespace(
+            NSDate=SimpleNamespace(
+                dateWithTimeIntervalSinceNow_=lambda _: None
+            ),
+            NSDefaultRunLoopMode=None,
+            NSRunLoop=SimpleNamespace(
+                currentRunLoop=lambda: SimpleNamespace(
+                    runMode_beforeDate_=lambda *a: device.tick()
+                )
+            ),
+        ),
+    )
+    monkeypatch.setattr(
+        headphones,
+        "_delegate_class",
+        lambda: SimpleNamespace(
+            alloc=lambda: SimpleNamespace(
+                init=lambda: SimpleNamespace(
+                    sdp_status=None, data=Queue(), closed=False
+                )
+            )
+        ),
+    )
     if configured:
         assert headphones._exchange(device, 3)["current"] == 3
         assert requests.count((31, 3, 5)) == 1
     else:
-        with pytest.raises(headphones.HeadphoneError, match="no longer available"):
+        with pytest.raises(
+            headphones.HeadphoneError, match="no longer available"
+        ):
             headphones._exchange(device, 3)
         assert (31, 3, 5) not in requests

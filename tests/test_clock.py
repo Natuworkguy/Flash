@@ -1,6 +1,7 @@
 """Timers and alarms: lengths and times read as people say them, timers that
 pause and ring, alarms that come round on their days, snoozing and stopping."""
 
+import json
 from datetime import datetime
 
 import pytest
@@ -138,15 +139,15 @@ def test_the_mac_app_ringing_needs_its_process(home, monkeypatch):
 
     monkeypatch.setattr(sys, "platform", "darwin")
     assert clock.mac_app_rings() is False
-    (home / "clock-mac.json").write_text('{"pid": %d, "allowed": true}'
-                                         % os.getpid())
+    (home / "clock-mac.json").write_text(json.dumps(
+        {"pid": os.getpid(), "allowed": True}))
     assert clock.mac_app_rings() is True
-    (home / "clock-mac.json").write_text('{"pid": %d, "allowed": false}'
-                                         % os.getpid())
+    (home / "clock-mac.json").write_text(json.dumps(
+        {"pid": os.getpid(), "allowed": False}))
     assert clock.mac_app_rings() is False
     (home / "clock-mac.json").write_text('{"pid": 999999999, "allowed": true}')
     assert clock.mac_app_rings() is False
     monkeypatch.setattr(sys, "platform", "linux")
-    (home / "clock-mac.json").write_text('{"pid": %d, "allowed": true}'
-                                         % os.getpid())
+    (home / "clock-mac.json").write_text(json.dumps(
+        {"pid": os.getpid(), "allowed": True}))
     assert clock.mac_app_rings() is False

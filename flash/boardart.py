@@ -25,7 +25,7 @@ SMALL = 10.5        # Tick numbers, legends and labels on lines.
 INKS = ("clay", "blue", "green", "red", "gray")
 
 
-# --- Pieces in local space -------------------------------------------------------
+# --- Pieces in local space ---------------------------------------------------
 
 
 class Art:
@@ -36,8 +36,15 @@ class Art:
     def __init__(self) -> None:
         self.pieces: list[dict] = []
 
-    def add(self, kind: str, strokes: list, color: str = "ink", pen: float = 1.6,
-            text: str = "", **meta: Any) -> int:
+    def add(
+        self,
+        kind: str,
+        strokes: list,
+        color: str = "ink",
+        pen: float = 1.6,
+        text: str = "",
+        **meta: Any,
+    ) -> int:
         self.pieces.append({"kind": kind, "strokes": strokes, "color": color,
                             "pen": pen, "text": text, "meta": meta})
         return len(self.pieces) - 1
@@ -59,7 +66,10 @@ class Art:
 
 def _seed(*parts: Any) -> int:
     # Not hash(): that differs from run to run, and a drawing must not.
-    return zlib.crc32("\x1f".join(str(p) for p in parts).encode("utf-8")) % 1_000_003
+    return (
+        zlib.crc32("\x1f".join(str(p) for p in parts).encode("utf-8"))
+        % 1_000_003
+    )
 
 
 def _line(points: list, seed: int, shake: float = 1.0) -> list:
@@ -73,14 +83,22 @@ def _head(a: list, b: list, seed: int, size: float = 11.0) -> list[list]:
     out = []
     for side in (-1, 1):
         t = ang + math.pi + side * 0.45
-        out.append(_line([b, [b[0] + size * math.cos(t), b[1] + size * math.sin(t)]],
-                         seed + side, 0.4))
+        out.append(
+            _line(
+                [b, [b[0] + size * math.cos(t), b[1] + size * math.sin(t)]],
+                seed + side,
+                0.4,
+            )
+        )
     return out
 
 
 def _rect(x: float, y: float, w: float, h: float, seed: int) -> list:
-    return _line([[x, y], [x + w, y], [x + w, y + h], [x, y + h], [x, y + 1.5]],
-                 seed, 0.9)
+    return _line(
+        [[x, y], [x + w, y], [x + w, y + h], [x, y + h], [x, y + 1.5]],
+        seed,
+        0.9,
+    )
 
 
 def _round_rect(x: float, y: float, w: float, h: float, seed: int) -> list:
@@ -97,21 +115,30 @@ def _round_rect(x: float, y: float, w: float, h: float, seed: int) -> list:
 
 def _diamond(x: float, y: float, w: float, h: float, seed: int) -> list:
     cx, cy = x + w / 2, y + h / 2
-    return _line([[cx, y], [x + w, cy], [cx, y + h], [x, cy], [cx, y + 0.8]], seed, 0.8)
+    return _line(
+        [[cx, y], [x + w, cy], [cx, y + h], [x, cy], [cx, y + 0.8]], seed, 0.8
+    )
 
 
 def _oval(x: float, y: float, w: float, h: float, seed: int) -> list:
     return wb._ellipse(x + w / 2, y + h / 2, w / 2, h / 2, seed)
 
 
-SHAPES = {"box": _rect, "round": _round_rect, "diamond": _diamond, "circle": _oval}
+SHAPES = {
+    "box": _rect,
+    "round": _round_rect,
+    "diamond": _diamond,
+    "circle": _oval,
+}
 
 
 def _wrap(text: str, size: float, room: float) -> list[str]:
-    return [ln for ln in handwriting.wrap(text, size, room) if ln.strip()] or [""]
+    return [ln for ln in handwriting.wrap(text, size, room) if ln.strip()] or [
+        ""
+    ]
 
 
-# --- Free space -------------------------------------------------------------------
+# --- Free space --------------------------------------------------------------
 
 
 def _boxes(skip: set = frozenset()) -> list[tuple]:
@@ -153,16 +180,32 @@ def overlaps(skip: set = frozenset()) -> list[tuple[str, str]]:
             ax0, ay0, ax1, ay1 = boxes[a["id"]]
             bx0, by0, bx1, by1 = boxes[b["id"]]
             if b.get("text"):
-                cross = ax0 < bx1 - 2 and bx0 < ax1 - 2 and ay0 < by1 - 2 and by0 < ay1 - 2
-            elif b.get("kind") in ("box", "circle", "diamond", "round") and not b.get("link"):
+                cross = (
+                    ax0 < bx1 - 2
+                    and bx0 < ax1 - 2
+                    and ay0 < by1 - 2
+                    and by0 < ay1 - 2
+                )
+            elif b.get("kind") in (
+                "box",
+                "circle",
+                "diamond",
+                "round",
+            ) and not b.get("link"):
                 # A shape crosses words when its outline runs through them:
                 # words wholly inside or outside it are fine.
-                inside = ax0 >= bx0 and ax1 <= bx1 and ay0 >= by0 and ay1 <= by1
-                cross = not inside and _crosses(b, (ax0 + 2, ay0 + 2, ax1 - 2, ay1 - 2))
+                inside = (
+                    ax0 >= bx0 and ax1 <= bx1 and ay0 >= by0 and ay1 <= by1
+                )
+                cross = not inside and _crosses(
+                    b, (ax0 + 2, ay0 + 2, ax1 - 2, ay1 - 2)
+                )
             else:
                 cross = _crosses(b, (ax0 + 2, ay0 + 2, ax1 - 2, ay1 - 2))
             if cross:
-                pair = tuple(sorted((a["id"], b["id"]), key=lambda s: int(s[1:])))
+                pair = tuple(
+                    sorted((a["id"], b["id"]), key=lambda s: int(s[1:]))
+                )
                 if pair not in out:
                     out.append(pair)
     return out
@@ -249,16 +292,24 @@ def place(art: Art, near: Any = None, by: str = "flash", what: str = "drawing",
     made: list[dict] = []
     ids: dict[int, str] = {}
     for n, pc in enumerate(art.pieces):
-        strokes = [[[round(x + (p[0] - x0) * s, 1), round(y + (p[1] - y0) * s, 1)]
-                    for p in st] for st in pc["strokes"]]
+        strokes = [
+            [
+                [round(x + (p[0] - x0) * s, 1), round(y + (p[1] - y0) * s, 1)]
+                for p in st
+            ]
+            for st in pc["strokes"]
+        ]
         item = wb._add(pc["kind"], strokes, by=by, text=pc["text"],
                        color=pc["color"], pen=pc["pen"])
         ids[n] = item["id"]
         meta = pc["meta"]
         if "base" in meta:
             bx, by_, size = meta["base"]
-            item["base"] = [round(x + (bx - x0) * s, 1), round(y + (by_ - y0) * s, 1),
-                            round(size * s, 2)]
+            item["base"] = [
+                round(x + (bx - x0) * s, 1),
+                round(y + (by_ - y0) * s, 1),
+                round(size * s, 2),
+            ]
         for k in ("shape", "head", "words", "name"):
             if k in meta:
                 item[k] = meta[k]
@@ -287,19 +338,27 @@ def place(art: Art, near: Any = None, by: str = "flash", what: str = "drawing",
     return group, made
 
 
-# --- Diagrams ----------------------------------------------------------------------
+# --- Diagrams ----------------------------------------------------------------
 
 
 def _node_list(nodes: Any) -> list[dict]:
     out = []
     for raw in nodes or []:
         if isinstance(raw, dict):
-            text = str(raw.get("text") or raw.get("label") or raw.get("id") or "").strip()
+            text = str(
+                raw.get("text") or raw.get("label") or raw.get("id") or ""
+            ).strip()
             key = str(raw.get("id") or text).strip()
-            out.append({"key": key, "text": text, "shape": str(raw.get("shape") or ""),
-                        "color": str(raw.get("color") or ""),
-                        "when": str(raw.get("when") or raw.get("date") or ""),
-                        "parent": str(raw.get("parent") or "")})
+            out.append(
+                {
+                    "key": key,
+                    "text": text,
+                    "shape": str(raw.get("shape") or ""),
+                    "color": str(raw.get("color") or ""),
+                    "when": str(raw.get("when") or raw.get("date") or ""),
+                    "parent": str(raw.get("parent") or ""),
+                }
+            )
         elif str(raw).strip():
             out.append({"key": str(raw).strip(), "text": str(raw).strip(),
                         "shape": "", "color": "", "when": "", "parent": ""})
@@ -320,15 +379,25 @@ def _edge_list(edges: Any, nodes: list[dict]) -> list[dict]:
         low = str(name or "").strip().lower()
         hit = keys.get(low) or texts.get(low)
         if hit is None:
-            hit = {"key": str(name).strip(), "text": str(name).strip(), "shape": "",
-                   "color": "", "when": "", "parent": ""}
+            hit = {
+                "key": str(name).strip(),
+                "text": str(name).strip(),
+                "shape": "",
+                "color": "",
+                "when": "",
+                "parent": "",
+            }
             nodes.append(hit)
             keys[low] = hit
         return hit
 
     for raw in edges or []:
         if isinstance(raw, dict):
-            a, b, label = raw.get("from"), raw.get("to"), raw.get("label") or ""
+            a, b, label = (
+                raw.get("from"),
+                raw.get("to"),
+                raw.get("label") or "",
+            )
         elif isinstance(raw, (list, tuple)) and len(raw) >= 2:
             a, b = raw[0], raw[1]
             label = raw[2] if len(raw) > 2 else ""
@@ -398,7 +467,11 @@ def _layered(nodes: list[dict], edges: list[dict], down: bool,
         for lv in sorted(rows):
             pos = {}
             for k, n in enumerate(rows[lv]):
-                ps = [p.get("mid", 0.0) for p in parents[id(n)] if p["level"] < lv]
+                ps = [
+                    p.get("mid", 0.0)
+                    for p in parents[id(n)]
+                    if p["level"] < lv
+                ]
                 pos[id(n)] = sum(ps) / len(ps) if ps else k * 1000.0
             if lv:
                 rows[lv].sort(key=lambda n: pos[id(n)])
@@ -493,7 +566,9 @@ def _seg_hits(a: list, b: list, box: tuple) -> bool:
     return False
 
 
-def _route(a: dict, b: dict, others: list[tuple], down: bool) -> list[list[float]]:
+def _route(
+    a: dict, b: dict, others: list[tuple], down: bool
+) -> list[list[float]]:
     """A path from box A's edge to box B's that keeps off the OTHERS."""
 
     ab, bb = _box_of(a), _box_of(b)
@@ -505,15 +580,32 @@ def _route(a: dict, b: dict, others: list[tuple], down: bool) -> list[list[float
         return straight
     if down:
         mid = bb[1] - 22
-        bends = [[ac[0], ab[3] + 5], [ac[0], mid], [bc[0], mid], [bc[0], bb[1] - 5]]
+        bends = [
+            [ac[0], ab[3] + 5],
+            [ac[0], mid],
+            [bc[0], mid],
+            [bc[0], bb[1] - 5],
+        ]
     else:
         mid = bb[0] - 26
-        bends = [[ab[2] + 5, ac[1]], [mid, ac[1]], [mid, bc[1]], [bb[0] - 5, bc[1]]]
-    if not any(_seg_hits(p, q, o) for p, q in zip(bends, bends[1:]) for o in grown):
+        bends = [
+            [ab[2] + 5, ac[1]],
+            [mid, ac[1]],
+            [mid, bc[1]],
+            [bb[0] - 5, bc[1]],
+        ]
+    if not any(
+        _seg_hits(p, q, o) for p, q in zip(bends, bends[1:]) for o in grown
+    ):
         return bends
     # Round the outside of the whole drawing.
     edge = max(o[2] for o in others + [ab, bb]) + 24
-    return [[ab[2] + 5, ac[1]], [edge, ac[1]], [edge, bc[1]], [bb[2] + 5, bc[1]]]
+    return [
+        [ab[2] + 5, ac[1]],
+        [edge, ac[1]],
+        [edge, bc[1]],
+        [bb[2] + 5, bc[1]],
+    ]
 
 
 def diagram(kind: str = "flowchart", nodes: Any = None, edges: Any = None,
@@ -523,8 +615,15 @@ def diagram(kind: str = "flowchart", nodes: Any = None, edges: Any = None,
     from NODES and EDGES (no coordinates), in free space."""
 
     kind = str(kind or "flowchart").strip().lower().replace(" ", "")
-    kind = {"flow": "flowchart", "mindmap": "mind", "map": "mind", "graph": "boxes",
-            "concept": "boxes", "org": "tree", "hierarchy": "tree"}.get(kind, kind)
+    kind = {
+        "flow": "flowchart",
+        "mindmap": "mind",
+        "map": "mind",
+        "graph": "boxes",
+        "concept": "boxes",
+        "org": "tree",
+        "hierarchy": "tree",
+    }.get(kind, kind)
     if kind not in ("flowchart", "mind", "tree", "timeline", "boxes"):
         raise wb.BoardError(f"No diagram {kind!r}: flowchart, mind, tree, "
                             "timeline or boxes.")
@@ -541,7 +640,9 @@ def diagram(kind: str = "flowchart", nodes: Any = None, edges: Any = None,
         else:
             for n in items:
                 if not n["shape"]:
-                    n["shape"] = "round" if kind in ("mind", "boxes") else "box"
+                    n["shape"] = (
+                        "round" if kind in ("mind", "boxes") else "box"
+                    )
                     if kind == "mind" and n is items[0]:
                         n["shape"] = "circle"
                 _size(n, NODE_TEXT, NODE_WRAP)
@@ -549,8 +650,14 @@ def diagram(kind: str = "flowchart", nodes: Any = None, edges: Any = None,
                 _mind(items, links)
                 down = False
             else:
-                down = (direction or ("right" if kind == "boxes" and len(items) <= 4
-                                      else "down")).lower() not in ("right", "across")
+                down = (
+                    direction
+                    or (
+                        "right"
+                        if kind == "boxes" and len(items) <= 4
+                        else "down"
+                    )
+                ).lower() not in ("right", "across")
                 _layered(items, links, down, tree=(kind == "tree"))
             for k, n in enumerate(items):
                 color = n["color"] if n["color"] in wb.COLORS else (
@@ -562,25 +669,40 @@ def diagram(kind: str = "flowchart", nodes: Any = None, edges: Any = None,
                 top = n["y"] + n["h"] / 2 - lh * len(n["lines"]) / 2
                 for j, ln in enumerate(n["lines"]):
                     lw = handwriting.width(ln, NODE_TEXT)
-                    art.words(ln, n["x"] + (n["w"] - lw) / 2,
-                              top + j * lh + NODE_TEXT * 1.18, NODE_TEXT,
-                              color if color != "ink" else "ink", in_=n["piece"])
+                    art.words(
+                        ln,
+                        n["x"] + (n["w"] - lw) / 2,
+                        top + j * lh + NODE_TEXT * 1.18,
+                        NODE_TEXT,
+                        color if color != "ink" else "ink",
+                        in_=n["piece"],
+                    )
             boxes = [_box_of(n) for n in items]
             arrows = kind != "mind"
             for k, e in enumerate(links):
                 a, b = e["a"], e["b"]
-                others = [_box_of(n) for n in items if n is not a and n is not b]
+                others = [
+                    _box_of(n) for n in items if n is not a and n is not b
+                ]
                 path = _route(a, b, others, down)
                 strokes = [_line(path, _seed("edge", k), 0.8)]
                 if arrows:
                     strokes += _head(path[-2], path[-1], _seed("head", k))
-                piece = art.add("arrow" if arrows else "line", strokes, "gray", 1.5,
-                                link_=(a["piece"], b["piece"]), head=arrows)
+                piece = art.add(
+                    "arrow" if arrows else "line",
+                    strokes,
+                    "gray",
+                    1.5,
+                    link_=(a["piece"], b["piece"]),
+                    head=arrows,
+                )
                 if e["label"]:
                     _edge_label(art, e["label"], path, boxes, piece)
         if title:
             x0, y0, x1, _ = art.bounds()
-            art.words(title, x0, y0 - 18, wb.SIZES["heading"], "clay", kind="heading")
+            art.words(
+                title, x0, y0 - 18, wb.SIZES["heading"], "clay", kind="heading"
+            )
         group, made = place(art, near, by, kind)
         wb._save()
         nodes_said = ", ".join(f"{i['words']!r} {i['id']}" for i in made
@@ -616,15 +738,31 @@ def _edge_label(art: Art, text: str, path: list, boxes: list, on: int) -> None:
 
 def _timeline(art: Art, items: list[dict]) -> None:
     size = NODE_TEXT
-    width = max(150.0, *(min(220.0, handwriting.width(n["text"], size) * 0.6 + 40)
-                         for n in items))
+    width = max(
+        150.0,
+        *(
+            min(220.0, handwriting.width(n["text"], size) * 0.6 + 40)
+            for n in items
+        ),
+    )
     y = 40.0
     end = width * len(items)
-    art.add("arrow", [_line([[0, y], [end + 20, y]], _seed("axis"), 0.6)]
-            + _head([end, y], [end + 20, y], _seed("axis-head")), "ink", 1.7, head=True)
+    art.add(
+        "arrow",
+        [_line([[0, y], [end + 20, y]], _seed("axis"), 0.6)]
+        + _head([end, y], [end + 20, y], _seed("axis-head")),
+        "ink",
+        1.7,
+        head=True,
+    )
     for k, n in enumerate(items):
         x = width * k + width / 2
-        art.add("line", [_line([[x, y - 7], [x, y + 7]], _seed("tick", k), 0.3)], "ink", 1.6)
+        art.add(
+            "line",
+            [_line([[x, y - 7], [x, y + 7]], _seed("tick", k), 0.3)],
+            "ink",
+            1.6,
+        )
         if n["when"]:
             ww = handwriting.width(n["when"], SMALL + 1)
             art.words(n["when"], x - ww / 2, y - 14, SMALL + 1, "clay")
@@ -633,7 +771,7 @@ def _timeline(art: Art, items: list[dict]) -> None:
             art.words(ln, x - lw / 2, y + 30 + j * size * 1.5, size)
 
 
-# --- Graphs --------------------------------------------------------------------------
+# --- Graphs ------------------------------------------------------------------
 
 
 def _nice(lo: float, hi: float, count: int = 5) -> list[float]:
@@ -659,9 +797,27 @@ def _num(v: float) -> str:
     return f"{v:g}"
 
 
-_FUNCS = {name: getattr(math, name) for name in (
-    "sin", "cos", "tan", "asin", "acos", "atan", "sinh", "cosh", "tanh", "sqrt",
-    "log", "log10", "log2", "exp", "floor", "ceil")}
+_FUNCS = {
+    name: getattr(math, name)
+    for name in (
+        "sin",
+        "cos",
+        "tan",
+        "asin",
+        "acos",
+        "atan",
+        "sinh",
+        "cosh",
+        "tanh",
+        "sqrt",
+        "log",
+        "log10",
+        "log2",
+        "exp",
+        "floor",
+        "ceil",
+    )
+}
 _FUNCS.update({"abs": abs, "ln": math.log, "pi": math.pi, "e": math.e})
 
 
@@ -673,22 +829,47 @@ def _formula(text: str):
     if "=" in src:
         src = src.split("=", 1)[1]
     tree = ast.parse(src, mode="eval")
-    ok = (ast.Expression, ast.BinOp, ast.UnaryOp, ast.Constant, ast.Name, ast.Load,
-          ast.Call, ast.Add, ast.Sub, ast.Mult, ast.Div, ast.Pow, ast.Mod,
-          ast.USub, ast.UAdd, ast.FloorDiv)
+    ok = (
+        ast.Expression,
+        ast.BinOp,
+        ast.UnaryOp,
+        ast.Constant,
+        ast.Name,
+        ast.Load,
+        ast.Call,
+        ast.Add,
+        ast.Sub,
+        ast.Mult,
+        ast.Div,
+        ast.Pow,
+        ast.Mod,
+        ast.USub,
+        ast.UAdd,
+        ast.FloorDiv,
+    )
     for node in ast.walk(tree):
         if not isinstance(node, ok):
-            raise wb.BoardError(f"Can't plot {text!r}: use x, numbers, + - * / ^ "
-                                "and functions like sin, sqrt, log.")
-        if isinstance(node, ast.Name) and node.id != "x" and node.id not in _FUNCS:
-            raise wb.BoardError(f"Can't plot {text!r}: {node.id!r} isn't x or a "
-                                "known function.")
+            raise wb.BoardError(
+                f"Can't plot {text!r}: use x, numbers, + - * / ^ "
+                "and functions like sin, sqrt, log."
+            )
+        if (
+            isinstance(node, ast.Name)
+            and node.id != "x"
+            and node.id not in _FUNCS
+        ):
+            raise wb.BoardError(
+                f"Can't plot {text!r}: {node.id!r} isn't x or a "
+                "known function."
+            )
         if isinstance(node, ast.Call) and not isinstance(node.func, ast.Name):
             raise wb.BoardError(f"Can't plot {text!r}.")
     code = compile(tree, "<formula>", "eval")
 
     def fn(x: float) -> float:
-        return float(eval(code, {"__builtins__": {}}, {**_FUNCS, "x": x}))  # noqa: S307
+        # Only the nodes and names checked above are in CODE.
+        return float(eval(  # nosec B307
+            code, {"__builtins__": {}}, {**_FUNCS, "x": x}))
 
     return fn
 
@@ -701,11 +882,21 @@ def _series(series: Any, values: Any) -> list[dict]:
             out.append({"name": str(raw.get("name") or ""), "values": vals,
                         "color": str(raw.get("color") or "")})
         elif isinstance(raw, (list, tuple)):
-            out.append({"name": "", "values": [float(v) for v in raw if _is_num(v)],
-                        "color": ""})
+            out.append(
+                {
+                    "name": "",
+                    "values": [float(v) for v in raw if _is_num(v)],
+                    "color": "",
+                }
+            )
     if values and not out:
-        out.append({"name": "", "values": [float(v) for v in values if _is_num(v)],
-                    "color": ""})
+        out.append(
+            {
+                "name": "",
+                "values": [float(v) for v in values if _is_num(v)],
+                "color": "",
+            }
+        )
     for k, s in enumerate(out):
         if s["color"] not in wb.COLORS:
             s["color"] = INKS[k % len(INKS)]
@@ -720,18 +911,35 @@ def _is_num(v: Any) -> bool:
         return False
 
 
-def graph(kind: str = "line", labels: Any = None, series: Any = None,
-          values: Any = None, fn: Any = None, x_min: Any = None, x_max: Any = None,
-          title: str = "", x_label: str = "", y_label: str = "",
-          near: Any = None, by: str = "flash") -> str:
+def graph(
+    kind: str = "line",
+    labels: Any = None,
+    series: Any = None,
+    values: Any = None,
+    fn: Any = None,
+    x_min: Any = None,
+    x_max: Any = None,
+    title: str = "",
+    x_label: str = "",
+    y_label: str = "",
+    near: Any = None,
+    by: str = "flash",
+) -> str:
     """A line, bar or pie chart, a scatter, or a plotted function, with
     axes, ticks and labels, in free space."""
 
     kind = str(kind or "line").strip().lower()
-    kind = {"plot": "function", "fn": "function", "bars": "bar", "column": "bar",
-            "donut": "pie"}.get(kind, kind)
+    kind = {
+        "plot": "function",
+        "fn": "function",
+        "bars": "bar",
+        "column": "bar",
+        "donut": "pie",
+    }.get(kind, kind)
     if kind not in ("line", "bar", "pie", "scatter", "function"):
-        raise wb.BoardError(f"No graph {kind!r}: line, bar, pie, scatter or function.")
+        raise wb.BoardError(
+            f"No graph {kind!r}: line, bar, pie, scatter or function."
+        )
     labels = [str(v) for v in (labels or [])]
     with wb._lock:
         board = wb._load()
@@ -739,8 +947,14 @@ def graph(kind: str = "line", labels: Any = None, series: Any = None,
         art = Art()
         top = 0.0
         if title:
-            art.words(title, 0, wb.SIZES["heading"], wb.SIZES["heading"], "clay",
-                      kind="heading")
+            art.words(
+                title,
+                0,
+                wb.SIZES["heading"],
+                wb.SIZES["heading"],
+                "clay",
+                kind="heading",
+            )
             top = wb.SIZES["heading"] + 18
         if kind == "pie":
             data = _series(series, values)
@@ -750,7 +964,9 @@ def graph(kind: str = "line", labels: Any = None, series: Any = None,
         elif kind == "function":
             fns = [fn] if isinstance(fn, str) else list(fn or [])
             if not fns:
-                raise wb.BoardError("Say the function to plot, like 'x^2 - 2'.")
+                raise wb.BoardError(
+                    "Say the function to plot, like 'x^2 - 2'."
+                )
             lo = float(x_min) if _is_num(x_min) else -10.0
             hi = float(x_max) if _is_num(x_max) else 10.0
             if hi <= lo:
@@ -773,25 +989,63 @@ def graph(kind: str = "line", labels: Any = None, series: Any = None,
 PLOT_W, PLOT_H = 420.0, 230.0
 
 
-def _axes(art: Art, x0: float, y0: float, ys: list[float], xs: Optional[list] = None,
-          x_label: str = "", y_label: str = "", zero_y: Optional[float] = None) -> None:
+def _axes(
+    art: Art,
+    x0: float,
+    y0: float,
+    ys: list[float],
+    xs: Optional[list] = None,
+    x_label: str = "",
+    y_label: str = "",
+    zero_y: Optional[float] = None,
+) -> None:
     lo, hi = ys[0], ys[-1]
     to_y = lambda v: y0 + PLOT_H - (v - lo) / (hi - lo) * PLOT_H  # noqa: E731
-    base = to_y(zero_y) if zero_y is not None and lo <= zero_y <= hi else y0 + PLOT_H
-    art.add("arrow", [_line([[x0, y0 + PLOT_H + 4], [x0, y0 - 14]], _seed("y"), 0.5)]
-            + _head([x0, y0], [x0, y0 - 14], _seed("yh"), 8), "ink", 1.6, head=True)
-    art.add("arrow", [_line([[x0 - 4, base], [x0 + PLOT_W + 14, base]], _seed("x"), 0.5)]
-            + _head([x0 + PLOT_W, base], [x0 + PLOT_W + 14, base], _seed("xh"), 8),
-            "ink", 1.6, head=True)
+    base = (
+        to_y(zero_y)
+        if zero_y is not None and lo <= zero_y <= hi
+        else y0 + PLOT_H
+    )
+    art.add(
+        "arrow",
+        [_line([[x0, y0 + PLOT_H + 4], [x0, y0 - 14]], _seed("y"), 0.5)]
+        + _head([x0, y0], [x0, y0 - 14], _seed("yh"), 8),
+        "ink",
+        1.6,
+        head=True,
+    )
+    art.add(
+        "arrow",
+        [_line([[x0 - 4, base], [x0 + PLOT_W + 14, base]], _seed("x"), 0.5)]
+        + _head([x0 + PLOT_W, base], [x0 + PLOT_W + 14, base], _seed("xh"), 8),
+        "ink",
+        1.6,
+        head=True,
+    )
     for v in ys:
         y = to_y(v)
-        art.add("line", [_line([[x0 - 5, y], [x0, y]], _seed("t", v), 0.2)], "ink", 1.2)
+        art.add(
+            "line",
+            [_line([[x0 - 5, y], [x0, y]], _seed("t", v), 0.2)],
+            "ink",
+            1.2,
+        )
         t = _num(v)
-        art.words(t, x0 - 9 - handwriting.width(t, SMALL), y + SMALL / 2, SMALL, "gray")
+        art.words(
+            t,
+            x0 - 9 - handwriting.width(t, SMALL),
+            y + SMALL / 2,
+            SMALL,
+            "gray",
+        )
     if xs:
         for x, t in xs:
-            art.add("line", [_line([[x, base], [x, base + 5]], _seed("u", x), 0.2)],
-                    "ink", 1.2)
+            art.add(
+                "line",
+                [_line([[x, base], [x, base + 5]], _seed("u", x), 0.2)],
+                "ink",
+                1.2,
+            )
             t = str(t)
             lines = _wrap(t, SMALL, 80)
             for j, ln in enumerate(lines[:2]):
@@ -804,14 +1058,23 @@ def _axes(art: Art, x0: float, y0: float, ys: list[float], xs: Optional[list] = 
         art.words(y_label, x0 + 8, y0 - 6, SMALL + 1)
 
 
-def _chart(art: Art, kind: str, data: list[dict], labels: list[str], top: float,
-           x_label: str, y_label: str) -> None:
+def _chart(
+    art: Art,
+    kind: str,
+    data: list[dict],
+    labels: list[str],
+    top: float,
+    x_label: str,
+    y_label: str,
+) -> None:
     count = max(len(s["values"]) for s in data)
     every = [v for s in data for v in s["values"]]
     lo = min(0.0, min(every))
     ticks = _nice(lo, max(every) if max(every) > lo else lo + 1)
     x0, y0 = 48.0, top + 18
-    to_y = lambda v: y0 + PLOT_H - (v - ticks[0]) / (ticks[-1] - ticks[0]) * PLOT_H  # noqa: E731
+    to_y = lambda v: (  # noqa: E731
+        y0 + PLOT_H - (v - ticks[0]) / (ticks[-1] - ticks[0]) * PLOT_H
+    )
     slot = PLOT_W / max(1, count)
     xs = [(x0 + slot * (k + 0.5), labels[k] if k < len(labels) else str(k + 1))
           for k in range(count)]
@@ -824,19 +1087,33 @@ def _chart(art: Art, kind: str, data: list[dict], labels: list[str], top: float,
                 y_top, y_base = sorted((to_y(v), to_y(max(0.0, ticks[0]))))
                 art.add("box", [_rect(left, y_top, bw - 3, y_base - y_top,
                                       _seed("bar", j, k))], s["color"], 1.6)
-                fill = _scribble(left + 3, y_top + 3, bw - 9, y_base - y_top - 6,
-                                 _seed("fill", j, k))
+                fill = _scribble(
+                    left + 3,
+                    y_top + 3,
+                    bw - 9,
+                    y_base - y_top - 6,
+                    _seed("fill", j, k),
+                )
                 if fill:
                     piece = art.add("highlight", [fill], s["color"], 2.2)
                     art.pieces[piece]["meta"]["alpha"] = 0.35
     else:
         for j, s in enumerate(data):
-            pts = [[x0 + slot * (k + 0.5), to_y(v)] for k, v in enumerate(s["values"])]
+            pts = [
+                [x0 + slot * (k + 0.5), to_y(v)]
+                for k, v in enumerate(s["values"])
+            ]
             if kind == "line" and len(pts) > 1:
-                art.add("line", [_line(pts, _seed("ln", j), 0.5)], s["color"], 2.0)
+                art.add(
+                    "line", [_line(pts, _seed("ln", j), 0.5)], s["color"], 2.0
+                )
             for k, p in enumerate(pts):
-                art.add("circle", [wb._circle(p[0], p[1], 3.0, _seed("pt", j, k))],
-                        s["color"], 1.8)
+                art.add(
+                    "circle",
+                    [wb._circle(p[0], p[1], 3.0, _seed("pt", j, k))],
+                    s["color"],
+                    1.8,
+                )
     _legend(art, data, x0 + PLOT_W, y0)
 
 
@@ -864,8 +1141,12 @@ def _legend(art: Art, data: list[dict], right: float, top: float) -> None:
     x = right - widest - 30
     for k, s in enumerate(named):
         y = top + k * (SMALL + 8)
-        art.add("line", [_line([[x, y - 4], [x + 18, y - 4]], _seed("lg", k), 0.2)],
-                s["color"], 2.4)
+        art.add(
+            "line",
+            [_line([[x, y - 4], [x + 18, y - 4]], _seed("lg", k), 0.2)],
+            s["color"],
+            2.4,
+        )
         art.words(s["name"], x + 24, y, SMALL, s["color"])
 
 
@@ -879,8 +1160,13 @@ def _pie(art: Art, data: dict, labels: list[str], top: float) -> None:
     for k, v in enumerate(vals):
         sweep = 2 * math.pi * v / total
         color = INKS[k % len(INKS)]
-        arc = [[cx + (r - 5) * math.cos(angle + sweep * t / 16),
-                cy + (r - 5) * math.sin(angle + sweep * t / 16)] for t in range(17)]
+        arc = [
+            [
+                cx + (r - 5) * math.cos(angle + sweep * t / 16),
+                cy + (r - 5) * math.sin(angle + sweep * t / 16),
+            ]
+            for t in range(17)
+        ]
         art.add("arc", [_line(arc, _seed("arc", k), 0.2)], color, 3.2)
         art.add("line", [_line([[cx, cy], [cx + r * math.cos(angle),
                                            cy + r * math.sin(angle)]],
@@ -921,7 +1207,9 @@ def _plot(art: Art, fns: list, lo: float, hi: float, top: float,
     ticks = _nice(y_lo, y_hi)
     x0, y0 = 48.0, top + 18
     to_x = lambda v: x0 + (v - lo) / (hi - lo) * PLOT_W  # noqa: E731
-    to_y = lambda v: y0 + PLOT_H - (v - ticks[0]) / (ticks[-1] - ticks[0]) * PLOT_H  # noqa: E731
+    to_y = lambda v: (  # noqa: E731
+        y0 + PLOT_H - (v - ticks[0]) / (ticks[-1] - ticks[0]) * PLOT_H
+    )
     xt = _nice(lo, hi)
     xs = [(to_x(v), _num(v)) for v in xt if lo <= v <= hi]
     _axes(art, x0, y0, ticks, xs, x_label, y_label,
@@ -938,15 +1226,30 @@ def _plot(art: Art, fns: list, lo: float, hi: float, top: float,
                 run = []
         if run:
             strokes.append(run)
-        drawn = [_line(s, _seed("fn", j, n), 0.25) for n, s in enumerate(strokes) if len(s) > 1]
+        drawn = [
+            _line(s, _seed("fn", j, n), 0.25)
+            for n, s in enumerate(strokes)
+            if len(s) > 1
+        ]
         if drawn:
             art.add("path", drawn, color, 2.0)
     if len(curves) > 1 or fns:
-        _legend(art, [{"name": f"y = {t}", "color": INKS[j % len(INKS)], "values": [1]}
-                      for j, (t, _) in enumerate(curves)], x0 + PLOT_W, y0)
+        _legend(
+            art,
+            [
+                {
+                    "name": f"y = {t}",
+                    "color": INKS[j % len(INKS)],
+                    "values": [1],
+                }
+                for j, (t, _) in enumerate(curves)
+            ],
+            x0 + PLOT_W,
+            y0,
+        )
 
 
-# --- Sketches -------------------------------------------------------------------------
+# --- Sketches ----------------------------------------------------------------
 
 
 def _preset(name: str) -> list[list[list[float]]]:
@@ -957,9 +1260,19 @@ def _preset(name: str) -> list[list[list[float]]]:
                                      cy + r * math.sin(2 * math.pi * k / n)]
                                     for k in range(n + 1)]
     if name == "star":
-        return [[[50 + (48 if k % 2 == 0 else 20) * math.cos(-math.pi / 2 + k * math.pi / 5),
-                  52 + (48 if k % 2 == 0 else 20) * math.sin(-math.pi / 2 + k * math.pi / 5)]
-                 for k in range(11)]]
+        return [
+            [
+                [
+                    50
+                    + (48 if k % 2 == 0 else 20)
+                    * math.cos(-math.pi / 2 + k * math.pi / 5),
+                    52
+                    + (48 if k % 2 == 0 else 20)
+                    * math.sin(-math.pi / 2 + k * math.pi / 5),
+                ]
+                for k in range(11)
+            ]
+        ]
     if name == "heart":
         pts = []
         for k in range(41):
@@ -972,19 +1285,32 @@ def _preset(name: str) -> list[list[list[float]]]:
         return [[[50, 5], [95, 90], [5, 90], [50, 5]]]
     if name == "cloud":
         pts = []
-        for cx, cy, r, a0, a1 in ((25, 60, 20, 90, 270), (45, 38, 24, 180, 330),
-                                  (72, 45, 22, 230, 380), (80, 68, 16, 290, 450)):
+        for cx, cy, r, a0, a1 in (
+            (25, 60, 20, 90, 270),
+            (45, 38, 24, 180, 330),
+            (72, 45, 22, 230, 380),
+            (80, 68, 16, 290, 450),
+        ):
             for k in range(9):
                 a = math.radians(a0 + (a1 - a0) * k / 8)
                 pts.append([cx + r * math.cos(a), cy + r * math.sin(a)])
         pts.append(pts[0])
         return [pts]
     if name in ("person", "stick figure", "figure"):
-        return [ring(50, 15, 12), [[50, 27], [50, 65]], [[50, 38], [28, 52]],
-                [[50, 38], [72, 52]], [[50, 65], [32, 96]], [[50, 65], [68, 96]]]
+        return [
+            ring(50, 15, 12),
+            [[50, 27], [50, 65]],
+            [[50, 38], [28, 52]],
+            [[50, 38], [72, 52]],
+            [[50, 65], [32, 96]],
+            [[50, 65], [68, 96]],
+        ]
     if name == "house":
-        return [[[12, 45], [50, 10], [88, 45]], [[20, 40], [20, 95], [80, 95], [80, 40]],
-                [[42, 95], [42, 68], [58, 68], [58, 95]]]
+        return [
+            [[12, 45], [50, 10], [88, 45]],
+            [[20, 40], [20, 95], [80, 95], [80, 40]],
+            [[42, 95], [42, 68], [58, 68], [58, 95]],
+        ]
     if name == "sun":
         rays = [[[50 + 30 * math.cos(a), 50 + 30 * math.sin(a)],
                  [50 + 46 * math.cos(a), 50 + 46 * math.sin(a)]]
@@ -995,21 +1321,47 @@ def _preset(name: str) -> list[list[list[float]]]:
     if name in ("cross", "x"):
         return [[[12, 12], [88, 88]], [[88, 12], [12, 88]]]
     if name in ("lightning", "bolt"):
-        return [[[58, 2], [22, 55], [50, 55], [38, 98], [80, 38], [52, 38], [58, 2]]]
+        return [
+            [
+                [58, 2],
+                [22, 55],
+                [50, 55],
+                [38, 98],
+                [80, 38],
+                [52, 38],
+                [58, 2],
+            ]
+        ]
     if name in ("smile", "smiley", "face"):
         mouth = [[50 + 24 * math.cos(a), 52 + 24 * math.sin(a)]
                  for a in (math.radians(20 + 140 * k / 10) for k in range(11))]
-        return [ring(50, 50, 46), ring(35, 38, 4, 10), ring(65, 38, 4, 10), mouth]
+        return [
+            ring(50, 50, 46),
+            ring(35, 38, 4, 10),
+            ring(65, 38, 4, 10),
+            mouth,
+        ]
     if name in ("arrow", "right arrow"):
         return [[[5, 50], [90, 50]], [[68, 30], [92, 50], [68, 70]]]
-    raise wb.BoardError(f"No sketch {name!r}: star, heart, triangle, cloud, person, "
-                        "house, sun, check, cross, lightning, smile or arrow; or give "
-                        "strokes.")
+    raise wb.BoardError(
+        f"No sketch {name!r}: star, heart, triangle, cloud, person, "
+        "house, sun, check, cross, lightning, smile or arrow; or give "
+        "strokes."
+    )
 
 
-def sketch(shape: str = "", strokes: Any = None, w: Any = None, label: str = "",
-           color: str = "ink", near: Any = None, by: str = "flash",
-           parts: Any = None, x: Any = None, y: Any = None) -> str:
+def sketch(
+    shape: str = "",
+    strokes: Any = None,
+    w: Any = None,
+    label: str = "",
+    color: str = "ink",
+    near: Any = None,
+    by: str = "flash",
+    parts: Any = None,
+    x: Any = None,
+    y: Any = None,
+) -> str:
     """A freehand drawing: a simple named one, STROKES (lists of [x, y]
     in any units, scaled to W wide), or PARTS, a drawing of as many shapes
     and paths as it needs, each its own item and named if given a name.
@@ -1030,20 +1382,32 @@ def sketch(shape: str = "", strokes: Any = None, w: Any = None, label: str = "",
             said = f"Drew it as {group} {wb._where(made)}, {len(made)} items"
             if named:
                 said += ". Parts: " + ", ".join(named[:24])
-            clash = [p for p in overlaps() if p[0] in _ids(made) or p[1] in _ids(made)]
+            clash = [
+                p
+                for p in overlaps()
+                if p[0] in _ids(made) or p[1] in _ids(made)
+            ]
             if clash:
                 said += f". It overlaps {_pairs(clash)}"
             return said + "."
 
     raw = []
     for st in strokes or []:
-        pts = [[float(p[0]), float(p[1])] for p in st
-               if isinstance(p, (list, tuple)) and len(p) >= 2 and _is_num(p[0]) and _is_num(p[1])]
+        pts = [
+            [float(p[0]), float(p[1])]
+            for p in st
+            if isinstance(p, (list, tuple))
+            and len(p) >= 2
+            and _is_num(p[0])
+            and _is_num(p[1])
+        ]
         if len(pts) >= 2:
             raw.append(pts)
     if not raw:
         if not shape:
-            raise wb.BoardError("Name a sketch (like star or house) or give strokes.")
+            raise wb.BoardError(
+                "Name a sketch (like star or house) or give strokes."
+            )
         raw = _preset(shape)
     xs = [p[0] for st in raw for p in st]
     ys = [p[1] for st in raw for p in st]
@@ -1054,8 +1418,14 @@ def sketch(shape: str = "", strokes: Any = None, w: Any = None, label: str = "",
         board = wb._load()
         board["open"] = True
         art = Art()
-        drawn = [_line([[(p[0] - min(xs)) * k, (p[1] - min(ys)) * k] for p in st],
-                       _seed("sk", n, shape), 0.7) for n, st in enumerate(raw)]
+        drawn = [
+            _line(
+                [[(p[0] - min(xs)) * k, (p[1] - min(ys)) * k] for p in st],
+                _seed("sk", n, shape),
+                0.7,
+            )
+            for n, st in enumerate(raw)
+        ]
         art.add("sketch", drawn, color, 1.9)
         if label:
             x0, _, x1, y1 = art.bounds()
@@ -1066,7 +1436,7 @@ def sketch(shape: str = "", strokes: Any = None, w: Any = None, label: str = "",
         return f"Drew the sketch as {group} {wb._where(made)}."
 
 
-# --- Words inside a shape ----------------------------------------------------------
+# --- Words inside a shape ----------------------------------------------------
 
 
 ROUND = ("circle", "ellipse", "round", "oval", "arc")
@@ -1077,8 +1447,9 @@ def _is_round(items: list[dict]) -> bool:
                                 or items[0].get("kind") == "circle")
 
 
-def fit(text: str, box: tuple, round_: bool = False, size: Optional[float] = None
-        ) -> tuple[list[tuple[str, float, float]], float]:
+def fit(
+    text: str, box: tuple, round_: bool = False, size: Optional[float] = None
+) -> tuple[list[tuple[str, float, float]], float]:
     """TEXT laid out in the middle of BOX (left, top, right, bottom),
     wrapped to its width and made smaller until it fits: each line with
     the x and baseline it starts at, and the size used. A round shape
@@ -1131,13 +1502,15 @@ def words_inside(target: list[dict], text: str, color: str = "ink",
     return made, used
 
 
-# --- Drawings built from parts -----------------------------------------------------
+# --- Drawings built from parts -----------------------------------------------
 
 
 def _curve(points: list, closed: bool = False) -> list[list[float]]:
     """A smooth curve through POINTS."""
 
-    pts = list(points) + ([points[0], points[1], points[2]] if closed and len(points) > 2 else [])
+    pts = list(points) + (
+        [points[0], points[1], points[2]] if closed and len(points) > 2 else []
+    )
     if len(pts) < 3:
         return [list(p) for p in pts]
     ext = [pts[0]] + pts + [pts[-1]]
@@ -1146,10 +1519,18 @@ def _curve(points: list, closed: bool = False) -> list[list[float]]:
         p0, p1, p2, p3 = ext[i - 1], ext[i], ext[i + 1], ext[i + 2]
         for k in range(8):
             t = k / 8
-            out.append([0.5 * ((2 * p1[j]) + (-p0[j] + p2[j]) * t
-                               + (2 * p0[j] - 5 * p1[j] + 4 * p2[j] - p3[j]) * t * t
-                               + (-p0[j] + 3 * p1[j] - 3 * p2[j] + p3[j]) * t ** 3)
-                        for j in (0, 1)])
+            out.append(
+                [
+                    0.5
+                    * (
+                        (2 * p1[j])
+                        + (-p0[j] + p2[j]) * t
+                        + (2 * p0[j] - 5 * p1[j] + 4 * p2[j] - p3[j]) * t * t
+                        + (-p0[j] + 3 * p1[j] - 3 * p2[j] + p3[j]) * t**3
+                    )
+                    for j in (0, 1)
+                ]
+            )
     out.append(list(pts[-2] if closed else pts[-1]))
     return out
 
@@ -1166,10 +1547,19 @@ def _part_shape(part: dict) -> tuple[str, list[list[list[float]]]]:
     """A part's shape and its outline in the drawing's own units: one or
     more lists of [x, y]."""
 
-    shape = str(part.get("shape") or part.get("kind") or "path").strip().lower()
-    shape = {"rect": "box", "rectangle": "box", "square": "box", "oval": "ellipse",
-             "polyline": "path", "triangle": "polygon", "ring": "circle",
-             "dot": "circle"}.get(shape, shape)
+    shape = (
+        str(part.get("shape") or part.get("kind") or "path").strip().lower()
+    )
+    shape = {
+        "rect": "box",
+        "rectangle": "box",
+        "square": "box",
+        "oval": "ellipse",
+        "polyline": "path",
+        "triangle": "polygon",
+        "ring": "circle",
+        "dot": "circle",
+    }.get(shape, shape)
     num = lambda k, d=0.0: float(part[k]) if _is_num(part.get(k)) else d  # noqa: E731
     pts = [[float(p[0]), float(p[1])] for p in part.get("points") or []
            if isinstance(p, (list, tuple)) and len(p) >= 2
@@ -1180,21 +1570,31 @@ def _part_shape(part: dict) -> tuple[str, list[list[list[float]]]]:
         if shape == "round":
             r = min(h / 3, w / 4)
             path = []
-            for cx, cy, a0 in ((x + w - r, y + r, -90), (x + w - r, y + h - r, 0),
-                               (x + r, y + h - r, 90), (x + r, y + r, 180)):
+            for cx, cy, a0 in (
+                (x + w - r, y + r, -90),
+                (x + w - r, y + h - r, 0),
+                (x + r, y + h - r, 90),
+                (x + r, y + r, 180),
+            ):
                 path += _arc(cx, cy, r, r, a0, a0 + 90)
             return shape, [path + [path[0]]]
-        return shape, [[[x, y], [x + w, y], [x + w, y + h], [x, y + h], [x, y]]]
+        return shape, [
+            [[x, y], [x + w, y], [x + w, y + h], [x, y + h], [x, y]]
+        ]
     if shape in ("circle", "ellipse", "arc"):
         cx, cy = num("x"), num("y")
         rx = num("r", 20) if not _is_num(part.get("w")) else num("w") / 2
         ry = num("r", 20) if not _is_num(part.get("h")) else num("h") / 2
         if shape == "arc":
-            return shape, [_arc(cx, cy, rx, ry, num("from", 0), num("to", 180))]
+            return shape, [
+                _arc(cx, cy, rx, ry, num("from", 0), num("to", 180))
+            ]
         return shape, [_arc(cx, cy, rx, ry, 0, 360)]
     if len(pts) < 2:
-        raise wb.BoardError(f"The part {part.get('name') or shape!r} needs points "
-                            "[[x, y], ...], or x, y with w, h or r.")
+        raise wb.BoardError(
+            f"The part {part.get('name') or shape!r} needs points "
+            "[[x, y], ...], or x, y with w, h or r."
+        )
     if shape == "curve":
         return shape, [_curve(pts, closed)]
     if shape == "polygon" or closed:
@@ -1235,12 +1635,21 @@ def _drawing(parts: list, w: Any, color: str, label: str) -> Art:
         meta = {"shape": shape}
         if part.get("name"):
             meta["name"] = str(part["name"]).strip().lower()[:40]
-        at = art.add(shape if shape in ("line", "arrow", "box", "circle") else "part",
-                     strokes, ink, max(0.6, min(8.0, pen)), **meta)
+        at = art.add(
+            shape if shape in ("line", "arrow", "box", "circle") else "part",
+            strokes,
+            ink,
+            max(0.6, min(8.0, pen)),
+            **meta,
+        )
         words = str(part.get("text") or part.get("label") or "").strip()
         if words:
-            box = (min(p[0] for st in strokes for p in st), min(p[1] for st in strokes for p in st),
-                   max(p[0] for st in strokes for p in st), max(p[1] for st in strokes for p in st))
+            box = (
+                min(p[0] for st in strokes for p in st),
+                min(p[1] for st in strokes for p in st),
+                max(p[0] for st in strokes for p in st),
+                max(p[1] for st in strokes for p in st),
+            )
             laid, used = fit(handwriting.plain(words), box, shape in ROUND)
             for ln, lx, ly in laid:
                 art.words(ln, lx, ly, used, ink, inside_=at)
@@ -1251,7 +1660,7 @@ def _drawing(parts: list, w: Any, color: str, label: str) -> Art:
     return art
 
 
-# --- Changing what is there ---------------------------------------------------------
+# --- Changing what is there --------------------------------------------------
 
 
 def _ids(items: list[dict]) -> set:
@@ -1270,8 +1679,12 @@ def _with_parts(found: list[dict]) -> list[dict]:
         for i in items:
             if i["id"] in ids:
                 continue
-            if (i.get("in") in ids or i.get("on") in ids or i.get("under") in ids
-                    or i.get("inside") in ids):
+            if (
+                i.get("in") in ids
+                or i.get("on") in ids
+                or i.get("under") in ids
+                or i.get("inside") in ids
+            ):
                 ids.add(i["id"])
                 grew = True
     out = [i for i in items if i["id"] in ids]
@@ -1289,8 +1702,10 @@ def _with_parts(found: list[dict]) -> list[dict]:
 
 def _move(items: list[dict], dx: float, dy: float) -> None:
     for item in items:
-        item["strokes"] = [[[round(p[0] + dx, 1), round(p[1] + dy, 1)] for p in st]
-                           for st in item["strokes"]]
+        item["strokes"] = [
+            [[round(p[0] + dx, 1), round(p[1] + dy, 1)] for p in st]
+            for st in item["strokes"]
+        ]
         if item.get("base"):
             item["base"] = [round(item["base"][0] + dx, 1),
                             round(item["base"][1] + dy, 1), item["base"][2]]
@@ -1299,12 +1714,23 @@ def _move(items: list[dict], dx: float, dy: float) -> None:
 
 def _scale(items: list[dict], k: float, ox: float, oy: float) -> None:
     for item in items:
-        item["strokes"] = [[[round(ox + (p[0] - ox) * k, 1), round(oy + (p[1] - oy) * k, 1)]
-                            for p in st] for st in item["strokes"]]
+        item["strokes"] = [
+            [
+                [
+                    round(ox + (p[0] - ox) * k, 1),
+                    round(oy + (p[1] - oy) * k, 1),
+                ]
+                for p in st
+            ]
+            for st in item["strokes"]
+        ]
         if item.get("base"):
             bx, by_, size = item["base"]
-            item["base"] = [round(ox + (bx - ox) * k, 1), round(oy + (by_ - oy) * k, 1),
-                            round(size * k, 2)]
+            item["base"] = [
+                round(ox + (bx - ox) * k, 1),
+                round(oy + (by_ - oy) * k, 1),
+                round(size * k, 2),
+            ]
         wb._touch(item)
 
 
@@ -1365,12 +1791,15 @@ def _rewrite(item: dict, text: str) -> list[dict]:
     if not text:
         raise wb.BoardError("Say the new words.")
     old = wb.bounds([item])
-    base = item.get("base") or [old[0], old[1] + float(wb.SIZES.get(
-        item.get("kind"), wb.SIZES["text"])), float(wb.SIZES.get(item.get("kind"),
-                                                                  wb.SIZES["text"]))]
+    base = item.get("base") or [
+        old[0],
+        old[1] + float(wb.SIZES.get(item.get("kind"), wb.SIZES["text"])),
+        float(wb.SIZES.get(item.get("kind"), wb.SIZES["text"])),
+    ]
     x, y, size = base
     dots = item["strokes"][: int(item.get("dot", 0))]
-    # The line and the lines it wrapped onto go; the new words take their place.
+    # The line and the lines it wrapped onto go; the new words take their
+    # place.
     k = items.index(item)
     gone = []
     for later in items[k + 1:]:
@@ -1408,20 +1837,29 @@ def _rewrite(item: dict, text: str) -> list[dict]:
         made.append(extra)
     new = wb.bounds(made)
     # By whole lines, so a line that takes as many as before moves nothing.
-    _shift_below(old_all[3] + 1, (len(made) - 1 - len(gone)) * size * 1.8,
-                 old_all[0], max(old_all[2], new[2]),
-                 _ids(made) | {i["id"] for i in items if i.get("under") == item["id"]})
+    _shift_below(
+        old_all[3] + 1,
+        (len(made) - 1 - len(gone)) * size * 1.8,
+        old_all[0],
+        max(old_all[2], new[2]),
+        _ids(made) | {i["id"] for i in items if i.get("under") == item["id"]},
+    )
     for under in items:
         if under.get("under") == item["id"]:
-            under["strokes"] = [handwriting.line([[x - 2, y + 7], [end + 6, y + 9]],
-                                                 wb._seed(text) + 7, 0.8)]
+            under["strokes"] = [
+                handwriting.line(
+                    [[x - 2, y + 7], [end + 6, y + 9]], wb._seed(text) + 7, 0.8
+                )
+            ]
             wb._touch(under)
     if item.get("kind") == "title":
         board["title"] = text[:80]
     return made
 
 
-def _rewrite_in_box(item: dict, box: dict, text: str, size: float) -> list[dict]:
+def _rewrite_in_box(
+    item: dict, box: dict, text: str, size: float
+) -> list[dict]:
     items = wb._load()["items"]
     inside = [i for i in items if i.get("in") == box["id"]]
     for i in inside:
@@ -1439,8 +1877,11 @@ def _rewrite_in_box(item: dict, box: dict, text: str, size: float) -> list[dict]
     w, h = max(bx1 - bx0, need_w), max(by1 - by0, need_h)
     cx, cy = (bx0 + bx1) / 2, (by0 + by1) / 2
     if (w, h) != (bx1 - bx0, by1 - by0):
-        box["strokes"] = [SHAPES.get(shape, _rect)(cx - w / 2, cy - h / 2, w, h,
-                                                   _seed(box["id"], text))]
+        box["strokes"] = [
+            SHAPES.get(shape, _rect)(
+                cx - w / 2, cy - h / 2, w, h, _seed(box["id"], text)
+            )
+        ]
         wb._touch(box)
     box["words"] = text
     wb._touch(box)
@@ -1458,8 +1899,13 @@ def _rewrite_in_box(item: dict, box: dict, text: str, size: float) -> list[dict]
             target["at"] = round(__import__("time").time(), 2)
             wb._touch(target)
         else:
-            target = wb._add("label", strokes, text=ln, color=item.get("color", "ink"),
-                             pen=item.get("w", 1.4))
+            target = wb._add(
+                "label",
+                strokes,
+                text=ln,
+                color=item.get("color", "ink"),
+                pen=item.get("w", 1.4),
+            )
             items.remove(target)
             at += 1
             items.insert(at, target)
@@ -1491,18 +1937,30 @@ def change(what: Any, text: Any = None, color: Any = None, width: Any = None,
             texts = [i for i in found if i.get("text")]
             for shape in found:
                 if shape.get("words") and not texts:
-                    texts = [next(i for i in items if i.get("in") == shape["id"])]
+                    texts = [
+                        next(i for i in items if i.get("in") == shape["id"])
+                    ]
             # A shape or part with words written inside it: those words.
             if not texts and len(found) == 1:
-                texts = [i for i in items if i.get("inside") == found[0]["id"] and i.get("text")]
+                texts = [
+                    i
+                    for i in items
+                    if i.get("inside") == found[0]["id"] and i.get("text")
+                ]
             texts = [t for t in texts if not t.get("cont")] or texts
             holder = {t.get("inside") for t in texts}
             if texts and len(holder) == 1 and None not in holder:
                 # Words inside a shape: all of them, written again to fit.
                 target = [i for i in items if i["id"] == texts[0]["inside"]]
-                every = [i for i in items if i.get("inside") == target[0]["id"] and i.get("text")]
+                every = [
+                    i
+                    for i in items
+                    if i.get("inside") == target[0]["id"] and i.get("text")
+                ]
                 at = items.index(every[0])
-                keep = {k: every[0][k] for k in ("group", "part") if k in every[0]}
+                keep = {
+                    k: every[0][k] for k in ("group", "part") if k in every[0]
+                }
                 size = (every[0].get("base") or [0, 0, None])[2]
                 ink = every[0].get("color", "ink")
                 for i in every:
@@ -1514,37 +1972,60 @@ def change(what: Any, text: Any = None, color: Any = None, width: Any = None,
                     m.update(keep)
                 said.append(f"rewrote the words inside {target[0]['id']} as "
                             f"{str(text)!r} {wb._where(made)}")
-                found = [i for i in items if i in found or i in made or i in target]
+                found = [
+                    i for i in items if i in found or i in made or i in target
+                ]
             else:
-                if len(texts) > 1 and len({t.get("group") for t in texts}) == 1 \
-                        and not any(t.get("in") for t in texts):
+                if (
+                    len(texts) > 1
+                    and len({t.get("group") for t in texts}) == 1
+                    and not any(t.get("in") for t in texts)
+                ):
                     # Several lines of one piece of writing: the new words
                     # take the first line's place, the rest go.
                     for t in texts[1:]:
                         items.remove(t)
                     texts = texts[:1]
                 if len(texts) != 1:
-                    raise wb.BoardError("New words go on one piece of writing or "
-                                        "label at a time: name its id (like i4).")
+                    raise wb.BoardError(
+                        "New words go on one piece of writing or "
+                        "label at a time: name its id (like i4)."
+                    )
                 made = _rewrite(texts[0], str(text))
-                said.append(f"rewrote {texts[0]['id']} as {str(text)!r} {wb._where(made)}")
-                found = [i for i in wb._load()["items"] if i in found or i in made]
+                said.append(
+                    f"rewrote {texts[0]['id']} as {str(text)!r} "
+                    f"{wb._where(made)}"
+                )
+                found = [
+                    i for i in wb._load()["items"] if i in found or i in made
+                ]
         if points not in (None, "", []):
             given = [[float(p[0]), float(p[1])] for p in points
                      if isinstance(p, (list, tuple)) and len(p) >= 2
                      and _is_num(p[0]) and _is_num(p[1])]
             lines = [i for i in found if not i.get("text")]
             if len(lines) != 1 or len(given) < 2:
-                raise wb.BoardError("New points redraw one line, arrow or path: "
-                                    "name it by id and give [[x, y], [x, y], ...].")
+                raise wb.BoardError(
+                    "New points redraw one line, arrow or path: "
+                    "name it by id and give [[x, y], [x, y], ...]."
+                )
             line = lines[0]
             strokes = [_line(given, _seed("redo", line["id"], given), 0.8)]
-            if line.get("kind") == "arrow" or line.get("head") or line.get("shape") == "arrow":
-                strokes += _head(given[-2], given[-1], _seed("redoh", line["id"]))
+            if (
+                line.get("kind") == "arrow"
+                or line.get("head")
+                or line.get("shape") == "arrow"
+            ):
+                strokes += _head(
+                    given[-2], given[-1], _seed("redoh", line["id"])
+                )
             line["strokes"] = strokes
             line.pop("link", None)
             wb._touch(line)
-            said.append(f"drew {line['id']} again through the new points {wb._where([line])}")
+            said.append(
+                f"drew {line['id']} again through the new points "
+                f"{wb._where([line])}"
+            )
         parts = _with_parts(found)
         if color not in (None, ""):
             if str(color) not in wb.COLORS:
@@ -1589,8 +2070,13 @@ def change(what: Any, text: Any = None, color: Any = None, width: Any = None,
             size = (first.get("base") or [0, 0, None])[2]
             for i in parts:
                 items.remove(i)
-            made, used = words_inside(target, " ".join(i["text"] for i in parts),
-                                      first.get("color", "ink"), by, size)
+            made, used = words_inside(
+                target,
+                " ".join(i["text"] for i in parts),
+                first.get("color", "ink"),
+                by,
+                size,
+            )
             made[0]["id"] = first["id"]
             for n, m in enumerate(made):
                 items.remove(m)
@@ -1598,8 +2084,10 @@ def change(what: Any, text: Any = None, color: Any = None, width: Any = None,
                 for k in ("group", "part"):
                     if k in first:
                         m[k] = first[k]
-            said.append(f"wrote it inside {_where_name(target)} at size {used:.1f}, "
-                        f"{wb._where(made)}")
+            said.append(
+                f"wrote it inside {_where_name(target)} at size {used:.1f}, "
+                f"{wb._where(made)}"
+            )
             found, parts, moved_in = made, made, made
         elif inside not in (None, "", []):
             tx0, ty0, tx1, ty1 = wb.bounds(target)
@@ -1607,7 +2095,11 @@ def change(what: Any, text: Any = None, color: Any = None, width: Any = None,
             if _is_round(target):
                 room_w, room_h = room_w * 0.7, room_h * 0.7
             x0, y0, x1, y1 = wb.bounds(parts)
-            k = min(1.0, (room_w - 8) / max(1.0, x1 - x0), (room_h - 6) / max(1.0, y1 - y0))
+            k = min(
+                1.0,
+                (room_w - 8) / max(1.0, x1 - x0),
+                (room_h - 6) / max(1.0, y1 - y0),
+            )
             if k < 1.0:
                 _scale(parts, max(0.15, k), x0, y0)
                 said.append(f"made it {max(0.15, k):.2f}x to fit")
@@ -1618,19 +2110,31 @@ def change(what: Any, text: Any = None, color: Any = None, width: Any = None,
                 said.append(f"it sits inside {_where_name(target)}")
         if mx or my:
             _move(parts, mx, my)
-            said.append(f"moved it to {wb._where(parts)}"
-                        + (f", inside {_where_name(wb._targets(inside))}"
-                           if inside not in (None, "", []) and not moved_in else ""))
+            said.append(
+                f"moved it to {wb._where(parts)}"
+                + (
+                    f", inside {_where_name(wb._targets(inside))}"
+                    if inside not in (None, "", []) and not moved_in
+                    else ""
+                )
+            )
         moved = _ids(parts)
         _reroute(moved)
         if not said:
-            raise wb.BoardError("Say what to change: text, points, color, width, "
-                                "scale, or where to move it (dx/dy, x/y, near or "
-                                "inside).")
+            raise wb.BoardError(
+                "Say what to change: text, points, color, width, "
+                "scale, or where to move it (dx/dy, x/y, near or "
+                "inside)."
+            )
         wb.settle()
         wb._save()
         clash = [p for p in overlaps() if p[0] in moved or p[1] in moved]
-        out = "Changed " + ", ".join(str(i["id"]) for i in found[:6]) + ": " + "; ".join(said)
+        out = (
+            "Changed "
+            + ", ".join(str(i["id"]) for i in found[:6])
+            + ": "
+            + "; ".join(said)
+        )
         if clash:
             out += f". It now overlaps {_pairs(clash)}"
         return out + "."
@@ -1651,7 +2155,9 @@ def tidy(what: Any = "all", by: str = "flash") -> str:
         chunks: dict[str, list[dict]] = {}
         for item in _with_parts(found):
             chunks.setdefault(item.get("group") or item["id"], []).append(item)
-        order = sorted(chunks.values(), key=lambda c: (wb.bounds(c)[1], wb.bounds(c)[0]))
+        order = sorted(
+            chunks.values(), key=lambda c: (wb.bounds(c)[1], wb.bounds(c)[0])
+        )
         placed: list[tuple] = []
         others_skip = _ids([i for c in order for i in c])
         fixed = _boxes(others_skip)
@@ -1659,7 +2165,9 @@ def tidy(what: Any = "all", by: str = "flash") -> str:
         for chunk in order:
             x0, y0, x1, y1 = wb.bounds(chunk)
             nx, ny = x0, y0
-            while _hits((nx, ny, nx + x1 - x0, ny + y1 - y0), fixed + placed, 14):
+            while _hits(
+                (nx, ny, nx + x1 - x0, ny + y1 - y0), fixed + placed, 14
+            ):
                 ny += 16
             if (nx, ny) != (x0, y0):
                 _move(chunk, nx - x0, ny - y0)
@@ -1668,7 +2176,10 @@ def tidy(what: Any = "all", by: str = "flash") -> str:
         _reroute(_ids([i for c in order for i in c]))
         wb._save()
         left = overlaps()
-        said = f"Tidied {len(order)} piece{'s' if len(order) != 1 else ''}, moved {moved}."
+        said = (
+            f"Tidied {len(order)} piece{'s' if len(order) != 1 else ''}, "
+            f"moved {moved}."
+        )
         if left:
             said += f" Still overlapping: {_pairs(left)}."
         return said

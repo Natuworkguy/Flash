@@ -402,8 +402,12 @@ _BYTES = {"KB": "kilobytes", "MB": "megabytes", "GB": "gigabytes",
 # written the way it says them as sounds. A number before "mm" keeps it
 # millimetres.
 _HUMS = (
-    (re.compile(r"(?<![\d.])(?<!\d )\b(?:m+-?h+m+|m+h+m+-?m*|m-?h+m+)\b", re.I),
-     "um-hmm"),
+    (
+        re.compile(
+            r"(?<![\d.])(?<!\d )\b(?:m+-?h+m+|m+h+m+-?m*|m-?h+m+)\b", re.I
+        ),
+        "um-hmm",
+    ),
     (re.compile(r"(?<![\d.])(?<!\d )\bm{2,}\b", re.I), "hmm"),
     (re.compile(r"\bh+m+\b", re.I), "hmm"),
     (re.compile(r"\bu+h{2,}\b", re.I), "uh"),
@@ -496,7 +500,9 @@ def end_pause(heard: str) -> float:
     last = words[-1].strip("'")
     if _FILLER.fullmatch(last):
         return FILLER_PAUSE
-    if (last in _UNFINISHED or said.endswith((",", "...", "\u2026", "-", "\u2014"))):
+    if last in _UNFINISHED or said.endswith(
+        (",", "...", "\u2026", "-", "\u2014")
+    ):
         return OPEN_PAUSE
     if len(words) >= 3 and words[0] in _ASKING:
         return 0.7

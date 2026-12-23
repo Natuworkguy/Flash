@@ -187,7 +187,9 @@ def change_fallbacks(action: str, *, code="", stt=True, tts=True,
                 raise ValueError("That is already your primary speech server.")
             ready = check(url, key, cert)
             if (stt and not ready["stt"]) or (tts and not ready["tts"]):
-                raise ValueError("The fallback needs its selected speech models.")
+                raise ValueError(
+                    "The fallback needs its selected speech models."
+                )
         item = {"url": url, "key": key, "cert": cert,
                 "stt": stt, "tts": tts}
         existing = next((i for i, entry in enumerate(items)
@@ -228,12 +230,18 @@ def with_fallback(kind: str, value, local):
         return local(value)
     empty = "" if kind == "stt" else b""
     if kind == "stt" and (not value or len(value) > MAX_PCM or len(value) % 2):
-        return empty, "Remote speech needs a valid recording up to 120 seconds."
+        return (
+            empty,
+            "Remote speech needs a valid recording up to 120 seconds.",
+        )
     if kind == "tts":
         if not value.strip():
             return empty, ""
         if len(value) > MAX_TEXT:
-            return empty, "Remote speech accepts up to 2,000 characters at a time."
+            return (
+                empty,
+                "Remote speech accepts up to 2,000 characters at a time.",
+            )
     errors = []
     routes = []
     try:
@@ -243,24 +251,31 @@ def with_fallback(kind: str, value, local):
     primary_url = routes[0][0] if routes else ""
     for item in _fallbacks():
         if item[kind] and item["url"] != primary_url:
-            routes.append((item["url"], item.get("key", ""), item.get("cert", "")))
+            routes.append(
+                (item["url"], item.get("key", ""), item.get("cert", ""))
+            )
     for url, key, cert in routes:
         if url == "local":
             try:
                 result, why = local(value)
-            except Exception:  # a failed local engine should not stop failover
+            # A failed local engine should not stop failover.
+            except Exception:  # noqa: BLE001
                 result, why = empty, "The local speech engine failed."
             if not why:
                 return result, ""
             errors.append("Local: " + why)
             continue
-        identity = hashlib.sha256(json.dumps([url, key, cert]).encode()).hexdigest()
+        identity = hashlib.sha256(
+            json.dumps([url, key, cert]).encode()
+        ).hexdigest()
         route = (kind, identity)
         now = time.monotonic()
         with _health_lock:
             cooling = _retry_at.get(route, 0) > now
             # Expired routes need not accumulate in this process.
-            for expired in [k for k, until in _retry_at.items() if until <= now]:
+            for expired in [
+                k for k, until in _retry_at.items() if until <= now
+            ]:
                 _retry_at.pop(expired, None)
         if cooling:
             errors.append(url + ": temporarily unavailable")

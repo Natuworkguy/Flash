@@ -3452,13 +3452,15 @@ def agent_tool(task: str, read_only: Any = False) -> str:
         tool_result(result, style=ERROR)
         return result
 
-    agent_id = subagents.start(task, read_only=True) if _truthy(read_only) else subagents.start(task)
+    agent_id = (subagents.start(task, read_only=True)
+                if _truthy(read_only) else subagents.start(task))
     result = f"Started sub-agent. ID: {agent_id}"
     tool_result(result)
     return result
 
 
-def agent_result(agent_id: str, wait_seconds: Any = None, stop: Any = None) -> str:
+def agent_result(agent_id: str, wait_seconds: Any = None,
+                 stop: Any = None) -> str:
     """Wait for a sub-agent to finish and return its result."""
 
     agent_id = str(agent_id).strip()
@@ -3482,7 +3484,8 @@ def agent_result(agent_id: str, wait_seconds: Any = None, stop: Any = None) -> s
         # Someone else's: no more there than one that never was.
         return f"Error: no sub-agent with ID {agent_id!r}."
 
-    entry = subagents.follow(agent_id, timeout, stop=stop) if stop is not None else subagents.follow(agent_id, timeout)
+    entry = (subagents.follow(agent_id, timeout, stop=stop)
+             if stop is not None else subagents.follow(agent_id, timeout))
 
     if entry is None:
         result = f"Error: no sub-agent with ID {agent_id!r}."
@@ -4705,7 +4708,8 @@ def _print_paper(target: Path, what: str, printer: str = "", copies: int = 1,
 
     shown = printer or f"{default} (default)"
     preview = (f"{what}\nPrinter: {shown}\nCopies: {copies}"
-               + ("" if what.startswith("Whiteboard") else f"\nPages: {pages or 'all'}")
+               + ("" if what.startswith("Whiteboard") else f"\nPages: "
+                                                           f"{pages or 'all'}")
                + f"\nTwo-sided: {'yes' if two_sided else 'no'}")
     tool_result(preview)
 
@@ -4910,7 +4914,7 @@ def widget_tool(action: str = "list", widget: str = "", name: str = "",
                 data: Any = None, sizes: Any = None, tint: Any = None,
                 background: Any = None, icon: Any = None, url: Any = None,
                 pick: Any = None, every: Any = None, keep_fresh: str = "",
-                open: Any = None, **_more: Any) -> str:  # noqa: A002
+                open: Any = None, **_more: Any) -> str:
     """Widgets for the user's phone (widgets.py): designed here, drawn by
     the phone's own widget from what Flash serves."""
 
@@ -5109,8 +5113,9 @@ def _print_board(args: dict[str, Any]) -> str:
     todo = ("\nTell the user what to do with the paper they have, page by "
             "page, in a few words:\n" + made["todo"]) if made["todo"] else ""
     if window:
-        boardprint.ask_window("all" if which == "every page" and not made["todo"]
-                              else made["numbers"])
+        boardprint.ask_window(
+            "all" if which == "every page" and not made["todo"]
+            else made["numbers"])
         result = (f"Asked their screen to open the print window with {which} "
                   f"of {made['count']}. Nothing prints until they press Print "
                   "there, so don't say it has printed.")
@@ -5120,7 +5125,8 @@ def _print_board(args: dict[str, Any]) -> str:
         path = Path(folder) / f"{whiteboard.file_name()}.pdf"
         path.write_bytes(made["pdf"])
         result = _print_paper(
-            path, f"Whiteboard: {whiteboard.file_name()}, {which} of {made['count']}",
+            path, f"Whiteboard: {whiteboard.file_name()}, {which} of "
+                  f"{made['count']}",
             printer)
     if not result.startswith("Sent to"):
         return result
@@ -5158,7 +5164,8 @@ def _spark_board(spark_id: str) -> tuple[str, str]:
     return "", SPARK_BOARD_CLOSED
 
 
-def _whiteboard_elsewhere(whiteboard, action: str, chat: str, args: dict) -> str:
+def _whiteboard_elsewhere(whiteboard, action: str, chat: str,
+                          args: dict) -> str:
     """find: other chats' boards that fit; bring: one copied onto this
     chat's board."""
 
@@ -5168,7 +5175,8 @@ def _whiteboard_elsewhere(whiteboard, action: str, chat: str, args: dict) -> str
     try:
         for cid, _, title, *_ in pastchats._chats():
             titles[cid] = title
-    except Exception:  # nosec B110 - titles only help the search
+    # Titles only help the search.
+    except Exception:  # noqa: BLE001, S110  # nosec B110
         pass
     if action == "find":
         query = str(args.get("query") or args.get("text") or "")
@@ -5186,7 +5194,10 @@ def _whiteboard_elsewhere(whiteboard, action: str, chat: str, args: dict) -> str
     if not source:
         return "Error: say which chat's board to bring (its id, from find)."
     if not chat:
-        return "Error: this is not a chat, so there is no board here to bring it to."
+        return (
+            "Error: this is not a chat, so there is no board here to bring "
+            "it to."
+        )
     try:
         with whiteboard.using(chat):
             return whiteboard.bring(source)
@@ -8598,7 +8609,6 @@ GAMES = {
 }
 
 
-
 def _for_phones(film: str) -> str:
     """A playthrough as an MP4 beside its WebM when ffmpeg is here: an
     iPhone plays no WebM, and every browser plays both. The WebM when
@@ -9128,9 +9138,11 @@ def _music_more(action: str, query: str, service: str) -> str:
     if action == "now":
         if shown:
             state = "paused" if shown.get("paused") else "playing"
-            return (f"{shown['title']}" + (f" by {shown['artist']}" if
-                                            shown.get("artist") else "")
-                    + f", {state} on {shown['where']}.")
+            return (
+                f"{shown['title']}"
+                + (f" by {shown['artist']}" if shown.get("artist") else "")
+                + f", {state} on {shown['where']}."
+            )
         try:
             return computer.do("now_playing")
         except computer.ComputerError:
@@ -12966,7 +12978,8 @@ tools: list[dict[str, Any]] = [
                 "properties": {
                     "read_only": {
                         "type": "boolean",
-                        "description": "Inspect and report without changing files or external state.",
+                        "description": "Inspect and report without changing "
+                                       "files or external state.",
                     },
                     "task": {
                         "type": "string",
@@ -13940,7 +13953,8 @@ def run_tool(call, stop: Any = None):
 
     try:
         if name in ("digest", "agent_result") and stop is not None:
-            return _from_outside(func(**args, stop=stop), OUTSIDE.get(name, ""))
+            return _from_outside(func(**args, stop=stop),
+                                 OUTSIDE.get(name, ""))
         return _from_outside(func(**args), OUTSIDE.get(name, ""))
     except Exception as e:  # noqa: BLE001
         # Hidden as a result is: an error can quote what it was given.

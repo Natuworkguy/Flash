@@ -1319,7 +1319,9 @@ def _setting(entry: Any, index: int, root: Path) -> Setting:
     if "choices_run" in entry:
         if kind != "text" or setting.secret or setting.hidden:
             raise ExtensionError(
-                f"{where}: choices_run needs a visible, non-secret text setting")
+                f"{where}: choices_run needs a visible, non-secret text "
+                f"setting"
+            )
         setting.choices_run = _argv(entry["choices_run"], root, where)
         setting.choices_custom = entry.get("choices_custom") is True
     if kind == "button":
@@ -2067,7 +2069,9 @@ def setting_choices(extension: Extension, setting_id: str) -> list[dict]:
     except (OSError, ValueError, subprocess.TimeoutExpired, ExtensionError):
         # The selector only accepts exact display metadata, never the
         # script's raw stdout or stderr (which could include credentials).
-        raise ExtensionError("Couldn't read the saved choices. Try again.") from None
+        raise ExtensionError(
+            "Couldn't read the saved choices. Try again."
+        ) from None
 
 
 def set_setting(extension: Extension, setting_id: str,
@@ -2736,7 +2740,10 @@ def find_video_call_engine(name: str = ""
 
     name = name.strip().lower().lstrip("@")
     for extension, engine in video_call_engines():
-        if not name or name in (engine.name, f"{extension.name}/{engine.name}"):
+        if not name or name in (
+            engine.name,
+            f"{extension.name}/{engine.name}",
+        ):
             return extension, engine
     return None
 

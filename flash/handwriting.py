@@ -18,109 +18,114 @@ import math
 import random
 import unicodedata
 import zlib
-from typing import Iterable
+from collections.abc import Iterable
 
 # One line per character from " " (32) to "~" and DEL (127): 5 characters
 # of glyph number, 3 of point count, then the left and right edges and the
 # points, two letters each (a letter less "R" is the coordinate), " R"
 # lifting the pen.
 _DATA = (
-    '12345  1JZ',
-    '12345  9MWRFRT RRYQZR[SZRY',
-    '12345  6JZNFNM RVFVM',
-    '12345 12H]SBLb RYBRb RLOZO RKUYU',
-    '12345 27H\\PBP_ RTBT_ RYIWGTFPFMGKIKKLMMNOOUQWRXSYUYXWZT[P[MZKX',
-    '12345 32F^[FI[ RNFPHPJOLMMKMIKIIJGLFNFPGSHVHYG[F RWTUUTWTYV[X[ZZ[X[VYTWT',
-    '12345 35E_\\O\\N[MZMYNXPVUTXRZP[L[JZIYHWHUISJRQNRMSKSIRGPFNGMIMKNNPQUXWZY[[[\\Z\\Y',
-    '12345  8MWRHQGRFSGSIRKQL',
-    '12345 11KYVBTDRGPKOPOTPYR]T`Vb',
-    '12345 11KYNBPDRGTKUPUTTYR]P`Nb',
-    '12345  9JZRLRX RMOWU RWOMU',
-    '12345  6E_RIR[ RIR[R',
-    '12345  8NVSWRXQWRVSWSYQ[',
-    '12345  3E_IR[R',
-    '12345  6NVRVQWRXSWRV',
-    '12345  3G][BIb',
-    '12345 18H\\QFNGLJKOKRLWNZQ[S[VZXWYRYOXJVGSFQF',
-    '12345  5H\\NJPISFS[',
-    '12345 15H\\LKLJMHNGPFTFVGWHXJXLWNUQK[Y[',
-    '12345 16H\\MFXFRNUNWOXPYSYUXXVZS[P[MZLYKW',
-    '12345  7H\\UFKTZT RUFU[',
-    '12345 18H\\WFMFLOMNPMSMVNXPYSYUXXVZS[P[MZLYKW',
-    '12345 24H\\XIWGTFRFOGMJLOLTMXOZR[S[VZXXYUYTXQVOSNRNOOMQLT',
-    '12345  6H\\YFO[ RKFYF',
-    '12345 30H\\PFMGLILKMMONSOVPXRYTYWXYWZT[P[MZLYKWKTLRNPQOUNWMXKXIWGTFPF',
-    '12345 24H\\XMWPURRSQSNRLPKMKLLINGQFRFUGWIXMXRWWUZR[P[MZLX',
-    '12345 12NVROQPRQSPRO RRVQWRXSWRV',
-    '12345 14NVROQPRQSPRO RSWRXQWRVSWSYQ[',
-    '12345  4F^ZIJRZ[',
-    '12345  6E_IO[O RIU[U',
-    '12345  4F^JIZRJ[',
-    '12345 21I[LKLJMHNGPFTFVGWHXJXLWNVORQRT RRYQZR[SZRY',
-    '12345 56E`WNVLTKQKOLNMMPMSNUPVSVUUVS RQKOMNPNSOUPV RWKVSVUXVZV\\T]Q]O\\L[JYHWGTFQFNGLHJJILHOHRIUJWLYNZQ[T[WZYYZX RXKWSWUXV',
-    '12345  9I[RFJ[ RRFZ[ RMTWT',
-    '12345 24G\\KFK[ RKFTFWGXHYJYLXNWOTP RKPTPWQXRYTYWXYWZT[K[',
-    '12345 19H]ZKYIWGUFQFOGMILKKNKSLVMXOZQ[U[WZYXZV',
-    '12345 16G\\KFK[ RKFRFUGWIXKYNYSXVWXUZR[K[',
-    '12345 12H[LFL[ RLFYF RLPTP RL[Y[',
-    '12345  9HZLFL[ RLFYF RLPTP',
-    '12345 23H]ZKYIWGUFQFOGMILKKNKSLVMXOZQ[U[WZYXZVZS RUSZS',
-    '12345  9G]KFK[ RYFY[ RKPYP',
-    '12345  3NVRFR[',
-    '12345 11JZVFVVUYTZR[P[NZMYLVLT',
-    '12345  9G\\KFK[ RYFKT RPOY[',
-    '12345  6HYLFL[ RL[X[',
-    '12345 12F^JFJ[ RJFR[ RZFR[ RZFZ[',
-    '12345  9G]KFK[ RKFY[ RYFY[',
-    '12345 22G]PFNGLIKKJNJSKVLXNZP[T[VZXXYVZSZNYKXIVGTFPF',
-    '12345 14G\\KFK[ RKFTFWGXHYJYMXOWPTQKQ',
-    '12345 25G]PFNGLIKKJNJSKVLXNZP[T[VZXXYVZSZNYKXIVGTFPF RSWY]',
-    '12345 17G\\KFK[ RKFTFWGXHYJYLXNWOTPKP RRPY[',
-    '12345 21H\\YIWGTFPFMGKIKKLMMNOOUQWRXSYUYXWZT[P[MZKX',
-    '12345  6JZRFR[ RKFYF',
-    '12345 11G]KFKULXNZQ[S[VZXXYUYF',
-    '12345  6I[JFR[ RZFR[',
-    '12345 12F^HFM[ RRFM[ RRFW[ R\\FW[',
-    '12345  6H\\KFY[ RYFK[',
-    '12345  7I[JFRPR[ RZFRP',
-    '12345  9H\\YFK[ RKFYF RK[Y[',
-    '12345 12KYOBOb RPBPb ROBVB RObVb',
-    '12345  3KYKFY^',
-    '12345 12KYTBTb RUBUb RNBUB RNbUb',
-    '12345  6JZRDJR RRDZR',
-    '12345  3I[Ib[b',
-    '12345  8NVSKQMQORPSORNQO',
-    '12345 18I\\XMX[ RXPVNTMQMONMPLSLUMXOZQ[T[VZXX',
-    '12345 18H[LFL[ RLPNNPMSMUNWPXSXUWXUZS[P[NZLX',
-    '12345 15I[XPVNTMQMONMPLSLUMXOZQ[T[VZXX',
-    '12345 18I\\XFX[ RXPVNTMQMONMPLSLUMXOZQ[T[VZXX',
-    '12345 18I[LSXSXQWOVNTMQMONMPLSLUMXOZQ[T[VZXX',
-    '12345  9MYWFUFSGRJR[ ROMVM',
-    '12345 23I\\XMX]W`VaTbQbOa RXPVNTMQMONMPLSLUMXOZQ[T[VZXX',
-    '12345 11I\\MFM[ RMQPNRMUMWNXQX[',
-    '12345  9NVQFRGSFREQF RRMR[',
-    '12345 12MWRFSGTFSERF RSMS^RaPbNb',
-    '12345  9IZMFM[ RWMMW RQSX[',
-    '12345  3NVRFR[',
-    '12345 19CaGMG[ RGQJNLMOMQNRQR[ RRQUNWMZM\\N]Q][',
-    '12345 11I\\MMM[ RMQPNRMUMWNXQX[',
-    '12345 18I\\QMONMPLSLUMXOZQ[T[VZXXYUYSXPVNTMQM',
-    '12345 18H[LMLb RLPNNPMSMUNWPXSXUWXUZS[P[NZLX',
-    '12345 18I\\XMXb RXPVNTMQMONMPLSLUMXOZQ[T[VZXX',
-    '12345  9KXOMO[ ROSPPRNTMWM',
-    '12345 18J[XPWNTMQMNNMPNRPSUTWUXWXXWZT[Q[NZMX',
-    '12345  9MYRFRWSZU[W[ ROMVM',
-    '12345 11I\\MMMWNZP[S[UZXW RXMX[',
-    '12345  6JZLMR[ RXMR[',
-    '12345 12G]JMN[ RRMN[ RRMV[ RZMV[',
-    '12345  6J[MMX[ RXMM[',
-    '12345 10JZLMR[ RXMR[P_NaLbKb',
-    '12345  9J[XMM[ RMMXM RM[X[',
-    '12345 40KYTBRCQDPFPHQJRKSMSOQQ RRCQEQGRISJTLTNSPORSTTVTXSZR[Q]Q_Ra RQSSUSWRYQZP\\P^Q`RaTb',
-    '12345  3NVRBRb',
-    '12345 40KYPBRCSDTFTHSJRKQMQOSQ RRCSESGRIQJPLPNQPURQTPVPXQZR[S]S_Ra RSSQUQWRYSZT\\T^S`RaPb',
-    '12345 24F^IUISJPLONOPPTSVTXTZS[Q RISJQLPNPPQTTVUXUZT[Q[O',
-    '12345 35JZJFJ[K[KFLFL[M[MFNFN[O[OFPFP[Q[QFRFR[S[SFTFT[U[UFVFV[W[WFXFX[Y[YFZFZ[',
+    "12345  1JZ",
+    "12345  9MWRFRT RRYQZR[SZRY",
+    "12345  6JZNFNM RVFVM",
+    "12345 12H]SBLb RYBRb RLOZO RKUYU",
+    "12345 27H\\PBP_ RTBT_ RYIWGTFPFMGKIKKLMMNOOUQWRXSYUYXWZT[P[MZKX",
+    "12345 32F^[FI[ RNFPHPJOLMMKMIKIIJGLFNFPGSHVHYG[F RWTUUTWTYV[X[ZZ[X[VYTWT",
+    "12345 35E_\\O\\N[MZMYNXPVUTXRZP[L[JZIYHWHUISJRQNRMSKSIRGPFNGMIMKNNPQUXWZY"
+    "[[[\\Z\\Y",
+    "12345  8MWRHQGRFSGSIRKQL",
+    "12345 11KYVBTDRGPKOPOTPYR]T`Vb",
+    "12345 11KYNBPDRGTKUPUTTYR]P`Nb",
+    "12345  9JZRLRX RMOWU RWOMU",
+    "12345  6E_RIR[ RIR[R",
+    "12345  8NVSWRXQWRVSWSYQ[",
+    "12345  3E_IR[R",
+    "12345  6NVRVQWRXSWRV",
+    "12345  3G][BIb",
+    "12345 18H\\QFNGLJKOKRLWNZQ[S[VZXWYRYOXJVGSFQF",
+    "12345  5H\\NJPISFS[",
+    "12345 15H\\LKLJMHNGPFTFVGWHXJXLWNUQK[Y[",
+    "12345 16H\\MFXFRNUNWOXPYSYUXXVZS[P[MZLYKW",
+    "12345  7H\\UFKTZT RUFU[",
+    "12345 18H\\WFMFLOMNPMSMVNXPYSYUXXVZS[P[MZLYKW",
+    "12345 24H\\XIWGTFRFOGMJLOLTMXOZR[S[VZXXYUYTXQVOSNRNOOMQLT",
+    "12345  6H\\YFO[ RKFYF",
+    "12345 30H\\PFMGLILKMMONSOVPXRYTYWXYWZT[P[MZLYKWKTLRNPQOUNWMXKXIWGTFPF",
+    "12345 24H\\XMWPURRSQSNRLPKMKLLINGQFRFUGWIXMXRWWUZR[P[MZLX",
+    "12345 12NVROQPRQSPRO RRVQWRXSWRV",
+    "12345 14NVROQPRQSPRO RSWRXQWRVSWSYQ[",
+    "12345  4F^ZIJRZ[",
+    "12345  6E_IO[O RIU[U",
+    "12345  4F^JIZRJ[",
+    "12345 21I[LKLJMHNGPFTFVGWHXJXLWNVORQRT RRYQZR[SZRY",
+    "12345 56E`WNVLTKQKOLNMMPMSNUPVSVUUVS RQKOMNPNSOUPV "
+    "RWKVSVUXVZV\\T]Q]O\\L[JYHWGTFQFNGLHJJILHOHRIUJWLYNZQ[T[WZYYZX RXKWSWUXV",
+    "12345  9I[RFJ[ RRFZ[ RMTWT",
+    "12345 24G\\KFK[ RKFTFWGXHYJYLXNWOTP RKPTPWQXRYTYWXYWZT[K[",
+    "12345 19H]ZKYIWGUFQFOGMILKKNKSLVMXOZQ[U[WZYXZV",
+    "12345 16G\\KFK[ RKFRFUGWIXKYNYSXVWXUZR[K[",
+    "12345 12H[LFL[ RLFYF RLPTP RL[Y[",
+    "12345  9HZLFL[ RLFYF RLPTP",
+    "12345 23H]ZKYIWGUFQFOGMILKKNKSLVMXOZQ[U[WZYXZVZS RUSZS",
+    "12345  9G]KFK[ RYFY[ RKPYP",
+    "12345  3NVRFR[",
+    "12345 11JZVFVVUYTZR[P[NZMYLVLT",
+    "12345  9G\\KFK[ RYFKT RPOY[",
+    "12345  6HYLFL[ RL[X[",
+    "12345 12F^JFJ[ RJFR[ RZFR[ RZFZ[",
+    "12345  9G]KFK[ RKFY[ RYFY[",
+    "12345 22G]PFNGLIKKJNJSKVLXNZP[T[VZXXYVZSZNYKXIVGTFPF",
+    "12345 14G\\KFK[ RKFTFWGXHYJYMXOWPTQKQ",
+    "12345 25G]PFNGLIKKJNJSKVLXNZP[T[VZXXYVZSZNYKXIVGTFPF RSWY]",
+    "12345 17G\\KFK[ RKFTFWGXHYJYLXNWOTPKP RRPY[",
+    "12345 21H\\YIWGTFPFMGKIKKLMMNOOUQWRXSYUYXWZT[P[MZKX",
+    "12345  6JZRFR[ RKFYF",
+    "12345 11G]KFKULXNZQ[S[VZXXYUYF",
+    "12345  6I[JFR[ RZFR[",
+    "12345 12F^HFM[ RRFM[ RRFW[ R\\FW[",
+    "12345  6H\\KFY[ RYFK[",
+    "12345  7I[JFRPR[ RZFRP",
+    "12345  9H\\YFK[ RKFYF RK[Y[",
+    "12345 12KYOBOb RPBPb ROBVB RObVb",
+    "12345  3KYKFY^",
+    "12345 12KYTBTb RUBUb RNBUB RNbUb",
+    "12345  6JZRDJR RRDZR",
+    "12345  3I[Ib[b",
+    "12345  8NVSKQMQORPSORNQO",
+    "12345 18I\\XMX[ RXPVNTMQMONMPLSLUMXOZQ[T[VZXX",
+    "12345 18H[LFL[ RLPNNPMSMUNWPXSXUWXUZS[P[NZLX",
+    "12345 15I[XPVNTMQMONMPLSLUMXOZQ[T[VZXX",
+    "12345 18I\\XFX[ RXPVNTMQMONMPLSLUMXOZQ[T[VZXX",
+    "12345 18I[LSXSXQWOVNTMQMONMPLSLUMXOZQ[T[VZXX",
+    "12345  9MYWFUFSGRJR[ ROMVM",
+    "12345 23I\\XMX]W`VaTbQbOa RXPVNTMQMONMPLSLUMXOZQ[T[VZXX",
+    "12345 11I\\MFM[ RMQPNRMUMWNXQX[",
+    "12345  9NVQFRGSFREQF RRMR[",
+    "12345 12MWRFSGTFSERF RSMS^RaPbNb",
+    "12345  9IZMFM[ RWMMW RQSX[",
+    "12345  3NVRFR[",
+    "12345 19CaGMG[ RGQJNLMOMQNRQR[ RRQUNWMZM\\N]Q][",
+    "12345 11I\\MMM[ RMQPNRMUMWNXQX[",
+    "12345 18I\\QMONMPLSLUMXOZQ[T[VZXXYUYSXPVNTMQM",
+    "12345 18H[LMLb RLPNNPMSMUNWPXSXUWXUZS[P[NZLX",
+    "12345 18I\\XMXb RXPVNTMQMONMPLSLUMXOZQ[T[VZXX",
+    "12345  9KXOMO[ ROSPPRNTMWM",
+    "12345 18J[XPWNTMQMNNMPNRPSUTWUXWXXWZT[Q[NZMX",
+    "12345  9MYRFRWSZU[W[ ROMVM",
+    "12345 11I\\MMMWNZP[S[UZXW RXMX[",
+    "12345  6JZLMR[ RXMR[",
+    "12345 12G]JMN[ RRMN[ RRMV[ RZMV[",
+    "12345  6J[MMX[ RXMM[",
+    "12345 10JZLMR[ RXMR[P_NaLbKb",
+    "12345  9J[XMM[ RMMXM RM[X[",
+    "12345 40KYTBRCQDPFPHQJRKSMSOQQ RRCQEQGRISJTLTNSPORSTTVTXSZR[Q]Q_Ra "
+    "RQSSUSWRYQZP\\P^Q`RaTb",
+    "12345  3NVRBRb",
+    "12345 40KYPBRCSDTFTHSJRKQMQOSQ RRCSESGRIQJPLPNQPURQTPVPXQZR[S]S_Ra "
+    "RSSQUQWRYSZT\\T^S`RaPb",
+    "12345 24F^IUISJPLONOPPTSVTXTZS[Q RISJQLPNPPQTTVUXUZT[Q[O",
+    "12345 "
+    "35JZJFJ[K[KFLFL[M[MFNFN[O[OFPFP[Q[QFRFR[S[SFTFT[U[UFVFV[W[WFXFX[Y[YFZFZ[",
 )
 
 # Where the font's lines are, in its own units: cap height above the
@@ -161,33 +166,85 @@ def _dot(cx: float, cy: float, r: float) -> list[tuple[float, float]]:
 # Symbols the font lacks, drawn in its own units (baseline at 0, capitals
 # 21 tall, y up negative), so "Flash -> brain" and "Flash \u00b7 brain" are
 # written, never a "?".
-_GLYPHS.update({
-    "\u2192": (-13, 13, [[(-9, -9), (9, -9)], [(4, -13), (9, -9), (4, -5)]]),
-    "\u2190": (-13, 13, [[(9, -9), (-9, -9)], [(-4, -13), (-9, -9), (-4, -5)]]),
-    "\u2194": (-14, 14, [[(-10, -9), (10, -9)], [(5, -13), (10, -9), (5, -5)],
-                         [(-5, -13), (-10, -9), (-5, -5)]]),
-    "\u2191": (-8, 8, [[(0, 0), (0, -19)], [(-4, -14), (0, -19), (4, -14)]]),
-    "\u2193": (-8, 8, [[(0, -19), (0, 0)], [(-4, -5), (0, 0), (4, -5)]]),
-    "\u21d2": (-13, 13, [[(-9, -11), (6, -11)], [(-9, -7), (6, -7)],
-                         [(3, -14), (9, -9), (3, -4)]]),
-    "\u00b7": (-4, 4, [_dot(0, -9, 1.2)]),
-    "\u2022": (-6, 6, [_dot(0, -9, 2.4), _dot(0, -9, 1.2)]),
-    "\u00d7": (-8, 8, [[(-5, -14), (5, -4)], [(5, -14), (-5, -4)]]),
-    "\u00f7": (-10, 10, [[(-7, -9), (7, -9)], _dot(0, -14, 1), _dot(0, -4, 1)]),
-    "\u00b0": (-5, 5, [_dot(0, -18, 2.6)]),
-    "\u2713": (-9, 9, [[(-6, -9), (-2, -4), (7, -17)]]),
-    "\u2717": (-8, 8, [[(-5, -15), (5, -3)], [(5, -15), (-5, -3)]]),
-    "\u2248": (-11, 11, [[(-7, -11), (-4, -13), (0, -11), (4, -9), (7, -11)],
-                         [(-7, -6), (-4, -8), (0, -6), (4, -4), (7, -6)]]),
-    "\u2264": (-12, 12, [[(8, -18), (-8, -11), (8, -4)], [(-8, 0), (8, 0)]]),
-    "\u2265": (-12, 12, [[(-8, -18), (8, -11), (-8, -4)], [(-8, 0), (8, 0)]]),
-    "\u2260": (-12, 12, [[(-8, -11), (8, -11)], [(-8, -6), (8, -6)],
-                         [(4, -16), (-4, -1)]]),
-    "\u00b1": (-12, 12, [[(0, -18), (0, -6)], [(-8, -12), (8, -12)],
-                         [(-8, -1), (8, -1)]]),
-    "\u2014": (-16, 16, [[(-13, -9), (13, -9)]]),
-    "\u2013": (-11, 11, [[(-8, -9), (8, -9)]]),
-})
+_GLYPHS.update(
+    {
+        "\u2192": (
+            -13,
+            13,
+            [[(-9, -9), (9, -9)], [(4, -13), (9, -9), (4, -5)]],
+        ),
+        "\u2190": (
+            -13,
+            13,
+            [[(9, -9), (-9, -9)], [(-4, -13), (-9, -9), (-4, -5)]],
+        ),
+        "\u2194": (
+            -14,
+            14,
+            [
+                [(-10, -9), (10, -9)],
+                [(5, -13), (10, -9), (5, -5)],
+                [(-5, -13), (-10, -9), (-5, -5)],
+            ],
+        ),
+        "\u2191": (
+            -8,
+            8,
+            [[(0, 0), (0, -19)], [(-4, -14), (0, -19), (4, -14)]],
+        ),
+        "\u2193": (-8, 8, [[(0, -19), (0, 0)], [(-4, -5), (0, 0), (4, -5)]]),
+        "\u21d2": (
+            -13,
+            13,
+            [
+                [(-9, -11), (6, -11)],
+                [(-9, -7), (6, -7)],
+                [(3, -14), (9, -9), (3, -4)],
+            ],
+        ),
+        "\u00b7": (-4, 4, [_dot(0, -9, 1.2)]),
+        "\u2022": (-6, 6, [_dot(0, -9, 2.4), _dot(0, -9, 1.2)]),
+        "\u00d7": (-8, 8, [[(-5, -14), (5, -4)], [(5, -14), (-5, -4)]]),
+        "\u00f7": (
+            -10,
+            10,
+            [[(-7, -9), (7, -9)], _dot(0, -14, 1), _dot(0, -4, 1)],
+        ),
+        "\u00b0": (-5, 5, [_dot(0, -18, 2.6)]),
+        "\u2713": (-9, 9, [[(-6, -9), (-2, -4), (7, -17)]]),
+        "\u2717": (-8, 8, [[(-5, -15), (5, -3)], [(5, -15), (-5, -3)]]),
+        "\u2248": (
+            -11,
+            11,
+            [
+                [(-7, -11), (-4, -13), (0, -11), (4, -9), (7, -11)],
+                [(-7, -6), (-4, -8), (0, -6), (4, -4), (7, -6)],
+            ],
+        ),
+        "\u2264": (
+            -12,
+            12,
+            [[(8, -18), (-8, -11), (8, -4)], [(-8, 0), (8, 0)]],
+        ),
+        "\u2265": (
+            -12,
+            12,
+            [[(-8, -18), (8, -11), (-8, -4)], [(-8, 0), (8, 0)]],
+        ),
+        "\u2260": (
+            -12,
+            12,
+            [[(-8, -11), (8, -11)], [(-8, -6), (8, -6)], [(4, -16), (-4, -1)]],
+        ),
+        "\u00b1": (
+            -12,
+            12,
+            [[(0, -18), (0, -6)], [(-8, -12), (8, -12)], [(-8, -1), (8, -1)]],
+        ),
+        "\u2014": (-16, 16, [[(-13, -9), (13, -9)]]),
+        "\u2013": (-11, 11, [[(-8, -9), (8, -9)]]),
+    }
+)
 
 # Letters a hand writes closer than the font sets them, and a narrower
 # space between words.
@@ -196,14 +253,37 @@ _SPACE = 0.85
 
 # Characters the font has no letter for, written as the nearest it has.
 _PLAIN = {
-    "\u2018": "'", "\u2019": "'", "\u201c": '"', "\u201d": '"',
-    "\u2026": "...", "\u00a0": " ", "\t": " ", "\u2032": "'",
-    "\u2033": '"', "\u2212": "-", "\u2010": "-", "\u2011": "-",
-    "\u27f6": "\u2192", "\u279c": "\u2192", "\u27a1": "\u2192", "\u21e8": "\u2192",
-    "\u2794": "\u2192", "\u27f5": "\u2190", "\u2b05": "\u2190", "\u21d4": "\u2194",
-    "\u2714": "\u2713", "\u2705": "\u2713", "\u2718": "\u2717", "\u274c": "\u2717",
-    "\u25cf": "\u2022", "\u25aa": "\u2022", "\u2023": "\u2022", "\u2219": "\u00b7",
-    "\u22c5": "\u00b7", "\u2715": "\u00d7", "\u2716": "\u00d7",
+    "\u2018": "'",
+    "\u2019": "'",
+    "\u201c": '"',
+    "\u201d": '"',
+    "\u2026": "...",
+    "\u00a0": " ",
+    "\t": " ",
+    "\u2032": "'",
+    "\u2033": '"',
+    "\u2212": "-",
+    "\u2010": "-",
+    "\u2011": "-",
+    "\u27f6": "\u2192",
+    "\u279c": "\u2192",
+    "\u27a1": "\u2192",
+    "\u21e8": "\u2192",
+    "\u2794": "\u2192",
+    "\u27f5": "\u2190",
+    "\u2b05": "\u2190",
+    "\u21d4": "\u2194",
+    "\u2714": "\u2713",
+    "\u2705": "\u2713",
+    "\u2718": "\u2717",
+    "\u274c": "\u2717",
+    "\u25cf": "\u2022",
+    "\u25aa": "\u2022",
+    "\u2023": "\u2022",
+    "\u2219": "\u00b7",
+    "\u22c5": "\u00b7",
+    "\u2715": "\u00d7",
+    "\u2716": "\u00d7",
 }
 
 
@@ -258,10 +338,16 @@ def style(name: str = "") -> dict:
         return {"slant": 0.13, "track": _TRACK, "stretch": 1.0, "wobble": 1.0,
                 "drift": 0.04, "jitter": 0.04, "round": 2, "tall": 1.0}
     rnd = random.Random(zlib.crc32(name.lower().encode("utf-8")))
-    return {"slant": rnd.uniform(-0.06, 0.32), "track": rnd.uniform(0.72, 0.98),
-            "stretch": rnd.uniform(0.84, 1.18), "wobble": rnd.uniform(0.5, 1.9),
-            "drift": rnd.uniform(0.015, 0.08), "jitter": rnd.uniform(0.02, 0.08),
-            "round": rnd.choice((1, 2, 3)), "tall": rnd.uniform(0.9, 1.12)}
+    return {
+        "slant": rnd.uniform(-0.06, 0.32),
+        "track": rnd.uniform(0.72, 0.98),
+        "stretch": rnd.uniform(0.84, 1.18),
+        "wobble": rnd.uniform(0.5, 1.9),
+        "drift": rnd.uniform(0.015, 0.08),
+        "jitter": rnd.uniform(0.02, 0.08),
+        "round": rnd.choice((1, 2, 3)),
+        "tall": rnd.uniform(0.9, 1.12),
+    }
 
 
 def width(text: str, size: float) -> float:
@@ -330,8 +416,15 @@ def write(text: str, x: float = 0.0, y: float = 0.0, size: float = 20.0,
                 px -= left + middle
                 px, py = (px * math.cos(turn) - py * math.sin(turn),
                           px * math.sin(turn) + py * math.cos(turn))
-                gx = (px + middle + off[0] + rnd.gauss(0, 0.12)) * s * grow * look["stretch"]
-                gy = (py + off[1] + rnd.gauss(0, 0.12)) * s * grow * look["tall"] + drift
+                gx = (
+                    (px + middle + off[0] + rnd.gauss(0, 0.12))
+                    * s
+                    * grow
+                    * look["stretch"]
+                )
+                gy = (py + off[1] + rnd.gauss(0, 0.12)) * s * grow * look[
+                    "tall"
+                ] + drift
                 points.append((x + pen + gx - gy * slant, y + gy))
             if len(points) == 1:
                 px0, py0 = points[0]
@@ -356,12 +449,16 @@ def line(points: Iterable[Iterable[float]], seed: int = 0,
     for (x0, y0), (x1, y1) in zip(given, given[1:]):
         length = math.hypot(x1 - x0, y1 - y0)
         steps = max(2, int(length / 6))
-        nx, ny = (-(y1 - y0) / length, (x1 - x0) / length) if length else (0, 0)
+        nx, ny = (
+            (-(y1 - y0) / length, (x1 - x0) / length) if length else (0, 0)
+        )
         bow = rnd.gauss(0, min(6.0, length * 0.015))
         phase = rnd.uniform(0, 6.3)
         for k in range(steps + 1):
             t = k / steps
-            off = bow * math.sin(math.pi * t) + shake * 0.4 * math.sin(phase + t * 9)
+            off = bow * math.sin(math.pi * t) + shake * 0.4 * math.sin(
+                phase + t * 9
+            )
             out.append((x0 + (x1 - x0) * t + nx * off,
                         y0 + (y1 - y0) * t + ny * off))
     return [[round(a, 1), round(b, 1)] for a, b in _smooth(out, 1)]

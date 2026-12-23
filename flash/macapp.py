@@ -22,7 +22,6 @@ ENV = "FLASH_MAC_APP"
 NOTHING = ("/usr/bin/true", "/bin/true", "true", ":")
 
 
-
 def path() -> str:
     """Flash.app's own path when it started this Flash, else ""."""
 

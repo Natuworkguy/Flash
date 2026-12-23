@@ -96,12 +96,17 @@ def test_a_page_or_a_device_cant_take_the_password(server, robot, monkeypatch):
                     {"name": "device-setup", "arg": "take", "key": key},
                     "a-robot")
     # still there for the helper
-    assert web.command(server.session, {"name": "device-setup", "arg": "take",
-                                         "key": key})["wifi"] == "Home"  # nosec B101
+    assert (
+        web.command(
+            server.session, {"name": "device-setup", "arg": "take", "key": key}
+        )["wifi"]
+        == "Home"
+    )  # nosec B101
 
 
-def test_it_needs_flash_on_the_network_and_a_wifi_name(server, robot,
-                                                        monkeypatch):
+def test_it_needs_flash_on_the_network_and_a_wifi_name(
+    server, robot, monkeypatch
+):
     with pytest.raises(ValueError, match="Wi-Fi's name"):
         offer(server, wifi=" ")
     monkeypatch.setattr(server.session, "lan", False, raising=False)

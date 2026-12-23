@@ -209,8 +209,9 @@ def _clean(element: Any, depth: int, counted: list) -> dict:
         if align in ("leading", "center", "trailing", "top", "bottom"):
             out["align"] = align
         with_gap = element.get("spacing")
-        if isinstance(with_gap, (int, float)) and not isinstance(with_gap,
-                                                                bool):
+        if isinstance(with_gap, (int, float)) and not isinstance(
+            with_gap, bool
+        ):
             out["spacing"] = max(0, min(24, int(with_gap)))
         items = element.get("items") or []
         if not isinstance(items, list):
@@ -655,8 +656,9 @@ def _save(widget: dict) -> dict:
 def _sizes(value: Any) -> list[str]:
     if value in (None, "", []):
         return list(SIZES)
-    words = value if isinstance(value, list) else re.split(r"[\s,]+",
-                                                          str(value))
+    words = (
+        value if isinstance(value, list) else re.split(r"[\s,]+", str(value))
+    )
     picked: list[str] = []
     for word in words:
         word = str(word).strip().lower()
@@ -744,7 +746,9 @@ def _look(widget: dict, tint: Any, background: Any, icon: Any) -> None:
     if background is not None:
         found = str(background or "plain").strip().lower()
         if found not in BACKGROUNDS:
-            raise WidgetError(f"background is one of {', '.join(BACKGROUNDS)}.")
+            raise WidgetError(
+                f"background is one of {', '.join(BACKGROUNDS)}."
+            )
         widget["background"] = found
     if icon is not None:
         symbol = str(icon or "").strip().lower()
@@ -1076,10 +1080,14 @@ def _html_of(element: dict, tint: str, fg: str) -> str:
                 f'{"row" if row else "column"};gap:{gap}px;'
                 f'align-items:{align};min-width:0;flex:1">{inner}</div>')
     if kind == "text":
-        sizes = {"big": "34px;font-weight:700", "title": "22px;font-weight:700",
-                 "headline": "15px;font-weight:600", "body": "14px",
-                 "caption": "11px;opacity:.7",
-                 "mono": "13px;font-family:ui-monospace,monospace"}
+        sizes = {
+            "big": "34px;font-weight:700",
+            "title": "22px;font-weight:700",
+            "headline": "15px;font-weight:600",
+            "body": "14px",
+            "caption": "11px;opacity:.7",
+            "mono": "13px;font-family:ui-monospace,monospace",
+        }
         return (f'<div style="font-size:{sizes[element.get("style", "body")]};'
                 f'color:{colour};overflow:hidden;text-overflow:ellipsis">'
                 f'{esc(str(element.get("text", "")))}</div>')
@@ -1087,16 +1095,24 @@ def _html_of(element: dict, tint: str, fg: str) -> str:
         trend = str(element.get("trend") or "")
         return (
             '<div style="display:flex;flex-direction:column;gap:2px">'
-            + (f'<div style="font-size:11px;opacity:.7">'
-               f'{esc(str(element.get("label", "")))}</div>'
-               if element.get("label") else "")
+            + (
+                f'<div style="font-size:11px;opacity:.7">'
+                f"{esc(str(element.get('label', '')))}</div>"
+                if element.get("label")
+                else ""
+            )
             + f'<div style="font-size:30px;font-weight:700;color:{colour}">'
-            f'{esc(with_unit(element.get("value", ""), element.get("unit", "")))}'
-            '</div>'
-            + (f'<div style="font-size:12px;color:'
-               f'{"#FF3B30" if trend.startswith("-") else "#34C759"}">'
-               f'{esc(trend)}</div>' if trend else "")
-            + "</div>")
+            f"{esc(with_unit(element.get('value', ''), element.get('unit', '')))}"  # noqa: E501
+            "</div>"
+            + (
+                f'<div style="font-size:12px;color:'
+                f'{"#FF3B30" if trend.startswith("-") else "#34C759"}">'
+                f"{esc(trend)}</div>"
+                if trend
+                else ""
+            )
+            + "</div>"
+        )
     if kind == "icon":
         return (f'<div style="font-size:{element.get("size", 18)}px;'
                 f'color:{colour}" title="{esc(element["symbol"])}">'

@@ -53,7 +53,7 @@ def readiness() -> dict:
 
 def authorized(key: str, given: str) -> bool:
     return bool(key) and hmac.compare_digest(
-        given.encode("utf-8"), f"Bearer {key}".encode("utf-8"))
+        given.encode("utf-8"), f"Bearer {key}".encode())
 
 
 def body_limit(path: str) -> int:

@@ -47,7 +47,7 @@ def test_an_old_team_dm_board_moves_to_the_sparks_own(boards):
     assert not (boards / "team-dm-nova.json").exists()  # nosec B101
 
 
-def test_a_spark_in_its_own_chat_has_a_board_only_on_a_call(team, boards):
+def test_a_spark_in_its_own_chat_has_a_board_only_on_a_call(team, boards):  # noqa: F811
     lead = sparks.find("lead")
     room = teamchat.dm_id(lead.id)
 
@@ -62,7 +62,9 @@ def test_a_spark_in_its_own_chat_has_a_board_only_on_a_call(team, boards):
     assert not whiteboard.exists(whiteboard.team_board(lead.team))  # nosec B101
 
 
-def test_a_spark_in_its_teams_chat_or_a_shift_uses_the_team_board(team, boards):
+def test_a_spark_in_its_teams_chat_or_a_shift_uses_the_team_board(
+    team, boards  # noqa: F811
+):
     lead = sparks.find("lead")
     said = _as_spark(lead.id, team.id, False, action="write", text="Team")
     assert not said.startswith("Error"), said  # nosec B101
@@ -88,7 +90,7 @@ def test_a_spark_on_no_team_has_its_board_while_a_call_is_open(model, boards):  
         "Error: your own whiteboard")
 
 
-def test_the_page_opens_a_sparks_board_only_during_a_call(team, boards):
+def test_the_page_opens_a_sparks_board_only_during_a_call(team, boards):  # noqa: F811
     lead = sparks.find("lead")
     room = teamchat.dm_id(lead.id)
     session = web.Session()

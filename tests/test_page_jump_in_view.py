@@ -1,3 +1,4 @@
+# ruff: noqa: E501 -- the page's own JavaScript, on lines as it has them
 # pylint: disable=C0114,C0116
 
 import json
@@ -69,7 +70,11 @@ const document = { querySelector: (sel) => (sel === ".page.settings" ? page : nu
 const alert = (name, tab, at, height = 50) => ({ name, tab, find: () => (at === null ? null : row(at, height)) });
 """
 
-NAMES = ["function tipAlertArrow(", "function alertInView(", "function aimAlertArrow("]
+NAMES = [
+    "function tipAlertArrow(",
+    "function alertInView(",
+    "function aimAlertArrow(",
+]
 
 
 def test_the_alert_arrow_goes_while_its_row_is_on_screen():
@@ -92,11 +97,15 @@ console.log(JSON.stringify({ inView, below, up1, above, up2, cut, otherTab }));
 
 
 def test_the_arrow_skips_a_row_already_in_view_for_the_next():
-    said = run(SETTINGS, NAMES, """
+    said = run(
+        SETTINGS,
+        NAMES,
+        """
 alerts = [alert("Update", "general", 100), alert("Voice", "general", 1200)];
 alertAt = 0; aimAlertArrow();
 console.log(JSON.stringify({ hidden: dock.hidden, at: alertAt, tip: arrow.dataset.tip }));
-""")
+""",
+    )
     assert said == {"hidden": False, "at": 1, "tip": "Voice (2 of 2)"}
 
 

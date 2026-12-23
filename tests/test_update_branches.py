@@ -5,7 +5,6 @@ import pytest
 from flash import updater, web
 
 
-
 def test_branch_names_that_can_be_followed():
     for good in ("main", "dev", "catalog", "feature/x", "v1.2"):
         assert updater.valid_branch(good)
@@ -14,8 +13,9 @@ def test_branch_names_that_can_be_followed():
 
 
 def test_branches_are_ordered_releases_then_dev():
-    assert updater.order_branches(["zed", "dev", "alpha", "main", "bad name"]) \
-        == ["main", "dev", "alpha", "zed"]
+    assert updater.order_branches(
+        ["zed", "dev", "alpha", "main", "bad name"]
+    ) == ["main", "dev", "alpha", "zed"]
 
 
 def test_a_picked_branch_is_followed(monkeypatch):

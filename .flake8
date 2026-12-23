@@ -3,3 +3,5 @@
 # Ruff does not count a trailing noqa or nosec comment against a line,
 # while flake8 does, so the two would disagree on those lines.
 extend-ignore = D, E501
+# Its imports wait for the check that numpy is here.
+per-file-ignores = tests/test_access.py:E402

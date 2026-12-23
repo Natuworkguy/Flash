@@ -52,8 +52,11 @@ def test_matching_checks_title_and_requested_version(monkeypatch):
              "title": "forgive me (Slowed Down)"}
     original = {"content": "https://youtu.be/abcdefghijl",
                 "title": "It's Just a Burning Memory"}
-    correct = {"content": "https://youtu.be/abcdefghijm",
-               "title": "The Caretaker - It's just a burning memory (Slowed + Reverb)"}
+    correct = {
+        "content": "https://youtu.be/abcdefghijm",
+        "title": "The Caretaker - It's just a burning memory (Slowed + "
+                 "Reverb)",
+    }
     batches = iter([[correct, wrong], [wrong, original, correct]])
 
     class Fake:

@@ -92,8 +92,17 @@ def test_active_phone_call_even_with_generic_button_name():
 
 
 def test_notification_window_action_detects_live_call():
-    got = state({"NotificationCenter": [window(static("Calling…"),
-        subrole="AXNotificationCenterAlert", actions=["Name:End Call"])]})
+    got = state(
+        {
+            "NotificationCenter": [
+                window(
+                    static("Calling…"),
+                    subrole="AXNotificationCenterAlert",
+                    actions=["Name:End Call"],
+                )
+            ]
+        }
+    )
     assert got["live"] and got["ringing"] and not got["connected"]
 
 
@@ -108,8 +117,12 @@ def test_outgoing_confirmation_matches_recipient_not_phone_history():
     prompt = window(static("Click to Call"), static("Ann"), button(
         "button", description="Call", ident="actual"))
     history = window(static("Ann"), button("Call", ident="history"))
-    got = run_js(calls._PRESS, {"NotificationCenter": [prompt],
-                               "Phone": [history]}, ["Call"], "ann")
+    got = run_js(
+        calls._PRESS,
+        {"NotificationCenter": [prompt], "Phone": [history]},
+        ["Call"],
+        "ann",
+    )
     assert got["pressed"] == ["actual:AXPress"]
     unrelated = run_js(calls._PRESS, {"Phone": [history]}, ["Call"], "ann")
     assert unrelated["pressed"] == []

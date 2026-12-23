@@ -147,7 +147,7 @@ def _agent_folder(home: Path) -> Path:
     rollout = folder / "sessions" / "2026" / "02" / "02"
     rollout.mkdir(parents=True)
     (rollout / "rollout-1.jsonl").write_text("\n".join(json.dumps(x) for x in [
-        {"type": "session_meta", "payload": {"cwd": "/tmp"}},
+        {"type": "session_meta", "payload": {"cwd": "/tmp"}},  # nosec B108
         {"type": "response_item", "payload": {
             "type": "message", "role": "user",
             "content": [{"type": "input_text", "text": "List files"}]}},

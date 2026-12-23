@@ -96,7 +96,7 @@ def _eq(data):
         raise ControlError("Unknown equalizer layout.")
     bands = {}
     for i in range(0, 12, 4):
-        low, high, current, band = data[i : i + 4]
+        low, high, current, band = data[i:i + 4]
         low, high, current = (
             v if v < 128 else v - 256 for v in (low, high, current)
         )
@@ -186,7 +186,7 @@ def _battery(product, data):
 def _address_list(data):
     if not data or data[0] > 3 or (len(data) - 1) % 6 or len(data) > 49:
         raise ControlError("Unknown saved-device layout.")
-    addresses = [data[i : i + 6] for i in range(1, len(data), 6)]
+    addresses = [data[i:i + 6] for i in range(1, len(data), 6)]
     if len(set(addresses)) != len(addresses):
         raise ControlError("Invalid saved-device list.")
     return addresses

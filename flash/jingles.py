@@ -277,7 +277,8 @@ def tag(value: str = "") -> str:
     with contextlib.suppress(OSError):
         st = file.stat()
         return hashlib.sha1(f"{file.name}:{st.st_size}:{st.st_mtime_ns}"
-                            .encode()).hexdigest()[:12]
+                            .encode(), usedforsecurity=False
+                            ).hexdigest()[:12]
     return ""
 
 
