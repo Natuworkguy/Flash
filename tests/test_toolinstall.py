@@ -1,7 +1,9 @@
 # pylint: disable=C0114,C0116
 """Installing, upgrading and removing Ollama, llama.cpp and Docker."""
 
+import os
 import time
+from pathlib import PurePosixPath
 
 import pytest
 
@@ -211,7 +213,7 @@ def test_docker_sandbox_runs_in_a_fresh_container(tmp_path, monkeypatch):
 
 
 def test_a_windows_folder_is_mounted_where_linux_can_reach_it():
-    from pathlib import PurePosixPath, PureWindowsPath
+    from pathlib import PureWindowsPath
 
     from flash import sandbox
 
@@ -278,6 +280,15 @@ def _paths(monkeypatch, **where):
 
     monkeypatch.setattr(toolinstall, "_command",
                         lambda tool, which: where.get(tool))
+    if os.name == "nt":
+        # A Mac's or Linux's paths, read here as they are there.
+        real = os.path.realpath
+        monkeypatch.setattr(
+            os.path, "realpath", lambda path, **said: path
+            if str(path).startswith("/") else real(path, **said))
+        for name in ("DOCKER_DATA", "CONTAINERD_DATA"):
+            monkeypatch.setattr(toolinstall, name, PurePosixPath(
+                getattr(toolinstall, name).as_posix()))
 
 
 def test_a_copy_goes_the_way_it_came(monkeypatch, home):
@@ -419,6 +430,7 @@ def test_nothing_is_removed_without_a_yes(monkeypatch, home):
     with pytest.raises(installer.InstallError, match="needs a yes"):
         toolinstall.start(here, "ollama", "remove")
     assert not ran and not here.running
+    monkeypatch.setattr(toolinstall.platform, "system", lambda: "Linux")
     said = []
     assert not toolinstall.in_terminal("ollama", True, True,
                                        lambda q: said.append(q) or False,
@@ -441,7 +453,6 @@ def test_a_removal_says_what_is_left(monkeypatch):
 
 
 def test_flash_gets_and_removes_its_own_llamacpp(monkeypatch, home):
-    import os
     import tarfile
 
     if os.name == "nt":
@@ -479,7 +490,6 @@ def test_flash_gets_and_removes_its_own_llamacpp(monkeypatch, home):
 
 
 def test_a_llamacpp_that_wont_run_here_isnt_put_in(monkeypatch, home):
-    import os
     import tarfile
 
     if os.name == "nt":

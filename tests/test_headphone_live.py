@@ -2,6 +2,8 @@
 isolation."""
 
 import json
+import os
+import signal
 import subprocess
 import sys
 import threading
@@ -111,6 +113,10 @@ def test_crashed_live_helper_does_not_restart_without_manual_check(
             ],
             **kwargs,
         )
+        if os.name == "nt":
+            # Windows doesn't say which signal ended a program.
+            p.wait()
+            p.returncode = -signal.SIGABRT
         started.append(p)
         return p
 

@@ -2,6 +2,7 @@
 (Flash Bot's firmware over Wi-Fi)."""
 
 import json
+import time
 
 from flash import device_files, wake
 from tests.test_web import request, server  # noqa: F401  (the fixture)
@@ -53,7 +54,11 @@ def test_the_robot_fetches_its_firmware_from_flash(server, tmp_path):  # noqa: F
     status, got = request(server, "GET", offered["path"], headers=robot,
                           token=False)
     assert status == 200 and got == firmware.read_bytes()
-    assert device_files.status(offered["key"])["fetched"]
+    # Said once the last of it is sent, which can be just after it's here.
+    until = time.monotonic() + 5
+    while not device_files.status(offered["key"])["fetched"]:
+        assert time.monotonic() < until
+        time.sleep(0.01)
     request(server, "POST", "/api/command", {
         "name": "device-file", "arg": "report", "key": offered["key"],
         "ok": True}, headers=robot, token=False)

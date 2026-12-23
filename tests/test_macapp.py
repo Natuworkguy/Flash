@@ -2,6 +2,7 @@
 it starts, kept with it across updates."""
 
 import json
+import os
 import plistlib
 import subprocess
 import wave
@@ -72,8 +73,10 @@ def test_the_app_is_signed_the_same_way_each_time(monkeypatch, tmp_path):
     assert len(made) == 1 and len(signed) == 1  # nosec B101
     assert launcher.SIGNER in signed[0] and "--keychain" in signed[0]  # nosec
     password = (tmp_path / ".flash" / "signing" / "password").read_text()
-    assert oct((tmp_path / ".flash" / "signing" / "password").stat()
-               .st_mode)[-3:] == "600" and password  # nosec B101
+    mode = (tmp_path / ".flash" / "signing" / "password").stat().st_mode
+    # Windows has no such modes.
+    assert oct(mode)[-3:] == "600" or os.name == "nt"  # nosec B101
+    assert password  # nosec B101
     # the key is not left lying about
     assert not (tmp_path / ".flash" / "signing" / "key.pem").exists()  # nosec
 

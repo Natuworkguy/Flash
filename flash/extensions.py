@@ -1688,12 +1688,16 @@ _cache: Optional[tuple[list[Extension], list[str]]] = None
 _stamp: tuple = ()
 _looked = 0.0
 LOOK_EVERY = 2.0
+# How many times it was forgotten: a thread that was reading the disk at
+# that moment doesn't keep what it read.
+_reloads = 0
 
 
 def reload() -> None:
     """Forget what was read, so the next call reads the disk again."""
 
-    global _cache
+    global _cache, _reloads
+    _reloads += 1
     _cache = None
 
 
@@ -1735,28 +1739,35 @@ def _scan() -> tuple[list[Extension], list[str]]:
     return found, problems
 
 
-def installed() -> list[Extension]:
-    """Every extension that loads, in name order."""
+def _read() -> tuple[list[Extension], list[str]]:
+    """What is installed, and why the rest does not load."""
 
     global _cache, _stamp, _looked
     now = time.monotonic()
-    if _cache is not None and now - _looked > LOOK_EVERY:
+    kept = _cache
+    if kept is not None and now - _looked > LOOK_EVERY:
         _looked = now
         if _manifests_stamp() != _stamp:
-            _cache = None
-    if _cache is None:
-        _stamp = _manifests_stamp()
-        _looked = now
-        _cache = _scan()
-    return _cache[0]
+            kept = None
+    if kept is None:
+        before = _reloads
+        stamp = _manifests_stamp()
+        kept = _scan()
+        if before == _reloads:
+            _cache, _stamp, _looked = kept, stamp, now
+    return kept
+
+
+def installed() -> list[Extension]:
+    """Every extension that loads, in name order."""
+
+    return _read()[0]
 
 
 def problems() -> list[str]:
     """Why each installed extension that does not load does not."""
 
-    installed()
-    assert _cache is not None  # nosec B101 -- filled by installed()
-    return _cache[1]
+    return _read()[1]
 
 
 def find(name: str) -> Optional[Extension]:

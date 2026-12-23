@@ -1,5 +1,6 @@
 # pylint: disable=C0114,C0115,C0116
 
+import os
 import sys
 
 import pytest
@@ -422,7 +423,8 @@ def test_an_update_makes_the_flash_app_again_with_the_new_flash(
     app.mkdir()
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
-    (bin_dir / "flash").write_text("", encoding="utf-8")
+    flash = bin_dir / ("flash.exe" if os.name == "nt" else "flash")
+    flash.write_text("", encoding="utf-8")
     monkeypatch.setattr(launcher, "place", lambda: app)
     ran = []
 
@@ -438,7 +440,7 @@ def test_an_update_makes_the_flash_app_again_with_the_new_flash(
     steps = []
 
     assert updater._remake_app("/bin/pipx", steps.append)  # nosec B101
-    assert ran[-1] == [str(bin_dir / "flash"), "--shortcut"]  # nosec B101
+    assert ran[-1] == [str(flash), "--shortcut"]  # nosec B101
     assert steps == ["Updating the Flash app"]  # nosec B101
 
     # No app (never made, or taken away): none is made.

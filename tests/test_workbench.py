@@ -121,7 +121,7 @@ def test_files_stay_inside_the_folder(repo):
     session = FakeSession(str(repo))
     chat = session.new_chat()
     (repo / "src").mkdir()
-    (repo / "src" / "a.py").write_text("print(1)\n", encoding="utf-8")
+    (repo / "src" / "a.py").write_bytes(b"print(1)\n")
     (repo / ".hidden").write_text("x", encoding="utf-8")
     (repo / "pic.png").write_bytes(b"\x89PNG\r\n")
     listed = run(session, "files", chat=chat.id)

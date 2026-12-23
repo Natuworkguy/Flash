@@ -4,6 +4,7 @@ updates of itself and of GitHub extensions come over Flash's own
 connection instead."""
 
 import io
+import os
 import subprocess
 import tarfile
 import urllib.error
@@ -85,7 +86,8 @@ def test_download_unpacks_without_the_top_folder(monkeypatch, tmp_path):
     assert asked == ["https://api.github.com/repos/Natuworkguy/Flash/"
                      "tarball/dev"]
     assert (dest / "flash" / "version.py").read_text().startswith("__")
-    assert (dest / "run.sh").stat().st_mode & 0o100
+    # Windows keeps no such mark on a file.
+    assert (dest / "run.sh").stat().st_mode & 0o100 or os.name == "nt"
     assert not (dest / "Owner-repo-1a2b3c4").exists()
     assert not (dest / ".git").exists()
 
@@ -275,7 +277,9 @@ def test_the_login_shell_is_read_for_its_network_settings(monkeypatch,
     monkeypatch.setenv("SHELL", str(fake))
     monkeypatch.delenv("HTTPS_PROXY", raising=False)
     monkeypatch.setattr(netenv, "_read_shell", REAL_READ_SHELL)
-    assert netenv.from_shell() == {"HTTPS_PROXY": PROXY}
+    # Windows has no login shell to read, and says so with nothing.
+    assert netenv.from_shell() == (
+        {} if os.name == "nt" else {"HTTPS_PROXY": PROXY})
 
 
 def test_terminal_settings_are_added_only_where_missing(monkeypatch):

@@ -351,22 +351,41 @@ def test_pages_leave_room_between_their_parts(panel):
     assert head[1] == [] and head[-1] == []
 
 
-def test_the_panel_runs_with_keys(panel):
+def test_the_panel_runs_with_keys(panel, monkeypatch):
     from prompt_toolkit.application import create_app_session
     from prompt_toolkit.input import create_pipe_input
     from prompt_toolkit.output import DummyOutput
 
+    views = []
+
+    class Seen(sv.View):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            views.append(self)
+
+    monkeypatch.setattr(sv, "View", Seen)
     before = sp.find(panel, "general.think-auto").value(panel)
     with create_pipe_input() as keys, \
             create_app_session(input=keys, output=DummyOutput()):
+        def until(ready):
+            end = time.monotonic() + 30
+            while not (views and ready(views[0])) \
+                    and time.monotonic() < end:
+                time.sleep(0.05)
+
+        def found(view):
+            row = sv.current(view)
+            return row and row.setting \
+                and row.setting.id == "general.think-auto"
+
         def press():
-            time.sleep(1.5)
+            until(lambda v: v.rows and not v.loading)
             keys.send_text("/think when")
-            time.sleep(1.0)
+            until(lambda v: v.query == "think when" and found(v))
             keys.send_text("\r")
-            time.sleep(0.3)
+            until(lambda v: not v.searching)
             keys.send_text(" ")
-            time.sleep(1.5)
+            until(lambda v: v.said)
             keys.send_text("q")
 
         threading.Thread(target=press, daemon=True).start()
@@ -426,7 +445,8 @@ def test_page_prefs_refuse_what_the_page_cant_use(panel):
 
 
 def test_the_page_shares_the_keys_flash_keeps():
-    page = (Path(web.__file__).parent / "web" / "index.html").read_text()
+    page = (Path(web.__file__).parent / "web" / "index.html").read_text(
+        encoding="utf-8")
     found = re.search(r"const SHARED_PREFS = \[([^\]]*)\]", page)
     assert found
     keys = re.findall(r'"([^"]+)"', found.group(1))
