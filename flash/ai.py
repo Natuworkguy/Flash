@@ -6897,7 +6897,8 @@ def _briefing_command() -> None:
 def _loader_command(arg: str) -> None:
     """/loader: pick the animation that turns while Flash works, from a
     list with each one's frames, or name one; /loader morph [on|off] has
-    it turn into another every few seconds."""
+    it turn into another every few seconds, and /loader seasonal on|off
+    has the ones in season among those."""
 
     from .models import Model, can_pick, choose
 
@@ -6934,12 +6935,27 @@ def _loader_command(arg: str) -> None:
         ))
         return
 
+    # On its own, "seasonal" picks the one that follows the seasons.
+    if word.lower() == loaders.IN_SEASON and rest.strip():
+        on = rest.strip().lower() in ("on", "enable", "true", "1")
+        if not on and rest.strip().lower() not in (
+                "off", "disable", "false", "0"):
+            warn("Usage: /loader seasonal [on|off]")
+            return
+        set_config_var(loaders.SEASONAL_SETTING, "1" if on else "0")
+        console.print(Text(
+            "Seasonal loaders on: Morph turns into the ones in season too."
+            if on else "Seasonal loaders off.", style=DIM,
+        ))
+        return
+
     if not arg or arg == "list":
         rows = [
             Model(
                 loader.name,
                 (loader.about + (f" (from {loader.source})"
-                                 if loader.source else "")),
+                                 if loader.source else "")
+                 + (f", {loaders.when(loader)}" if loader.days else "")),
                 note=preview(loader)
                 + ("   in use" if loader.id == now else ""),
             )

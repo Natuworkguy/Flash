@@ -845,6 +845,9 @@ GENERAL = Page("general", "General", [
         _switch("general.loader-tasks", "Dynamic loaders",
                 "The loader shows what kind of work is going on.",
                 "loader_tasks", "loader-tasks"),
+        _switch("general.loader-seasonal", "Seasonal loaders",
+                "Morph turns into the ones in season too: snow in winter, "
+                "hearts in February.", "loader_seasonal", "loader-seasonal"),
     ]),
     Section("Background", [
         Setting("general.background", "Background",

@@ -395,8 +395,10 @@ python run.py
   what is coming up, and teams with news (see Briefing under Web UI).
 - `/loader [name]`: Pick the animation that turns while Flash works,
   from a list showing each one's frames. `/loader morph on` has it turn
-  into another, at random, every 10 seconds. Where the terminal can't
-  show a loader's characters, it draws a plain ASCII version.
+  into another, at random, every 10 seconds. `/loader seasonal` follows
+  the time of year, and `/loader seasonal off` keeps the seasons' own
+  out of Morph. Where the terminal can't show a loader's characters, it
+  draws a plain ASCII version.
 - `/host [name|url]`: Pick or switch the Ollama server. `add <url>
   [name]`, `remove <name>`, and `list` manage the saved hosts.
 - `/auto [on|off|careful]`: Toggle autonomous mode: commands and edits
@@ -2478,6 +2480,16 @@ this browser:
   random, for as long as Flash works; turn off **Morph between
   loaders** to keep to one. Both are the same settings as the
   terminal's `/loader` and `/loader morph`.
+  - **Seasonal**: Snowfall (December to February), String lights
+    (December 1 to January 1), Present (December 18 to 26), Fireworks
+    (December 30 to January 2), Hearts (February 10 to 14), Blossom
+    (March to May), Sunshine (June to August), Falling leaves (September
+    to November) and Pumpkin (October 15 to 31). In its own days each
+    joins Morph, which turns into one of them first; turn off **Seasonal
+    loaders** (`LOADER_SEASONAL=0`) to leave them out. Pick **In season**
+    to start each wait on one that suits the day, or any of them by
+    name, all year. The four seasons come half a year later where the
+    computer's clock has its summer time in January.
 
 **Hosts** are the Ollama servers Flash can talk to: this computer, and
 any other machine you add, like one with a bigger GPU. The model menu

@@ -7655,6 +7655,7 @@ def status(ai) -> dict:
         "page_prefs": page_prefs.read(),
         "loader_eggs": loaders.eggs_on(),
         "loader_tasks": loaders.tasks_shown(),
+        "loader_seasonal": loaders.seasonal_on(),
         "think_auto": tools_think_auto(),
         # Whether an extension follows voice mode: if none does, the page
         # does not tell Flash of every moment of it.
@@ -11115,6 +11116,12 @@ def command(session: Session, body: dict, browser: str = "") -> dict:
         ai.set_config_var(loaders.MORPH_SETTING, "1" if on else "0")
         session.hub.publish({"type": "status"})
         return {"loader_morph": on}
+
+    if name == "loader-seasonal":
+        on = arg.lower() in ("on", "1", "true")
+        ai.set_config_var(loaders.SEASONAL_SETTING, "1" if on else "0")
+        session.hub.publish({"type": "status"})
+        return {"loader_seasonal": on}
 
     if name == "host":
         url = workspace.normalize_host(arg)

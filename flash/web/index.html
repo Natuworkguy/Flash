@@ -1667,7 +1667,7 @@ body.course-open { overflow: hidden; }
 .ld-singularity .hole { position: absolute; left: 50%; top: 50%; width: 0.36em; height: 0.36em; margin: -0.18em; border-radius: 50%; background: #000; box-shadow: 0 0 0 0.05em currentColor, 0 0 0.2em color-mix(in srgb, currentColor 70%, transparent); animation: hole 1.8s var(--ease) infinite; }
 .ld-singularity i { position: absolute; left: 50%; top: 50%; width: 0.15em; height: 0.15em; margin: -0.075em; border-radius: 50%; background: currentColor; animation: pulled 1.8s cubic-bezier(0.55, 0, 0.45, 1) infinite; animation-delay: calc(var(--k) * -0.03s); }
 /* Sketches: the quill, the magnifier, the terminal, the book, the
-   camera and the paper plane, in plain lines like a sketch, drawn anew
+   camera, the paper plane and the seasons' own, in plain lines like a sketch, drawn anew
    every frame (see SKETCHES) so they move smoothly. */
 .ld-sketch { width: 2.6em; height: 1.4em; }
 .ld-sketch svg { width: 2.6em; height: 1.6em; overflow: visible; fill: none; stroke: currentColor; stroke-width: 1.3; stroke-linecap: round; stroke-linejoin: round; }
@@ -2963,6 +2963,7 @@ body.voice-on #music-bar { margin-top: 8px; }
 @keyframes seg-flip { 40% { opacity: 0.45; } }
 @media (prefers-reduced-motion: reduce) { .seg button { transition: none; } .seg.multi button.flip { animation: none; } }
 .loader-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 10px; max-width: 620px; }
+.loader-group { margin: 20px 0 10px; font-size: 13px; font-weight: 600; color: var(--text-2); }
 .loader-card { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 18px 8px 12px; border-radius: 14px; border: 1px solid var(--border); background: var(--surface); font-size: 13px; color: var(--text-2); transition: border-color 0.2s, box-shadow 0.2s, transform 0.25s var(--spring); }
 .loader-card:hover { transform: translateY(-2px); border-color: var(--border-strong); }
 .loader-card.on { border-color: transparent; box-shadow: 0 0 0 2px var(--accent); color: var(--text); }
@@ -12196,11 +12197,12 @@ function drawLookSettings(body) {
   body.appendChild(reset);
 
   // The loader, shared with the terminal: it is the LOADER setting.
-  body.insertAdjacentHTML("beforeend", `<h2 class="settings-section settings-gap">Loading animation</h2><p class="settings-sub">What turns beside "Thinking" while Flash works, here and in the terminal (<code>/loader</code>), drawn in plain characters where a terminal can't show it. Extensions can add more.</p><div class="loader-grid" role="radiogroup" aria-label="Loading animation"></div>`);
-  const loaderGrid = body.querySelector(".loader-grid");
+  body.insertAdjacentHTML("beforeend", `<h2 class="settings-section settings-gap">Loading animation</h2><p class="settings-sub">What turns beside "Thinking" while Flash works, here and in the terminal (<code>/loader</code>), drawn in plain characters where a terminal can't show it. Extensions can add more.</p><div role="radiogroup" aria-label="Loading animation"><div class="loader-grid"></div><h3 class="loader-group">Seasonal</h3><div class="loader-grid"></div></div>`);
+  const [loaderGrid, seasonGrid] = body.querySelectorAll(".loader-grid");
   const drawLoaders = () => {
     loaderGrid.textContent = "";
-    const card = (id, name, stage, tip) => {
+    seasonGrid.textContent = "";
+    const card = (id, name, stage, tip, grid) => {
       const node = el("button", "loader-card" + (info.loader === id ? " on" : ""), `<span class="stage"></span><span class="term" data-tip="In the terminal"></span><span class="name"></span>`);
       node.type = "button";
       node.setAttribute("role", "radio");
@@ -12208,7 +12210,7 @@ function drawLookSettings(body) {
       node.querySelector(".stage").appendChild(stage);
       // And as the terminal draws it: its frames, in its font.
       const loader = allLoaders().find((l) => l.id === id);
-      if (loader) node.querySelector(".term").appendChild(spinner({ ...loader, id: `terminal:${id}` }));
+      if (loader) node.querySelector(".term").appendChild(spinner({ ...loader, id: `terminal:${id}`, draws: "" }));
       node.querySelector(".name").textContent = name;
       if (tip) node.dataset.tip = tip;
       node.onclick = async () => {
@@ -12218,9 +12220,9 @@ function drawLookSettings(body) {
         try { info.loader = (await command("loader", id)).loader; } catch (error) { info.loader = was; showFailure(error); }
         drawLoaders();
       };
-      loaderGrid.appendChild(node);
+      grid.appendChild(node);
     };
-    for (const loader of allLoaders()) card(loader.id, loader.name, spinner(loader), loader.about + (loader.source ? ` (from ${loader.source})` : ""));
+    for (const loader of allLoaders()) card(loader.id, loader.name, spinner(loader), loader.about + (loader.when ? `, ${loader.when}` : "") + (loader.source ? ` (from ${loader.source})` : ""), loader.when || loader.id === "seasonal" ? seasonGrid : loaderGrid);
   };
   drawLoaders();
 
@@ -12247,6 +12249,17 @@ function drawLookSettings(body) {
     catch (error) { tasks.setAttribute("aria-checked", !on); showFailure(error); }
   };
   body.appendChild(tasks);
+  const seasonal = el("button", "setting-row loader-seasonal-row", `<span class="what"><b>Seasonal loaders</b><span>Morph turns into the ones in season too, starting with one of them.</span></span><span class="switch" aria-hidden="true"></span>`);
+  seasonal.type = "button";
+  seasonal.setAttribute("role", "switch");
+  seasonal.setAttribute("aria-checked", info.loader_seasonal !== false);
+  seasonal.onclick = async () => {
+    const on = seasonal.getAttribute("aria-checked") !== "true";
+    seasonal.setAttribute("aria-checked", on);
+    try { info.loader_seasonal = (await command("loader-seasonal", on ? "on" : "off")).loader_seasonal; }
+    catch (error) { seasonal.setAttribute("aria-checked", !on); showFailure(error); }
+  };
+  body.appendChild(seasonal);
 }
 
 // The standing instructions every reply follows, saved when they change.
@@ -24495,7 +24508,7 @@ const LOADER_ART = {
   // The hole drawn last, over the dots, so the ones it pulls in are gone.
   // The nib at the pen's origin: the feather leans back over the hand.
   // The sketches, drawn a frame at a time by turnSketches.
-  ...Object.fromEntries(["quill", "magnifier", "terminal", "book", "camera", "plane", "procrastinate"].map((id) => [id, () => `<svg viewBox="0 -4 44 26" data-sketch="${id}"></svg>`])),
+  ...Object.fromEntries(["quill", "magnifier", "terminal", "book", "camera", "plane", "procrastinate", "snow", "lights", "present", "fireworks", "hearts", "blossom", "sunshine", "leaves", "pumpkin"].map((id) => [id, () => `<svg viewBox="0 -4 44 26" data-sketch="${id}"></svg>`])),
   singularity: () => repeat(8, (k) => `<i style="--k:${k}"></i>`) + `<b class="hole"></b>`,
 };
 
@@ -24655,6 +24668,143 @@ function procrastinateFrame(k) {
   return couch + body + head + phone + z;
 }
 
+// The seasons' own, drawn the same way: each runs round exactly once in
+// its frames, so it never jumps when it starts over.
+const TAU = Math.PI * 2;
+
+// Snowfall: flakes of three sizes drifting down onto a bank of snow.
+const FLAKES = [[7, 2.6, 0], [15, 1.7, 0.55], [22.5, 3, 0.28], [31, 1.9, 0.78], [38, 2.5, 0.42]];
+function snowFrame(k) {
+  const t = k / 40;
+  let flakes = "";
+  FLAKES.forEach(([x, r, from], i) => {
+    const p = (t + from) % 1;
+    const arms = [0, 60, 120].map((a) => `<path d="M${-r} 0H${r}" transform="rotate(${a})"/>`).join("");
+    flakes += `<g transform="translate(${f1(x + 1.6 * Math.sin(TAU * (p + i / 5)))} ${f1(-3 + p * 22)}) rotate(${f1((i % 2 ? -60 : 60) * p)})" stroke-width="${r > 2 ? 1.1 : 0.9}" opacity="${f1(clamp01(p * 6) * clamp01((1 - p) * 6))}">${arms}</g>`;
+  });
+  return `${flakes}<path class="vane" d="M2 21.5C8 17.5 14 19.5 19 20.2 26 17 34 17.4 42 21.5"/>`;
+}
+
+// String lights: two loops of wire, the bulbs on it lighting in turn.
+const BULBS = [[4.7, 3.4, -10], [13.3, 5.7, 0], [22.6, 1.6, 0], [31.4, 5.9, 0], [39.8, 3.5, 10]];
+function lightsFrame(k) {
+  const t = k / 24;
+  const sway = 3 * Math.sin(TAU * t);
+  const bulbs = BULBS.map(([x, y, lean], i) => {
+    const lit = ease(clamp01(0.5 + 0.75 * Math.cos(TAU * (t * 2 - (i % 2) / 2))));
+    const rays = `<path opacity="${f1(lit * 0.8)}" stroke-width="0.9" d="M-4.6 7.5-5.9 8.4M0 11.6V13.2M4.6 7.5 5.9 8.4"/>`;
+    return `<g transform="translate(${x} ${y}) rotate(${f1(lean + sway)}) scale(0.95)"><path d="M-1 0H1V1.8H-1Z"/><path class="sheet" d="M-1.2 1.8C-4 5-2.4 9 0 9.4 2.4 9 4 5 1.2 1.8Z"/><path class="solid" stroke="none" opacity="${f1(lit)}" d="M-1.2 1.8C-4 5-2.4 9 0 9.4 2.4 9 4 5 1.2 1.8Z"/>${rays}</g>`;
+  }).join("");
+  return `<path d="M1 1C7 6 16 8 22.6 1.6 28 7.4 37 7.4 43 0.6"/>${bulbs}`;
+}
+
+// Present: it rattles, the lid flies up with a few stars, and settles.
+function presentFrame(k) {
+  const rattle = k < 8 ? Math.sin(k * 2.4) * Math.sin((k / 8) * Math.PI) * 4 : 0;
+  const up = k < 8 ? 0 : k < 12 ? ease((k - 8) / 4) : k < 20 ? 1 : ease(clamp01((24 - k) / 4));
+  const out = clamp01((k - 9) / 9);
+  let stars = "";
+  if (k > 9 && k < 19) {
+    for (const [dx, high, size] of [[-13, 6, 1.5], [-9, 11.5, 2], [-3.5, 9, 1.4], [2, 12.5, 1.7]]) {
+      const x = 19 + dx * (1 - (1 - out) ** 2), y = 8 - high * Math.sin(out * Math.PI * 0.62);
+      stars += `<path stroke-width="1" opacity="${f1(clamp01((1 - out) * 2.5))}" d="M${f1(x - size)} ${f1(y)}H${f1(x + size)}M${f1(x)} ${f1(y - size)}V${f1(y + size)}"/>`;
+    }
+  }
+  const lid = `<g transform="translate(${f1(up * 7)} ${f1(-up * 5.5)}) rotate(${f1(up * 24)} 34 8)"><rect class="sheet" x="10" y="6" width="24" height="4.6" rx="0.8"/><path d="M20 6V10.6M24 6V10.6"/><path d="M22 6C18 6 15 4 16.4 2 18 0 21 2.6 22 6 23 2.6 26 0 27.6 2 29 4 26 6 22 6Z"/></g>`;
+  return `<g transform="rotate(${f1(rattle)} 22 21)"><path class="sheet" d="M12 10.6H32V21H12Z"/><path class="vane" d="M20 10.6H24V21H20Z"/>${stars}${lid}</g>`;
+}
+
+// Fireworks: one goes up and bursts, and another from beside it as the
+// first one fades.
+function fireworksFrame(k) {
+  const shell = (at, x, high, arms) => {
+    const p = ((k - at + 28) % 28) / 28;
+    if (p < 0.32) {
+      const y = 21 - (21 - high) * (1 - (1 - p / 0.32) ** 2);
+      return `<path d="M${x} ${f1(y)}V${f1(Math.min(21, y + 4 * (1 - p / 0.4)))}"/>`;
+    }
+    if (p > 0.85) return "";
+    const b = (p - 0.32) / 0.53;
+    const reach = 1 - (1 - b) ** 3;
+    let rays = "", sparks = "";
+    for (let i = 0; i < arms; i++) {
+      const a = (i / arms) * TAU + x, c = Math.cos(a), s = Math.sin(a);
+      const r = 2 + reach * 7, from = Math.max(1, r - 4.5 * (1 - b)), drop = b * b * 2.5;
+      rays += `M${f1(x + c * from)} ${f1(high + s * from + drop)}L${f1(x + c * r)} ${f1(high + s * r + drop)}`;
+      sparks += `<circle class="solid" stroke="none" cx="${f1(x + c * (r + 1.6))}" cy="${f1(high + s * (r + 1.6) + drop)}" r="0.7"/>`;
+    }
+    return `<g opacity="${f1(clamp01((1 - b) * 2))}"><path d="${rays}"/>${sparks}</g>`;
+  };
+  return shell(0, 14, 6, 10) + shell(14, 31, 8, 9);
+}
+
+// Hearts: one beating, and small ones drifting up off it.
+const HEART = "M0 6C-7 1.4-6.6-4.6-3-5.2-1.2-5.4 0-4 0-2.6 0-4 1.2-5.4 3-5.2 6.6-4.6 7 1.4 0 6Z";
+function heartsFrame(k) {
+  const t = k / 24;
+  const thump = (at) => Math.exp(-(((t * 2) % 1 - at) ** 2) / 0.004);
+  const size = 1.25 + 0.17 * thump(0.2) + 0.1 * thump(0.42);
+  const small = [[8, 0, 0.34], [36, 0.5, 0.4], [32, 0.15, 0.26], [12.5, 0.65, 0.28]].map(([x, from, s]) => {
+    const p = (t + from) % 1;
+    return `<path d="${HEART}" transform="translate(${f1(x + 1.5 * Math.sin(TAU * p))} ${f1(18 - p * 19)}) scale(${s})" stroke-width="${f1(1.1 / s)}" opacity="${f1(Math.sin(p * Math.PI))}"/>`;
+  }).join("");
+  return `${small}<g transform="translate(22 9.5) scale(${f1(size)})"><path class="vane" d="${HEART}"/><path class="faint" d="M-4-1.6C-4-2.8-3.6-3.3-2.8-3.6"/></g>`;
+}
+
+// Blossom: a stem comes up, its flower opens and nods, then closes and
+// goes back down for the next.
+function blossomFrame(k) {
+  const grown = ease(clamp01(k / 7)) * ease(clamp01((36 - k) / 5));
+  const open = ease(clamp01((k - 6) / 7)) * ease(clamp01((32 - k) / 5));
+  const nod = Math.sin((k / 36) * TAU * 2) * 1.2 * grown;
+  const top = 21.5 - grown * 14.5, x = 22 + nod;
+  let petals = "";
+  for (let i = 0; i < 6; i++) petals += `<path class="sheet" transform="rotate(${i * 60})" d="M0-1.4C${f1(-3.6 * open)}-3.6 ${f1(-3 * open)} ${f1(-2 - 6 * open)} 0 ${f1(-2 - 6 * open)} ${f1(3 * open)} ${f1(-2 - 6 * open)} ${f1(3.6 * open)}-3.6 0-1.4Z"/>`;
+  const leaf = (side) => `<path class="vane" d="M22 19C${22 + side * 3 * grown} ${f1(19 - 5 * grown)} ${22 + side * 7 * grown} ${f1(19 - 5 * grown)} ${f1(22 + side * 9 * grown)} ${f1(19 - 4 * grown)} ${f1(22 + side * 7 * grown)} ${f1(19 - grown)} ${f1(22 + side * 3 * grown)} 19.6 22 19Z"/>`;
+  return `<path class="faint" d="M8 21.5H36"/><g opacity="${f1(clamp01(grown * 4))}"><path d="M22 21.5Q22 ${f1((top + 21.5) / 2)} ${f1(x)} ${f1(top)}"/>${leaf(-1)}${leaf(1)}<g transform="translate(${f1(x)} ${f1(top)}) rotate(${f1(nod * 6)})">${petals}<circle class="solid" stroke="none" r="${f1(0.8 + 1.1 * open)}"/></g></g>`;
+}
+
+// Sunshine: the sun over the sea, its rays turning, the water going by.
+function sunshineFrame(k) {
+  const t = k / 36;
+  let rays = "";
+  for (let i = 0; i < 12; i++) {
+    const a = ((i + t * 2) / 12) * TAU, long = i % 2 ? 9.4 : 11;
+    const c = Math.cos(a), s = Math.sin(a);
+    // Those under the water are left out, fading as they go down.
+    const seen = clamp01((0.12 - s) * 5);
+    if (seen > 0) rays += `<path opacity="${f1(seen)}" d="M${f1(22 + c * 7.6)} ${f1(13 + s * 7.6)}L${f1(22 + c * long)} ${f1(13 + s * long)}"/>`;
+  }
+  const wave = (y, x0, x1, dir) => {
+    let d = "";
+    for (let x = x0; x <= x1; x += 1) d += `${d ? "L" : "M"}${x} ${f1(y + 0.8 * Math.sin((x / 7 + dir * t * 2) * TAU))}`;
+    return d;
+  };
+  return `${rays}<path class="vane" d="M16.8 13.6A5.2 5.2 0 1 1 27.2 13.6"/><path d="${wave(16, 5, 39, -1)}"/><path class="faint" d="${wave(20, 11, 33, 1)}"/>`;
+}
+
+// Falling leaves: each swinging from side to side as it comes down,
+// tipping the way it goes.
+const LEAF = "M0 5.4V-3.6M0 2.2C-4 1.4-4.2-2.6 0-6.4 4.2-2.6 4 1.4 0 2.2ZM0 0-1.9-1.5M0-1.6 1.7-3";
+function leavesFrame(k) {
+  const t = k / 44;
+  return [[10, 0, 0.95, 1], [23, 0.62, 0.75, -1], [34, 0.3, 0.88, 1]].map(([x, from, size, way]) => {
+    const p = (t + from) % 1;
+    const swing = Math.sin(p * TAU * 1.5) * way;
+    const tip = Math.cos(p * TAU * 1.5) * way;
+    return `<g opacity="${f1(clamp01(p * 7) * clamp01((1 - p) * 5))}" transform="translate(${f1(x + swing * 5)} ${f1(-3 + p * 21 + swing * swing * -1.6)}) rotate(${f1(150 - tip * 48)}) scale(${size})"><path class="vane" d="${LEAF}"/></g>`;
+  }).join("") + `<path class="faint" d="M5 21.5H15M19 21.5H39"/>`;
+}
+
+// Pumpkin: carved, its candle flickering behind the face.
+function pumpkinFrame(k) {
+  const t = (k / 30) * TAU;
+  const glow = clamp01(0.72 + 0.16 * Math.sin(t * 3) + 0.12 * Math.sin(t * 7 + 1) + 0.08 * Math.sin(t * 11));
+  const lean = Math.sin(t) * 1.6;
+  const face = `M15.2 11.4 17.4 7.6 19.6 11.4ZM24.4 11.4 26.6 7.6 28.8 11.4ZM13.6 14.4 16.6 15.4 17.8 14.6 19.4 16 22 15.2 24.6 16 26.2 14.6 27.4 15.4 30.4 14.4C28.8 18 25.6 19.4 22 19.4 18.4 19.4 15.2 18 13.6 14.4Z`;
+  return `<g transform="rotate(${f1(lean)} 22 21)"><path class="vane" d="M22 3.4C26-0 36 3 36 12.2 36 19 30.6 21.6 26 21.4 23.6 22 20.4 22 18 21.4 13.4 21.6 8 19 8 12.2 8 3 18-0 22 3.4Z"/><path d="M22 3.2C21.6 1 22.2-1.4 24.4-2.6"/><path class="faint" d="M17.6 3.2C12.6 6 11.4 12 12.2 17M26.4 3.2C31.4 6 32.6 12 31.8 17"/><path class="solid" stroke-width="0.6" opacity="${f1(0.25 + 0.75 * glow)}" d="${face}"/><path stroke-width="0.8" d="${face}"/></g>`;
+}
+
 const SKETCHES = {
   procrastinate: { frames: 24, ms: 150, rest: 4, draw: procrastinateFrame },
   quill: { frames: QUILL_LOOPS * 2 + 6, ms: 110, rest: QUILL_LOOPS * 2, draw: quillFrame },
@@ -24663,6 +24813,15 @@ const SKETCHES = {
   book: { frames: 24, ms: 110, rest: 9, draw: bookFrame },
   camera: { frames: 16, ms: 120, rest: 5, draw: cameraFrame },
   plane: { frames: 16, ms: 110, rest: 6, draw: planeFrame },
+  snow: { frames: 40, ms: 110, rest: 8, draw: snowFrame },
+  lights: { frames: 24, ms: 120, rest: 0, draw: lightsFrame },
+  present: { frames: 28, ms: 100, rest: 0, draw: presentFrame },
+  fireworks: { frames: 28, ms: 100, rest: 14, draw: fireworksFrame },
+  hearts: { frames: 24, ms: 90, rest: 8, draw: heartsFrame },
+  blossom: { frames: 36, ms: 110, rest: 20, draw: blossomFrame },
+  sunshine: { frames: 36, ms: 120, rest: 0, draw: sunshineFrame },
+  leaves: { frames: 44, ms: 100, rest: 14, draw: leavesFrame },
+  pumpkin: { frames: 30, ms: 110, rest: 0, draw: pumpkinFrame },
 };
 
 // Every frame the screen draws, while any sketch is on the page.
@@ -24693,18 +24852,23 @@ const loaderBy = (id) => (id === EGG.id ? EGG : null) || allLoaders().find((l) =
 // Each chat's loaders for the reply it is waiting on: the chosen one,
 // and with morph on, a different one at random every MORPH_MS, picked
 // as the wait goes on and kept for it, so drawing the chat again
-// carries on with the same ones.
+// carries on with the same ones. Those with a time of year join in it,
+// and the first it turns into is one of them.
+const inSeason = () => allLoaders().filter((l) => l.in_season);
+const loaderMix = () => allLoaders().filter((l) => l.id !== "seasonal" && (!l.when || (l.in_season && info.loader_seasonal !== false)));
+const anyOf = (list) => list[Math.floor(Math.random() * list.length)];
 const MORPH_MS = 10000;
 const BLEND_MS = 700;
 const runs = new Map();
 function runAt(id, stretch) {
   if (lazyNow(id)) return EGG;
-  if (!runs.has(id)) runs.set(id, [loaderBy(info.loader).id]);
+  if (!runs.has(id)) runs.set(id, [info.loader === "seasonal" && inSeason().length ? anyOf(inSeason()).id : loaderBy(info.loader).id]);
   const chain = runs.get(id);
   while (chain.length <= stretch) {
     const last = chain[chain.length - 1];
-    const others = allLoaders().filter((l) => l.id !== last);
-    chain.push(others.length ? others[Math.floor(Math.random() * others.length)].id : last);
+    const others = loaderMix().filter((l) => l.id !== last);
+    const now = chain.length === 1 && !loaderBy(last).when ? others.filter((l) => l.when) : [];
+    chain.push(now.length ? anyOf(now).id : others.length ? anyOf(others).id : last);
   }
   return loaderBy(chain[stretch]);
 }
@@ -24713,8 +24877,9 @@ const stretchOf = (id) => (info.loader_morph ? Math.floor((Date.now() - (busySin
 // A loader to put in the page: drawn, or a glyph the ticker below turns,
 // counted from SINCE so it carries on where it was when drawn again.
 function spinner(loader, since = performance.now()) {
-  const art = LOADER_ART[loader.id];
-  const node = el("span", `ld ld-${art ? loader.id : "frames"}${art && SKETCHES[loader.id] ? " ld-sketch" : ""}`, art ? art() : `<span class="glyph"></span>`);
+  const drawn = loader.draws || loader.id;
+  const art = LOADER_ART[drawn];
+  const node = el("span", `ld ld-${art ? drawn : "frames"}${art && SKETCHES[drawn] ? " ld-sketch" : ""}`, art ? art() : `<span class="glyph"></span>`);
   node.setAttribute("aria-hidden", "true");
   if (!art) {
     const glyph = node.firstChild;

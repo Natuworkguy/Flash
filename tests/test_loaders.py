@@ -2,6 +2,8 @@
 from extensions, in the terminal and the web UI."""
 
 import json
+import random
+from datetime import date, timedelta
 
 import pytest
 from prompt_toolkit.document import Document
@@ -49,7 +51,8 @@ NORD = {"name": "nord", "label": "Nord",
 class TestBuiltIn:
     def test_every_loader_has_ascii_frames_and_a_steady_width(self):
         assert len(loaders.BUILTIN) >= 10
-        for loader in loaders.BUILTIN:
+        for loader in loaders.BUILTIN + loaders.SEASONAL:
+            assert max(map(len, loader.frames)) <= loaders.MAX_WIDTH
             assert loader.ascii and all(
                 c.isascii() for f in loader.ascii for c in f
             ), loader.id
@@ -139,6 +142,97 @@ class TestMorph:
         assert "LOADER_MORPH=0" in open(ai.ENV_PATH, encoding="utf-8").read()
 
 
+@pytest.fixture
+def north(monkeypatch):
+    monkeypatch.setattr(loaders, "_south", lambda: False)
+
+
+class TestSeasons:
+    def ids(self, *day):
+        return [lo.id for lo in loaders.in_season(date(*day))]
+
+    @pytest.mark.parametrize("day, shown", [
+        ((2026, 12, 1), ["lights", "snow"]),
+        ((2026, 12, 23), ["lights", "present", "snow"]),
+        ((2026, 12, 27), ["lights", "snow"]),
+        ((2026, 12, 31), ["lights", "fireworks", "snow"]),
+        ((2027, 1, 2), ["fireworks", "snow"]),
+        ((2027, 1, 3), ["snow"]),
+        ((2027, 2, 14), ["hearts", "snow"]),
+        ((2028, 2, 29), ["snow"]),
+        ((2027, 3, 1), ["blossom"]),
+        ((2027, 7, 9), ["sunshine"]),
+        ((2027, 10, 31), ["pumpkin", "leaves"]),
+        ((2027, 11, 30), ["leaves"]),
+    ])
+    def test_each_shows_in_its_own_days(self, north, day, shown):
+        assert self.ids(*day) == shown
+
+    @pytest.mark.parametrize("south", [True, False])
+    def test_something_is_in_season_every_day(self, monkeypatch, south):
+        monkeypatch.setattr(loaders, "_south", lambda: south)
+        for n in range(366):
+            assert loaders.in_season(date(2028, 1, 1) + timedelta(n))
+
+    def test_south_of_the_equator_seasons_turn_and_holidays_stay(
+            self, monkeypatch):
+        monkeypatch.setattr(loaders, "_south", lambda: True)
+        assert self.ids(2026, 12, 23) == ["lights", "present", "sunshine"]
+        assert self.ids(2027, 7, 9) == ["snow"]
+        assert loaders.when(loaders.find("snow")) == "June to August"
+        assert loaders.when(loaders.find("present")) == "December 18 to 26"
+
+    def test_a_wait_turns_only_into_ones_in_season(self, monkeypatch, north):
+        now = [lo for lo in loaders.SEASONAL if lo.id in ("snow", "present")]
+        monkeypatch.setattr(loaders, "in_season", lambda today=None: now)
+        monkeypatch.delenv(loaders.SEASONAL_SETTING, raising=False)
+        seen = set()
+        for seed in range(40):
+            run = loaders.Run(morph=True, rng=random.Random(seed))
+            chain = [run.loader(k).id for k in range(12)]
+            # It starts on the one picked; the first it turns into is
+            # in season.
+            assert chain[0] == loaders.DEFAULT
+            assert chain[1] in ("snow", "present")
+            seen.update(chain)
+        seasonal = {lo.id for lo in loaders.SEASONAL}
+        assert seen & seasonal == {"snow", "present"}
+        assert "wave" in seen and loaders.IN_SEASON not in seen
+
+        monkeypatch.setenv(loaders.SEASONAL_SETTING, "0")
+        assert not {lo.id for lo in loaders.mix()} & seasonal
+
+    def test_in_season_starts_on_one_of_them(self, monkeypatch, north):
+        now = [lo for lo in loaders.SEASONAL if lo.id in ("snow", "present")]
+        monkeypatch.setattr(loaders, "in_season", lambda today=None: now)
+        monkeypatch.setenv(loaders.SETTING, "seasonal")
+        monkeypatch.setenv(loaders.SEASONAL_SETTING, "0")
+        first = {
+            loaders.Run(rng=random.Random(seed)).loader(0).id
+            for seed in range(40)
+        }
+        assert first == {"snow", "present"}
+        shown = loaders.find("In season")
+        assert (shown.id, shown.draws) == ("seasonal", "snow")
+
+    def test_any_can_be_picked_all_year(self, monkeypatch):
+        for loader in loaders.SEASONAL:
+            monkeypatch.setenv(loaders.SETTING, loader.id)
+            assert loaders.Run(morph=False).loader(0) is loader
+
+    def test_the_terminal_switch(self, monkeypatch):
+        monkeypatch.setattr(ai.console, "print", lambda *a, **k: None)
+        monkeypatch.setenv(loaders.SEASONAL_SETTING, "")
+        assert loaders.seasonal_on()
+        ai._loader_command("seasonal off")
+        assert not loaders.seasonal_on()
+        assert loaders.chosen() == loaders.DEFAULT
+        ai._loader_command("seasonal on")
+        assert loaders.seasonal_on()
+        ai._loader_command("seasonal")
+        assert loaders.chosen() == "seasonal"
+
+
 class TestTerminalCommand:
     def said(self, monkeypatch):
         lines = []
@@ -172,7 +266,8 @@ class TestTerminalCommand:
                 Document("/loader s", cursor_position=9), None,
             )
         ]
-        assert offered == ["snake", "singularity"]
+        assert offered == ["snake", "singularity", "seasonal", "snow",
+                           "sunshine"]
         offered = [
             c.text for c in SlashCommandCompleter().get_completions(
                 Document("/loader m", cursor_position=9), None,
@@ -251,6 +346,20 @@ class TestWeb:
         assert web.command(session, {"name": "loader-morph", "arg": "on"}) \
             == {"loader_morph": True}
         assert web.status(ai)["loader_morph"] is True
+
+
+def test_the_web_switch_and_what_the_page_is_told(monkeypatch, north):
+    monkeypatch.setenv(loaders.SEASONAL_SETTING, "")
+    session = web.Session()
+    shown = web.status(ai)
+    assert shown["loader_seasonal"] is True
+    told = {lo["id"]: lo for lo in shown["loaders"]}
+    assert told["snow"]["when"] == "December to February"
+    assert told["dots"]["when"] == "" and not told["dots"]["in_season"]
+    assert told["seasonal"]["draws"] in told
+    assert web.command(session, {"name": "loader-seasonal", "arg": "off"}) \
+        == {"loader_seasonal": False}
+    assert web.status(ai)["loader_seasonal"] is False
 
 
 def test_the_quill_shows_while_flash_writes(monkeypatch):

@@ -9,13 +9,18 @@ extension adds shows in both.
 LOADER in ~/.flash.env picks one. It turns into another, at random,
 every MORPH_SECONDS for as long as the wait goes on, unless
 LOADER_MORPH=0. An extension adds its own with "loaders" in its manifest.
+
+Some have a time of year: snow in winter, hearts around Valentine's Day.
+Each can be picked by name all year; only in its own days does it join
+the ones a wait turns into. LOADER=seasonal is whichever suits the day.
 """
 
 import os
 import random
 import sys
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from datetime import date, datetime
 from typing import Optional
 
 SETTING = "LOADER"
@@ -46,6 +51,14 @@ class Loader:
     about: str = ""
     # The extension it comes from, if any.
     source: str = ""
+    # The first and last day of its time of year, as (month, day), both
+    # included; none for one that is for any day.
+    days: tuple[tuple[int, int], ...] = ()
+    # Whether that is a season, which comes half a year later south of
+    # the equator, rather than a holiday, which doesn't.
+    weather: bool = False
+    # The loader it is drawn as, when that isn't itself.
+    draws: str = ""
 
     def frame(self, elapsed: float, fancy: bool = True) -> str:
         """The frame ELAPSED seconds in, every one as wide as the widest
@@ -61,6 +74,8 @@ class Loader:
             "id": self.id, "name": self.name, "about": self.about,
             "frames": list(self.frames), "ascii": list(self.ascii),
             "seconds": self.seconds, "source": self.source,
+            "draws": self.draws, "when": when(self),
+            "in_season": in_window(self),
         }
 
 
@@ -179,6 +194,168 @@ BUILTIN: tuple[Loader, ...] = (
     ),
 )
 
+# The ones with a time of year of their own. The four seasons cover the
+# whole year between them, so something is always in season.
+SEASONAL: tuple[Loader, ...] = (
+    Loader(
+        "snow", "Snowfall",
+        ("⠁⠠⠀⡀", "⠂⢀⠈⠀", "⠌⠀⠐⠀", "⡐⠀⠠⠁", "⠠⠈⢀⠂", "⢀⠐⠀⠄"),
+        ("*  . ", " .* .", ". .* ", " *  .", ".  * ", " .  *"), 0.2,
+        "Snowflakes drifting down",
+        days=((12, 1), (2, 31)), weather=True,
+    ),
+    Loader(
+        "lights", "String lights",
+        ("●╌○╌●╌○", "◉╌○╌◉╌○", "○╌●╌○╌●", "○╌◉╌○╌◉"),
+        ("o-.-o-.", "O-.-O-.", ".-o-.-o", ".-O-.-O"), 0.3,
+        "A string of lights, blinking in turn",
+        days=((12, 1), (1, 1)),
+    ),
+    Loader(
+        "present", "Present",
+        ("[╋]   ", "[╋]   ", "[╋]\'  ", "[_]✧  ", "[_] ✦ ", "[_]  ✧",
+         "[_]   "),
+        ("[+]   ", "[+]   ", "[+]\'  ", "[_].  ", "[_] * ", "[_]  .",
+         "[_]   "), 0.22,
+        "A present, its lid popping off",
+        days=((12, 18), (12, 26)),
+    ),
+    Loader(
+        "fireworks", "Fireworks",
+        ("  .  ", "  ·  ", "  ˙  ", "  ✦  ", " ·✺· ", "· ✶ ·", "·   ·",
+         "     "),
+        ("  .  ", "  :  ", "  '  ", "  *  ", " .*. ", ". + .", ".   .",
+         "     "), 0.14,
+        "Fireworks going up and bursting",
+        days=((12, 30), (1, 2)),
+    ),
+    Loader(
+        "hearts", "Hearts",
+        ("♡", "♥", "♡", "♥", "♡", "♡", "♡"),
+        ("v", "V", "v", "V", "v", "v", "v"), 0.16,
+        "A heart that beats",
+        days=((2, 10), (2, 14)),
+    ),
+    Loader(
+        "blossom", "Blossom",
+        ("·", "∘", "❀", "✿", "✿", "❀", "∘"),
+        (".", "o", "*", "@", "@", "*", "o"), 0.2,
+        "A flower opening",
+        days=((3, 1), (5, 31)), weather=True,
+    ),
+    Loader(
+        "sunshine", "Sunshine",
+        ("  ☼  ", " ·☼· ", "· ☼ ·", " ·☼· "),
+        ("  O  ", " .O. ", ". O .", " .O. "), 0.22,
+        "The sun, shining over the sea",
+        days=((6, 1), (8, 31)), weather=True,
+    ),
+    Loader(
+        "leaves", "Falling leaves",
+        ("❧   ", " ❧  ", "  ❧ ", "   ☙", "  ☙ ", " ☙  "),
+        ("%   ", " %  ", "  % ", "   &", "  & ", " &  "), 0.18,
+        "Leaves swaying to the ground",
+        days=((9, 1), (11, 31)), weather=True,
+    ),
+    Loader(
+        "pumpkin", "Pumpkin",
+        ("(▴▾▴)", "(▵▿▵)", "(▴▾▴)", "(▴▿▴)", "(▵▾▵)"),
+        ("(^w^)", "(^v^)", "(^w^)", "(^v^)", "(^w^)"), 0.24,
+        "A carved pumpkin, its candle flickering",
+        days=((10, 15), (10, 31)),
+    ),
+)
+
+# LOADER=seasonal: whichever of those suits the day, for as long as it
+# is the one picked.
+IN_SEASON = "seasonal"
+SEASONAL_SETTING = "LOADER_SEASONAL"
+
+
+def _south() -> bool:
+    """Whether this computer is in the southern half of the world, by
+    its clock: summer time there falls in January. A place that never
+    changes its clocks is taken for the north."""
+
+    try:
+        january, july = (
+            datetime(date.today().year, month, 1).astimezone().utcoffset()
+            for month in (1, 7)
+        )
+    except (OSError, OverflowError, ValueError):
+        return False
+    return january is not None and july is not None and january > july
+
+
+def _window(loader: Loader) -> tuple[tuple[int, int], tuple[int, int]]:
+    """The first and last day LOADER is in season, here."""
+
+    first, last = loader.days
+    if loader.weather and _south():
+        return ((first[0] + 5) % 12 + 1, first[1]), \
+            ((last[0] + 5) % 12 + 1, last[1])
+    return first, last
+
+
+def in_window(loader: Loader, today: Optional[date] = None) -> bool:
+    """Whether TODAY is in LOADER's time of year. One without a time of
+    year is never in season: it is for any day."""
+
+    if not loader.days:
+        return False
+    day = today or date.today()
+    now = (day.month, day.day)
+    first, last = _window(loader)
+    if first <= last:
+        return first <= now <= last
+    return now >= first or now <= last
+
+
+MONTHS = ("January", "February", "March", "April", "May", "June", "July",
+          "August", "September", "October", "November", "December")
+
+
+def when(loader: Loader) -> str:
+    """LOADER's time of year in words, or "" for one for any day."""
+
+    if not loader.days:
+        return ""
+    (month, day), (end_month, end_day) = _window(loader)
+    if loader.weather:
+        return f"{MONTHS[month - 1]} to {MONTHS[end_month - 1]}"
+    end = str(end_day) if month == end_month \
+        else f"{MONTHS[end_month - 1]} {end_day}"
+    return f"{MONTHS[month - 1]} {day} to {end}"
+
+
+def in_season(today: Optional[date] = None) -> list[Loader]:
+    """The loaders whose time of year it is, a holiday's before the
+    season's."""
+
+    return sorted(
+        (loader for loader in SEASONAL if in_window(loader, today)),
+        key=lambda loader: loader.weather,
+    )
+
+
+def _seasonal_choice() -> Loader:
+    """What LOADER=seasonal looks like in a list, today."""
+
+    now = in_season()[0]
+    return replace(
+        now, id=IN_SEASON, name="In season", draws=now.id,
+        about="Whichever suits the time of year", days=(), weather=False,
+    )
+
+
+def seasonal_on() -> bool:
+    """Whether the ones in season join the loaders a wait turns into: on
+    unless the user turned it off."""
+
+    return (os.environ.get(SEASONAL_SETTING) or "1").strip().lower() not in (
+        "0", "off", "false", "no")
+
+
 # Never offered in a list: about one wait in EGG_CHANCE, Flash would
 # rather not, and says so. /loader procrastinate has it every time;
 # LOADER_EGGS=0 never.
@@ -250,7 +427,7 @@ def _extension_loaders() -> list[Loader]:
     from . import extensions  # deferred: extensions are read on demand
 
     found = []
-    taken = {loader.id for loader in BUILTIN}
+    taken = {IN_SEASON, *(loader.id for loader in BUILTIN + SEASONAL)}
     for extension in extensions.installed():
         for entry in getattr(extension, "loaders", []):
             if entry.id in taken:
@@ -261,9 +438,20 @@ def _extension_loaders() -> list[Loader]:
 
 
 def all_loaders() -> list[Loader]:
-    """Every loader there is: the built-in ones, then extensions'."""
+    """Every loader there is to pick: the built-in ones, the one that
+    follows the seasons, each season's, then extensions'."""
 
-    return list(BUILTIN) + _extension_loaders()
+    return [*BUILTIN, _seasonal_choice(), *SEASONAL, *_extension_loaders()]
+
+
+def mix() -> list[Loader]:
+    """The loaders a wait turns into: the ones for any day, and those in
+    season."""
+
+    return [
+        *BUILTIN, *(in_season() if seasonal_on() else []),
+        *_extension_loaders(),
+    ]
 
 
 def find(loader_id: str) -> Optional[Loader]:
@@ -337,7 +525,8 @@ def morphing() -> bool:
 
 class Run:
     """The loaders of one wait: the chosen one, and with morph on, a new
-    one at random every MORPH_SECONDS, each turning into the next."""
+    one at random every MORPH_SECONDS, each turning into the next. The
+    first it turns into is one in season, if any is."""
 
     def __init__(
         self,
@@ -347,7 +536,9 @@ class Run:
     ) -> None:
         self.morph = morphing() if morph is None else morph
         self._rng = rng or random.Random()  # nosec B311 -- for looks
-        self._every = all_loaders()
+        self._every = mix()
+        if first is None and chosen() == IN_SEASON:
+            first = self._rng.choice(in_season())
         self._chain = [first or find(chosen()) or BUILTIN[0]]
 
     def loader(self, stretch: int) -> Loader:
@@ -357,6 +548,8 @@ class Run:
         while len(self._chain) <= stretch:
             last = self._chain[-1]
             others = [lo for lo in self._every if lo.id != last.id] or [last]
+            if len(self._chain) == 1 and not last.days:
+                others = [lo for lo in others if lo.days] or others
             self._chain.append(self._rng.choice(others))
         return self._chain[stretch]
 
