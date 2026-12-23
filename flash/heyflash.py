@@ -531,6 +531,17 @@ class Listener:
             "from": "voice", "device": "", "name": "this computer",
             "speaker": speaker,
         }} if speaker else {}
+        from . import people
+
+        if people.enabled() and not (speaker and (
+                speaker.get("owner") or speaker.get("trusted")
+                and not speaker.get("account"))):
+            # Said into this computer's own microphone, with nobody signed
+            # in there to say who it is: only the owner's voice gets what
+            # is the owner's.
+            heard = {"asked_from": {
+                "from": "voice", "device": "", "name": "this computer",
+                "person": people.GUEST}}
         session.send(chat, text, heard=True, **heard)
         said = 0
 

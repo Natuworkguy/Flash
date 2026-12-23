@@ -207,6 +207,17 @@ def search(query: str, folder: str = ".", limit: int = 8,
     if not root.is_dir():
         raise ValueError(f"{folder} is not a folder.")
     passages = index(root)
+    from . import access  # deferred: it reaches the workspace
+
+    if access.restricted():
+        # Only the files this person can open: a folder shared with them
+        # may hold one that is not.
+        names = {p["path"] for p in passages}
+        mine = {str(p.relative_to(root)) for p in access.allowed(
+            root / name for name in sorted(names))}
+        passages = [p for p in passages if p["path"] in mine]
+        if not passages:
+            return [], "words"
     rankings = [bm25(query, passages)]
     how = "words"
     model = embed_model if embed_model is not None else \

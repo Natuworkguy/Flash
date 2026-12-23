@@ -2068,6 +2068,25 @@ body.empty:not(.on-page) #project-btn { display: inline-flex; }
 .team-form { display: flex; flex-direction: column; gap: 12px; margin-top: 12px; max-width: 420px; }
 .team-form .field { margin: 0; }
 .team-form .row { display: flex; gap: 8px; justify-content: flex-start; flex-wrap: wrap; }
+.access-row { flex-direction: column; align-items: stretch; gap: 12px; }
+.access-row > .top { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.access-row > .top > .what { flex: 1 1 160px; min-width: 0; }
+.access-row > .top > .what b { word-break: break-word; }
+.access-row .access-help { margin: 0; }
+.access-row .access-help[hidden] { display: none; }
+.access-why { flex: none; width: 24px; height: 24px; border-radius: 50%; border: 1px solid var(--border); color: var(--text-3); font-size: 12.5px; line-height: 1; }
+.access-why:hover, .access-why[aria-expanded="true"] { color: var(--text); border-color: var(--border-strong); }
+.access-opts { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-start; }
+.access-opt { padding: 6px 12px; border-radius: 999px; border: 1px solid var(--border); font-size: 13px; color: var(--text-2); }
+.access-opt:hover { border-color: var(--border-strong); }
+.access-opt[aria-checked="true"] { background: var(--text); color: var(--bg); border-color: var(--text); }
+.access-opt:disabled { opacity: 0.5; }
+.access-folder { margin-top: 18px; max-width: 620px; }
+.access-folder input { width: 100%; }
+.access-person { display: flex; flex-direction: column; gap: 14px; padding: 4px 0 6px 16px; border-left: 2px solid var(--border); max-width: 604px; }
+.access-person > div { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.vp-account { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; font-size: 12.5px; color: var(--text-3); }
+.panel-shut { display: none !important; }
 .team-link { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; margin-top: 12px; }
 .team-link .settings-sub { margin: 0; }
 .team-link .row { display: flex; gap: 8px; flex-wrap: wrap; }
@@ -13634,6 +13653,7 @@ function builtinTag(from) {
 
 // Skills and Extensions: pages of their own, opened from the sidebar.
 function showPage(name) {
+  if (panelShut(name === "inbox" ? "briefing" : name)) { toast("The owner of this Flash hasn't given you that"); return; }
   closeExtPanel();
   view = name;
   viewProject = null;
@@ -21146,6 +21166,151 @@ function drawInvite(body, you, r) {
   if (cancel) cancel.onclick = async () => { try { await command("people-invites-cancel"); lastInvite = null; drawPeople(body); } catch (error) { showFailure(error); } };
 }
 
+// Who may use what: the panels of each role, the folders, extensions and connectors people have, and the devices
+// everyone uses. Flash holds to all of it where a file opens or a tool runs; this is only where the owner says it.
+let accessFor = "";  // whose panels are open in the list of people
+let accessHelp = "";  // which panel's help is open
+
+// One line of choices, the picked ones filled in. MANY lets several be on at once.
+function accessChoices(label, options, picked, pick, many = false) {
+  const box = el("div", "access-opts");
+  box.setAttribute("role", many ? "group" : "radiogroup");
+  box.setAttribute("aria-label", label);
+  for (const [key, name] of options) {
+    const b = box.appendChild(el("button", "access-opt"));
+    b.type = "button";
+    b.dataset.key = key;
+    b.setAttribute("role", many ? "checkbox" : "radio");
+    b.setAttribute("aria-checked", picked.includes(key));
+    b.textContent = name;
+    b.onclick = async () => {
+      for (const o of box.children) o.disabled = true;
+      try { await pick(key); } catch (error) { showFailure(error); for (const o of box.children) o.disabled = false; }
+    };
+  }
+  return box;
+}
+
+// Nobody but the owner, everyone, or some people by name.
+function whoChoices(label, who, people, save) {
+  const others = people.filter((p) => p.role !== "owner");
+  const list = Array.isArray(who) ? who : [];
+  const picked = who === "everyone" ? ["everyone"] : list.length ? list : ["nobody"];
+  return accessChoices(label, [["nobody", "Only you"], ["everyone", "Everyone"], ...others.map((p) => [p.id, p.name])], picked, (key) => {
+    if (key === "nobody") return save([]);
+    if (key === "everyone") return save("everyone");
+    return save(list.includes(key) ? list.filter((id) => id !== key) : [...list, key]);
+  }, true);
+}
+
+function accessRow(name, sub = "") {
+  const row = el("div", "setting-row static access-row", `<div class="top"><span class="what"><b></b><span></span></span></div>`);
+  row.querySelector("b").textContent = name;
+  const words = row.querySelector(".what span");
+  if (sub) words.textContent = sub; else words.remove();
+  return row;
+}
+
+function drawPersonPanels(p, access, redraw) {
+  const box = el("div", "access-person");
+  const own = access.person[p.id] || {};
+  for (const panel of access.panels) {
+    if (p.role === "member" && !panel.member) continue;
+    const line = box.appendChild(el("div", "", `<b></b>`));
+    line.querySelector("b").textContent = panel.label;
+    const has = panel.on[p.role] ? "on" : "off";
+    line.appendChild(accessChoices(`${panel.label} for ${p.name}`, [["", `Like other ${p.role}s (${has})`], ["on", "On"], ["off", "Off"]],
+      [panel.id in own ? (own[panel.id] ? "on" : "off") : ""], async (key) => {
+        await command("people-panel", panel.id, null, { person: p.id, on: key ? key === "on" : null });
+        redraw();
+      }));
+  }
+  return box;
+}
+
+function drawPlaces(body, places) {
+  body.appendChild(el("h2", "settings-section settings-gap", "Your files"));
+  body.appendChild(el("p", "settings-sub", "The folders Flash can open for you. What isn't in one of them stays closed, whoever asks Flash for you."));
+  const list = body.appendChild(el("div", "team-list"));
+  for (const place of places) list.appendChild(accessRow(place.path, place.everyone ? "Shared with everyone" : "Not everyone has this one"));
+}
+
+function drawAccess(body, access, people, redraw) {
+  const names = { admin: "Admins", member: "Members" };
+  const part = (title, sub) => {
+    body.appendChild(el("h2", "settings-section settings-gap", title));
+    body.appendChild(el("p", "settings-sub", sub));
+    return body.appendChild(el("div", "team-list"));
+  };
+
+  const panels = part("Panels", "What admins and members can open. A panel that is off is gone from their page, and Flash refuses what it does however they ask. To make an exception for one person, press Panels by their name above.");
+  for (const panel of access.panels) {
+    const row = panels.appendChild(accessRow(panel.label));
+    row.dataset.panel = panel.id;
+    const why = row.querySelector(".top").appendChild(el("button", "access-why", "?"));
+    why.type = "button";
+    why.setAttribute("aria-label", `What ${panel.label} is`);
+    const help = row.appendChild(el("p", "settings-sub access-help"));
+    help.textContent = panel.help + (panel.member ? "" : " Members can't be given it.");
+    help.hidden = accessHelp !== panel.id;
+    why.setAttribute("aria-expanded", !help.hidden);
+    why.onclick = () => { help.hidden = !help.hidden; accessHelp = help.hidden ? "" : panel.id; why.setAttribute("aria-expanded", !help.hidden); };
+    const roles = panel.member ? ["admin", "member"] : ["admin"];
+    row.querySelector(".top").appendChild(accessChoices(`Who has ${panel.label}`, roles.map((x) => [x, names[x]]), roles.filter((x) => panel.on[x]), async (role) => {
+      await command("people-panel", panel.id, null, { role, on: !panel.on[role] });
+      redraw();
+    }, true));
+  }
+
+  const folders = part("Shared folders", "Everyone has a folder of their own on this computer. Share others here. A folder inside a shared one can be for fewer people: share it too, and pick who.");
+  for (const f of access.folders) {
+    const row = folders.appendChild(accessRow(f.path));
+    const save = (who, write) => command("people-folder", f.path, null, { who, write }).then(redraw);
+    const gone = row.querySelector(".top").appendChild(el("button", "btn small danger", "Remove"));
+    gone.type = "button";
+    gone.onclick = async () => {
+      if (!(await confirmPop(gone, { title: "Stop sharing this folder?", text: "The folder stays where it is. If it is inside another shared folder, whoever has that one can open this one too.", yes: "Stop sharing" }))) return;
+      try { await command("people-folder-remove", f.id); redraw(); } catch (error) { showFailure(error); }
+    };
+    row.appendChild(whoChoices(`Who can open ${f.path}`, f.who, people, (who) => save(who, f.write)));
+    row.appendChild(accessChoices("What they can do", [["read", "Can open files"], ["write", "Can change files too"]], [f.write ? "write" : "read"], (key) => save(f.who, key === "write")));
+  }
+  const add = body.appendChild(el("form", "team-form access-folder", `<label class="field"><span>Folder to share</span><input required placeholder="~/Documents/Office" autocomplete="off" spellcheck="false"></label><div class="row"><button class="btn">Add folder</button></div>`));
+  suggestFolders(add.querySelector("input"));
+  add.onsubmit = async (e) => {
+    e.preventDefault();
+    // With nobody yet: who gets it is picked in its row, seen before it is open.
+    try { await command("people-folder", add.querySelector("input").value, null, { who: [], write: false }); toast("Added. Now pick who can open it"); redraw(); }
+    catch (error) { showFailure(error); }
+  };
+
+  const tools = [["extensions", access.extensions], ["connectors", access.connectors]];
+  if (tools.some(([, list]) => list.length)) {
+    const used = part("Extensions and connectors in chats", "Each works with your accounts and settings, whoever's chat it is used in. Until you pick someone, it works only for you.");
+    for (const [kind, list] of tools) for (const it of list) {
+      const row = used.appendChild(accessRow(it.name, kind === "extensions" ? "Extension" : "Connector"));
+      row.appendChild(whoChoices(`Who can use ${it.name}`, it.who, people, (who) => command("people-use", it.name, null, { kind, who }).then(redraw)));
+    }
+  }
+
+  const devices = part("Robots and shared devices", "At a device everyone uses, Flash goes by the voice: each person gets their own conversation and what they may open, and a voice it can't place gets nobody's things.");
+  if (!access.voices) devices.appendChild(accessRow("No voices linked yet", "Until you teach Flash each person's voice and link it to them in Settings, Voice, everyone who speaks to a shared device is a visitor."));
+  for (const d of access.devices) {
+    const row = devices.appendChild(accessRow(d.name));
+    row.querySelector(".top").appendChild(accessChoices(`Who uses ${d.name}`, [["shared", "Everyone"], ["mine", "Only you"]], [d.shared ? "shared" : "mine"], async (key) => {
+      if (key === "mine" && !(await confirmPop(row, { title: `Is ${d.name} only yours?`, text: "Whoever speaks to it is then answered as you, with everything you can open.", yes: "Only mine" }))) { redraw(); return; }
+      await command("device-shared", d.id, null, { on: key === "shared" });
+      redraw();
+    }));
+  }
+  const spoken = devices.appendChild(accessRow("When a voice asks for something private", "A voice can be copied. Asking sends the question to a screen that person is signed in on, and nothing opens before their yes."));
+  spoken.appendChild(accessChoices("When a voice asks for something private", [["ask", "Ask on their screen"], ["trust", "A clear voice is enough"]], [access.voice_private], async (key) => {
+    if (key === "trust" && !(await confirmPop(spoken, { title: "Go by the voice alone?", text: "A recording of someone could then open or print what is private to them.", yes: "Go by voice" }))) { redraw(); return; }
+    await command("people-voice-private", key);
+    redraw();
+  }));
+}
+
 async function drawPeople(body) {
   let r;
   try { r = await command("people"); } catch (error) { showFailure(error); return; }
@@ -21153,7 +21318,7 @@ async function drawPeople(body) {
   body.innerHTML = "";
   const you = r.me || me;
   if (!you.team) {
-    body.innerHTML = `<h2 class="settings-section">Share Flash with a team</h2><p class="settings-sub">Invite people to use this Flash, each with a name and password of their own. Their chats, projects, memory and look are private to them until they share a chat or project. Everything you have now stays yours. Anyone you invite can have Flash run commands on this computer, within the mode you allow members.</p>`;
+    body.innerHTML = `<h2 class="settings-section">Share Flash with a team</h2><p class="settings-sub">Invite people to use this Flash, each with a name and password of their own. Their chats, projects, memory and look are private to them until they share a chat or project. Everything you have now stays yours. The people you invite open only the folders you share with them, and can't run commands on this computer unless you let them.</p>`;
     const form = body.appendChild(el("form", "team-form", `<label class="field"><span>What should the team call you?</span><input maxlength="40" required></label><div class="row"><button class="btn primary">Turn on</button></div>`));
     form.onsubmit = async (e) => {
       e.preventDefault();
@@ -21205,6 +21370,13 @@ async function drawPeople(body) {
         catch (error) { showFailure(error); }
       };
     }
+    if (r.access) {
+      const open = side.insertBefore(el("button", "btn", "Panels"), side.firstChild);
+      open.type = "button";
+      open.setAttribute("aria-expanded", accessFor === p.id);
+      open.onclick = () => { accessFor = accessFor === p.id ? "" : p.id; drawPeople(body); };
+      if (accessFor === p.id) row.after(drawPersonPanels(p, r.access, () => drawPeople(body)));
+    }
     const off = side.appendChild(el("button", "btn danger", "Remove"));
     off.type = "button";
     off.onclick = async () => {
@@ -21213,11 +21385,9 @@ async function drawPeople(body) {
       catch (error) { showFailure(error); }
     };
   }
-  if (!admin) return;
-
-  if (you.role !== "owner") return;
+  if (you.role !== "owner") { drawPlaces(body, r.places || []); return; }
   body.appendChild(el("h2", "settings-section settings-gap", "What members may run"));
-  body.appendChild(el("p", "settings-sub", "A member's chats never ask less than this before Flash runs commands or edits files, whatever mode they pick. Admins and you go by your own settings."));
+  body.appendChild(el("p", "settings-sub", "A member's chats never ask less than this before Flash edits files, or runs commands for those you gave Run commands below, whatever mode they pick. Admins and you go by your own settings."));
   const modes = body.appendChild(el("div", "team-list"));
   for (const [mode, label] of TEAM_MODES) {
     const row = modes.appendChild(el("button", "setting-row", `<span class="what"><b></b></span><span class="switch" aria-hidden="true"></span>`));
@@ -21230,6 +21400,7 @@ async function drawPeople(body) {
       catch (error) { showFailure(error); }
     };
   }
+  if (r.access) drawAccess(body, r.access, r.people || [], () => drawPeople(body));
   body.appendChild(el("h2", "settings-section settings-gap", "Stop sharing"));
   const stop = body.appendChild(el("div", "setting-row static", `<span class="what"><b>Back to Flash for one</b><span>Everyone else is signed out at once. Their accounts and chats are kept, for turning sharing on again.</span></span><span class="side"></span>`));
   const off = stop.querySelector(".side").appendChild(el("button", "btn danger", "Stop sharing"));
@@ -23632,8 +23803,8 @@ function drawVoicePrint(box, vp) {
   const me = people.find((p) => p.owner);
   const redraw = (fresh) => { info.voice_print = fresh; drawVoicePrint(box, fresh); };
   const wakeOnly = vp.for === "wake";
-  const onWords = wakeOnly ? "On: your Hey Flash wakes Flash more readily, and one in a voice it doesn't know doesn't. Everyone who speaks gets your answers." : "On: guests get a guest's answers when they speak to Flash. Typing here is always you.";
-  const sw = el("button", "setting-row", `<span class="what"><b>Know who's talking</b><span>${me ? onWords : "Teach Flash your voice first. Until then, everyone who speaks is treated as you."}</span></span><span class="switch" aria-hidden="true"></span>`);
+  const onWords = wakeOnly ? "On: your Hey Flash wakes Flash more readily, and one in a voice it doesn't know doesn't. Everyone who speaks gets your answers." + (me.team ? " At a shared device that is a visitor's, so pick Who gets what for those." : "") : "On: guests get a guest's answers when they speak to Flash. Typing here is always you.";
+  const sw = el("button", "setting-row", `<span class="what"><b>Know who's talking</b><span>${me ? onWords : me.team ? "Teach Flash your voice first, then add everyone else. Until then, everyone who speaks to a shared device is a visitor." : "Teach Flash your voice first. Until then, everyone who speaks is treated as you."}</span></span><span class="switch" aria-hidden="true"></span>`);
   sw.type = "button";
   sw.setAttribute("role", "switch");
   sw.setAttribute("aria-checked", vp.on !== false);
@@ -23679,7 +23850,23 @@ function drawVoicePrint(box, vp) {
     more.type = "button";
     more.onclick = () => voiceTrainer({ person: p.id, name: p.name, add: true, done: redraw });
     actions.append(more);
-    if (!p.owner) {
+    if (!p.owner && me.team) {
+      // On a Flash shared by a team, whose things this voice asks for.
+      card.querySelector(".vp-role").textContent = p.account ? personName(p.account) || "Off the team" : "Not linked";
+      const pick = el("label", "vp-account", `<span>Whose voice is this?</span><select></select>`);
+      const choose = pick.querySelector("select");
+      for (const [id, words] of [["", "Nobody's account"], ...team.filter((t) => t.role !== "owner").map((t) => [t.id, t.name])]) {
+        const o = choose.appendChild(el("option"));
+        o.value = id;
+        o.textContent = words;
+      }
+      choose.value = p.account || "";
+      choose.onchange = async () => {
+        try { redraw(await api("/api/voice/print", { action: "change", person: p.id, account: choose.value })); toast(choose.value ? "Linked" : "Not linked to anyone now"); }
+        catch (error) { choose.value = p.account || ""; showFailure(error); }
+      };
+      card.querySelector(".vp-about").appendChild(pick);
+    } else if (!p.owner) {
       const trust = el("button", "btn small", p.trusted ? "Limit" : "Trust");
       trust.type = "button";
       trust.title = p.trusted ? "Give them a guest's answers, greeted by name" : "Let them do everything you can by voice";
@@ -28482,9 +28669,15 @@ function takeTeam(state) {
   if (!openedFromElsewhere) $("#servers-btn").hidden = !canOpenServers();
   team = state.team || [];
   document.body.classList.toggle("team-member", me.team && me.role === "member");
+  for (const [id, panel] of Object.entries(PANEL_ROWS)) document.getElementById(id)?.classList.toggle("panel-shut", panelShut(panel));
 }
 
-const isMember = () => me.team && me.role === "member";
+// A panel the owner of this Flash has not given whoever this page is.
+const PANEL_ROWS = { "projects-btn": "projects", "made-btn": "made", "skills-btn": "skills", "sparks-btn": "sparks", "spark-roster": "sparks", "extensions-btn": "extensions", "devices-btn": "devices", "briefing-btn": "briefing", "inbox-btn": "briefing" };
+const panelShut = (panel) => !!me.team && !!me.panels && me.panels[panel] === false;
+
+// Not one who runs Flash: a member, or an admin the owner has not given Settings.
+const isMember = () => me.team && (me.role === "member" || panelShut("settings"));
 const personName = (id) => (team.find((p) => p.id === id) || {}).name || "";
 const chatIsMine = (chat) => !me.team || (chat.owner || "owner") === me.id;
 
@@ -35773,7 +35966,7 @@ function hideSide(id, hidden) {
 }
 $("#side-more").innerHTML = icon("more") + "<span>More</span>" + `<span class="more-arr" aria-hidden="true">${icon("chevRight")}</span>`;
 $("#side-more").onclick = (e) => {
-  const rows = sideLayout().filter((r) => r.more && !r.hidden).map((r) => ({ id: r.id, html: sideIcon(r.id) + `<span>${esc(sideName(r.id))}</span>` }));
+  const rows = sideLayout().filter((r) => r.more && !r.hidden && !panelShut(PANEL_ROWS[r.id])).map((r) => ({ id: r.id, html: sideIcon(r.id) + `<span>${esc(sideName(r.id))}</span>` }));
   rows.push({ custom: true, rule: true, html: icon("edit") + "<span>Customize sidebar</span>" });
   openMenu(e.currentTarget, rows, (row) => row.custom ? openSideCustomizer() : document.getElementById(row.id)?.click(), "", true);
   const btn = e.currentTarget;

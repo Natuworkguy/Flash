@@ -60,6 +60,7 @@ from rich.text import Text
 
 from . import agent as subagents
 from . import (
+    access as rules_of_access,
     agentguard,
     asked_on,
     background,
@@ -184,6 +185,33 @@ def _guest_refusal(chat: Any, name: str) -> str:
     return voiceprint.refusal(speaker) if voiceprint.limited(speaker) else ""
 
 
+# The page's own tools, which do not go through tools.run_tool: held to
+# whose turn it is here.
+PAGE_TOOLS = frozenset((
+    "title_chat", "start_chat", "message_chat", "read_chat", "switch_model",
+    "end_conversation", "guide_step", "wait_for", "cancel_wait",
+    "edit_wait", "give_spark"))
+
+
+def _not_theirs(name: str, args: Any) -> str:
+    """Why whoever this turn is for may not use the page's tool NAME with
+    ARGS; "" when they may."""
+
+    if name not in PAGE_TOOLS or not rules_of_access.restricted():
+        return ""
+    refused = rules_of_access.refuse_tool(name, args)
+    if refused:
+        return refused
+    if name in ("wait_for", "edit_wait") and isinstance(args, dict) and any(
+            args.get(k) for k in ("command", "check", "events")) and \
+            not rules_of_access.has_panel("run"):
+        # Each is looked at later on this computer, by a command or in the
+        # owner's mail and messages.
+        return ("Error: not set. This person can only wait for a time (at, "
+                "or in_minutes).")
+    return ""
+
+
 def _remote_speech_options() -> dict[str, bool]:
     return {"remote_stt": remote_speech.enabled("stt"),
             "remote_tts": remote_speech.enabled("tts")}
@@ -247,6 +275,43 @@ def _speaker_for(body: dict) -> Optional[dict]:
         return None
 
 
+def _told_by_voice(verdict: Optional[dict]) -> tuple[str, bool]:
+    """Who on the team VERDICT says is talking, and whether it is a clear
+    match by itself. A visitor for a voice Flash does not know, is not sure
+    of, or knows but was not told whose account it is."""
+
+    if not verdict or not verdict.get("id"):
+        return people.GUEST, False
+    person = people.OWNER if verdict.get("owner") \
+        else str(verdict.get("account") or "")
+    if person != people.OWNER and not people.known(person):
+        return people.GUEST, False
+    return person, not verdict.get("seen") and \
+        float(verdict.get("sure") or 0) >= STRONG_VOICE
+
+
+def _not_the_one_signed_in(verdict: Optional[dict]) -> Optional[dict]:
+    """VERDICT for something said on a page or phone somebody is signed in
+    on, on a Flash shared by a team. A voice there only ever takes away: it
+    never makes the turn anyone else's. Someone whose voice was never
+    taught is who they signed in as."""
+
+    if not people.enabled() or verdict is None:
+        return verdict
+    me = people.current() or people.OWNER
+    who, _ = _told_by_voice(verdict)
+    if who == me:
+        return None if me != people.OWNER else verdict
+    if who == people.GUEST and me != people.OWNER:
+        from . import voiceprint
+
+        if not any(v.get("account") == me for v in voiceprint.people()):
+            return None if not verdict.get("id") else {
+                **verdict, "trusted": False, "owner": False}
+    return verdict if who == people.GUEST else {
+        **verdict, "trusted": False, "owner": False}
+
+
 def _speaker_note(speaker: Any) -> str:
     if not isinstance(speaker, dict):
         return ""
@@ -291,6 +356,8 @@ def _voice_print(body: dict) -> dict:
             raise ValueError("that recording did not arrive whole") from None
 
     action = str(body.get("action") or "")
+    if action in ("teach", "change", "forget"):
+        _voice_theirs(body, action)
     if action == "check":
         return voiceprint.quality(clip(body.get("data")))
     if action == "teach":
@@ -301,6 +368,7 @@ def _voice_print(body: dict) -> dict:
             trusted=bool(body.get("trusted")),
             person=str(body.get("person") or ""),
             add=bool(body.get("add")),
+            account=str(body.get("account") or ""),
         )
         return {"person": taught, **_voice_print_info()}
     elif action == "test":
@@ -312,7 +380,8 @@ def _voice_print(body: dict) -> dict:
         trusted = body.get("trusted")
         voiceprint.change(str(body.get("person") or ""),
                           name=body.get("name"),
-                          trusted=None if trusted is None else bool(trusted))
+                          trusted=None if trusted is None else bool(trusted),
+                          account=body.get("account"))
     elif action == "forget":
         voiceprint.forget(str(body.get("person") or ""))
     elif action == "on":
@@ -322,6 +391,34 @@ def _voice_print(body: dict) -> dict:
     elif action != "list":
         raise ValueError(f"no voice step {action!r}")
     return _voice_print_info()
+
+
+def _voice_theirs(body: dict, action: str) -> None:
+    """Raises ValueError when whoever this thread works for may not change
+    the voice BODY names, on a Flash shared by a team. A voice is how a
+    device tells who is talking, so whoever could teach Flash another's
+    would be taken for them: the owner sets everyone's, and an admin a
+    member's and their own."""
+
+    from . import voiceprint
+
+    me = people.current()
+    if not people.enabled() or me in (None, people.OWNER):
+        return
+    found = next((v for v in voiceprint.people()
+                  if v["id"] == str(body.get("person") or "")), None)
+    if found is None and action == "teach" and not any(
+            v.get("owner") for v in voiceprint.people()):
+        raise ValueError("The first voice Flash learns is its owner's. Ask "
+                         "them to teach it theirs first.")
+    accounts = [str(body.get("account") or "")] + (
+        [str(found.get("account") or "")] if found else [])
+    if (found and (found.get("owner") or found.get("trusted"))) or \
+            body.get("trusted") or any(
+                a and a != me and people.role_of(a) != people.MEMBER
+                for a in accounts):
+        raise ValueError("Only the owner of this Flash can change that "
+                         "voice.")
 
 
 def _voice_api(path: str, body: dict) -> dict:
@@ -367,7 +464,8 @@ def _voice_api(path: str, body: dict) -> dict:
                           if p["id"] == person), None)
             if found is None:
                 raise ValueError("Flash knows no voice by that id.")
-            if found.get("owner") or found.get("trusted"):
+            if found.get("owner") or found.get("trusted") \
+                    or found.get("account"):
                 raise ValueError("Only the owner can add lines to their own "
                                  "or a trusted voice, in Settings.")
         elif not any(p.get("owner") for p in voiceprint.people()):
@@ -966,8 +1064,9 @@ class Hub:
             last = self.note_seq
         if self.allows is not None:
             # Only those about chats the one asking may see.
-            notes = [n for n in notes if not n.get("chat")
-                     or self.allows(None, {"chat": n["chat"]})]
+            notes = [n for n in notes
+                     if self.allows(None, {"type": "notify",
+                                           "chat": n.get("chat") or ""})]
         return {"notes": notes, "last": last}
 
     def watched(self) -> bool:
@@ -1045,9 +1144,7 @@ class Hub:
                     device = self.device_of(owner)
                     if device and device != to:
                         continue  # meant for another device
-                if (event.get("chat") or "heard_by" in event) \
-                        and self.allows is not None \
-                        and not self.allows(owner, event):
+                if self.allows is not None and not self.allows(owner, event):
                     continue  # someone else's private chat or words
                 queue.put(event)
         return event
@@ -1140,6 +1237,12 @@ class Chat:
     # write in it, or only that person.
     owner: str = ""
     shared: bool = False
+    # Who asked for its latest turn, for one that carries on by itself.
+    asked_by: str = ""
+    # The shared device it is spoken at, and whether anything private has
+    # been opened in it: whoever is at the device next starts another.
+    device: str = ""
+    opened_private: bool = False
 
     def projects(self) -> list[str]:
         """Every project it is in, the one it works in first."""
@@ -1201,6 +1304,8 @@ class Chat:
             "worktree": self.worktree,
             **({"owner": self.owner} if self.owner else {}),
             **({"shared": True} if self.shared else {}),
+            **({"asked_by": self.asked_by} if self.asked_by else {}),
+            **({"at_device": self.device} if self.device else {}),
         }
 
     @classmethod
@@ -1227,6 +1332,8 @@ class Chat:
             worktree=str(data.get("worktree") or ""),
             owner=str(data.get("owner") or ""),
             shared=bool(data.get("shared")),
+            asked_by=str(data.get("asked_by") or ""),
+            device=str(data.get("at_device") or ""),
         )
 
 
@@ -1388,13 +1495,29 @@ def _chat_mode(said: Any) -> str:
 
 def turn_person(chat: Chat) -> Optional[str]:
     """Who CHAT's turn running now is for, on a Flash shared by a team:
-    whoever sent its message, or the chat's own person for a turn nobody
-    sent. None (Flash itself) with no team."""
+    whoever sent its message, whoever asked last for a turn nobody sent, or
+    the chat's own person. None (Flash itself) with no team."""
 
     if not people.enabled():
         return None
     return (extensions.turn_from.get(chat.id) or {}).get("person") \
-        or chat.owner or people.OWNER
+        or chat.asked_by or chat.owner or people.OWNER
+
+
+def turn_voice(session: "Session", chat: Chat) -> Optional[dict]:
+    """When only a voice at a shared device says who CHAT's turn is for,
+    what people.by_voice() gives its tools; None for someone signed in."""
+
+    asked = extensions.turn_from.get(chat.id) or {}
+    if not people.enabled() or not asked.get("by_voice"):
+        return None
+    return {
+        "device": str(asked.get("called") or asked.get("name") or "a device"),
+        "said": str(asked.get("said") or ""),
+        "strong": bool(asked.get("strong")),
+        "ask": lambda what, question="": session.ask_on_own_screen(
+            chat, what, question),
+    }
 
 
 def _owner_asks(chat: Chat) -> bool:
@@ -1403,6 +1526,8 @@ def _owner_asks(chat: Chat) -> bool:
 
     person = turn_person(chat)
     if person is not None and person != people.OWNER:
+        return False
+    if (extensions.turn_from.get(chat.id) or {}).get("by_voice"):
         return False
     speaker = (extensions.turn_from.get(chat.id) or {}).get("speaker")
     return not isinstance(speaker, dict) or bool(
@@ -1417,6 +1542,9 @@ def turn_mode(chat: Chat, person: Optional[str]) -> str:
         return chat.mode
     from . import ai  # deferred: ai imports half of Flash
 
+    if (extensions.turn_from.get(chat.id) or {}).get("by_voice"):
+        # Whoever it sounds like: no more than a member's.
+        person = people.GUEST
     return people.mode_for(person, chat.mode, ai.mode())
 
 
@@ -1445,6 +1573,9 @@ class Ask:
     # and the rule kept, when the user pressed it.
     rule: Optional[dict] = None
     kept: Optional[dict] = None
+    # Only for a screen the person it is for is signed in on: a voice at a
+    # device asked for something private to them.
+    own_screen: bool = False
 
 
 # Events that are part of the conversation and drawn again on reload.
@@ -1476,6 +1607,33 @@ BROWSERS_ENV = "FLASH_WEB_BROWSERS"
 # recently is signed out. And how much of a browser's own description
 # is kept.
 MAX_BROWSERS = 50
+# At a device everyone uses: how long someone's conversation is picked up
+# where it was, how long a visitor's is (the next one is somebody else),
+# and how soon after a reply a word too short to tell a voice by is still
+# taken as the same person going on.
+DEVICE_TALK_SECONDS = 10 * 60
+VISITOR_TALK_SECONDS = 45
+FOLLOW_SECONDS = 15
+# How long Flash waits for a yes on somebody's own screen.
+OWN_SCREEN_SECONDS = 120
+# A voice this far past its threshold, in its own usual spread, is a clear
+# match by itself.
+STRONG_VOICE = 0.5
+
+# On a Flash shared by a team, news about no chat in particular: what a
+# device everyone uses hears, what a member's page does, and what is only
+# for the panels it belongs to. Any other kind is for who runs Flash.
+DEVICE_EVENTS = frozenset((
+    "clock", "voice-state", "now-playing", "music", "server-stopping",
+    "status", "chats"))
+MEMBER_EVENTS = DEVICE_EVENTS | frozenset((
+    "browsers", "projects", "people", "skills", "extensions",
+    "extension-updated", "course-changed", "update", "voice-end",
+    "voice-words", "user"))
+SPARK_EVENTS = frozenset((
+    "sparks", "team-chat", "spark-ring", "spark-ring-end", "ping"))
+OWNER_EVENTS = frozenset((
+    "notify", "calendar", "inbox", "briefing", "whiteboard", "widgets"))
 AGENT_CHARS = 300
 
 
@@ -1619,6 +1777,51 @@ class Access:
                         and DEVICE_AGENT in found.get("agent", "")):
                     found["product"] = device_product(user_agent)
             return found
+
+    def _seal(self, person: str, extension: str) -> str:
+        return hmac.new(self.token.encode(), f"{person}\n{extension}".encode(),
+                        hashlib.sha256).hexdigest()
+
+    def by_id(self, browser_id: str) -> dict:
+        """The signed-in browser or device the page knows as BROWSER_ID, as
+        a copy ({} for none)."""
+
+        with self._lock:
+            return next((dict(b) for b in self._browsers.values()
+                         if b["id"] == browser_id), {})
+
+    def token_for(self, person: str, extension: str) -> str:
+        """A token for a program of EXTENSION's at work on PERSON's turn: it
+        reaches Flash as them, and never as the owner."""
+
+        return f"for.{person}.{extension}.{self._seal(person, extension)}"
+
+    def token_person(self, given: Optional[str]) -> tuple[str, str]:
+        """(person, extension) for a token token_for made; ("", "") for
+        anything else."""
+
+        parts = str(given or "").split(".")
+        if len(parts) != 4 or parts[0] != "for":
+            return "", ""
+        if not hmac.compare_digest(
+                parts[3].encode("utf-8", "replace"),
+                self._seal(parts[1], parts[2]).encode()):
+            return "", ""
+        return parts[1], parts[2]
+
+    def set_shared(self, browser_id: str, on: bool) -> bool:
+        """The paired device BROWSER_ID is everyone's in the place (ON), or
+        its owner's own."""
+
+        with self._lock:
+            found = [b for b in self._browsers.values()
+                     if b["id"] == browser_id
+                     and DEVICE_AGENT in b.get("agent", "")]
+            if not found:
+                return False
+            found[0]["shared"] = bool(on)
+        self.remember()
+        return True
 
     def about(self, key: str) -> dict:
         """The signed-in browser holding KEY, as a copy ({} for none)."""
@@ -1790,6 +1993,8 @@ class Access:
                 "current": key == mine,
                 "active": key in live,
                 "desk": bool(b.get("desk")),
+                # On a Flash shared by a team: it is everyone's.
+                "shared": shared_device(b),
                 # The extension it paired through, and what it said it is
                 # (for one paired before codes were each extension's own).
                 "extension": b.get("ext", ""),
@@ -1805,6 +2010,19 @@ class Access:
         ]
         shown.sort(key=lambda b: (not b["current"], -b["since"]))
         return shown
+
+
+def shared_device(b: dict) -> bool:
+    """Whether the signed-in device B is one everyone in the place uses, on
+    a Flash shared by a team: a robot is until the owner says it is only
+    theirs, any other device only when they say so. Its key is then
+    nobody's: who is talking to it is told by their voice."""
+
+    if not people.enabled() or DEVICE_AGENT not in b.get("agent", ""):
+        return False
+    said = b.get("shared")
+    return said if isinstance(said, bool) \
+        else device_kind(b.get("product", "")) == "robot"
 
 
 # Checked in order: several browsers name the ones they are built on.
@@ -1970,7 +2188,8 @@ class Pairing:
             while code in taken:
                 code = f"{secrets.randbelow(10 ** 6):06d}"
             until = time.time() + PAIR_SECONDS
-            self._codes[extension] = [code, until, 0]
+            # And whose device it will be: whoever asked for the code.
+            self._codes[extension] = [code, until, 0, _maker()]
             return {"code": code, "expires": until, "extension": extension}
 
     def cancel(self, extension: str = "") -> None:
@@ -1981,13 +2200,19 @@ class Pairing:
         """Whose code GIVEN is (an extension's name, or "" for none), the
         code then used up; None for no code at all."""
 
+        found = self.take_for(given)
+        return None if found is None else found[0]
+
+    def take_for(self, given: str) -> Optional[tuple[str, str]]:
+        """As take, with who asked for the code ("" for the owner)."""
+
         given = "".join(ch for ch in str(given) if ch.isdigit())
         with self._lock:
             self._prune()
             for ext, c in list(self._codes.items()):
                 if secrets.compare_digest(given.encode(), c[0].encode()):
                     del self._codes[ext]
-                    return ext
+                    return ext, (c[3] if len(c) > 3 else "")
             # a wrong try counts against every code out
             for ext, c in list(self._codes.items()):
                 c[2] += 1
@@ -2638,6 +2863,8 @@ class Session:
             for data in workspace.load_chats()
         }
         self.asks: dict[str, Ask] = {}
+        # Whose a file kept for a chat is, asked of the chats.
+        rules_of_access.shows = self.shows_file
         # The chats whose turns are running, and the folder each runs in.
         self.turns = Turns()
         self._lock = threading.Lock()
@@ -2716,29 +2943,129 @@ class Session:
     def person_of(self, key: Optional[str]) -> Optional[str]:
         """Who the browser holding KEY is, on a Flash shared by a team:
         a person's id, or people.OWNER for one signed in with Flash's own
-        link. None (no key): whoever this thread works for."""
+        link; people.GUEST for a device everyone uses. None (no key):
+        whoever this thread works for."""
 
         if key is None:
             return people.current()
-        return self.access.about(key).get("person") or people.OWNER
+        about = self.access.about(key)
+        if shared_device(about):
+            return people.GUEST
+        return about.get("person") or people.OWNER
 
     def _allows(self, key: Optional[str], event: dict) -> bool:
         """Whether the browser holding KEY may see EVENT (Hub.allows)."""
 
         if not people.enabled():
             return True
+        person = self.person_of(key)
         if "heard_by" in event:
             # What someone said, as they say it: theirs alone.
-            return self.person_of(key) == event["heard_by"]
-        chat = self.chats.get(str(event.get("chat") or ""))
-        if chat is None:
-            return True
-        return people.can_see(chat.owner, chat.shared, self.person_of(key))
+            return person == event["heard_by"]
+        chat_id = str(event.get("chat") or "")
+        chat = self.chats.get(chat_id)
+        about = self.access.about(key) if key else {}
+        if key and shared_device(about):
+            return self._device_hears(about, chat_id, chat, event)
+        if person in (None, people.OWNER):
+            return chat is None or people.can_see(chat.owner, chat.shared,
+                                                  person)
+        if chat_id:
+            # Including that a chat they could not see is gone.
+            return chat is not None and people.can_see(
+                chat.owner, chat.shared, person)
+        kind = str(event.get("type") or "")
+        if kind in SPARK_EVENTS:
+            return rules_of_access.has_panel("sparks", person)
+        if kind in OWNER_EVENTS:
+            return rules_of_access.has_panel("briefing", person)
+        return people.role_of(person) == people.ADMIN or \
+            kind in MEMBER_EVENTS
+
+    def _device_hears(self, about: dict, chat_id: str,
+                      chat: Optional[Chat], event: dict) -> bool:
+        """Whether a device everyone uses hears EVENT: the chats spoken at
+        it, and what is meant for it. Nobody's notifications, and no
+        question that is for a screen of someone's own."""
+
+        if event.get("own_screen"):
+            return False
+        if chat_id:
+            return chat is not None and chat.device == about.get("id")
+        kind = str(event.get("type") or "")
+        if kind in ("extension-signal", "extension-setting"):
+            return event.get("name") == self.device_extension_name(about)
+        return kind in DEVICE_EVENTS
+
+    @staticmethod
+    def device_extension_name(about: dict) -> str:
+        """The extension whose device ABOUT is, by its name; "" for none."""
+
+        ext = asked_on.device_extension(str(about.get("ext") or ""),
+                                        str(about.get("product") or ""))
+        return ext.name if ext is not None else ""
 
     def visible(self, chat: Chat) -> bool:
         """Whether whoever this thread works for may see CHAT."""
 
+        if people.device():
+            # A device everyone uses: only what is spoken at it.
+            return chat.device == people.device()
         return people.can_see(chat.owner, chat.shared)
+
+    def shows_file(self, file_id: str, person: str) -> bool:
+        """Whether a chat PERSON can see has the attached or shown file
+        FILE_ID in it."""
+
+        for chat in list(self.chats.values()):
+            if not people.can_see(chat.owner, chat.shared, person):
+                continue
+            for entry in list(chat.log):
+                if entry.get("id") == file_id:
+                    return True
+                if any(isinstance(f, dict) and f.get("id") == file_id
+                       for f in entry.get("files") or []):
+                    return True
+        return False
+
+    def device_chat(self, about: dict, person: str, follows: bool) -> Chat:
+        """The chat the shared device ABOUT talks to PERSON in: the one
+        going on there, or a new one. Each person at it has their own, so
+        nobody is answered from what someone else was told. FOLLOWS: said
+        straight after the last reply."""
+
+        device = str(about.get("id") or "")
+        now = time.time()
+        mine = [c for c in list(self.chats.values()) if c.device == device
+                and (c.owner or people.OWNER) == person]
+        latest = max(mine, key=lambda c: c.updated, default=None)
+        lasts = DEVICE_TALK_SECONDS if person != people.GUEST \
+            else VISITOR_TALK_SECONDS
+        if latest is not None and (follows or latest.busy or latest.queued
+                                   or now - latest.updated < lasts):
+            return latest
+        if person == people.GUEST:
+            for old in mine:
+                if not (old.busy or old.queued):
+                    self.delete_chat(old.id)
+        with people.acting(person):
+            chat = self.new_chat(incognito_chat=person == people.GUEST)
+        chat.device = device
+        # Now that it is this device's, tell it.
+        self.hub.publish({"type": "chats", "chat": chat.id})
+        return chat
+
+    def talking_at(self, device: str) -> Optional[Chat]:
+        """The chat Flash answered in last at the shared DEVICE, while it is
+        still that conversation."""
+
+        latest = max((c for c in list(self.chats.values())
+                      if c.device == device), key=lambda c: c.updated,
+                     default=None)
+        if latest is None or latest.busy or latest.queued or \
+                time.time() - latest.updated > FOLLOW_SECONDS:
+            return None
+        return latest
 
     def new_chat(self, project: str = "", spark: str = "",
                  incognito_chat: bool = False) -> Chat:
@@ -2747,6 +3074,8 @@ class Session:
         if spark and incognito_chat:
             raise ValueError("A chat with a spark can't be incognito.")
         self.drop_expired()
+        if spark and not rules_of_access.has_panel("sparks"):
+            raise ValueError(rules_of_access.refuse_command("sparks"))
         if spark:
             found = sparks.find(spark)
             if found is None:
@@ -2832,6 +3161,7 @@ class Session:
             if chat.busy or chat.queued:
                 raise ValueError("Wait for the reply to finish first.")
             chat.busy = True
+        job = people.bound(job)
         self.emit(chat, {"type": "busy", "busy": True})
 
         def work() -> None:
@@ -2971,6 +3301,8 @@ class Session:
         from . import ai  # deferred: ai imports half of Flash
 
         self.drop_expired()
+        # A device everyone uses gets its chats' names, never what was said.
+        lite = lite or bool(people.device())
         chats = sorted((c for c in self.chats.values() if self.visible(c)),
                        key=lambda c: c.created)
         summaries = [c.summary() for c in chats]
@@ -2986,7 +3318,7 @@ class Session:
             "chats": summaries,
             "projects": [asdict(p) for p in visible_projects()],
             # Who this page is, and the team, on a Flash shared by one.
-            "me": people.me(),
+            "me": {**people.me(), "panels": rules_of_access.panels_for()},
             "team": people.listing() if people.enabled() else [],
             # The picture behind a new chat, drawn by the page: sent
             # with the whole state only, not with every quick refresh.
@@ -3009,7 +3341,8 @@ class Session:
                              if k in s.pending},
                  "project": s.project if sparks.project_of(s) else "",
                  "project_ids": [p.id for p in sparks.projects_of(s)]}
-                for s in sparks.all_sparks()
+                for s in (sparks.all_sparks()
+                          if rules_of_access.has_panel("sparks") else [])
             ],
             "status": {
                 **status(ai), "lan": self.lan,
@@ -3020,8 +3353,11 @@ class Session:
                 # Cards the last briefing did not show: a dot by it.
                 # Switched off, there is no briefing and nothing looked
                 # at for it.
-                "briefing": briefing.enabled(),
-                "briefing_new": briefing.enabled() and briefing.new_waiting(
+                "briefing": briefing.enabled()
+                and rules_of_access.has_panel("briefing"),
+                "briefing_new": briefing.enabled()
+                and rules_of_access.has_panel("briefing") \
+                and briefing.new_waiting(
                     self, lambda: self.hub.publish({"type": "status"})),
             },
         }
@@ -3413,6 +3749,10 @@ class Session:
     def agent_list(self, chat_id: str) -> list[dict]:
         """What a chat's sub-agents are doing, for the page's menu."""
 
+        if chat_id not in self.chats or not self.visible(
+                self.chats[chat_id]):
+            return []
+
         owned = self.owned(chat_id)
         return [
             {
@@ -3671,15 +4011,67 @@ class Session:
 
         return ask
 
+    def signed_in(self, person: str) -> bool:
+        """Whether PERSON has a page or a phone of their own signed in,
+        seen lately: somewhere to ask them."""
+
+        since = time.time() - 14 * 86400
+        return bool(self.access.listing("", set(), only=lambda b: (
+            (b.get("person") or people.OWNER) == person
+            and not shared_device(b) and float(b.get("seen") or 0) > since)))
+
+    def ask_on_own_screen(self, chat: Chat, what: str,
+                          question: str = "") -> bool:
+        """Ask whoever CHAT's turn is for, on a screen they are signed in
+        on, whether Flash may do WHAT for the voice that asked. The device
+        it was said at never sees the question, only that there is one."""
+
+        person = turn_person(chat) or people.OWNER
+        asked = extensions.turn_from.get(chat.id) or {}
+        where_at = str(asked.get("called") or asked.get("name") or "a device")
+        if not self.signed_in(person):
+            self.emit(chat, {"type": "note", "text": (
+                "This is private, and nobody is signed in as you on a phone "
+                "or a computer to say yes.")})
+            return False
+        said = " ".join(str(asked.get("said") or "").split())[:200]
+        entry = Ask(id=uuid.uuid4().hex[:8], chat=chat.id, own_screen=True,
+                    question=(f"Someone who sounds like you is at {where_at} "
+                              f"and said \u201c{said}\u201d. "
+                              + (question or f"Let Flash {what} for them?")))
+        self.asks[entry.id] = entry
+        self.emit(chat, {"type": "assistant", "text": (
+            "That's private, so I've asked you on your own screen. Say yes "
+            "there and I'll carry on.")})
+        self.emit(chat, {"type": "ask", "id": entry.id, "own_screen": True,
+                         "question": entry.question})
+        self.hub.publish({"type": "notify", "chat": chat.id,
+                          "own_screen": True, "title": "Is this you?",
+                          "text": entry.question.split("\n")[0]})
+        until = time.monotonic() + OWN_SCREEN_SECONDS
+        while not entry.done.wait(ASK_POLL_SECONDS):
+            if chat.stop.is_set() or time.monotonic() > until:
+                entry.answer = "n"
+                break
+        self.asks.pop(entry.id, None)
+        yes = entry.answer == "y"
+        if yes:
+            chat.opened_private = True
+        self.emit(chat, {"type": "answered", "id": entry.id,
+                         "own_screen": True, "answer": "y" if yes else "n"})
+        return yes
+
     def browser_is_mine(self) -> bool:
         """Whether whoever this thread works for may watch or drive the
         agent's one browser: on a team, the owner, an admin, or someone
         whose own turn is running now."""
 
-        if not people.enabled() or people.is_admin():
+        if not people.enabled() or people.current() in (None, people.OWNER):
             return True
+        # It is signed in to what the owner signed it in to.
         me = people.current()
-        return any(chat.busy and turn_person(chat) == me
+        return rules_of_access.offers("open_page") and any(
+            chat.busy and turn_person(chat) == me
                    for chat in list(self.chats.values()))
 
     def may_answer(self, ask_id: str) -> bool:
@@ -3695,10 +4087,16 @@ class Session:
             return True
         if not self.visible(chat):
             return False
-        asker = (extensions.turn_from.get(chat.id) or {}).get("person") \
-            or chat.owner or people.OWNER
-        return people.is_admin() or asker == (
-            people.current() or people.OWNER)
+        if people.device():
+            # Asked for at this device, about what is everyone's to see.
+            return not entry.own_screen
+        me = people.current() or people.OWNER
+        asker = turn_person(chat)
+        if entry.own_screen:
+            # About their own things: no one runs Flash enough to say yes
+            # for them.
+            return asker == me
+        return people.is_admin() or asker == me
 
     def answer(
         self, ask_id: str, answer: str, why: str = "", draft: Any = None,
@@ -3802,6 +4200,7 @@ class Session:
         attached = attachments(files)
         if not text and not attached:
             return {}
+        asked_from = self._asked_by(chat, asked_from)
         if not wake:
             # A key pasted in goes to the vault; the message, kept and
             # sent, has only its name. So does one in a block of text
@@ -3823,7 +4222,10 @@ class Session:
                 item = {
                     "id": uuid.uuid4().hex[:8],
                     "text": text,
-                    "mode": "steer" if mode == "steer" else "queue",
+                    # Steered into a turn, it is read as whoever that turn
+                    # is for: only their own words are.
+                    "mode": "steer" if mode == "steer"
+                    and self._same_asker(chat, asked_from) else "queue",
                     "files": attached,
                     # Only when asked, so a plain one stays as it was.
                     **({"deep": deep} if deep else {}),
@@ -3871,6 +4273,44 @@ class Session:
             daemon=True,
         ).start()
         return {}
+
+    def _asked_by(self, chat: Chat, asked_from: Optional[dict]) -> dict:
+        """ASKED_FROM, saying whose turn it is on a Flash shared by a team:
+        whoever this thread works for, or, for one that carries on by
+        itself (a sub-agent done, a wait over), whoever asked before it."""
+
+        found = dict(asked_from or {})
+        if not people.enabled() or found.get("person"):
+            return found
+        person, voice = people.current(), people.by_voice()
+        if person is not None:
+            found["person"] = person
+            if voice is not None:
+                found["by_voice"] = True
+            return found
+        before = extensions.turn_from.get(chat.id) or {}
+        for key in ("person", "by_voice", "strong", "called"):
+            if before.get(key):
+                found[key] = before[key]
+        if not found.get("person"):
+            found["person"] = turn_person(chat)
+        return found
+
+    @staticmethod
+    def _same_asker(chat: Chat, asked_from: dict) -> bool:
+        if not people.enabled():
+            return True
+        now = extensions.turn_from.get(chat.id) or {}
+        return asked_from.get("person") == turn_person(chat) and \
+            bool(asked_from.get("by_voice")) == bool(now.get("by_voice"))
+
+    def _asks_again(self, chat: Chat, text: str = "") -> None:
+        """A message sent again (edited, or tried again) is asked by who
+        sends it now, not by who sent it first."""
+
+        if people.enabled():
+            extensions.turn_from[chat.id] = {
+                "from": "typed", **self._asked_by(chat, None), "said": text}
 
     def _begin(
         self, chat: Chat, text: str, wake: bool = False,
@@ -4379,6 +4819,7 @@ class Session:
             chat.stop.clear()
             chat.queued = True
             chat.heard = False
+            self._asks_again(chat, text)
         self.hub.publish({
             "type": "rewound", "chat": chat.id, "keep": at, "tail": [],
         })
@@ -4573,6 +5014,7 @@ class Session:
                 raise ValueError("Wait for the reply to finish.")
             if not chat.log or not chat.log[-1].get("retry"):
                 raise ValueError("Nothing to retry.")
+            self._asks_again(chat)
             if chat.log[-1].get("resume"):
                 # After a restart: carried on by the chat's own speaker.
                 self.resumable.setdefault(chat.id, chat.spark or "")
@@ -4915,8 +5357,10 @@ class Session:
                         # a team, the turn is for whoever sent it, in the
                         # mode they are allowed.
                         person = turn_person(chat)
+                        chat.asked_by = person or ""
                         with _tools().running_as(chat.id), \
-                                people.acting(person), \
+                                people.acting(person,
+                                              turn_voice(self, chat)), \
                                 _tools().mode_for_turn(turn_mode(
                                     chat, person)):
                             run_turn(self, chat, text, found, files,
@@ -5453,11 +5897,12 @@ def chat_tools(chat: Chat) -> list[dict]:
     working with other chats, and in a spoken conversation, ending
     that."""
 
-    return [TITLE_TOOL, WAIT_TOOL, EDIT_WAIT_TOOL, CANCEL_WAIT_TOOL,
-            START_CHAT_TOOL, MESSAGE_CHAT_TOOL, READ_CHAT_TOOL,
-            *([] if chat.spark else [SWITCH_MODEL_TOOL]),
-            *([END_VOICE_TOOL] if chat.heard else []),
-            *([GUIDE_TOOL] if latest_photo(chat) else [])]
+    return _tools()._theirs([
+        TITLE_TOOL, WAIT_TOOL, EDIT_WAIT_TOOL, CANCEL_WAIT_TOOL,
+        START_CHAT_TOOL, MESSAGE_CHAT_TOOL, READ_CHAT_TOOL,
+        *([] if chat.spark else [SWITCH_MODEL_TOOL]),
+        *([END_VOICE_TOOL] if chat.heard else []),
+        *([GUIDE_TOOL] if latest_photo(chat) else [])])
 
 
 def latest_photo(chat: Chat) -> str:
@@ -5634,7 +6079,9 @@ def find_chat(session: "Session", key: str) -> Optional[Chat]:
     key = " ".join(str(key or "").split())
     if not key:
         return None
-    chats = sorted(session.chats.values(), key=lambda c: c.updated,
+    # Only those whoever this turn is for can see.
+    chats = sorted((c for c in list(session.chats.values())
+                    if session.visible(c)), key=lambda c: c.updated,
                    reverse=True)
     for c in chats:
         if c.id == key:
@@ -6479,8 +6926,19 @@ def _snippet(flat: str, at: int) -> str:
 
 def where(chat: "Chat", found: Optional["workspace.Project"]) -> Optional[str]:
     """The folder CHAT's turns run in: its worktree when it has one that
-    is still there, else its project's folder."""
+    is still there, else its project's folder. On a Flash shared by a team,
+    a turn that is not the owner's own runs in one its person may use:
+    their project's, or their own folder."""
 
+    person = turn_person(chat)
+    if person is not None and (
+            person != people.OWNER or (extensions.turn_from.get(
+                chat.id) or {}).get("by_voice")):
+        if found and person != people.OWNER and rules_of_access.Reach(
+                person).look(Path(found.path)).read:
+            return found.path
+        return str(rules_of_access.own_folder(
+            person if person != people.OWNER else people.GUEST))
     if chat.worktree and os.path.isdir(chat.worktree):
         return chat.worktree
     return found.path if found else None
@@ -6691,6 +7149,8 @@ def attachments(files: Optional[list]) -> list[dict]:
 
     found = []
     for file_id in (files or [])[:MAX_ATTACHMENTS]:
+        if not rules_of_access.may_open_kept(str(file_id)):
+            continue
         info = workspace.upload_info(str(file_id))
         if info is not None:
             info.pop("path", None)
@@ -6860,7 +7320,14 @@ def run_turn(
             "text": "That spark is not here any more, so nobody can answer.",
         })
         return
-    speakers: list = sparks.mentioned(text, everyone=True) or [own]
+    if own is not None and not rules_of_access.has_panel("sparks"):
+        session.emit(chat, {"type": "error", "text":
+                            rules_of_access.refuse_command("sparks")})
+        return
+    # Sparks know what their owner told them: mentioned by someone without
+    # them, a name is only a word.
+    speakers: list = (sparks.mentioned(text, everyone=True)
+                      if rules_of_access.has_panel("sparks") else []) or [own]
 
     # Each needs a model to answer on: Flash its own, a spark the one it
     # was given, or Flash's.
@@ -6920,7 +7387,8 @@ def run_turn(
         (extensions.turn_from.get(chat.id) or {}).get("speaker"))
     # Sent by someone on the team other than the owner: who.
     sender = people.turn_note(turn_person(chat))
-    spoken = "\n\n".join(p for p in (sender, who, spoken) if p)
+    places = rules_of_access.places_note()
+    spoken = "\n\n".join(p for p in (sender, places, who, spoken) if p)
     # Past iMessages that bear on it, for the owner alone.
     recalled = ""
     if _owner_asks(chat):
@@ -7169,7 +7637,7 @@ def _respond(
             nonlocal tool_count
             if name != "reason":
                 used.append(name)
-            guest = _guest_refusal(chat, name)
+            guest = _guest_refusal(chat, name) or _not_theirs(name, args)
             if chat.stop.is_set():
                 output = "Stopped by the user before this ran."
             elif guest:
@@ -8434,10 +8902,12 @@ def _whiteboard_act(whiteboard, boardprint, printers, arg: str,
     return whiteboard.state(since)
 
 
-def command(session: Session, body: dict, browser: str = "") -> dict:
+def command(session: Session, body: dict, browser: str = "",
+            for_extension: str = "") -> dict:
     """The page's commands: models, modes, chats, undo.
 
     BROWSER is the key of the signed-in browser asking, if it is one.
+    FOR_EXTENSION: the extension whose program asks, on one person's turn.
     """
 
     from . import ai  # deferred: ai imports half of Flash
@@ -8449,9 +8919,16 @@ def command(session: Session, body: dict, browser: str = "") -> dict:
     if name == "people" or name.startswith("people-") or \
             name == "chat-share":
         return _people_command(session, name, arg, body, chat_id, browser)
-    if people.enabled() and not people.is_admin():
-        # A member of a team uses Flash; the owner and admins run it.
-        _member_may(name, arg, body)
+    if people.enabled() and people.current() not in (None, people.OWNER):
+        # The owner runs Flash; everyone else has what they were given.
+        for_extension = for_extension if not people.device() else \
+            session.device_extension_name(session.access.about(browser))
+        if not _extension_may(name, arg, for_extension):
+            if not (for_extension and name in ("browsers", "extensions")):
+                _person_may(name, arg, body)
+            closed = _closed_panel(session, name, arg, for_extension)
+            if closed is not None:
+                return closed
 
     if name == "new":
         chat = session.new_chat(
@@ -8515,6 +8992,10 @@ def command(session: Session, body: dict, browser: str = "") -> dict:
         session.save(chat)
         session.hub.publish({"type": "chats", "chat": chat.id})
         return {}
+
+    if name in ("pasted-text", "reuse-file") and \
+            not rules_of_access.may_open_kept(arg):
+        raise ValueError("That file is no longer kept.")
 
     if name == "chat-files":
         return {"files": chat_files(session)}
@@ -9519,7 +10000,9 @@ def command(session: Session, body: dict, browser: str = "") -> dict:
                 chat.pending.remove(found)
             else:
                 found["mode"] = (
-                    "steer" if body.get("mode") == "steer" else "queue"
+                    "steer" if body.get("mode") == "steer"
+                    and session._same_asker(chat, extensions.turn_from.get(
+                        f"{chat.id}:{arg}") or {}) else "queue"
                 )
         session._publish_pending(chat)
         return {"pending": [dict(p) for p in chat.pending]}
@@ -10343,6 +10826,16 @@ def command(session: Session, body: dict, browser: str = "") -> dict:
         session.hub.publish({"type": "browsers"})
         return {}
 
+    if name == "device-shared":
+        # On a Flash shared by a team: a device everyone in the place uses,
+        # or its owner's own, which acts as the owner whoever talks to it.
+        if people.current() not in (None, people.OWNER):
+            raise ValueError("Only the owner of this Flash says that.")
+        if not session.access.set_shared(arg, bool(body.get("on", True))):
+            raise ValueError("That device is not signed in any more.")
+        session.hub.publish({"type": "browsers"})
+        return {}
+
     if name == "device-rename":
         if not session.access.rename(arg, str(body.get("to") or "")):
             raise ValueError("That device is not signed in any more.")
@@ -10717,6 +11210,10 @@ def command(session: Session, body: dict, browser: str = "") -> dict:
         # A paired phone opens Flash in its browser at the address it
         # already reaches Flash at, with no tunnel: the page's token, for
         # the owner's own devices only (members never get it).
+        if people.enabled() and people.current() not in (None,
+                                                         people.OWNER):
+            raise ValueError("Only the owner's own devices open Flash that "
+                             "way. Sign in with your name and password.")
         return {"token": session.access.token}
 
     if name == "public-address":
@@ -11155,6 +11652,9 @@ def command(session: Session, body: dict, browser: str = "") -> dict:
             )
         return {"removed": workspace.remove_host(arg)}
 
+    if name in ("project-new", "project-update"):
+        _folders_theirs([arg if name == "project-new" else body.get("path"),
+                         *(body.get("folders") or [])])
     if name == "project-new":
         made = workspace.create_project(
             str(body.get("label") or ""), arg,
@@ -11221,6 +11721,10 @@ def command(session: Session, body: dict, browser: str = "") -> dict:
         session.hub.publish({"type": "projects"})
         return {}
 
+    if name == "dirs" and rules_of_access.restricted():
+        return {"dirs": _their_folders(arg)}
+    if name == "mkdir" and rules_of_access.restricted():
+        _folders_theirs([str(Path(os.path.expanduser(arg)).parent)], True)
     if name == "dirs":
         return {"dirs": workspace.folder_suggestions(arg)}
 
@@ -11674,7 +12178,7 @@ MEMBER_COMMANDS = {
     "profile-save", "memory-preview", "memory-import", "memory-add",
     "memory-edit", "memory-forget", "context", "chat-json", "project-new",
     "project-update", "project-delete", "project-share", "project-merge",
-    "dirs",
+    "dirs", "asset", "interpreter",
 }
 MEMBER_PREFIXES = ("course",)
 # Asked with nothing more than their name, these only read, for the page
@@ -11687,15 +12191,151 @@ MEMBER_READS = {
 }
 
 
-def _member_may(name: str, arg: str, body: dict) -> None:
-    """Raises ValueError unless a member of a team may run command NAME."""
+# What a device everyone uses may ask for: its own page of its own
+# extension, the music and timers in the room, and a file sent to it.
+DEVICE_COMMANDS = {
+    "extension-signal", "extension-setting", "extensions", "browsers",
+    "device-file", "music", "music-now", "music-player", "clock",
+    "clock-act",
+}
+DEVICE_GETS = frozenset((
+    "/api/state", "/api/events", "/api/wake", "/api/device-file"))
+DEVICE_POSTS = frozenset((
+    "/api/send", "/api/answer", "/api/command", "/api/wake",
+    "/api/voice/hear", "/api/voice/live", "/api/voice/wake",
+    "/api/voice/say", "/api/voice/state"))
+# Those of its own extension alone, for its device and for its tools on
+# someone's turn.
+OWN_EXTENSION_COMMANDS = {"extension-signal", "extension-setting"}
 
+
+def _extension_may(name: str, arg: str, extension: str) -> bool:
+    """Whether an extension's own device, or its program on someone's
+    turn, may run NAME: a word to its device, a setting of its own."""
+
+    if not extension:
+        return False
+    if name in OWN_EXTENSION_COMMANDS:
+        return arg == extension and (name == "extension-signal"
+                                     or bool(people.device()))
+    return not people.device() and name == "device-wake"
+
+
+def _person_may(name: str, arg: str, body: dict) -> None:
+    """Raises ValueError unless whoever this thread works for, not the
+    owner, may run command NAME."""
+
+    if people.device():
+        if name in DEVICE_COMMANDS - OWN_EXTENSION_COMMANDS and not (
+                name == "device-file" and arg not in ("report", "done",
+                                                      "status")):
+            return
+        raise ValueError("Not from a device everyone uses.")
+    if not people.known(people.current() or ""):
+        raise ValueError("Sign in first.")
+    panel = rules_of_access.panel_of(name)
+    reads = name in MEMBER_READS and not arg and set(body) <= {
+        "name", "arg", "chat", "source"}
     if name in MEMBER_COMMANDS or name.startswith(MEMBER_PREFIXES):
+        # For themselves, unless the owner closed the panel it is in.
+        if panel != "settings" and not rules_of_access.has_panel(panel):
+            raise ValueError(rules_of_access.refuse_command(name))
         return
-    if name in MEMBER_READS and not arg and set(body) <= {
-            "name", "arg", "chat", "source"}:
+    if reads:
         return
-    raise ValueError("Only the owner of this Flash or an admin can do that.")
+    if not people.is_admin():
+        raise ValueError("Only the owner of this Flash or an admin can do "
+                         "that.")
+    refused = rules_of_access.refuse_command(name)
+    if refused:
+        raise ValueError(refused)
+
+
+def _closed_panel(session: "Session", name: str, arg: str,
+                  extension: str = "") -> Optional[dict]:
+    """What the page's NAME reads for someone without its panel: nothing of
+    it, in the shape the page expects. None to answer as ever. EXTENSION's
+    own program, on their turn, gets what is its own."""
+
+    has = rules_of_access.has_panel
+    if name == "browsers" and extension and not people.device():
+        # Its devices, those everyone uses and theirs, and nobody's browsers.
+        me = people.current()
+        return {"browsers": session.access.listing(
+            "", session.hub.owners(), only=lambda b: (
+                DEVICE_AGENT in b.get("agent", "")
+                and session.device_extension_name(b) == extension
+                and (shared_device(b) or b.get("person") == me)))}
+    if name == "sparks" and not has("sparks"):
+        return {"sparks": [], "teams": [], "hires": [], "held": 0,
+                "always": {}, "trash": []}
+    if name == "flows" and not has("sparks"):
+        return {"flows": []}
+    if name == "skills" and not has("skills"):
+        return {"skills": []}
+    if name == "extensions" and not has("extensions"):
+        # What each adds to the page, without how it is set up; for a
+        # device, how its own is.
+        own = session.device_extension_name(
+            session.access.by_id(people.device())) if people.device() \
+            else extension
+        return {"extensions": [
+            info if info["name"] == own else {
+                **info, "values": {}, "settings": [], "source": "",
+                "tool_permissions": {}}
+            for info in map(_extension_info, extensions.installed())]}
+    return None
+
+
+def _folders_theirs(given: list, write: bool = False) -> None:
+    """Raises ValueError for a folder GIVEN that whoever this thread works
+    for has not got: a project works in its folder, so it has to be one of
+    theirs."""
+
+    reach = rules_of_access.reach()
+    if reach is None:
+        return
+    for folder in given:
+        if folder in (None, ""):
+            continue
+        look = reach.look(Path(os.path.expanduser(str(folder))))
+        if not look.read or (write and not look.write):
+            raise ValueError("Pick a folder of yours, or one that was "
+                             "shared with you.")
+
+
+def _their_folders(typed: str) -> list[str]:
+    """The folders that complete TYPED, for someone who is not the owner:
+    with nothing typed yet, the places they have."""
+
+    reach = rules_of_access.reach()
+    if reach is None:
+        return []
+    places = [str(path) for path, _ in reach.places]
+    if typed.strip() in ("", "~", "~/", "/"):
+        return places
+    low = os.path.expanduser(typed).lower()
+    return [p for p in places if p.lower().startswith(low)] + [
+        d for d in workspace.folder_suggestions(typed)
+        if d not in places and reach.look(
+            Path(os.path.expanduser(d))).read]
+
+
+def _seen_background(session: "Session") -> dict:
+    """What works on its own, in the chats whoever asks can see."""
+
+    found = session.background()
+    if not rules_of_access.restricted():
+        return found
+    mine = {c.id for c in list(session.chats.values()) if session.visible(c)}
+    return {
+        "agents": [a for a in found["agents"] if a["chat"] in mine],
+        "chats": [c for c in found["chats"] if c["id"] in mine],
+        "sparks": found["sparks"] if rules_of_access.has_panel("sparks")
+        else [],
+        "shells": [x for x in found["shells"] if x["owner"] in mine],
+        "waits": [w for w in found["waits"] if w["chat"] in mine],
+    }
 
 
 def _runs_this_computer() -> bool:
@@ -11738,6 +12378,8 @@ def _people_command(session: "Session", name: str, arg: str, body: dict,
     them."""
 
     me = people.current() or people.OWNER
+    if people.enabled() and not people.known(me):
+        raise ValueError("Sign in first.")
 
     def told() -> dict:
         session.hub.publish({"type": "people"})
@@ -11817,6 +12459,29 @@ def _people_command(session: "Session", name: str, arg: str, body: dict,
                 raise people.TeamError("Only the owner sets this.")
             people.set_member_mode(arg)
             return told()
+        if name == "people-panel":
+            # A panel opened or closed for a role, or for one person ("on"
+            # null: back to what their role has).
+            on = body.get("on")
+            rules_of_access.set_panel(
+                me, arg, None if on is None else bool(on),
+                str(body.get("role") or ""), str(body.get("person") or ""))
+            return told()
+        if name == "people-folder":
+            rules_of_access.share_folder(me, arg, body.get("who"),
+                                         bool(body.get("write")))
+            return told()
+        if name == "people-folder-remove":
+            rules_of_access.unshare_folder(me, arg)
+            return told()
+        if name == "people-use":
+            # Whose chats an extension's or a connector's tools work in.
+            rules_of_access.let_use(me, str(body.get("kind") or ""), arg,
+                                    body.get("who"))
+            return told()
+        if name == "people-voice-private":
+            rules_of_access.set_voice_private(me, arg)
+            return told()
         if name == "people-sign-out":
             # This browser, for a person leaving it.
             gone = []
@@ -11826,7 +12491,7 @@ def _people_command(session: "Session", name: str, arg: str, body: dict,
             session.hub.end(set(gone))
             session.hub.publish({"type": "browsers"})
             return {"signed_out": len(gone)}
-    except people.TeamError as exc:
+    except (people.TeamError, rules_of_access.AccessError) as exc:
         raise ValueError(str(exc)) from None
     raise ValueError(f"unknown command {name}")
 
@@ -11838,7 +12503,57 @@ def people_info_for(session: "Session") -> dict:
     info: dict = {"me": me, "people": people.listing() if me["team"] else []}
     if me["team"] and people.is_admin():
         info["invites"] = people.invites()
+    if me["team"] and people.current() in (None, people.OWNER):
+        info["access"] = _access_info(session)
+    elif me["team"]:
+        reach = rules_of_access.reach()
+        info["places"] = [{"path": str(path), "everyone": everyone}
+                          for path, everyone in (reach.places if reach
+                                                 else [])]
     return info
+
+
+def _access_info(session: "Session") -> dict:
+    """Who may use what, for the owner to see and change."""
+
+    kept = rules_of_access._kept()
+
+    def role_has(panel: dict, role: str) -> bool:
+        said = (kept["panels"].get(role) or {}).get(panel["id"])
+        return said if isinstance(said, bool) else panel["on"][role]
+
+    return {
+        "panels": [{
+            "id": p["id"], "label": p["label"], "help": p["help"],
+            "member": p["member"],
+            "on": {role: role_has(p, role)
+                   for role in (people.ADMIN, people.MEMBER)},
+        } for p in rules_of_access.PANELS],
+        # What was set for one person, over what their role has.
+        "person": {k: dict(v) for k, v in kept["person"].items()},
+        "folders": rules_of_access.folders(),
+        "extensions": [
+            {"name": e.name, "tools": len(e.tools),
+             "who": kept["extensions"].get(e.name) or []}
+            for e in extensions.installed() if e.tools],
+        "connectors": [
+            {"name": n, "who": kept["connectors"].get(n) or []}
+            for n in _connector_names()],
+        "voice_private": rules_of_access.voice_private(),
+        "devices": [
+            {"id": b["id"], "name": b["device"], "shared": b["shared"]}
+            for b in session.access.listing("", set(), only=lambda b: (
+                DEVICE_AGENT in b.get("agent", "") and not b.get("app")))],
+        "voices": len([v for v in _voice_print_info().get("people") or []
+                       if v.get("owner") or v.get("account")]),
+    }
+
+
+def _connector_names() -> list[str]:
+    try:
+        return [str(c.name) for c in connectors.servers()]
+    except Exception:  # noqa: BLE001 -- a broken list of them is none
+        return []
 
 
 def _recall_command(name: str, body: dict) -> dict:
@@ -11998,6 +12713,11 @@ def _meeting_post(session: "Session", path: str, body: dict) -> dict:
     meetings = session.meetings
     what = path.removeprefix("/api/meeting/")
     try:
+        if what != "start":
+            at = session.chats.get(
+                meetings.get(str(body.get("id") or "")).chat)
+            if at is not None and not session.visible(at):
+                raise ValueError("That meeting is someone else's.")
         if what == "start":
             session.always.page_listening()
             started = meetings.start()
@@ -12683,6 +13403,7 @@ class Handler(BaseHTTPRequestHandler):
         access = self.server.session.access
         cookie = self._cookie()
         people.set_acting(None)
+        self.for_extension = ""
         # A paired device sends its key in a header: it keeps no cookies.
         for key in (cookie, self.headers.get("X-Flash-Device", "")):
             found = access.browser(key, self._address(),
@@ -12696,9 +13417,26 @@ class Handler(BaseHTTPRequestHandler):
                 continue
             self.browser = key
             # What this request does, it does for that person.
-            people.set_acting(person)
+            self._acts_for(person, found)
             return True
         self.browser = ""
+        # A program of an extension's, at work on someone's turn: them.
+        person, extension = access.token_person(
+            self.headers.get("X-Flash-Token"))
+        if person:
+            if not people.enabled():
+                return False
+            if person == people.GUEST:
+                # Asked by voice, or by a visitor: a word to the extension's
+                # own device, and nothing else.
+                if self.command != "POST" or \
+                        self.path.split("?")[0] != "/api/command":
+                    return False
+            elif not people.known(person):
+                return False
+            people.set_acting(person)
+            self.for_extension = extension
+            return True
         if any(access.token_matches(given) for given in (
             self.headers.get("X-Flash-Token"),
             query.get("token", [""])[0],
@@ -12735,7 +13473,42 @@ class Handler(BaseHTTPRequestHandler):
         self.server.session.access.browser(
             key, self._address(), self.headers.get("User-Agent", ""))
         self.browser = key
-        people.set_acting(person)
+        self.for_extension = ""
+        self._acts_for(person, about)
+        return True
+
+    # The extension whose program this request is from, when it came with a
+    # token for one person's turn.
+    for_extension = ""
+
+    @staticmethod
+    def _acts_for(person: str, about: dict) -> None:
+        """This request's work is for PERSON; one from a device everyone
+        uses (ABOUT it) is for nobody until a voice says who is there."""
+
+        if shared_device(about):
+            people.set_acting(people.GUEST, str(about.get("id") or ""))
+        else:
+            people.set_acting(person)
+
+    def _may_get(self, path: str, query: dict) -> bool:
+        """Whether whoever asks may have what is at PATH. The page itself,
+        and what no person's things are in, is for anyone signed in."""
+
+        if not people.enabled() or people.current() in (None, people.OWNER):
+            return True
+        session = self.server.session
+        if people.device() or not people.known(people.current() or ""):
+            return path in DEVICE_GETS
+        if path.startswith("/api/files/"):
+            file_id, _, more = path.removeprefix("/api/files/").partition("/")
+            # Drawn as a picture by a browser here, a page someone attached
+            # could show any file on this computer.
+            return more != "export" and rules_of_access.may_open_kept(file_id)
+        if path.startswith("/api/device-screen/"):
+            return rules_of_access.has_panel("devices")
+        if path == "/api/browser/frame":
+            return session.browser_is_mine()
         return True
 
     def _unknown_host(self) -> str:
@@ -13002,6 +13775,10 @@ class Handler(BaseHTTPRequestHandler):
                 self._refuse()
             return
 
+        if not self._may_get(url.path, query):
+            self._refuse()
+            return
+
         if url.path.startswith("/voice-sounds/"):
             # Voice mode's own small sounds (voicesounds.py).
             from . import voicesounds
@@ -13164,7 +13941,7 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 self._json({"format": fmt, "data": text})
         elif url.path == "/api/background":
-            self._json(self.server.session.background())
+            self._json(_seen_background(self.server.session))
         elif url.path == "/api/agents":
             self._json({"agents": self.server.session.agent_list(
                 query.get("chat", [""])[0]
@@ -13174,7 +13951,10 @@ class Handler(BaseHTTPRequestHandler):
                 query.get("q", [""])[0]
             )})
         elif url.path == "/api/qr":
-            self._json(phone_link(self.server))
+            # The link signs in whoever opens it as the owner: anyone else
+            # gets the address, and signs in with their own name.
+            self._json(phone_link(self.server, people.current() in (
+                None, people.OWNER)))
         elif url.path == "/api/browser/frame" and \
                 not self.server.session.browser_is_mine():
             self._refuse()
@@ -13318,6 +14098,10 @@ class Handler(BaseHTTPRequestHandler):
                    pcm: bytes = b"") -> dict:
         """The words so far of a sentence said with the whiteboard up."""
 
+        if people.device():
+            # At a device everyone uses, whose words they are is only known
+            # once all of them are heard.
+            return {}
         try:
             quiet = max(0.0, float(body.get("quiet") or 0))
         except (TypeError, ValueError):
@@ -13429,7 +14213,12 @@ class Handler(BaseHTTPRequestHandler):
     def _post(self, path: str, body: dict) -> dict:
         session = self.server.session
 
-        if path in ("/api/voice/print", "/api/voice/wake-teach",
+        if people.enabled() and people.current() == people.GUEST \
+                and path not in DEVICE_POSTS:
+            raise ValueError("Not from a device everyone uses.")
+        if path == "/api/voice/state" and people.device():
+            pass
+        elif path in ("/api/voice/print", "/api/voice/wake-teach",
                     "/api/voice/hook", "/api/voice/state",
                     "/api/voice/identify",
                     "/api/voice/people", "/api/voice/enroll",
@@ -13439,11 +14228,12 @@ class Handler(BaseHTTPRequestHandler):
                              "do that.")
 
         if path == "/api/pair":
-            extension = session.pairing.take(str(body.get("code", "")))
-            if extension is None:
+            paired = session.pairing.take_for(str(body.get("code", "")))
+            if paired is None:
                 raise ValueError(
                     "That code did not work. Make a new one on the computer."
                 )
+            extension, whose = paired
             name = " ".join(str(body.get("name") or "").split())[:40]
             agent = self.headers.get("User-Agent", "")
             if DEVICE_AGENT not in agent:
@@ -13452,7 +14242,7 @@ class Handler(BaseHTTPRequestHandler):
             # Devices page lists it with the apps.
             key = session.access.sign_in(
                 self._address(), f"{agent.split()[0]} {name}".strip(),
-                device_product(agent), extension,
+                device_product(agent), extension, person=whose,
                 app=str(body.get("kind") or "").strip().lower() == "app")
             session.hub.publish({"type": "browsers"})
             session.hub.publish({"type": "paired", "name": name,
@@ -13468,6 +14258,9 @@ class Handler(BaseHTTPRequestHandler):
                                      "arg": str(body.get("device") or ""),
                                      "why": str(body.get("why") or "")},
                            self.browser)
+
+        if path == "/api/send" and people.device():
+            return self._said_at_device(session, body)
 
         if path == "/api/send":
             chat_id = str(body.get("chat") or "")
@@ -13498,7 +14291,8 @@ class Handler(BaseHTTPRequestHandler):
             } if paired else {}
             # Who said it, when it was said: kept from when it was heard
             # (voiceprint). Typed on this page, it is the owner's.
-            speaker = _speaker_for(body) if body.get("voice") else None
+            speaker = _not_the_one_signed_in(
+                _speaker_for(body)) if body.get("voice") else None
             sent = session.send(
                 chat, str(body.get("text", "")),
                 mode=str(body.get("mode") or ""),
@@ -13745,7 +14539,7 @@ class Handler(BaseHTTPRequestHandler):
             chat = session.chat(str(body.get("chat") or ""))
             return session.also(
                 chat, " ".join(str(body.get("text") or "").split())[:4000],
-                speaker=_speaker_for(body),
+                speaker=_not_the_one_signed_in(_speaker_for(body)),
                 asked_from=self._from_voice(body))
 
         if path == "/api/voice/wake":
@@ -13870,9 +14664,45 @@ class Handler(BaseHTTPRequestHandler):
             }
 
         if path == "/api/command":
-            return command(session, body, self.browser)
+            return command(session, body, self.browser,
+                           self.for_extension)
 
         raise ValueError(f"unknown endpoint {path}")
+
+    def _said_at_device(self, session: "Session", body: dict) -> dict:
+        """Something said at a device everyone uses. Its voice says whose
+        turn it is, and the chat is that person's own at this device,
+        whichever one the device named."""
+
+        about = session.access.about(self.browser)
+        device = str(about.get("id") or "")
+        verdict = _speaker_for(body) if body.get("voice") else None
+        person, strong = _told_by_voice(verdict)
+        follows = False
+        if verdict and verdict.get("why") == "short":
+            # A word or two, too little to tell a voice by, straight after
+            # a reply: the same person going on, unless something private
+            # has been opened with them.
+            going_on = session.talking_at(device)
+            if going_on is not None and not going_on.opened_private:
+                person, follows = going_on.owner or people.OWNER, True
+        chat = session.device_chat(about, person, follows)
+        kind = device_kind(about.get("product", ""))
+        called = about.get("name", "") or device_product(
+            about.get("agent", "")) or kind
+        with people.acting(person):
+            sent = session.send(
+                chat, str(body.get("text", "")), heard=bool(body.get("voice")),
+                asked_from={
+                    "from": "robot" if kind == "robot" else "voice",
+                    "device": device, "name": about.get("name", "") or kind,
+                    "paired": True, "kind": kind, "ext": about.get("ext", ""),
+                    "product": about.get("product", ""), "called": called,
+                    "screen": asked_on.screen(body.get("screen"), device),
+                    "person": person, "by_voice": True, "strong": strong,
+                },
+            )
+        return {"chat": chat.id, **sent}
 
     def _device_screen(self, device_id: str) -> None:
         """The latest picture a paired device (a TV) sent with a signal,
@@ -14348,7 +15178,10 @@ def tunnel_info(session: "Session") -> dict:
     found = session.tunnel
     link = ""
     if found.state == tunnel.ON:
-        link = f"{found.url}/?token={session.access.token}"
+        link = f"{found.url}/"
+        if people.current() in (None, people.OWNER) or not people.enabled():
+            # With the token it signs in as the owner: theirs alone.
+            link += f"?token={session.access.token}"
     return {
         "tunnel": {**found.status(), "link": link,
                    "svg": qr_svg(link) if link else ""},
@@ -14402,10 +15235,13 @@ def _warn_public(session: "Session") -> None:
     ))
 
 
-def phone_link(server: "Server") -> dict:
-    """What the page's "open on your phone" panel shows."""
+def phone_link(server: "Server", owner: bool = True) -> dict:
+    """What the page's "open on your phone" panel shows: the link that
+    signs in as the OWNER, or for anyone else the address alone."""
 
     url = server.network_url
+    if url and not owner:
+        url = url.split("?", 1)[0]
     return {
         "lan": url is not None,
         "url": url or "",
@@ -14488,6 +15324,8 @@ def _listen(
         serving = getattr(server, "session", None) or session
         if serving is not None:
             installed.web_token = serving.access.token
+            installed.web_token_for = lambda person, extension: \
+                serving.access.token_for(person, extension)
             _player_hooks(serving)
             installed.web_token_source = lambda: serving.access.token
         # Extensions' services (programs that run while Flash is open), now

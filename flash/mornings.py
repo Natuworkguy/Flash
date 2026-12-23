@@ -74,11 +74,15 @@ def open_chat_steps(now: float | None = None) -> list[str]:
     """Each recent chat whose last checklist has steps not done: its
     title and what is left."""
 
-    from . import workspace
+    from . import people, workspace
 
     now = time.time() if now is None else now
     out = []
     for saved in workspace.load_chats():
+        if not people.can_see(str(saved.get("owner") or ""),
+                              bool(saved.get("shared")),
+                              people.current() or people.OWNER):
+            continue
         if now - float(saved.get("updated") or 0) > CHAT_DAYS * 86400:
             continue
         plan = None

@@ -208,6 +208,22 @@ def prompt_block() -> str:
 
     global _snapshot
 
+    from . import access, people
+
+    if access.restricted():
+        # Someone else on a Flash shared by a team: their own memory, read
+        # now, and nothing of the owner's (their secrets' names, what the
+        # dreams made of their chats). By voice, none of it: they have not
+        # said yes to that.
+        if people.by_voice() is not None or \
+                not people.known(people.current() or ""):
+            return skills.listing()
+        from . import usermodel
+
+        return "\n\n".join(part for part in (
+            usermodel.prompt_block(), memory_block(), skills.listing())
+            if part)
+
     if _snapshot is None:
         from . import vault  # the names of the user's secrets, never more
 
@@ -341,6 +357,12 @@ def rated(
     of that, on a thread of its own. Not counted against the reviews
     after turns, and run even while one of those is."""
 
+    from . import access, people
+
+    if access.restricted():
+        # What they rate is in a chat of their own: nothing of it goes to
+        # the skills, which are everyone's, or to the owner's dreams.
+        return None
     try:
         skilltrials.rated(reply, good)
     except OSError:
@@ -363,7 +385,7 @@ def rated(
         why=f"\nWhy, in their words: {why}\n" if why else "")
     review = Review(skills=True, memory=True, rating=task)
     worker = start(
-        target=_run,
+        target=people.bound(_run),
         args=(review, [dict(m) for m in messages], host, model),
         daemon=True,
     )
@@ -573,6 +595,14 @@ def after_turn(
 
         project = memory.current_project()
 
+    from . import access, people
+
+    if access.restricted():
+        # Skills are everyone's and a review writes them from what was said,
+        # so nothing is learned from anyone's chats but the owner's. What
+        # they ask to be remembered goes to their own memory as they ask.
+        return None
+
     try:
         # The skills it used: scored, judged, rewritten if they keep
         # going badly. Never at the cost of the turn.
@@ -619,7 +649,7 @@ def after_turn(
         _state.cancel.clear()
 
     worker = start(
-        target=_run,
+        target=people.bound(_run),
         args=(review, [dict(m) for m in messages], host, model),
         daemon=True,
     )

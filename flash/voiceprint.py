@@ -47,11 +47,14 @@ FRAME, HOP = 400, 160            # 25 ms windows, 10 ms apart
 MELS, CEPS = 40, 20
 MIXES = 8                        # Gaussians in each person's model
 LINES_WANTED = 6
-MOST_PEOPLE = 8
+MOST_PEOPLE = 50
 MOST_CLIPS = 80
 # Seconds of speech: a line read for training, and a turn worth judging.
 CLIP_SECONDS, TURN_SECONDS = 1.2, 0.8
 CLIP_LONGEST = 15.0
+# On a Flash shared by a team: how much nearer one person has to come than
+# the next, in the spread of their own lines, to be told apart from them.
+TOO_CLOSE = 0.5
 # How long a heard verdict waits for the turn it belongs to.
 VERDICT_SECONDS = 120.0
 SETTING = "VOICE_PRINT"
@@ -411,7 +414,7 @@ def people() -> list[dict]:
     them: id, name, owner, trusted, lines read, and how distinct."""
 
     return [{k: p.get(k) for k in ("id", "name", "owner", "trusted",
-                                   "lines", "apart", "taught")}
+                                   "lines", "apart", "taught", "account")}
             for p in _read_index()]
 
 
@@ -442,10 +445,11 @@ def _models() -> list[tuple[dict, dict]]:
 
 
 def teach(name: str, clips: list[bytes], trusted: bool = False,
-          person: str = "", add: bool = False) -> dict:
+          person: str = "", add: bool = False, account: str = "") -> dict:
     """Learn a voice from the lines read (CLIPS). The first voice taught is
     the owner's. PERSON names one already known: ADD keeps their earlier
-    lines and adds these, else these replace them. Returns the person as
+    lines and adds these, else these replace them. ACCOUNT: whose it is on
+    a Flash shared by a team (people.py). Returns the person as
     people() gives them; raises VoiceError saying why not."""
 
     name = " ".join(str(name or "").split())[:40]
@@ -492,13 +496,25 @@ def teach(name: str, clips: list[bytes], trusted: bool = False,
         found["name"] = name
     found.update(lines=len(every), apart=model["apart"],
                  taught=time.strftime("%Y-%m-%d"))
+    if account and not found.get("owner"):
+        found["account"] = _account(account)
     _write_index(everyone)
     return {k: found.get(k) for k in ("id", "name", "owner", "trusted",
-                                      "lines", "apart", "taught")}
+                                      "lines", "apart", "taught",
+                                      "account")}
+
+
+def _account(given: str) -> str:
+    from . import people as team
+
+    if given and (given == team.OWNER or not team.known(given)):
+        raise VoiceError("That person isn't on the team.")
+    return given
 
 
 def change(person: str, name: Optional[str] = None,
-           trusted: Optional[bool] = None) -> dict:
+           trusted: Optional[bool] = None,
+           account: Optional[str] = None) -> dict:
     everyone = _read_index()
     found = next((p for p in everyone if p.get("id") == person), None)
     if found is None:
@@ -507,9 +523,12 @@ def change(person: str, name: Optional[str] = None,
         found["name"] = " ".join(name.split())[:40]
     if trusted is not None and not found.get("owner"):
         found["trusted"] = bool(trusted)
+    if account is not None and not found.get("owner"):
+        found["account"] = _account(str(account))
     _write_index(everyone)
     return {k: found.get(k) for k in ("id", "name", "owner", "trusted",
-                                      "lines", "apart", "taught")}
+                                      "lines", "apart", "taught",
+                                      "account")}
 
 
 def forget(person: str) -> bool:
@@ -576,25 +595,38 @@ def identify(pcm: bytes) -> Optional[dict]:
         return {"who": "unsure", "id": "", "owner": False, "trusted": False,
                 "sure": 0.0, "why": "short"}
     best, best_margin, near = None, float("-inf"), False
+    second = float("-inf")
     for person, model in known:
         s = _score(model, feats, pitch)
         margin = (s - model["threshold"]) / max(model["band"], .15)
         if margin > best_margin:
-            best, best_margin = person, margin
+            best, best_margin, second = person, margin, best_margin
+        else:
+            second = max(second, margin)
         if s >= model["threshold"] - model["band"]:
             near = True
+    from . import people as team
+
+    shared = team.enabled()
+    if shared and second >= 0 and best_margin - second < TOO_CLOSE:
+        # Two people on the team it could be: which has what is not for a
+        # coin to say.
+        return {"who": "unsure", "id": "", "owner": False, "trusted": False,
+                "sure": round(float(best_margin), 2), "why": "two"}
+    whose = {"account": str(best.get("account") or "")} \
+        if shared and best is not None else {}
     if best is not None and best_margin >= 0:
         return {"who": best["name"], "id": best["id"],
                 "owner": bool(best.get("owner")),
                 "trusted": bool(best.get("trusted") or best.get("owner")),
-                "sure": round(float(best_margin), 2)}
+                "sure": round(float(best_margin), 2), **whose}
     # Close to someone without reaching them, and they are in view: them.
     if near and best is not None and best_margin >= -1 and \
             str(best.get("name", "")).lower() in _in_view():
         return {"who": best["name"], "id": best["id"],
                 "owner": bool(best.get("owner")),
                 "trusted": bool(best.get("trusted") or best.get("owner")),
-                "sure": round(float(best_margin), 2), "seen": True}
+                "sure": round(float(best_margin), 2), "seen": True, **whose}
     return {"who": "unsure" if near else "guest", "id": "", "owner": False,
             "trusted": False, "sure": round(float(best_margin), 2)}
 

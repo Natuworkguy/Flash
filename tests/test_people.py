@@ -6,7 +6,15 @@ import threading
 
 import pytest
 
-from flash import memory, page_prefs, people, usermodel, web, workspace
+from flash import (
+    access,
+    memory,
+    page_prefs,
+    people,
+    usermodel,
+    web,
+    workspace,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -188,12 +196,13 @@ def test_a_chats_events_reach_only_those_who_see_it(team):
     assert not sam_feed.empty()
 
 
-def test_a_project_is_private_until_shared(team, tmp_path):
+def test_a_project_is_private_until_shared(team):
     session = web.Session(watch=False)
     sam = joined()
     with people.acting(sam):
-        made = web.command(session, {"name": "project-new",
-                                     "arg": str(tmp_path), "label": "Sam's"})
+        made = web.command(session, {
+            "name": "project-new", "arg": str(access.own_folder()),
+            "label": "Sam's"})
     assert made["owner"] == sam
     with people.acting(people.OWNER):
         assert made["id"] not in [p["id"] for p in

@@ -696,6 +696,12 @@ MAX_DOCUMENT_BYTES = 2 * 1024 * 1024
 FILE_ID_RE = re.compile(r"^[0-9a-f]{16}$")
 
 
+def _note_kept(file_id: str) -> None:
+    from . import access  # deferred: it imports this module
+
+    access.note_kept(file_id)
+
+
 def keep_file(source: str) -> dict:
     """Copy a file the agent showed into the store, and describe it.
 
@@ -718,6 +724,7 @@ def keep_file(source: str) -> dict:
         raise WorkspaceError(f"{path.name} is too large to show")
 
     file_id = uuid.uuid4().hex[:16]
+    _note_kept(file_id)
     folder = store() / "files"
     folder.mkdir(parents=True, exist_ok=True)
     kept = folder / f"{file_id}{suffix}"
@@ -1002,6 +1009,7 @@ def keep_upload(
     clean = _UNSAFE_NAME.sub("_", Path(name or "").name).strip(" .")[:100]
     clean = clean or "upload"
     file_id = uuid.uuid4().hex[:16]
+    _note_kept(file_id)
     folder = store() / "uploads" / file_id
     folder.mkdir(parents=True, exist_ok=True)
     (folder / clean).write_bytes(data)

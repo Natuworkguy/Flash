@@ -109,6 +109,8 @@ class SubAgent:
     stop_asked: bool = False
     stop_event: threading.Event = field(default_factory=threading.Event, repr=False)
     read_only: bool = False
+    # Whom it works for, on a Flash shared by a team (people.py).
+    person: str = ""
 
     @property
     def elapsed(self) -> float:
@@ -314,7 +316,12 @@ def start(task: str, read_only: bool = False) -> str:
         with flash_tools.mode_for_turn(mode):
             _run(entry)
 
-    threading.Thread(target=run, daemon=True).start()
+    from . import people  # deferred, as tools is
+
+    # For whoever the chat's turn is for: what they may not open, it may
+    # not either.
+    entry.person = people.current() or ""
+    threading.Thread(target=people.bound(run), daemon=True).start()
 
     return entry.id
 

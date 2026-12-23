@@ -1235,6 +1235,51 @@ Why does the legend in ~/Desktop/plot.png overlap the bars?
 It accepts the same file types (up to 20 MB) and sees the image for that
 turn only, calling `view_image` again later if it needs another look.
 
+### Sharing Flash with an office
+
+Settings > People turns one Flash into one for a team, each person with a
+name and password of their own. What each can reach is held to where a
+file is opened and where a tool runs, whatever the page shows or the model
+was told.
+
+- **Files.** Everyone has a folder of their own. Share others under Shared
+  folders, with everyone or with some people. The nearest folder decides:
+  share `Clients` with everyone and `Clients/Acme` with two people, and
+  only those two (and you) can open what is in it. To everyone else a file
+  that isn't theirs reads the same as one that isn't there.
+- **Panels.** Under Panels, pick what admins and members can open:
+  Projects, Made, Skills, Sparks, Extensions, Devices, Briefing and inbox,
+  Settings, Run commands. Press Panels by someone's name for an exception.
+  A closed panel leaves their page, and Flash refuses what it does.
+- **Extensions and connectors** work with your accounts, so in anyone
+  else's chat they are off until you pick who may use each.
+- **Yours alone:** your mail, messages, calendar, signed-in browser and
+  memory are never used in anyone else's turn.
+
+A robot is a shared device from the start. Set it up in this order:
+
+1. Invite people, and share the folders they work from.
+2. In Settings > Voice, teach Flash your voice, then each person's, and
+   say whose each is. Keep "Who gets what" picked.
+3. Say "Hey Flash, print the price list." Flash finds it among what that
+   person can open, asks "Print this?", and prints it.
+
+What a voice opens:
+
+- **What everyone can open** needs nothing more.
+- **What is private to that person** waits for their yes on a screen they
+  are signed in on (their computer or phone). A voice can be recorded, so
+  it is never enough by itself, unless you pick "A clear voice is enough"
+  under Robots and shared devices.
+- **A voice Flash can't place,** or that is close to two people's, is a
+  visitor. A visitor can talk to Flash and gets nobody's files, chats or
+  memory. Each person at a robot has a conversation of their own.
+
+What this does not hold back: whoever has Settings or Extensions runs this
+Flash, and an extension is a program running as you. Run commands and
+Sparks can reach every file on the computer. Give those to people you
+would hand the computer to.
+
 ### The whiteboard
 
 Each chat has a whiteboard you and Flash share: the + menu's Whiteboard, the

@@ -32,8 +32,8 @@ from ddgs import DDGS
 from rich.markdown import Markdown
 from rich.text import Text
 
-from . import agent as subagents
 from . import (
+    access,
     bgtasks,
     checkpoint,
     computer,
@@ -64,6 +64,7 @@ from . import (
     xcode,
     youtube,
 )
+from . import agent as subagents
 from . import browser as page_devtools
 from . import sources as _sources
 from .browser import (
@@ -343,12 +344,18 @@ def build_system_prompt(model_prompt: str = "") -> str:
     from . import memory
 
     model_prompt = model_prompt.strip()
+    # On a Flash shared by a team, how the owner likes their answers and who
+    # their sparks are is for the owner's own turns.
+    theirs = access.restricted()
     added = "\n\n".join(
         part
         for part in (
-            extensions.system_prompt(), instructions.prompt_block(),
-            instructions.agents_block(), memory.folder_block(),
-            learning.prompt_block(), sparks.roster_block(),
+            extensions.system_prompt(),
+            "" if theirs else instructions.prompt_block(),
+            instructions.agents_block(),
+            "" if theirs else memory.folder_block(),
+            learning.prompt_block(),
+            sparks.roster_block() if access.offers("ask_spark") else "",
         )
         if part
     )
@@ -1199,6 +1206,12 @@ def _iter_files(root: Path):
             yield Path(dirpath) / filename
 
 
+def _open_files(root: Path):
+    """The files under ROOT that whoever this turn is for may open."""
+
+    return access.allowed(_iter_files(root))
+
+
 def _relative_path(file_path: Path, root: Path) -> str:
     base = root if root.is_dir() else root.parent
     try:
@@ -1220,7 +1233,7 @@ def glob_tool(pattern: str, path: str = ".") -> str:
         return result
 
     matches = []
-    for file_path in _iter_files(root):
+    for file_path in _open_files(root):
         rel = _relative_path(file_path, root)
         if fnmatch.fnmatch(rel, pattern) or fnmatch.fnmatch(
             file_path.name, pattern
@@ -1268,7 +1281,7 @@ def grep_tool(
 
     matches = []
     files_matched = set()
-    for file_path in _iter_files(root):
+    for file_path in _open_files(root):
         rel = _relative_path(file_path, root)
         if glob_filter and not (
             fnmatch.fnmatch(rel, glob_filter)
@@ -3194,15 +3207,27 @@ def turn_tools() -> list[dict[str, Any]]:
 
     offered = flash_tools()
     taken = frozenset(t["function"]["name"] for t in offered)
-    return offered + connectors.tool_schemas(taken)
+    return offered + _theirs(connectors.tool_schemas(taken))
+
+
+def _theirs(offered: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Those of OFFERED that whoever this turn is for can use, so a model
+    is not offered tools that can only be refused."""
+
+    if not access.restricted():
+        return offered
+    return [t for t in offered if access.offers(t["function"]["name"])]
 
 
 def flash_tools() -> list[dict[str, Any]]:
     """Flash's own tools on this turn, the extensions' with them: all
     turn_tools offers but the connected MCP servers'."""
 
-    return (
+    from . import people
+
+    return _theirs(
         available_tools()
+        + (DOCUMENT_TOOLS if people.enabled() else [])
         + (EDITOR_TOOLS if editor.available() else [])
         + (SYSTEM_ONE_TOOLS if systemone.active() else [])
         + extensions.tool_schemas(frozenset(FUNCTIONS))
@@ -3322,7 +3347,9 @@ def _extension_tool(name: str, args: dict) -> Optional[str]:
     from . import vault
 
     try:
-        given = vault.expand_args(args)
+        # The vault's secrets are the owner's: anyone else's turn sends the
+        # name as it is written, never what is behind it.
+        given = args if access.restricted() else vault.expand_args(args)
     except vault.VaultError as exc:
         tool_result(str(exc), style=ERROR)
         return f"Error: {exc}"
@@ -3385,7 +3412,7 @@ def _connector_tool(name: str, args: dict) -> Optional[str]:
     shown = json.dumps(args, ensure_ascii=False)
     tool_line(f"{name}({shown[:300]})")
 
-    access = connectors.access_of(server.spec)
+    level = connectors.access_of(server.spec)
     if not connectors.allowed(server, tool):
         said = (f"Error: the {server.name} connector is set to read only, "
                 f"so {tool['name']} is not run: it changes things. The "
@@ -3393,7 +3420,7 @@ def _connector_tool(name: str, args: dict) -> Optional[str]:
         tool_result(said, style=ERROR)
         return said
     if not connectors.read_only(tool) and not auto_mode() \
-            and access != connectors.AUTO \
+            and level != connectors.AUTO \
             and not _user_allows(
                 f"Let the {server.name} connector run {tool['name']}?"
             ):
@@ -3402,7 +3429,9 @@ def _connector_tool(name: str, args: dict) -> Optional[str]:
     from . import vault
 
     try:
-        given = vault.expand_args(args)
+        # The vault's secrets are the owner's: anyone else's turn sends the
+        # name as it is written, never what is behind it.
+        given = args if access.restricted() else vault.expand_args(args)
     except vault.VaultError as exc:
         tool_result(str(exc), style=ERROR)
         return f"Error: {exc}"
@@ -3444,6 +3473,14 @@ def agent_result(agent_id: str, wait_seconds: Any = None, stop: Any = None) -> s
     except (TypeError, ValueError):
         timeout = subagents.DEFAULT_WAIT_SECONDS
     timeout = max(1.0, min(timeout, subagents.MAX_WAIT_SECONDS))
+
+    from . import people
+
+    known = subagents.status(agent_id)
+    if known is not None and access.restricted() and \
+            known.person != people.current():
+        # Someone else's: no more there than one that never was.
+        return f"Error: no sub-agent with ID {agent_id!r}."
 
     entry = subagents.follow(agent_id, timeout, stop=stop) if stop is not None else subagents.follow(agent_id, timeout)
 
@@ -4562,29 +4599,69 @@ def print_tool(path: str = "", document: str = "", printer: str = "",
     """Print a file or a made document with lp. Always asks first."""
 
     path, document = str(path or "").strip(), str(document or "").strip()
-    printer, pages = str(printer or "").strip(), str(pages or "").strip()
     tool_line(f"Print({path or document})")
-
-    def fail(message: str) -> str:
-        tool_result(message, style=ERROR)
-        return f"Error: {message}"
-
     if bool(path) == bool(document):
-        return fail("give either path or document, one of them.")
+        return _not_printed("give either path or document, one of them.")
     if document:
-        found = _made_document(document)
+        # The documents sparks and chats made, whoever for: by title they
+        # are the owner's. Anyone else prints one by its path.
+        found = None if access.restricted() else _made_document(document)
         if found is None:
-            return fail(f"no document called {document!r} was made.")
-        target = found
+            return _not_printed(
+                f"no document called {document!r} was made." + (
+                    " Look for it with find_document, and print its path."
+                    if access.restricted() else ""))
+        return _print(found, printer, copies, pages, two_sided)
+    if access.restricted():
+        # Theirs to open, or not there. What is private to them is asked
+        # about below, with the file and the printer named.
+        reason = access.may_print(path)
     else:
         reason = _image_place_refusal(path).replace(
             "view_image may open images", "print may read files").replace(
             "view_image", "print")
-        if reason:
-            return fail(reason)
-        target = Path(path).expanduser().resolve()
-        if not target.is_file():
-            return fail(f"{path} does not exist or is not a file.")
+    if reason:
+        return _not_printed(reason)
+    target = Path(path).expanduser().resolve()
+    if not target.is_file():
+        return _not_printed(f"{path} does not exist or is not a file.")
+    return _print(target, printer, copies, pages, two_sided)
+
+
+# What printers don't take as it is, and LibreOffice turns into a PDF.
+_OFFICE = (".doc", ".docx", ".odt", ".rtf", ".xls", ".xlsx", ".ods",
+           ".ppt", ".pptx", ".odp")
+
+
+def _printable(target: Path) -> tuple[Path, str]:
+    """TARGET as a file a printer takes, and why there is none: a Word,
+    Excel or PowerPoint file is made a PDF first."""
+
+    if target.suffix.lower() not in _OFFICE:
+        return target, ""
+    from . import officecheck
+
+    try:
+        return officecheck.convert(
+            target, Path(mkdtemp(prefix="flash-print-")), "pdf"), ""
+    except (officecheck.CheckError, OSError,
+            subprocess.SubprocessError) as exc:
+        return target, f"{target.name} could not be made a PDF to print: {exc}"
+
+
+def _not_printed(message: str) -> str:
+    message = message.removeprefix("Error: ")
+    tool_result(message, style=ERROR)
+    return f"Error: {message}"
+
+
+def _print(target: Path, printer: str = "", copies: Any = 1,
+           pages: str = "", two_sided: Any = False) -> str:
+    """Print TARGET, which whoever asked may open: checked by who calls
+    this. Asks first."""
+
+    fail = _not_printed
+    printer, pages = str(printer or "").strip(), str(pages or "").strip()
     try:
         copies = 1 if copies in (None, "") else int(copies)
     except (TypeError, ValueError):
@@ -4634,10 +4711,12 @@ def _print_paper(target: Path, what: str, printer: str = "", copies: int = 1,
 
     # Asked every time, autonomous mode or not, as an email is. Only
     # UltraAuto does not.
-    ultra = ultra_auto()
-    if not ultra:
+    own = access.print_answer(target, f"Print this?\n{preview}")
+    ultra = own is None and ultra_auto()
+    if not ultra and own is None:
         notify_needs_input()
-    answer = "y" if ultra else remote_answer(f"Print this?\n{preview}")
+    answer = own or ("y" if ultra
+                     else remote_answer(f"Print this?\n{preview}"))
     if answer is None:
         prompt = Text(f"  {BRANCH}  ", style=DIM)
         prompt.append("Print this? ", style=DIM)
@@ -4657,7 +4736,10 @@ def _print_paper(target: Path, what: str, printer: str = "", copies: int = 1,
         command += ["-P", pages]
     if two_sided:
         command += ["-o", "sides=two-sided-long-edge"]
-    command += ["--", str(target)]
+    ready, why = _printable(target)
+    if why:
+        return fail(why)
+    command += ["--", str(ready)]
     try:
         run = subprocess.run(  # nosec B603 B607
             command, capture_output=True, text=True, encoding="utf-8",
@@ -4986,7 +5068,10 @@ def whiteboard_tool(**args: Any) -> str:
     if action == "print":
         with whiteboard.using(chat, hand):
             return _print_board(args)
-    if action in ("find", "bring"):
+    if action in ("find", "bring") and access.restricted():
+        result = ("Error: boards from other chats are only for the owner of "
+                  "this Flash.")
+    elif action in ("find", "bring"):
         result = _whiteboard_elsewhere(whiteboard, action, chat, args)
     else:
         with whiteboard.using(chat, hand):
@@ -7852,6 +7937,11 @@ def _canvas_look(cid: str, html: str, width: int, height: int) -> str:
 
     global _screenshot_count
 
+    if access.restricted():
+        # Drawn by a browser here, which could show the page any file on
+        # this computer.
+        return ("Error: a picture of a canvas is only for the owner of this "
+                "Flash.")
     if not html.strip():
         return "Error: the page sent nothing to draw."
     view_width = _clamp(width, MIN_SCREENSHOT_SIDE, MAX_SCREENSHOT_SIDE,
@@ -9623,6 +9713,55 @@ def search_files(query: str, folder: str = ".", limit: int = 8) -> str:
         return filesearch.cited(hits, folder)
     return ("Cite these as [e1], [e2]... where the answer uses them.\n\n"
             + filesearch.cited(hits, folder or "."))
+
+
+DOCUMENT_TOOLS: list[dict[str, Any]] = [
+    {
+        "type": "function",
+        "function": {
+            "name": "find_document",
+            "description": (
+                "Find a document the person asking can use, by its name or "
+                "what it says, in every place they have at once: their own "
+                "folder, the folders shared with them, their projects. Use "
+                "it when they say 'that document' or name one without "
+                "saying where it is, then read or print the path it gives. "
+                "If more than one fits, ask which."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {"type": "string",
+                              "description": "Words from its name or what "
+                                             "it says."},
+                    "private": {
+                        "type": "boolean",
+                        "description": (
+                            "Look in what is private to them too, when they "
+                            "asked aloud at a shared device: they are asked "
+                            "for a yes on their own screen first. Only when "
+                            "nothing shared fits."),
+                    },
+                },
+                "required": ["query"],
+            },
+        },
+    },
+]
+
+
+def find_document(query: str = "", private: Any = False) -> str:
+    """The files that best match QUERY of all those whoever this turn is
+    for can open."""
+
+    tool_line(f"FindDocument({query})")
+    found, note = access.find(str(query or ""), _truthy(private))
+    tool_result(f"{len(found)} found" if found else "Nothing found")
+    lines = [f"- {f['path']} (changed {f['changed']}, "
+             f"{'shared with everyone' if f['everyone'] else 'private'})"
+             for f in found]
+    return "\n".join([*(lines or ["Nothing they can use matches."]),
+                      *([note] if note else [])])
 
 
 def request_extension(source: str, why: str = "") -> str:
@@ -13514,6 +13653,7 @@ FUNCTIONS = {
     "request_connector": request_connector,
     "request_extension": request_extension,
     "search_files": search_files,
+    "find_document": find_document,
     "web_search": web_search,
     "fetch": fetch,
     "get_os": get_os,
@@ -13775,6 +13915,14 @@ def run_tool(call, stop: Any = None):
     if missing:
         return _missing_note(name, missing, args)
 
+    # Whose turn it is comes first: what they may not use or open, nothing
+    # further on is asked about (access.py).
+    refused = access.refuse_tool(name, args)
+    if refused is not None:
+        tool_line(name)
+        tool_result("Not theirs to use", style=WARN)
+        return refused
+
     stopped = (_guest_stop(name, args) or _out_of_scope(name, args)
                or _review(name, args))
     if stopped is not None:
@@ -13846,6 +13994,13 @@ def _guest_home_stop(entity: dict, action: str) -> Optional[str]:
     """For smart_home: a guest may not unlock, disarm or open what always
     asks, nor change what is watched."""
 
+    if access.restricted():
+        from . import smarthome
+
+        if action in ("watch", "unwatch") or smarthome.guarded(entity,
+                                                               action):
+            return ("Not done: only the owner of this Flash can ask for "
+                    "that.")
     speaker = turn_speaker()
     if not speaker or speaker.get("trusted"):
         return None

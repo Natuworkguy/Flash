@@ -306,6 +306,17 @@ same on every platform and needs no quoting.
   `FLASH_TURN_DEVICE`, its name in `FLASH_TURN_DEVICE_NAME` and its kind
   (`tv`, `watch`, `robot`) in `FLASH_TURN_DEVICE_KIND`, so a tool can act
   on the device that was spoken to (the TV's remote turns down that TV).
+- On a Flash shared by a team, a tool also gets whose turn it is:
+  `FLASH_TURN_ROLE` is `owner`, `admin`, `member`, or `visitor` for a
+  voice Flash couldn't place, with their id in `FLASH_TURN_PERSON` and
+  their name in `FLASH_TURN_PERSON_NAME`. Flash runs a tool for someone
+  other than the owner only once the owner lets them use the extension
+  (Settings > People). A tool that reaches what is one person's (files, an
+  account, a camera) should still go by the role, and refuse what is the
+  owner's. On such a turn `FLASH_WEB_TOKEN` is that person's: it can do
+  what they can on the page, signal the extension's own device, and
+  nothing more. For someone Flash only heard, it reaches the extension's
+  own device alone. With no team the role is always `owner`.
 - `timeout` sets a limit in seconds (default 30, maximum 600).
 
 A tool in Python:

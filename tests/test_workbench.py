@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from flash import workbench
+from flash import people, workbench
 
 web = pytest.importorskip("flash.web")
 
@@ -208,5 +208,8 @@ def test_mermaid_is_handed_to_a_phone():
 
 
 def test_members_of_a_team_cant_use_them():
-    with pytest.raises(ValueError):
-        web._member_may("git-commit", "", {})
+    people.turn_on("Nathan")
+    sam = people.join(people.invite(people.OWNER), "Sam", "correct horse",
+                      "10.0.1.2")
+    with people.acting(sam), pytest.raises(ValueError):
+        web._person_may("git-commit", "", {})

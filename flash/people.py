@@ -24,6 +24,7 @@ from nothing.
 from __future__ import annotations
 
 import contextlib
+import functools
 import hashlib
 import json
 import secrets
@@ -39,6 +40,9 @@ FILE = "people.json"
 OWNER = "owner"
 ADMIN = "admin"
 MEMBER = "member"
+# Somebody Flash could not tell: a voice it does not know at a device
+# everyone in the place uses. Nobody's account, so nobody's things.
+GUEST = "guest"
 ROLES = (OWNER, ADMIN, MEMBER)
 
 # The modes, from the most asking to the least, as tools.TURN_MODES.
@@ -75,28 +79,66 @@ _acting = threading.local()
 
 
 @contextlib.contextmanager
-def acting(person: Optional[str]):
-    """Do what follows on this thread for PERSON (an id, OWNER, or None
-    for Flash itself)."""
+def acting(person: Optional[str], voice: Optional[dict] = None,
+           device: str = ""):
+    """Do what follows on this thread for PERSON (an id, OWNER, GUEST, or
+    None for Flash itself). VOICE: only a voice at a shared device says it
+    is them, with what is needed to ask them (see by_voice). DEVICE: the
+    shared device the request came from."""
 
-    before = getattr(_acting, "person", None)
-    _acting.person = person
+    before = _context()
+    _acting.person, _acting.voice, _acting.device = person, voice, device
     try:
         yield
     finally:
-        _acting.person = before
+        _acting.person, _acting.voice, _acting.device = before
 
 
-def set_acting(person: Optional[str]) -> None:
+def _context() -> tuple:
+    return (getattr(_acting, "person", None),
+            getattr(_acting, "voice", None),
+            getattr(_acting, "device", ""))
+
+
+def set_acting(person: Optional[str], device: str = "") -> None:
     """For a request handler, whose thread serves one request at a time."""
 
-    _acting.person = person
+    _acting.person, _acting.voice, _acting.device = person, None, device
 
 
 def current() -> Optional[str]:
-    """Who this thread works for: a person's id, OWNER, or None."""
+    """Who this thread works for: a person's id, OWNER, GUEST, or None."""
 
     return getattr(_acting, "person", None)
+
+
+def by_voice() -> Optional[dict]:
+    """When only a voice says who this thread works for: {"device": where
+    it was heard, "said": the words, "sure": how sure, "seen": whether a
+    face helped, "ok": they have said yes on a screen of their own, "ask":
+    a function that asks them there}. None for somebody signed in."""
+
+    return getattr(_acting, "voice", None)
+
+
+def device() -> str:
+    """The shared device this thread's request came from, or ""."""
+
+    return getattr(_acting, "device", "")
+
+
+def bound(work):
+    """WORK, to run on another thread for whoever this one works for. A
+    new thread otherwise works for nobody, whom nothing is kept from."""
+
+    person, voice, where = _context()
+
+    @functools.wraps(work)
+    def run(*args, **kwargs):
+        with acting(person, voice, where):
+            return work(*args, **kwargs)
+
+    return run
 
 
 # The file ---------------------------------------------------------------
@@ -192,6 +234,8 @@ def role_of(person: Optional[str]) -> str:
 
     if person is None or person == OWNER:
         return OWNER
+    if person == GUEST:
+        return ""
     found = _read()["people"].get(person)
     return found["role"] if found else ""
 
@@ -199,6 +243,8 @@ def role_of(person: Optional[str]) -> str:
 def name_of(person: Optional[str]) -> str:
     if person is None or person == OWNER:
         return _read().get("owner_name") or "The owner"
+    if person == GUEST:
+        return "A visitor"
     found = _read()["people"].get(person)
     return found.get("name", "") if found else ""
 
@@ -343,6 +389,9 @@ def remove(by: Optional[str], person: str) -> None:
         data = _read()
         data["people"].pop(person, None)
         _write(data)
+    from . import access  # deferred: it imports this module
+
+    access.forget_person(person)
 
 
 def set_member_mode(mode: str) -> str:
@@ -490,6 +539,10 @@ def can_see(owner: str, shared: bool,
         person = current()
     if person is None or not enabled():
         return True
+    if person != OWNER and not known(person):
+        # A visitor, or someone taken off the team: not even what the
+        # team shares.
+        return False
     return shared or (owner or OWNER) == person
 
 
@@ -502,7 +555,8 @@ def home(person: Optional[str] = None) -> Optional[Path]:
     if person is None or person == OWNER or not enabled():
         return None
     if not known(person):
-        return None
+        # Never the owner's: a visitor has an empty place of their own.
+        person = GUEST
     folder = workspace.store() / "people" / person
     folder.mkdir(parents=True, exist_ok=True)
     return folder
@@ -513,6 +567,12 @@ def turn_note(person: Optional[str]) -> str:
 
     if person is None or person == OWNER or not enabled():
         return ""
+    if person == GUEST:
+        return ("(Said at a shared device by someone Flash does not know. "
+                "Help with ordinary things. You have nobody's files, chats, "
+                "mail or memory for them, and can't print. If they ask for "
+                "one of those, say you don't know their voice yet, and that "
+                "they can ask on their own Flash.)")
     name = name_of(person)
     if not name:
         return ""

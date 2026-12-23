@@ -416,10 +416,15 @@ def _conversations(since: float) -> Iterable[tuple[float, list]]:
     """Every kept chat, the page's and the terminal's, changed since
     SINCE: (when it changed, its messages)."""
 
-    from . import sessions, workspace
+    from . import people, sessions, workspace
 
     with contextlib.suppress(OSError):
         for chat in workspace.load_chats():
+            if not people.can_see(str(chat.get("owner") or ""),
+                                  bool(chat.get("shared")), people.OWNER):
+                # Someone else's, on a Flash shared by a team: a dream is
+                # the owner's.
+                continue
             at = float(chat.get("updated") or 0)
             if at > since:
                 yield at, chat.get("messages") or []

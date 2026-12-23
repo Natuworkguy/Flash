@@ -2143,6 +2143,11 @@ web_token = ""
 web_token_source: Optional[Callable[[], str]] = None
 
 
+# On a Flash shared by a team: a token for a program of an extension's
+# (its name) at work on one person's turn, which reaches Flash as them.
+web_token_for: Optional[Callable[[str, str], str]] = None
+
+
 def current_web_token() -> str:
     if web_token_source is not None:
         try:
@@ -2197,6 +2202,16 @@ def environment(extension: Extension, chat: str = "") -> dict[str, str]:
     env["FLASH_TURN_DEVICE"] = str(asked.get("device", ""))
     env["FLASH_TURN_DEVICE_NAME"] = str(asked.get("name", ""))
     env["FLASH_TURN_DEVICE_KIND"] = str(asked.get("kind", ""))
+    # Whose turn it is, on a Flash shared by a team: their role (owner,
+    # admin, member, or visitor for someone Flash doesn't know), their id
+    # and name. A program that reaches what is one person's goes by it.
+    from . import people
+
+    person = people.current()
+    env["FLASH_TURN_ROLE"] = people.role_of(person) or "visitor"
+    env["FLASH_TURN_PERSON"] = person or people.OWNER
+    env["FLASH_TURN_PERSON_NAME"] = people.name_of(person) \
+        if people.enabled() else ""
     if extension.settings:
         values = settings_values(extension)
         env["FLASH_SETTINGS"] = json.dumps(
@@ -2216,6 +2231,19 @@ def environment(extension: Extension, chat: str = "") -> dict[str, str]:
 def call_tool(extension: Extension, tool: Tool, arguments: dict) -> str:
     """Run TOOL with ARGUMENTS as JSON on stdin; return what it said."""
 
+    from . import access, people
+
+    env = environment(extension)
+    if access.restricted():
+        # Never the owner's key in a program doing someone else's asking.
+        env.pop("FLASH_WEB_TOKEN", None)
+        person = people.current() or ""
+        if web_token_for is not None:
+            # By voice, one that only reaches the extension's own device:
+            # what is private to them is not opened by a program either.
+            env["FLASH_WEB_TOKEN"] = web_token_for(
+                person if people.known(person) and people.by_voice() is None
+                else people.GUEST, extension.name)
     try:
         result = subprocess.run(  # nosec B603
             argv(extension, tool.run),
@@ -2226,7 +2254,7 @@ def call_tool(extension: Extension, tool: Tool, arguments: dict) -> str:
             errors="replace",
             timeout=tool.timeout,
             check=False,
-            env=environment(extension),
+            env=env,
         )
     except subprocess.TimeoutExpired:
         return f"Error: {tool.name} timed out after {tool.timeout} seconds."
