@@ -11,6 +11,10 @@ thread of a running app (lldb) when it hangs.
 Every command's output is cut down to what matters: a build's errors and
 warnings with their file and line, a test run's failures, a crash's
 reason and frames, never thousands of lines of compiler chatter.
+
+It also makes an app from nothing (iosapp.py), uses one in the simulator
+as a person would, by the names of things on screen (simhands.py), and
+tries it every way people meet it (ioscheck.py).
 """
 
 from __future__ import annotations
@@ -27,11 +31,15 @@ import tempfile
 import time
 from collections.abc import Callable
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional
 
-ACTIONS = ("status", "schemes", "build", "test", "boot", "run", "stop",
+from . import iosapp, ioscheck, simhands
+
+ACTIONS = ("status", "setup", "new", "icon", "schemes", "build", "test",
+           "boot", "run", "use", "check", "stop",
            "logs", "screenshot", "crashes", "backtrace", "open_url",
-           "appearance", "devices_window", "show", "open_app")
+           "appearance", "devices_window", "show", "open_app",
+           "install_simulator")
 
 # The apps every iPhone has, by the names people call them: open_app
 # opens one by name on a simulator or a device.
@@ -133,7 +141,7 @@ def device_hub() -> str:
     """Where Device Hub is (Xcode 27 and later), or "": the app that shows
     simulators and plugged-in devices, which replaced Simulator."""
 
-    dev = os.environ.get("DEVELOPER_DIR", "")
+    dev = os.environ.get("DEVELOPER_DIR", "") or other_xcode()
     if not dev:
         try:
             dev = subprocess.run(["xcode-select", "-p"],
@@ -188,6 +196,7 @@ def _plain_run(argv: list[str], seconds: int) -> tuple[str, str, int]:
     proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL,
                             stdout=subprocess.PIPE,  # nosec B603
                             stderr=subprocess.PIPE, text=True,
+                            errors="replace", env=tool_env(),
                             start_new_session=True)
     try:
         out, err = proc.communicate(timeout=seconds)
@@ -202,19 +211,55 @@ def _plain_run(argv: list[str], seconds: int) -> tuple[str, str, int]:
         return out or "", err or "", TIMED_OUT
 
 
+def _selected() -> str:
+    """Where this Mac's developer tools are set to, or ""."""
+
+    try:
+        done = subprocess.run(["xcode-select", "-p"],
+                              capture_output=True,  # nosec B603 B607
+                              text=True, timeout=10, check=False)
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return done.stdout.strip() if done.returncode == 0 else ""
+
+
+_other: dict[str, str] = {}
+
+
+def other_xcode() -> str:
+    """The Xcode to use when it is installed but the Mac is still set to
+    the command line tools alone: its developer folder, else "". Setting
+    the Mac itself needs a password; pointing Flash's own commands at it
+    does not."""
+
+    if sys.platform != "darwin" or os.environ.get("DEVELOPER_DIR"):
+        return ""
+    if "found" not in _other:
+        now = _selected()
+        apps = [] if now and "CommandLineTools" not in now \
+            else iosapp.xcode_apps()
+        said = str(apps[-1] / "Contents" / "Developer") if apps else ""
+        if not said:
+            return ""
+        _other["found"] = said
+    return _other["found"]
+
+
+def tool_env() -> dict:
+    """What Apple's tools are run with."""
+
+    other = other_xcode()
+    return {**os.environ, **({"DEVELOPER_DIR": other} if other else {})}
+
+
 def available() -> bool:
     """On a Mac with Xcode (not only the command line tools: xcodebuild
     needs the full Xcode)."""
 
     if sys.platform != "darwin" or not shutil.which("xcrun"):
         return False
-    try:
-        done = subprocess.run(["xcode-select", "-p"],
-                              capture_output=True,  # nosec B603 B607
-                              text=True, timeout=10, check=False)
-    except (OSError, subprocess.TimeoutExpired):
-        return False
-    return done.returncode == 0 and "CommandLineTools" not in done.stdout
+    now = _selected()
+    return bool(now and "CommandLineTools" not in now) or bool(other_xcode())
 
 
 # ----- reading what the tools say -----
@@ -255,6 +300,55 @@ def test_failures(log: str) -> list[str]:
            f"({m['where']}:{m['line']})" for m in TEST_FAIL.finditer(log)]
     out += [m.group(0).strip() for m in SWIFT_TEST_FAIL.finditer(log)]
     return list(dict.fromkeys(out))[:MAX_ISSUES]
+
+
+# What a line of a build or a test says is going on, in a few words.
+_PHASES = (
+    (re.compile(r"^(?:SwiftCompile|CompileSwift) .*?/([^/ ]+\.swift)"),
+     "Compiling {}"),
+    (re.compile(r"^CompileC .*?/([^/ ]+\.(?:mm?|c|cc|cpp))\b"),
+     "Compiling {}"),
+    (re.compile(r"^(?:SwiftDriver|SwiftEmitModule|CompileSwiftSources)\b"),
+     "Compiling"),
+    (re.compile(r"^CompileAssetCatalog"), "Making the pictures and icon"),
+    (re.compile(r"^(?:Ld|Link\w*) .*?/([^/ ]+)(?: normal|$)"),
+     "Putting {} together"),
+    (re.compile(r"^CodeSign\b"), "Signing"),
+    (re.compile(r"^(?:Resolve Package Graph|Fetching from)"),
+     "Getting packages"),
+    (re.compile(r"^Test Case '-\[\S+ (\w+)\]' started"), "Testing {}"),
+    (re.compile(r"^\W*Test \"?([^\"]+?)\"? started\."), "Testing {}"),
+)
+
+
+def phase(line: str) -> str:
+    """What LINE of xcodebuild's output says it is doing, or ""."""
+
+    for pattern, words in _PHASES:
+        found = pattern.search(line)
+        if found:
+            return words.format(*found.groups())
+    return ""
+
+
+def result_summary(text: str) -> dict:
+    """xcresulttool get test-results summary: how many ran, passed and
+    failed, and each failure in words. {} when it can't be read."""
+
+    try:
+        data = json.loads(text)
+        total = int(data["totalTestCount"])
+    except (ValueError, KeyError, TypeError):
+        return {}
+    failures = []
+    for one in data.get("testFailures") or []:
+        said = " ".join(str(one.get("failureText") or "").split())
+        failures.append(f"{one.get('targetName', '')} "
+                        f"{one.get('testName', '')}: {said}".strip())
+    bad, skipped = data.get("failedTests") or 0, data.get("skippedTests") or 0
+    return {"tests": f"{total} run, {bad} failed"
+                     + (f", {skipped} skipped" if skipped else ""),
+            "count": total, "failures": failures[:MAX_ISSUES]}
 
 
 def simulators(listing: str) -> list[dict]:
@@ -357,7 +451,10 @@ class Xcode:
     def _out(self, argv: list[str], seconds: int = QUICK_SECONDS) -> str:
         out, err, code = self.run(argv, seconds)
         if code:
-            raise XcodeError((err or out).strip()[-1500:]
+            said = (err or out).strip()[-1500:]
+            meant = "".join(f"\nWhat that means: {hint}"
+                            for hint in iosapp.hints(said))
+            raise XcodeError(said + meant
                              or f"{argv[1] if len(argv) > 1 else argv[0]} "
                                 f"failed ({code})")
         return out
@@ -411,12 +508,11 @@ class Xcode:
         booted = [s for s in sims if s["state"] == "Booted"]
         if booted:
             return {"kind": "simulator", **booted[0]}
-        phones = [s for s in sims if s["name"].startswith("iPhone")]
-        if not phones:
-            raise XcodeError("No simulators are installed: add one in Xcode "
-                             "(Window > Devices and Simulators).")
-        phones.sort(key=lambda s: (s["runtime"], s["name"]))
-        return {"kind": "simulator", **phones[-1]}
+        phone = ioscheck.usual(sims)
+        if phone is None:
+            raise XcodeError("No iPhone simulator is installed. Action setup "
+                             "says what is missing and how to get it.")
+        return {"kind": "simulator", **phone}
 
     @staticmethod
     def _own(phones: list[dict], want: str) -> Optional[dict]:
@@ -518,6 +614,36 @@ class Xcode:
         os_name = {"xrOS": "visionOS"}.get(os_name, os_name)
         return f"platform={os_name} Simulator,id={where['udid']}"
 
+    @staticmethod
+    def home_of(project: str) -> Path:
+        """The folder PROJECT is in."""
+
+        p = Path(project).expanduser()
+        return p.parent if p.suffix in (".xcodeproj", ".xcworkspace") else p
+
+    def signing(self, project: str, where: dict) -> tuple[list, str]:
+        """For a real device: what to add to the build so it is signed,
+        and what the user should know before it is."""
+
+        if where["kind"] != "device":
+            return [], ""
+        home, signs = self.home_of(project), iosapp.team()
+        args = ["-allowProvisioningUpdates"]
+        if signs and not iosapp.has_team(home):
+            args.append(f"DEVELOPMENT_TEAM={signs['id']}")
+        return args, iosapp.phone_notes(home, signs)
+
+    def version(self) -> str:
+        return " ".join(self._out(["xcodebuild", "-version"]).split())
+
+    def summary(self, bundle: Path) -> dict:
+        """What a test run's own record says."""
+
+        out, _err, code = self.run(
+            ["xcrun", "xcresulttool", "get", "test-results", "summary",
+             "--path", str(bundle), "--compact"], 120)
+        return {} if code else result_summary(out)
+
     def build(self, project: str, scheme: str, where: dict,
               configuration: str = "Debug", test: bool = False) -> dict:
         args = ["xcodebuild", *self._project_args(project), "-scheme", scheme,
@@ -525,8 +651,16 @@ class Xcode:
                 "-destination", self._destination(where), "-derivedDataPath",
                 str(DERIVED / scheme),
                 "test" if test else "build"]
-        if where["kind"] == "device":
-            args.append("-allowProvisioningUpdates")
+        kept = DERIVED / scheme / f"tests-{int(time.time() * 1000)}.xcresult"
+        if test:
+            for old in kept.parent.glob("tests-*.xcresult"):
+                shutil.rmtree(old, ignore_errors=True)
+            args[-1:-1] = ["-resultBundlePath", str(kept),
+                           "-parallel-testing-enabled", "NO"]
+            # Its UI tests need the simulator to themselves.
+            simhands.let_go(where.get("udid", ""))
+        signs, notes = self.signing(project, where)
+        args += signs
         started = time.time()
         out, err, code = self.run(args, BUILD_SECONDS)
         log = out + "\n" + err
@@ -538,11 +672,28 @@ class Xcode:
             m = re.search(r"Executed (\d+) tests?, with (\d+) failures?", log)
             if m:
                 result["tests"] = f"{m[1]} run, {m[2]} failed"
+            told = self.summary(kept)
+            if told.get("count"):
+                result["tests"] = told["tests"]
+                # The log's own lines have the file and line: kept when
+                # they name as many.
+                if len(told["failures"]) > len(result["failures"]):
+                    result["failures"] = told["failures"]
+            # A failed test is not a line of code that won't build.
+            lines = {re.sub(r"\W+", "", f) for f in result["failures"]}
+            result["errors"] = [
+                e for e in result["errors"]
+                if not any(re.sub(r"\W+", "", e.split(": ", 1)[-1])[:60] in f
+                           for f in lines)]
         if code == 0 and not test:
             result["app"] = self.app_path(project, scheme, where,
                                           configuration)
         if code and not found["errors"] and not result.get("failures"):
             result["tail"] = "\n".join(log.strip().splitlines()[-25:])
+        if code:
+            result["hints"] = iosapp.hints(log)
+        if notes:
+            result["notes"] = notes
         return result
 
     def app_path(self, project: str, scheme: str, where: dict,
@@ -581,7 +732,7 @@ class Xcode:
             return plistlib.load(f).get("CFBundleIdentifier", "")
 
     # the simulator
-    def boot(self, where: dict) -> str:
+    def boot(self, where: dict, show: bool = True) -> str:
         if where["kind"] != "simulator":
             return f"{where['name']} is a device: nothing to boot."
         if where["state"] != "Booted":
@@ -591,8 +742,17 @@ class Xcode:
                 raise XcodeError(err.strip()[-800:])
             self.run(["xcrun", "simctl", "bootstatus", where["udid"], "-b"],
                      300)
-        shown = self.show(where)
+            where["state"] = "Booted"
+        shown = self.show(where) if show else ""
         return f"{where['name']} ({where['runtime']}) is booted. {shown}"
+
+    def install(self, where: dict, app: str) -> None:
+        if where["kind"] == "simulator":
+            self._out(["xcrun", "simctl", "install", where["udid"], app],
+                      300)
+        else:
+            self._out(["xcrun", "devicectl", "device", "install", "app",
+                       "--device", where["id"], app], 600)
 
     def install_and_launch(self, where: dict, app: str, bundle: str,
                            console_seconds: int = 0,
@@ -601,8 +761,7 @@ class Xcode:
         if where["kind"] == "simulator":
             self.boot(where)
             if app:
-                self._out(["xcrun", "simctl", "install", where["udid"], app],
-                          300)
+                self.install(where, app)
             if console_seconds:
                 # the app's own stdout and stderr (print, NSLog) for a while,
                 # then it keeps running
@@ -616,8 +775,7 @@ class Xcode:
                               "--terminate-running-process", where["udid"],
                               bundle, *args]).strip()
         if app:
-            self._out(["xcrun", "devicectl", "device", "install", "app",
-                       "--device", where["id"], app], 600)
+            self.install(where, app)
         cmd = ["xcrun", "devicectl", "device", "process", "launch", "--device",
                where["id"], "--terminate-existing"]
         if console_seconds:
@@ -784,13 +942,85 @@ class Xcode:
         return f"{where['name']} is in {mode} mode."
 
     @staticmethod
-    def crashes(process: str = "", newest: int = 1) -> str:
+    def crash_files(process: str = "") -> list[Path]:
         roots = [Path.home() / "Library/Logs/DiagnosticReports",
                  Path("/Library/Logs/DiagnosticReports")]
-        found = []
+        found: list[Path] = []
         for root in roots:
             found += [p for p in root.glob("*.ips") if not process
                       or p.name.lower().startswith(process.lower())]
+        return found
+
+    # using it as a person would
+    def hands_step(self, where: dict, hands: Any, bundle: str, do: str,
+                   what: dict, shot: str = "",
+                   env: Optional[dict] = None) -> dict:
+        """One step in the simulator, whoever does it: Flash's hands, or
+        simctl for a link."""
+
+        more = {"shot": shot} if shot else {}
+        if do == "open_url":
+            self.open_url(where, what["url"])
+            time.sleep(1.0)
+            return hands.ask("look", **more)
+        if do == "relaunch":
+            return hands.ask("open", 120, bundle=bundle, env=env or {},
+                             **more)
+        seconds = simhands.STEP_SECONDS + float(what.get("seconds") or 0)
+        return hands.ask(do, seconds, **what, **more)
+
+    def use(self, where: dict, bundle: str, steps: list, shots: Path,
+            saw: Callable[[str, str], None],
+            now: Callable[[str], None] = lambda text: None) -> dict:
+        """Take STEPS in the app BUNDLE on WHERE, looking after each, and
+        stop at the first that can't be done. {"done", "error", "answer",
+        "shot"}. SAW gets each picture with its step in words."""
+
+        if where["kind"] != "simulator" or not (
+                where.get("runtime") or "iOS").startswith("iOS"):
+            raise XcodeError(
+                "Using an app by itself works on iPhone and iPad simulators. "
+                "On a real device or a watch, show it and use the computer "
+                "tool on its screen.")
+        planned = [simhands.asked(step) for step in steps]
+        self.boot(where, show=False)
+        self.run(["xcrun", "simctl", "spawn", where["udid"], "defaults",
+                  "write", "com.apple.keyboard.preferences",
+                  "DidShowContinuousPathIntroduction", "-bool", "YES"],
+                 QUICK_SECONDS)
+        now("Getting ready to use the simulator")
+        hands = simhands.hands(where["udid"], self.run, self.version())
+        done: list[str] = []
+        shot = shots / f"step-{int(time.time() * 1000)}.png"
+        now("Looking at the app")
+        answer = hands.ask("open", 120, bundle=bundle, fresh=False,
+                           shot=str(shot))
+        told = {"done": done, "error": answer.get("error", ""),
+                "answer": answer, "shot": str(shot)}
+        if not planned:
+            saw(str(shot), "Look")
+        for n, (do, what, words) in enumerate(planned):
+            if told["error"]:
+                break
+            now(words)
+            shot = shots / f"step-{int(time.time() * 1000)}-{n}.png"
+            answer = self.hands_step(where, hands, bundle, do, what,
+                                     str(shot))
+            told.update(answer=answer, shot=str(shot))
+            if shot.exists():
+                saw(str(shot), words)
+            if answer.get("error") or answer.get("state") == "not running":
+                told["error"] = answer.get("error") or (
+                    "the app closed by itself")
+                told["at"] = words
+                break
+            done.append(words + (f" (it now reads {answer['reads']!r})"
+                                 if answer.get("reads") else ""))
+        return told
+
+    @classmethod
+    def crashes(cls, process: str = "", newest: int = 1) -> str:
+        found = cls.crash_files(process)
         if not found:
             return "No crash reports" + (f" for {process}" if process
                                          else "") + "."
@@ -829,12 +1059,12 @@ def describe(result: dict) -> str:
     """A build or test result, said briefly."""
 
     out = [("Built" if result.get("ok")
-            else "Build failed") + f" in {result.get('seconds', 0)} s."]
+            else "Error: Build failed") + f" in {result.get('seconds', 0)} s."]
     if result.get("tests"):
         out[0] = (
             f"Tests: {result['tests']}."
             if result.get("ok")
-            else f"Tests failed: {result['tests']}."
+            else f"Error: Tests failed: {result['tests']}."
         )
     if result.get("errors"):
         out.append(
@@ -854,8 +1084,13 @@ def describe(result: dict) -> str:
     if result.get("warnings"):
         out.append(f"{len(result['warnings'])} warning(s), first: "
                    f"{result['warnings'][0]}")
+    out += [f"What that means: {hint}" for hint in result.get("hints") or []]
+    if result.get("notes"):
+        out.append("Tell the user, before it goes on their device: "
+                   + result["notes"])
     if result.get("app"):
-        out.append(f"App: {result['app']}")
+        out.append(f"App: {result['app']} (built, not opened yet: run it "
+                   "and use it before saying it works)")
     if result.get("tail"):
         out.append("Last lines:\n" + result["tail"])
     return "\n".join(out)

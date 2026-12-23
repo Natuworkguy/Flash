@@ -44,6 +44,8 @@ from . import (
     editor,
     extensions,
     instructions,
+    iosapp,
+    ioscheck,
     learning,
     livedocs,
     location,
@@ -55,6 +57,7 @@ from . import (
     plan,
     rules,
     signin,
+    simhands,
     skills,
     sparks,
     systemone,
@@ -126,6 +129,8 @@ from .theme import (
     tool_notify,
     tool_project,
     tool_result,
+    tool_step,
+    tool_stepper,
     yes_no,
 )
 from .tidy import tidy, tidy_args
@@ -1025,6 +1030,10 @@ def shell_tool(command: str, timeout=None, is_user=False,
             return result
         must_ask = bool(rule and rule["verdict"] == "ask"
                         and not ultra_auto())
+        if iosapp.installs(command):
+            # Xcode or a simulator, many gigabytes: the user's yes first,
+            # whatever mode or rule there is.
+            must_ask = True
         asks = (not auto_mode() or risky) and not (
             walled and walls.auto_allow())
         if rule and rule["verdict"] == "allow" and asks and not risky:
@@ -3176,12 +3185,14 @@ def available_tools() -> list[dict[str, Any]]:
         + (VIDEO_CALL_TOOLS if extensions.video_call_engines() else [])
         + (LOOK_BACK_TOOLS if lookback.enabled() else [])
         + (SIGN_IN_TOOLS if signin.enabled() else [])
-        + (XCODE_TOOLS if computer.system() == "mac" and _has_xcode() else [])
+        + ([] if computer.system() != "mac" else
+           XCODE_TOOLS if _has_xcode() else XCODE_SETUP_TOOLS)
         + TIMER_TOOLS
     )
 
 
 _XCODE_SEEN: dict[str, bool] = {}
+_XCODE_NEXT: dict[str, float] = {}
 
 
 def _can_print() -> bool:
@@ -3193,11 +3204,14 @@ def _can_print() -> bool:
 
 
 def _has_xcode() -> bool:
-    """Whether this Mac has Xcode, asked once."""
+    """Whether this Mac has Xcode: asked once when it does, and again
+    each minute while it does not, so one just installed is found."""
 
-    if "ok" not in _XCODE_SEEN:
+    if not _XCODE_SEEN.get("ok") and \
+            time.monotonic() >= _XCODE_NEXT.get("at", 0.0):
         _XCODE_SEEN["ok"] = xcode.available()
-    return _XCODE_SEEN["ok"]
+        _XCODE_NEXT["at"] = time.monotonic() + 60
+    return _XCODE_SEEN.get("ok", False)
 
 
 def turn_tools() -> list[dict[str, Any]]:
@@ -5270,7 +5284,18 @@ XCODE_TOOLS: list[dict[str, Any]] = [
                 "it. Also how Flash opens apps on the user's own iPhone or "
                 "Apple Watch (\"open Wallet on my watch\": open_app, app "
                 "Wallet, target watch); the computer tool only opens Mac "
-                "apps. Work the way a developer does: status (Xcode, the "
+                "apps. To make an app, or to change, test or fix one, read "
+                "the guide make-an-iphone-app first (skill_view). new makes "
+                "a project that builds from a name; icon gives it a "
+                "picture (path); setup says what this Mac lacks. use takes "
+                "steps in the app in the simulator as a person would, by "
+                "the names on screen, without the user's mouse, and returns "
+                "what is there and a picture; with no steps it only looks. "
+                "check tries the app every way people meet it: first open, "
+                "opened again, dark, larger text, no network, small and "
+                "large phones, Apple's accessibility check, with a project "
+                "its tests too. "
+                "Work the way a developer does: status (Xcode, the "
                 "simulators, the paired devices), schemes (of a project), "
                 "build or test (errors and warnings come back with file and "
                 "line: fix them and build again), run (builds if a project "
@@ -5283,9 +5308,10 @@ XCODE_TOOLS: list[dict[str, Any]] = [
                 "devices_window (Xcode's device window), show (a simulator or "
                 "a plugged-in device on screen in Device Hub, where the "
                 "computer tool can see and tap it), open_app (a built-in app "
-                "by name, like Wallet or Settings, or any by bundle id). "
+                "by name, like Wallet or Settings, or any by bundle id), "
+                "install_simulator (the user is always asked). "
                 "After "
-                "a change, run it and look at a screenshot before saying it "
+                "a change, run it and use it before saying it "
                 "works. When asked to show how to do something on an iPhone "
                 "(\"show me how to use Wallet tap to pay\"): show the device "
                 "(target, else the booted simulator), open_app, then do each "
@@ -5344,7 +5370,77 @@ XCODE_TOOLS: list[dict[str, Any]] = [
                                            "bundle id."},
                     "mode": {"type": "string", "enum": ["light", "dark"],
                              "description": "For appearance."},
+                    "name": {"type": "string",
+                             "description": "For new: what the app is "
+                                            "called, as people read it."},
+                    "folder": {"type": "string",
+                               "description": "For new: where its folder "
+                                              "goes (the working folder by "
+                                              "default)."},
+                    "prefix": {"type": "string",
+                               "description": "For new: the start of its "
+                                              "bundle id, when the user "
+                                              "wants another than usual."},
+                    "path": {"type": "string",
+                             "description": "For icon: a square picture, "
+                                            "1024 pixels a side, or an .svg "
+                                            "or .html page of that size."},
+                    "steps": {
+                        "type": "array", "items": {"type": "object"},
+                        "description": (
+                            "For use and check, in order, each one of: "
+                            "{\"tap\": \"Add\"} (a name on screen, 4 for "
+                            "what the last look numbered #4, or {\"x\": 90, "
+                            "\"y\": 200}), double_tap, press (held; "
+                            "seconds), {\"type\": \"Milk\", \"into\": "
+                            "\"Item\", \"clear\": true, \"submit\": true}, "
+                            "{\"set\": \"Volume\", \"to\": \"70%\"} (a "
+                            "slider, wheel or switch), {\"key\": "
+                            "\"return\"}, {\"swipe\": \"up\", \"on\": "
+                            "\"List\"}, {\"scroll_to\": \"About\"}, "
+                            "{\"back\": true}, {\"wait_for\": \"Saved\", "
+                            "\"seconds\": 10}, {\"gone\": \"Loading\"}, "
+                            "{\"expect\": \"Milk\"}, {\"expect_not\": "
+                            "\"Milk\"}, {\"turn\": \"landscape\"}, "
+                            "{\"home\": true}, {\"relaunch\": true}, "
+                            "{\"open_url\": \"...\"}."),
+                    },
+                    "after": {
+                        "type": "array", "items": {"type": "object"},
+                        "description": "For check: steps once the app is "
+                                       "closed and opened again, like "
+                                       "{\"expect\": \"Milk\"} for what it "
+                                       "should have kept."},
+                    "ways": {
+                        "type": "array",
+                        "items": {"type": "string",
+                                  "enum": ["tests", *ioscheck.WAYS]},
+                        "description": "For check: only these (all by "
+                                       "default)."},
                 },
+                "required": ["action"],
+            },
+        },
+    },
+]
+
+# On a Mac without Xcode: enough to say what is missing.
+XCODE_SETUP_TOOLS: list[dict[str, Any]] = [
+    {
+        "type": "function",
+        "function": {
+            "name": "xcode",
+            "description": (
+                "Apple apps need Xcode, which this Mac does not have. Call "
+                "this when the user wants to make, build, run or test an "
+                "iPhone, iPad, Watch or Mac app with it: setup says exactly "
+                "what is missing and the step that fixes it. Never install "
+                "Xcode yourself."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {"action": {"type": "string",
+                                          "enum": ["setup"]}},
                 "required": ["action"],
             },
         },
@@ -6626,115 +6722,408 @@ def _show_model(model_path: Path, label: str) -> str:
 _XCODE_LAST: dict[str, str] = {}
 
 
+def _xcode_run(argv: list[str], seconds: int) -> tuple[str, str, int]:
+    """Run one of Apple's tools for the xcode tool: Stop ends it with the
+    turn's other commands, and a long build says what it is doing as it
+    goes."""
+
+    proc = subprocess.Popen(  # nosec B603 -- Apple's tools, fixed argv
+        argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE, text=True, errors="replace",
+        env=xcode.tool_env(), **own_group(),
+    )
+    kept: dict[str, list[str]] = {"out": [], "err": []}
+
+    def follow(name: str, stream: Any, tell: Callable[[str], None]) -> None:
+        before = ""
+        for line in stream:
+            kept[name].append(line)
+            words = xcode.phase(line)
+            if words and words != before:
+                before = words
+                tell(words)
+
+    # The reply's own way of saying so, which other threads don't have.
+    tell = tool_stepper() if argv[0] == "xcodebuild" else (lambda text: None)
+    readers = [
+        threading.Thread(target=follow, args=(n, s, tell), daemon=True)
+        for n, s in (("out", proc.stdout), ("err", proc.stderr))]
+    code = xcode.TIMED_OUT
+    with owned_process(proc):
+        for reader in readers:
+            reader.start()
+        try:
+            code = proc.wait(timeout=seconds)
+        except subprocess.TimeoutExpired:
+            _end_tree(proc)
+        except BaseException:
+            _end_tree(proc)
+            raise
+        for reader in readers:
+            reader.join(timeout=5)
+    return "".join(kept["out"]), "".join(kept["err"]), code
+
+
+def _xcode_seen(shot: str, note: str, device: str, title: str = "") -> None:
+    """Show the user the simulator as it stands after a step."""
+
+    tool_browser(shot, run=_xcode_view["run"], url="", device=device,
+                 title=title or _XCODE_LAST.get("process", ""), note=note)
+
+
+# Each app opened is a run of its own in the chat, its steps in order.
+_xcode_view = {"run": "", "app": ""}
+
+
+def _xcode_look(bundle: str) -> None:
+    owner = f"{current_owner()} {bundle}"
+    if not _xcode_view["run"] or _xcode_view["app"] != owner:
+        _xcode_view.update(run=os.urandom(4).hex(), app=owner)
+
+
+def _xcode_show_model(paths: list[str]) -> bool:
+    """Queue the pictures at PATHS for the model, when it can see them."""
+
+    if not model_sees_images(OLLAMA_HOST, MODEL_NAME):
+        return False
+    for path in paths:
+        with contextlib.suppress(OSError):
+            _pending_images.append(Path(path).read_bytes())
+    return True
+
+
+def _xcode_install_simulator(x: Any) -> str:
+    """Apple's iPhone simulator, downloaded: the user says yes first,
+    every time and in every mode."""
+
+    room = iosapp.free_gb()
+    if room < iosapp.SIMULATOR_GB:
+        return (f"Error: only {room:.0f} GB is free on this Mac. The "
+                "simulator is a download of several GB that needs about "
+                f"{iosapp.SIMULATOR_GB} GB to unpack. Ask the user to free "
+                "some first.")
+    if not _user_allows("Download Apple's iPhone simulator for Xcode? It is "
+                        f"several GB, and {room:.0f} GB is free."):
+        return ("The user said no to downloading the simulator. Do not ask "
+                "again or install it another way.")
+    out, err, code = x.run(["xcodebuild", "-downloadPlatform", "iOS"], 7200)
+    if code:
+        return "Error: the download failed. " + (err or out).strip()[-600:]
+    return "The iPhone simulator is installed. " + x.status()
+
+
+def _xcode_setup() -> str:
+    """What this computer lacks to make iPhone apps, and the step for
+    each."""
+
+    here = computer.system() == "mac"
+    lacks = iosapp.missing(computer.system(), _xcode_run if here else None)
+    lines = [f"Missing: {m['what']}. {m['step']}" + (
+        "" if m["whose"] == "user" else " Offer it, and call "
+        "install_simulator on their yes.") for m in lacks]
+    if not here:
+        return "\n".join(lines)
+    if not lines:
+        lines = ["Nothing is missing: Xcode and an iPhone simulator are "
+                 f"here, with {iosapp.free_gb():.0f} GB free."]
+    if not any(m["what"] == "Xcode" for m in lacks):
+        signs = iosapp.team()
+        lines.append("On the user's own iPhone: " + (
+            iosapp.phone_notes(Path("/nowhere"), signs) if signs is None
+            or signs["free"] else f"signed by {signs['name']}.")
+            + ("" if signs is None else " " + iosapp.FIRST_PHONE))
+        lines.append(f"New apps' bundle ids start with "
+                     f"{iosapp.bundle_prefix()} (Settings, General, Apple "
+                     "apps).")
+    return "\n".join(lines)
+
+
+def _xcode_new(name: str, folder: str, prefix: str) -> str:
+    """A new app's project, made where the user works."""
+
+    where = Path(folder or ".").expanduser().resolve()
+    title = " ".join(str(name or "").split())
+    root = where / iosapp.type_name(title)
+    from . import scope
+
+    why = scope.check(str(root / "App.xcconfig"))
+    if why:
+        return why
+    if not auto_mode() and not _user_allows(
+            f"Make a new iPhone app, {title}, in {root}?"):
+        return "The user said no to making the project there."
+    signs = iosapp.team()
+    made = iosapp.new_project(title, where, prefix, signs)
+    _XCODE_LAST.clear()
+    _XCODE_LAST.update(project=str(made["project"]), scheme=made["scheme"])
+    kind = made["scheme"]
+    return "\n".join([
+        f"Made {title} in {made['folder']}, ready to build. Nothing has been "
+        "built or run yet.",
+        f"Project: {made['project']}", f"Scheme: {kind}",
+        f"Bundle id: {made['bundle']}",
+        f"{kind}/ is the app, {kind}Tests/ its unit tests (Swift Testing), "
+        f"{kind}UITests/ its UI tests. A file written in one of these folders "
+        "is in the project at once: never edit the .xcodeproj. The name, "
+        "version, permissions and signing are in App.xcconfig.",
+        "The icon is a stand-in: draw it a real one, then action icon.",
+        "On the user's own iPhone: " + (iosapp.phone_notes(
+            made["folder"], signs) or "it can be installed as it is."),
+    ])
+
+
+def _xcode_icon(x: Any, project: str, path: str) -> str:
+    """PATH as the app's icon: a picture, or a page drawn first."""
+
+    if not path:
+        return ("Error: icon needs path: a square picture, or an .svg or "
+                ".html page of 1024 by 1024.")
+    source = Path(path).expanduser().resolve()
+    if not source.is_file():
+        return f"Error: no file at {source}."
+    if source.suffix.lower() in (".svg", ".html", ".htm"):
+        drawn = Path(SCRATCH_DIR) / f"icon-{int(time.time())}.png"
+        url, why = resolve_target(str(source))
+        if url is not None:
+            _problems, why = capture(url, drawn, width=1024, height=1024,
+                                     full_page=False, wait_ms=500,
+                                     mouse=None)
+        if why:
+            return f"Error: {why}"
+        source = drawn
+    icon = iosapp.use_icon(x.home_of(project), source, x.run)
+    return (f"{icon} is the icon now, at every size. Build and run the app "
+            "to see it on the Home Screen.")
+
+
+def _xcode_use(x: Any, where: dict, bundle: str, steps: Any) -> str:
+    """Steps in the app, as a person would take them."""
+
+    _xcode_look(bundle)
+    told = x.use(
+        where, bundle, _plan_json(steps), Path(SCRATCH_DIR),
+        lambda shot, note: _xcode_seen(shot, note, where["name"]),
+        tool_step)
+    answer = told["answer"]
+    lines = []
+    if told["error"]:
+        lines.append(f"Error: {told.get('at') or 'Opening it'}: "
+                     f"{told['error']}")
+        if answer.get("state") == "not running":
+            lines.append(x.crashes(_XCODE_LAST.get("process", "")
+                                   or bundle.rsplit(".", 1)[-1]))
+    if told["done"]:
+        lines.append("Done: " + "; ".join(told["done"]) + ".")
+    lines.append(simhands.in_words(answer))
+    faults = simhands.layout_faults(answer)
+    if faults:
+        lines.append("Looks wrong: " + "; ".join(faults) + ".")
+    if _xcode_show_model([told["shot"]]):
+        lines.append("A picture of the screen now is with this result: look "
+                     "at it, not only at the names.")
+    lines.append(f"Picture: {told['shot']}")
+    return "\n".join(lines)
+
+
+def _xcode_check(x: Any, where: dict, last: dict, bundle: str, steps: Any,
+                 after: Any, ways: Any) -> str:
+    """The app tried every way, with its own tests first."""
+
+    picked = [str(w) for w in ways] if isinstance(ways, list) and ways \
+        else ["tests", *ioscheck.WAYS]
+    unknown = [w for w in picked if w not in ("tests", *ioscheck.WAYS)]
+    if unknown:
+        return (f"Error: no way called {unknown[0]!r}. One of: tests, "
+                + ", ".join(ioscheck.WAYS) + ".")
+    if where["kind"] != "simulator":
+        return ("Error: check works on simulators. On a real device, run it "
+                "with console_seconds and look at its screen.")
+    lines = []
+    if "tests" in picked and last.get("project"):
+        tool_step("Its own tests")
+        lines.append("Its tests: " + xcode.describe(
+            x.build(last["project"], last["scheme"], where, test=True)))
+    _xcode_look(bundle)
+    checker = ioscheck.Checker(
+        x, last["app"], bundle, last.get("process", ""), x.version(),
+        Path(tempfile.mkdtemp(prefix="check-", dir=SCRATCH_DIR)),
+        lambda shot, note, device: _xcode_seen(shot, note, device),
+        tool_step)
+    planned = _plan_json(steps), _plan_json(after)
+    for step in (*planned[0], *planned[1]):
+        simhands.asked(step)
+    results = checker.run(x.sims(), where, [w for w in ioscheck.WAYS
+                                            if w in picked], *planned)
+    said = ioscheck.report(results)
+    bad = said.startswith("Error") or "Error: " in "".join(lines)
+    if bad and not said.startswith("Error"):
+        said = "Error: its own tests failed. " + said
+    lines.insert(0, said)
+    if checker.shots:
+        lines.append("Pictures: " + ", ".join(
+            f"{way} {path}" for path, way in checker.shots))
+        if _xcode_show_model([path for path, _ in checker.shots]):
+            lines.append("They are with this result, in that order: look at "
+                         "each for text cut off, dark text on dark, and "
+                         "things on top of each other.")
+    if not planned[0]:
+        lines.append("No steps were given, so only the first screen was "
+                     "tried: give steps to try what the app is for.")
+    return "\n".join(lines)
+
+
 def xcode_tool(action: str, project: str = "", scheme: str = "",
                target: str = "",
                configuration: str = "Debug", bundle_id: str = "",
                console_seconds: Any = 0,
                args: Any = None, process: str = "", minutes: Any = 2,
                contains: str = "",
-               url: str = "", mode: str = "", app: str = "") -> str:
-    """Build, run and debug an app with Xcode, a simulator or a device."""
+               url: str = "", mode: str = "", app: str = "",
+               name: str = "", folder: str = "", prefix: str = "",
+               path: str = "", steps: Any = None, after: Any = None,
+               ways: Any = None) -> str:
+    """Make, build, use and debug an app with Xcode, a simulator or a
+    device."""
 
     action = str(action or "").strip().lower()
+    what = name or scheme or app
     tool_line(
-        f"Xcode({action}{' ' + scheme if scheme else ''}{' on ' + target if target else ''})"  # noqa: E501
+        f"Xcode({action}{' ' + what if what else ''}{' on ' + target if target else ''})"  # noqa: E501
     )
-    if action not in xcode.ACTIONS:
-        return (f"Unknown action {action!r}. One of: "
-                f"{', '.join(xcode.ACTIONS)}.")
-    if computer.system() != "mac" or not xcode.available():
-        return ("Xcode is not on this computer: it needs a Mac with Xcode "
-                "installed (not only the command line tools).")
-    x, last = xcode.Xcode(), _XCODE_LAST
-    configuration = configuration or "Debug"
     try:
-        if action == "status":
-            return x.status()
-        if action == "schemes":
-            return x.schemes(project or last.get("project", "."))
-        if action == "devices_window":
-            return x.devices_window()
-        if action == "crashes":
-            return x.crashes(process or last.get("process", ""))
-        if action == "backtrace":
-            name = process or last.get("process", "")
-            if not name:
-                return "Which app? Give process (its name)."
-            return x.backtrace(name)
-        where = x.target(target or last.get("target", ""))
-        if action in ("build", "test"):
-            if not (project and scheme):
-                return ("build and test need project and scheme (schemes "
-                        "lists them).")
-            result = x.build(project, scheme, where, configuration,
-                             test=action == "test")
-            if result.get("app"):
-                last.update(project=project, scheme=scheme, app=result["app"],
-                            bundle=x.bundle_id(result["app"]),
-                            process=Path(result["app"]).stem,
-                            target=where.get("udid") or where.get("id", ""))
-            return xcode.describe(result)
-        if action == "boot":
-            return x.boot(where)
-        if action == "run":
-            app = ""
-            if project and scheme:
-                result = x.build(project, scheme, where, configuration)
-                if not result["ok"]:
-                    return xcode.describe(result)
-                app = result.get("app", "")
-                last.update(project=project, scheme=scheme, app=app,
-                            bundle=x.bundle_id(app),
-                            process=Path(app).stem,
-                            target=where.get("udid") or where.get("id", ""))
-            elif last.get("app") and not bundle_id:
-                app = last["app"]
-            bundle = bundle_id or last.get("bundle", "")
-            if not bundle:
-                return ("Which app? Give project and scheme to build it, or "
-                        "bundle_id for one already installed.")
-            secs = max(0, min(120, int(float(console_seconds or 0))))
-            said = x.install_and_launch(
-                where,
-                app,
-                bundle,
-                secs,
-                args if isinstance(args, list) else None,
-            )
-            head = f"Running {bundle} on {where['name']}."
-            return head + (f"\nConsole ({secs} s):\n{said[-6000:]}" if secs
-                           else (f" {said}" if said else ""))
-        if action == "stop":
-            bundle = bundle_id or last.get("bundle", "")
-            return x.stop(where,
-                          bundle) if bundle else "Which app? Give bundle_id."
-        if action == "logs":
-            name = process or last.get("process", "")
-            if not name:
-                return "Which app? Give process (its name)."
-            return x.logs(where, name, float(minutes or 2), contains)
-        if action == "show":
-            return x.show(where)
-        if action == "open_app":
-            return x.open_app(where,
-                              app) if app else ("open_app needs app: its "
-                                                "name, like Wallet, or bundle "
-                                                "id.")
-        if action == "screenshot":
-            path = str(
-                Path(SCRATCH_DIR) / f"{where['kind']}-{int(time.time())}.png"
-            )
-            x.screenshot(where, path)
-            return view_image(path)
-        if action == "open_url":
-            return x.open_url(where, url) if url else "open_url needs url."
-        if action == "appearance":
-            return x.appearance(where, mode)
-    except xcode.XcodeError as exc:
-        return f"Xcode: {exc}"
+        said = _xcode_do(
+            action, project=project, scheme=scheme, target=target,
+            configuration=configuration or "Debug", bundle_id=bundle_id,
+            console_seconds=console_seconds, args=args, process=process,
+            minutes=minutes, contains=contains, url=url, mode=mode, app=app,
+            name=name, folder=folder, prefix=prefix, path=path, steps=steps,
+            after=after, ways=ways)
+    except (xcode.XcodeError, simhands.HandsError, iosapp.AppError) as exc:
+        said = f"Error: Xcode: {exc}"
     except (OSError, ValueError) as exc:
-        return f"Xcode could not do that: {exc}"
-    return ""
+        said = f"Error: Xcode could not do that: {exc}"
+    if action != "screenshot" or said.startswith("Error"):
+        # view_image says its own.
+        bad = said.startswith("Error")
+        first = said.strip().splitlines()[0] if said.strip() else "Done"
+        tool_result(said.removeprefix("Error: ")[:1500] if bad
+                    else first[:200], style=ERROR if bad else DIM)
+    return said
+
+
+def _xcode_do(action: str, **a: Any) -> str:
+    """One action of the xcode tool."""
+
+    if action not in xcode.ACTIONS:
+        return (f"Error: Unknown action {action!r}. One of: "
+                f"{', '.join(xcode.ACTIONS)}.")
+    if action == "setup":
+        return _xcode_setup()
+    if computer.system() != "mac" or not xcode.available():
+        return ("Error: Xcode is not on this computer: it needs a Mac with "
+                "Xcode installed (not only the command line tools). "
+                + _xcode_setup())
+    x, last = xcode.Xcode(_xcode_run), _XCODE_LAST
+    project, scheme = a["project"], a["scheme"]
+    if action == "status":
+        return x.status()
+    if action == "install_simulator":
+        return _xcode_install_simulator(x)
+    if action == "new":
+        return _xcode_new(a["name"], a["folder"], a["prefix"])
+    if action == "icon":
+        return _xcode_icon(x, project or last.get("project", "."), a["path"])
+    if action == "schemes":
+        return x.schemes(project or last.get("project", "."))
+    if action == "devices_window":
+        return x.devices_window()
+    process = a["process"] or last.get("process", "")
+    if action == "crashes":
+        return x.crashes(process)
+    if action == "backtrace":
+        return x.backtrace(process) if process else (
+            "Error: Which app? Give process (its name).")
+    where = x.target(a["target"] or last.get("target", ""))
+    bundle = a["bundle_id"] or last.get("bundle", "")
+
+    def built(test: bool = False) -> dict:
+        nonlocal bundle
+        result = x.build(project, scheme, where, a["configuration"],
+                         test=test)
+        if result.get("app"):
+            last.update(project=project, scheme=scheme, app=result["app"],
+                        bundle=x.bundle_id(result["app"]),
+                        process=Path(result["app"]).stem,
+                        target=where.get("udid") or where.get("id", ""))
+            bundle = a["bundle_id"] or last["bundle"]
+        return result
+
+    if action in ("build", "test") and not (project and scheme):
+        project = project or last.get("project", "")
+        scheme = scheme or last.get("scheme", "")
+        if not (project and scheme):
+            return ("Error: build and test need project and scheme (schemes "
+                    "lists them).")
+    if action in ("build", "test"):
+        return xcode.describe(built(action == "test"))
+    if action == "boot":
+        return x.boot(where)
+    if action in ("run", "use", "check"):
+        if action == "check" and not last.get("app"):
+            project = project or last.get("project", "")
+            scheme = scheme or last.get("scheme", "")
+        app = "" if a["bundle_id"] else last.get("app", "")
+        notes = ""
+        if project and scheme:
+            result = built()
+            if not result["ok"]:
+                return xcode.describe(result)
+            app, notes = result.get("app", ""), result.get("notes", "")
+        if not bundle:
+            return ("Error: Which app? Give project and scheme to build it, "
+                    "or bundle_id for one already installed.")
+        if action == "check":
+            return _xcode_check(x, where, last, bundle, a["steps"],
+                                a["after"], a["ways"]) if app else (
+                "Error: check needs the app itself: give project and scheme.")
+        if action == "use":
+            if project and scheme:
+                x.boot(where, show=False)
+                x.install(where, app)
+            return _xcode_use(x, where, bundle, a["steps"])
+        secs = max(0, min(120, int(float(a["console_seconds"] or 0))))
+        said = x.install_and_launch(
+            where, app, bundle, secs,
+            a["args"] if isinstance(a["args"], list) else None)
+        head = f"Running {bundle} on {where['name']}."
+        if notes:
+            head += f"\nTell the user: {notes} {iosapp.FIRST_PHONE}"
+        return head + (f"\nConsole ({secs} s):\n{said[-6000:]}" if secs
+                       else (f" {said}" if said else ""))
+    if action == "stop":
+        return x.stop(where, bundle) if bundle else (
+            "Error: Which app? Give bundle_id.")
+    if action == "logs":
+        return x.logs(where, process, float(a["minutes"] or 2),
+                      a["contains"]) if process else (
+            "Error: Which app? Give process (its name).")
+    if action == "show":
+        return x.show(where)
+    if action == "open_app":
+        return x.open_app(where, a["app"]) if a["app"] else (
+            "Error: open_app needs app: its name, like Wallet, or bundle id.")
+    if action == "screenshot":
+        path = str(
+            Path(SCRATCH_DIR) / f"{where['kind']}-{int(time.time())}.png"
+        )
+        x.screenshot(where, path)
+        _xcode_look(bundle or where["name"])
+        _xcode_seen(path, "Screenshot", where["name"])
+        return view_image(path)
+    if action == "open_url":
+        return x.open_url(where, a["url"]) if a["url"] else (
+            "Error: open_url needs url.")
+    return x.appearance(where, a["mode"])
 
 
 def design_pcb(path: str, design: Any, caption: str = "") -> str:
