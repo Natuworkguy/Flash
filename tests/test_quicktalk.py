@@ -32,6 +32,7 @@ def offline(monkeypatch):
     monkeypatch.setattr(web.checkpoint, "start_turn", lambda label: None)
     monkeypatch.delenv(quicktalk.SETTING, raising=False)
     web._quick_levels.clear()
+    web._quick_asking.clear()
 
 
 # How long a pause ends a turn -----------------------------------------------
@@ -350,3 +351,21 @@ def test_a_local_models_title_waits_for_the_conversation(monkeypatch):
     web.Session._until_quiet(chat, still=0.5)
 
     assert 0.4 < time.monotonic() - began < 5
+
+
+def test_a_server_that_is_not_there_holds_no_turn_up(monkeypatch):
+    asked = []
+
+    def slow(_host, model):
+        asked.append(model)
+        time.sleep(1)
+        return {"capabilities": ["thinking"]}
+
+    monkeypatch.setattr(web, "_show_model", slow)
+    began = time.monotonic()
+    assert web._quick_think("far") is None
+    assert web._quick_think("far") is None
+    assert time.monotonic() - began < 0.8
+    web._quick_asking[(ai.Config.host, "far")].join()
+    assert web._quick_think("far") is False
+    assert asked == ["far"]

@@ -4694,6 +4694,8 @@ class Session:
                     worktree=known.worktree if known else "",
                     incognito=known.incognito if known else False)
         model = chat_model(chat) or ""
+        # Known before the first thing is said, wherever it runs.
+        think = _quick_think(model) if model else None
         if not _model_here(model):
             return
         found = workspace.project(chat.project) if chat.project else None
@@ -4705,7 +4707,6 @@ class Session:
             quick, _tools().turn_tools() + chat_tools(chat)
             + _tools().think_tools(_tools().think_auto()
                                    and think_harder(model) is not None))
-        think = _quick_think(model)
         client = ai._client()
 
         def ask() -> None:
@@ -7713,6 +7714,10 @@ def _quick_offer(quick: "quicktalk.Kit", tools: list[dict]) -> list[dict]:
 
 # What each model is asked for so it answers at once, by where it runs.
 _quick_levels: dict[tuple[str, str], Any] = {}
+# Those being looked up, and how long a turn waits to know: somebody is
+# waiting on it, and a server that is not there can take seconds to say so.
+_quick_asking: dict[tuple[str, str], threading.Thread] = {}
+QUICK_WAIT = 0.2
 
 
 def _quick_think(model: str) -> Any:
@@ -7723,12 +7728,23 @@ def _quick_think(model: str) -> Any:
     from .sysprompt import level_from
 
     key = (ai.Config.host, model)
-    if key not in _quick_levels:
+    if key in _quick_levels:
+        return _quick_levels[key]
+
+    def look() -> None:
         shown = _show_model(*key)
-        if not shown:
-            return None         # not known now: asked again next time
-        _quick_levels[key] = quicktalk.quick_think(level_from(shown, model))
-    return _quick_levels[key]
+        if shown:
+            _quick_levels[key] = quicktalk.quick_think(
+                level_from(shown, model))
+
+    asking = _quick_asking.get(key)
+    if asking is None or not asking.is_alive():
+        asking = _quick_asking[key] = threading.Thread(
+            target=look, daemon=True)
+        asking.start()
+        asking.join(QUICK_WAIT)
+    # Not known yet: this turn goes without, and the next one has it.
+    return _quick_levels.get(key)
 
 
 def _model_here(model: str) -> bool:
