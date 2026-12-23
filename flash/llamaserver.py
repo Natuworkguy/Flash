@@ -37,7 +37,11 @@ LOAD_SECONDS = 180
 # Places a program installed from the command line usually lands, for a
 # Flash started from the Dock, whose PATH has none of them.
 PROGRAM_DIRS = ("/opt/homebrew/bin", "/usr/local/bin", "~/.local/bin",
-                "~/llama.cpp/build/bin", "~/llama.cpp/bin")
+                "~/llama.cpp/build/bin", "~/llama.cpp/bin",
+                # One Flash installed itself (toolinstall.py), then where
+                # winget links what it installs.
+                str(FLASH_DIR / "programs" / "llama.cpp"),
+                r"%LOCALAPPDATA%\Microsoft\WinGet\Links")
 # Where .gguf files are usually kept, besides the folder set in Settings.
 MODEL_DIRS = ("~/models", "~/Models", "~/.cache/llama.cpp",
               "~/Library/Caches/llama.cpp", "~/Downloads")
@@ -73,7 +77,7 @@ def program() -> str:
         return found
     name = PROGRAM + (".exe" if os.name == "nt" else "")
     for place in PROGRAM_DIRS:
-        path = Path(os.path.expanduser(place)) / name
+        path = Path(os.path.expandvars(os.path.expanduser(place))) / name
         if path.is_file() and os.access(path, os.X_OK):
             return str(path)
     return ""

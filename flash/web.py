@@ -9112,13 +9112,22 @@ def command(session: Session, body: dict, browser: str = "") -> dict:
         url = str(body.get("url") or "").strip()
         try:
             if arg == "find":
+                from . import toolinstall
+
                 busy = session.installer.snapshot()
+                has_docker = bool(homesetup.docker())
                 return {"found": homesetup.find(extra=url),
-                        "docker": bool(homesetup.docker()),
+                        "docker": has_docker,
+                        # Docker's own row, to install it from there too.
+                        "docker_tool": None if has_docker else next(
+                            (t for t in toolinstall.status()
+                             if t["tool"] == "docker"), None),
+                        "can_install": _runs_this_computer(),
                         "here": homesetup.LOCAL,
                         "install": busy if busy["packages"] == [
                             homesetup.NAME] else None}
             if arg == "install":
+                _owner_of_computer()
                 return session.installer.run_steps(
                     [homesetup.NAME], homesetup.install_steps(),
                     said=homesetup.INSTALL_SAID)
@@ -9461,27 +9470,40 @@ def command(session: Session, body: dict, browser: str = "") -> dict:
         return session.installer.snapshot()
 
     if name == "tools":
-        # Ollama and Docker here: whether each is, its version, and
-        # what its buttons can do.
+        # Ollama, llama.cpp and Docker here: whether each is, its
+        # version, and what its buttons can do, which is nothing for
+        # anyone but the owner.
         from . import toolinstall
 
-        return {"tools": toolinstall.status()}
+        mine = _runs_this_computer()
+        return {"tools": [t if mine else {**t, "can": []}
+                          for t in toolinstall.status()], "mine": mine}
+
+    if name == "tool-removal":
+        # What removing a tool would take and leave, to show before it
+        # is asked for.
+        from . import toolinstall
+
+        _owner_of_computer()
+        try:
+            return toolinstall.removal(arg)
+        except installer.InstallError as exc:
+            raise ValueError(str(exc)) from None
 
     if name == "install-tool":
-        # "ollama install", "docker upgrade": a fixed recipe, in the one
-        # install that runs at a time.
+        # "ollama install", "docker upgrade", "docker remove": a fixed
+        # recipe, in the one install that runs at a time. A removal has
+        # "sure", once the person said yes, and "data" when what the tool
+        # keeps goes too.
         tool, _, action = str(body.get("tool") or arg).strip().partition(" ")
         action = str(body.get("action") or action).strip().lower()
-        from . import sandbox, toolinstall
+        from . import toolinstall
 
+        _owner_of_computer()
         try:
-            toolinstall.check(tool.lower(), action)
-            steps = toolinstall.steps(tool, action)
-            sandbox.forget_docker()
-            return session.installer.run_steps(
-                [toolinstall.NAMES[tool.lower()]], steps,
-                env=toolinstall.env(),
-                said=toolinstall.outcome(tool.lower(), action))
+            return toolinstall.start(session.installer, tool, action,
+                                     data=body.get("data") is True,
+                                     sure=body.get("sure") is True)
         except installer.InstallError as exc:
             raise ValueError(str(exc)) from None
 
@@ -11324,6 +11346,20 @@ def _member_may(name: str, arg: str, body: dict) -> None:
             "name", "arg", "chat", "source"}:
         return
     raise ValueError("Only the owner of this Flash or an admin can do that.")
+
+
+def _runs_this_computer() -> bool:
+    """Whether whoever this thread works for may install and remove
+    programs on Flash's computer: its owner, and nobody else on a team."""
+
+    return not people.enabled() or \
+        people.role_of(people.current()) == people.OWNER
+
+
+def _owner_of_computer() -> None:
+    if not _runs_this_computer():
+        raise ValueError("Only the owner of this Flash can install or "
+                         "remove programs on its computer.")
 
 
 def _browsers_mine() -> Optional[Callable[[dict], bool]]:

@@ -3178,6 +3178,11 @@ button.item-row:hover { background: var(--hover); }
 .installer .inst-log[hidden] { display: none; }
 .tools-host { display: grid; gap: 12px; margin: 4px 0 8px; }
 .tools-host .installer { margin: 0; }
+.home-docker { margin: 14px 0; }
+.home-docker .installer { margin: 0; }
+.remove-also { margin: 12px 0; padding-left: 18px; display: grid; gap: 8px; color: var(--text-2); font-size: 13px; }
+.remove-also[hidden], .remove-data[hidden] { display: none; }
+.remove-data { margin: 14px 0; }
 .instructions-box .field { display: grid; gap: 4px; }
 .instructions-box textarea { width: 100%; resize: vertical; min-height: 110px; }
 .instructions-box .count { justify-self: end; font-size: 12px; color: var(--text-3); font-variant-numeric: tabular-nums; }
@@ -12634,16 +12639,20 @@ function drawGeneral(body) {
   body.append(boxRow, boxAuto, boxKind, boxImage, boxMissing);
   showBox();
 
-  // Ollama and Docker on this computer: what is here, and a button to
-  // install or upgrade each, with its output in the logs under it.
-  body.insertAdjacentHTML("beforeend", `<h2 class="settings-section settings-gap">Tools on this computer</h2><p class="settings-sub">Ollama runs models on this computer, and Docker runs the Docker sandbox. An install may ask for your password in a window of its own, and Docker Desktop shows its terms the first time it opens.</p>`);
+  // Ollama, llama.cpp and Docker on this computer: what is here, and
+  // buttons to install, upgrade or remove each, with its output in the
+  // logs under it. Then Home Assistant, which runs in Docker.
+  body.insertAdjacentHTML("beforeend", `<h2 class="settings-section settings-gap">Tools on this computer</h2><p class="settings-sub">Ollama and llama.cpp run models on this computer. Docker runs the Docker sandbox and Home Assistant. An install may ask for your password in a window of its own, and Docker Desktop shows its terms the first time it opens.</p>`);
   const toolsHost = el("div", "tools-host");
   body.appendChild(toolsHost);
   const showTools = async () => {
-    let tools = [];
-    try { tools = (await command("tools", "", null)).tools || []; }
+    let r, home = null;
+    try { r = await command("tools", "", null); }
     catch (_) { return; }
-    toolsHost.replaceChildren(...tools.map((t) => toolWidget(t, showTools)));
+    // Only the owner of this Flash changes what is on its computer.
+    if (r.mine !== false) { try { home = await command("smarthome", "check"); } catch (_) { /* drawn without it */ } }
+    toolsHost.replaceChildren(...(r.tools || []).map((t) => toolWidget(t, showTools)), ...(home ? [homeWidget(home, showTools)] : []));
+    if (r.mine === false) toolsHost.prepend(el("p", "settings-sub", "Only the owner of this Flash can install or remove these."));
   };
   showTools();
   // Keeping the Mac awake while Flash runs, for the watch and spark calls:
@@ -22375,16 +22384,24 @@ async function drawSmartHome(box) {
 // computer, or installed here when you choose it, then its account made
 // (a new one) or signed in to, and a token for Flash made and kept.
 // Nothing is installed unless you press Install.
-async function setUpHome(box) {
+async function setUpHome(box, done = null) {
+  if (done) box.homeDone = done;
   let r;
   try { r = await command("home-setup", "find"); } catch (error) { showFailure(error); return; }
   if (r.install && r.install.running) { homeInstalling(box, r.here); return; }
   if ((r.found || []).length) { homeAccount(box, r.found[0]); return; }
-  const form = openForm(`<h2>Set up Home Assistant</h2><p class="sub">No Home Assistant answers on this network or on this computer. If you have one, give its address. ${r.docker
+  const can = r.can_install !== false, here = can && r.docker;
+  // Without Docker, its own row is in the dialog: once it is in, this
+  // goes on to Home Assistant.
+  const first = can && !r.docker && r.docker_tool && (r.docker_tool.can || []).includes("install");
+  const form = openForm(`<h2>Set up Home Assistant</h2><p class="sub">No Home Assistant answers on this network or on this computer. If you have one, give its address. ${here
       ? "Or Flash can install one on this computer: Home Assistant's own container, in Docker, with its files in ~/.flash/homeassistant. The first download is about 1.5 GB."
-      : "To have Flash install one on this computer, install Docker first (Settings, Programs), then come back here."}</p>
+      : first ? "Or Flash can install one on this computer. It runs in Docker, so install that first, then Flash goes on to Home Assistant."
+      : can ? "To have Flash install one on this computer, install Docker first, then come back here."
+      : "Only the owner of this Flash can install one on its computer."}</p>
+    <div class="home-docker"${first ? "" : " hidden"}></div>
     <label class="field"><span>Address</span><input name="url" class="mono" placeholder="http://homeassistant.local:8123"></label>
-    <div class="dialog-buttons"><button type="button" class="btn" data-cancel>Cancel</button>${r.docker ? '<button type="button" class="btn" data-install>Install it here</button>' : ""}<button type="submit" class="btn primary">Use this address</button></div>`,
+    <div class="dialog-buttons"><button type="button" class="btn" data-cancel>Cancel</button>${here ? '<button type="button" class="btn" data-install>Install it here</button>' : ""}<button type="submit" class="btn primary">Use this address</button></div>`,
     async (data) => {
       if (!String(data.url || "").trim()) throw new Error("Give its address, or install one here.");
       const found = await command("home-setup", "probe", null, { url: data.url });
@@ -22393,6 +22410,11 @@ async function setUpHome(box) {
       return false;
     });
   form.querySelector("[data-cancel]").onclick = closeForm;
+  if (first) {
+    form.querySelector(".home-docker").appendChild(toolWidget(r.docker_tool, () => {
+      if (form.isConnected && !$("#form").hidden && installRun.ok) setUpHome(box);
+    }));
+  }
   const install = form.querySelector("[data-install]");
   if (install) install.onclick = async () => {
     install.disabled = true;
@@ -22442,6 +22464,7 @@ function homeAccount(box, found) {
     toast(`Home Assistant connected: ${said.devices} device${said.devices === 1 ? "" : "s"} to control`);
     closeForm();
     drawSmartHome(box);
+    if (box.homeDone) box.homeDone();
   };
   if (found.new) {
     const form = openForm(`<h2>Make your Home Assistant account</h2><p class="sub">Home Assistant at <span class="mono">${esc(found.url)}</span> is new. This makes its owner account, the one you sign in to it with. Home Assistant keeps the password, and Flash keeps only a token it makes for itself.</p>
@@ -23385,7 +23408,7 @@ function installHeard(event) {
     if (installRun.lines.length > 400) installRun.lines.shift();
   }
   if (event.state === "done") {
-    Object.assign(installRun, { running: false, ok: event.ok });
+    Object.assign(installRun, { running: false, ok: event.ok, said: event.said || "" });
     toast(event.said ? event.said : event.ok ? `Installed ${event.packages.join(", ")}` : `${event.packages.join(", ")} did not install. The logs say why.`);
   }
   for (const item of [...installers]) {
@@ -23407,44 +23430,108 @@ function askInstall(packages, why, then) {
   form.querySelector(".install-host").appendChild(installWidget(packages, why, () => { closeForm(); if (then) then(); }));
 }
 
-// A program Flash works with, from Settings: what is here, and Install
-// or Upgrade, run in the same one-at-a-time install as a package's.
+// Home Assistant beside those programs: connected or not, and the same
+// Set up for me as in Connectors, which finds one or installs it here.
+function homeWidget(home, refresh) {
+  const box = el("div", "installer tool-installer", `<div class="inst-row"><span class="inst-what"></span><span class="inst-acts"></span></div>`);
+  box.querySelector(".inst-what").textContent = home.connected ? (home.error ? "Home Assistant isn't answering." : "Home Assistant is connected.") : "Home Assistant isn't set up. It connects your lights and other devices.";
+  if (!home.connected) {
+    const go = box.querySelector(".inst-acts").appendChild(el("button", "btn small primary", "Set up"));
+    go.type = "button";
+    // Not this row: Connectors draws its own section in what it is given.
+    go.onclick = () => setUpHome(el("div"), refresh);
+  }
+  return box;
+}
+
+// A program Flash works with, from Settings: what is here, and Install,
+// Upgrade or Remove, run in the same one-at-a-time install as a
+// package's.
 function toolWidget(tool, refresh) {
-  const box = el("div", "installer tool-installer", `<div class="inst-row"><span class="inst-what"></span><span class="inst-acts"><button type="button" class="btn small primary inst-go"></button><button type="button" class="btn small inst-logs" aria-expanded="false">Logs</button></span></div><pre class="inst-log" hidden></pre>`);
+  const box = el("div", "installer tool-installer", `<div class="inst-row"><span class="inst-what"></span><span class="inst-acts"><button type="button" class="btn small primary inst-go"></button><button type="button" class="btn small danger inst-remove" hidden>Remove</button><button type="button" class="btn small inst-logs" aria-expanded="false">Logs</button></span></div><pre class="inst-log" hidden></pre>`);
   const what = box.querySelector(".inst-what");
   const go = box.querySelector(".inst-go");
+  const remove = box.querySelector(".inst-remove");
   const logs = box.querySelector(".inst-logs");
   const log = box.querySelector(".inst-log");
   const action = tool.installed ? "upgrade" : "install";
   const packages = [tool.name];
+  const can = (tool.can || []).includes(action);
   const mine = () => installRun.packages.join() === packages.join();
+  const site = { docker: "docker.com", llamacpp: "github.com/ggml-org/llama.cpp" }[tool.tool] || "ollama.com";
   const show = () => {
     const here = mine();
+    const doing = here && installRun.action || action;
     box.classList.toggle("running", here && installRun.running);
-    const can = (tool.can || []).includes(action);
-    if (here && installRun.running) { what.textContent = `${action === "install" ? "Installing" : "Upgrading"} ${tool.name}…`; go.disabled = true; }
-    else if (here && installRun.ok === false) { what.textContent = `${tool.name} did not ${action}. ${tool.installed ? `The one you have${tool.version ? `, ${tool.version},` : ""} is still installed. ` : ""}The logs say why.`; go.disabled = !can; }
+    if (here && installRun.running) what.textContent = `${{ install: "Installing", upgrade: "Upgrading", remove: "Removing" }[doing]} ${tool.name}…`;
+    else if (here && installRun.ok === false && installRun.said) what.textContent = `${installRun.said} The logs say more.`;
+    else if (here && installRun.ok === false) what.textContent = `${tool.name} did not ${doing}. ${tool.installed ? `The one you have${tool.version ? `, ${tool.version},` : ""} is still installed. ` : ""}The logs say why.`;
     else {
       what.textContent = tool.installed ? `${tool.name}${tool.version ? ` ${tool.version}` : ""} is installed.` : `${tool.name} isn't installed.`;
-      if (!can) what.textContent += ` Flash can't ${action} it here: get it from ${tool.tool === "docker" ? "docker.com" : "ollama.com"}.`;
-      go.disabled = !can || installRun.running;
+      if (!can && tool.can && (tool.can.length || !tool.installed)) what.textContent += tool.installed ? " Upgrade it the way it was installed." : ` Get it from ${site}.`;
     }
+    go.hidden = !can;
+    go.disabled = installRun.running;
     go.textContent = action === "install" ? "Install" : "Upgrade";
+    remove.hidden = !(tool.can || []).includes("remove");
+    remove.disabled = installRun.running;
     log.textContent = here ? installRun.lines.join("\n") : "";
     if (!log.textContent) log.textContent = "Nothing yet: the output shows here as it runs.";
     log.scrollTop = log.scrollHeight;
   };
   const openLogs = (open) => { log.hidden = !open; logs.setAttribute("aria-expanded", open); if (open) log.scrollTop = log.scrollHeight; };
   logs.onclick = () => openLogs(log.hidden);
+  const run = async (doing, more = {}) => {
+    installRun = { ...(await command("install-tool", `${tool.tool} ${doing}`, null, more)) };
+    show();
+  };
   go.onclick = async () => {
     go.disabled = true;
-    try { installRun = { ...(await command("install-tool", `${tool.tool} ${action}`, null)) }; }
+    try { await run(action); }
+    catch (error) { showFailure(error); show(); }
+  };
+  remove.onclick = async () => {
+    remove.disabled = true;
+    try { removeTool(await command("tool-removal", tool.tool), (data) => run("remove", { sure: true, data })); }
     catch (error) { showFailure(error); }
     show();
   };
   installers.add({ box, packages, onDone: refresh, log, show, openLogs, always: true });
   show();
   return box;
+}
+
+// Asked before a program is removed: where it is, what goes with it, and
+// whether what it keeps (models, containers) goes too, which it doesn't
+// unless its box is ticked.
+function removeTool(plan, run) {
+  const { name, data, must } = plan;
+  const form = openForm(`<h2></h2><p class="sub"></p><ul class="remove-also" hidden></ul>
+    <label class="field check remove-data" hidden><input type="checkbox" name="data"><span></span></label>
+    <div class="dialog-buttons"><button type="button" class="btn" data-cancel>${plan.can ? "Cancel" : "Close"}</button>${plan.can ? '<button type="submit" class="btn danger solid" data-remove>Remove</button>' : ""}</div>`,
+    async () => { await run(!!data && tick.checked); });
+  const tick = form.querySelector('[name="data"]'), button = form.querySelector("[data-remove]");
+  form.querySelector("[data-cancel]").onclick = closeForm;
+  form.querySelector("h2").textContent = plan.can ? `Remove ${name}?` : `${name} stays`;
+  form.querySelector(".sub").textContent = plan.can ? `It's at ${plan.path}, from ${plan.from}.` : plan.why;
+  if (!plan.can) return form;
+  const also = form.querySelector(".remove-also");
+  for (const line of plan.also || []) also.appendChild(el("li")).textContent = line;
+  also.hidden = !also.childElementCount;
+  if (data) {
+    const box = form.querySelector(".remove-data"), size = plan.size ? ` (${plan.size})` : "";
+    box.hidden = false;
+    box.querySelector("span").textContent = must
+      ? `Delete its ${data} too. On Windows, Docker's own uninstaller always does, and they can't be brought back.`
+      : `Delete its ${data} too${size}. They can't be brought back. Left unticked, they stay here.`;
+    if (must) {
+      button.disabled = true;
+      tick.onchange = () => { button.disabled = !tick.checked; };
+    }
+  }
+  // Enter never removes anything by itself.
+  form.querySelector("[data-cancel]").focus({ preventScroll: true });
+  return form;
 }
 
 // Teaching the wake word in the owner's voice: four sayings, each found by how loud the room gets and goes quiet

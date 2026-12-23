@@ -8,7 +8,8 @@ does all of it, as a guided step the user starts:
    on this network answers to (homeassistant.local) and this computer.
 2. If none answers and the user chooses it, install one here: Home
    Assistant's own container, run by Docker, with its files kept in
-   ~/.flash/homeassistant. Nothing is installed unless the user asks.
+   ~/.flash/homeassistant. Without Docker, that is offered first
+   (toolinstall.py). Nothing is installed unless the user asks.
 3. Make its owner account, for a new one (the user's name, username and
    password, which Home Assistant keeps; Flash never does), or sign in
    to one already set up, a two-step code included.
@@ -26,6 +27,7 @@ from __future__ import annotations
 import json
 import os
 import platform
+import shlex
 import shutil
 import socket
 import subprocess  # nosec B404
@@ -209,17 +211,22 @@ def install_steps(system: Optional[str] = None,
     if not found:
         raise SetupError(
             "Home Assistant runs here in Docker, and Docker isn't "
-            "installed. Install Docker first (Settings, Programs), then "
-            "try again.")
+            "installed. Install Docker first (Settings, General, Tools on "
+            "this computer), then try again.")
     try:
         said = run([found, "info", "--format", "{{.ServerVersion}}"],
                    capture_output=True, text=True, timeout=30,
                    stdin=subprocess.DEVNULL)
     except (OSError, subprocess.SubprocessError) as exc:
         raise SetupError(f"Docker would not answer: {exc}") from None
+    system = system or platform.system()
     if said.returncode != 0:
         why = (said.stderr or said.stdout or "").strip()
         if "permission denied" in why.lower():
+            if system == "Linux":
+                # A Docker just installed answers only to root and its
+                # group: started as root, the container is the same one.
+                return [_started_as_root(found)]
             raise SetupError(
                 "Docker is installed, but this account may not use it. "
                 "Add yourself to the docker group (sudo usermod -aG docker "
@@ -237,7 +244,12 @@ def install_steps(system: Optional[str] = None,
         exists = False
     if exists:
         return [[found, "start", CONTAINER]]
-    system = system or platform.system()
+    return [[found, "pull", IMAGE], _container(found, system)]
+
+
+def _container(found: str, system: str) -> list[str]:
+    """The command that makes Home Assistant's container."""
+
     folder = config_dir()
     folder.mkdir(parents=True, exist_ok=True)
     command = [found, "run", "-d", "--name", CONTAINER,
@@ -248,7 +260,22 @@ def install_steps(system: Optional[str] = None,
         command += ["--network=host"]
     else:
         command += ["-p", f"{PORT}:{PORT}"]
-    return [[found, "pull", IMAGE], command + [IMAGE]]
+    return command + [IMAGE]
+
+
+def _started_as_root(found: str) -> list[str]:
+    """The same steps in one command run as root, so the password is
+    asked for once."""
+
+    from . import toolinstall
+
+    docker_ = shlex.quote(found)
+    return toolinstall.as_root(
+        f"if {docker_} ps -a --format '{{{{.Names}}}}' | "
+        f"grep -qx {CONTAINER}; then {docker_} start {CONTAINER}; else "
+        f"{docker_} pull {IMAGE} && "
+        f"{shlex.join(_container(found, 'Linux'))}; fi",
+        "flash setup home-assistant")
 
 
 def install(say: Callable[[str], None] = print,
@@ -261,8 +288,10 @@ def install(say: Callable[[str], None] = print,
              "start": "Starting Home Assistant again"}.get(
                  step[1], "Starting Home Assistant"))
         try:
+            # In a terminal, so what needs a password asks for it there.
             done = run(step, capture_output=True, text=True,
-                       stdin=subprocess.DEVNULL, timeout=UP_SECONDS)
+                       stdin=subprocess.DEVNULL, timeout=UP_SECONDS,
+                       env={**os.environ, "FLASH_TERMINAL": "1"})
         except (OSError, subprocess.SubprocessError) as exc:
             raise SetupError(f"Docker could not do it: {exc}") from None
         for line in (done.stdout or "").splitlines()[-3:]:
@@ -480,6 +509,27 @@ def finish(url: str, access: str, opener: Optional[Callable] = None) -> dict:
 # --- The whole of it, in a terminal ---------------------------------------
 
 
+def _docker_first(ask: Callable[[str], str],
+                  say: Callable[[str], None]) -> Optional[bool]:
+    """Docker installed for Home Assistant, when the user says so: True
+    to go on and install Home Assistant, False when they would rather
+    not, None when Docker isn't ready yet (said)."""
+
+    from . import toolinstall
+
+    if ask("Install Docker, then Home Assistant? [y/N] "
+           ).strip().lower() not in ("y", "yes"):
+        return False
+    if not toolinstall.in_terminal("docker", False, False,
+                                   lambda _question: True, say):
+        return None
+    if platform.system() != "Linux":
+        say("Open Docker and accept its terms, if it asks. Once it's "
+            "running, run flash setup home-assistant again.")
+        return None
+    return True
+
+
 def guided(ask: Callable[[str], str], secret: Callable[[str], str],
            say: Callable[[str], None], here: Optional[bool] = None,
            account: bool = True, url: str = "") -> bool:
@@ -494,11 +544,12 @@ def guided(ask: Callable[[str], str], secret: Callable[[str], str],
         if not found:
             if here is None:
                 if not docker():
-                    say("No Home Assistant answers here. To have Flash "
-                        "install one on this computer, install Docker "
-                        "first, then run this again. Or give the address "
-                        "of yours.")
-                    here = False
+                    say("No Home Assistant answers here. Flash can run one "
+                        "on this computer, in Docker, which isn't here "
+                        "yet. Or give the address of yours.")
+                    here = _docker_first(ask, say)
+                    if here is None:
+                        return False
                 else:
                     here = ask("No Home Assistant answers here. Install one "
                                "on this computer, in Docker? [y/N] "

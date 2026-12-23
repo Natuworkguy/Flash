@@ -582,6 +582,28 @@ def _computer_kinds(panel: Panel) -> list[Setting]:
     return rows
 
 
+def _tool_removals(name: str, title: str, tool: dict) -> list[Setting]:
+    """Taking a tool away: with what it keeps left here, where it can be,
+    and with that deleted too. Each asks first."""
+
+    data = str(tool.get("data") or "data")
+    rows = []
+    if tool.get("keeps", True):
+        rows.append(Setting(
+            f"general.tools.{name}.remove", f"Remove {title}",
+            f"Its {data} stay.", kind="action",
+            write=lambda p, _v: p.run("install-tool", f"{name} remove",
+                                      sure=True),
+            confirm=f"Remove {title} from this computer? Its {data} stay."))
+    rows.append(Setting(
+        f"general.tools.{name}.remove-all", f"Remove {title} and its {data}",
+        kind="action",
+        write=lambda p, _v: p.run("install-tool", f"{name} remove",
+                                  sure=True, data=True),
+        confirm=f"Remove {title} and delete its {data}, for good?"))
+    return rows
+
+
 def _tools(panel: Panel) -> list[Setting]:
     rows = []
     for tool in panel.read("tools").get("tools") or []:
@@ -591,6 +613,9 @@ def _tools(panel: Panel) -> list[Setting]:
                  if tool.get("installed") else f"{title} isn't installed.")
         rows.append(_note(f"general.tools.{name}", title, state))
         for action in tool.get("can") or []:
+            if action == "remove":
+                rows += _tool_removals(name, title, tool)
+                continue
             if action == "install" and tool.get("installed"):
                 continue
             if action == "upgrade" and not tool.get("installed"):
@@ -1791,6 +1816,14 @@ CONNECTORS = Page("connectors", "Connectors", [
         Setting("connectors.smarthome", "Home Assistant", kind="info",
                 read=lambda p: p.read("smarthome").get("url") or
                 "Not connected."),
+        Setting("connectors.smarthome-install", "Install one here",
+                "Home Assistant on this computer, in Docker, which has to "
+                "be here first (General, Tools on this computer). Then "
+                "make its account below.", kind="action",
+                write=lambda p, _v: p.run("home-setup", "install"),
+                shown=lambda p: not p.read("smarthome").get("connected"),
+                confirm="Install Home Assistant on this computer? The first "
+                        "download is about 1.5 GB."),
         Setting("connectors.smarthome-signin", "Sign in", "With your "
                 "Home Assistant account: Flash makes a token for itself "
                 "and keeps no password. Leave the address empty to use "

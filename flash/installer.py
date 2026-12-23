@@ -22,8 +22,9 @@ import sys
 import threading
 import time
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional, Union
 
 # What can be installed, each with what has to run after it.
 PACKAGES: dict[str, list[list[str]]] = {
@@ -117,6 +118,32 @@ class InstallError(ValueError):
     """An install that cannot start, and why."""
 
 
+@dataclass(frozen=True)
+class Job:
+    """A step Flash does itself rather than a command it runs. SAID is
+    its line in the log; DO does it, given what says a line there and
+    what runs a command into it (its exit code), and raises InstallError
+    with why when it cannot."""
+
+    said: str
+    do: Callable[[Callable[[str], None], Callable[[list], int]], Any]
+
+
+class Command(list):
+    """A command, and what the log shows it as: SHOWN, in place of a long
+    one's own words."""
+
+    def __init__(self, words: list[str], shown: str) -> None:
+        super().__init__(words)
+        self.shown = shown
+
+
+Step = Union[list[str], Job]
+# The log's last line when it worked, and when not; or what says, given
+# whether every step worked, whether it did and that line.
+Said = Union[tuple[str, str], Callable[[bool], tuple[bool, str]]]
+
+
 def _pipx() -> Optional[str]:
     """pipx, when this Flash is one pipx installed."""
 
@@ -152,6 +179,7 @@ class Installer:
         self._run = run or subprocess.Popen
         self._lock = threading.Lock()
         self.packages: list[str] = []
+        self.action = "install"
         self.lines: list[str] = []
         self.running = False
         self.ok: Optional[bool] = None
@@ -159,7 +187,8 @@ class Installer:
 
     def snapshot(self) -> dict:
         return {
-            "packages": self.packages, "running": self.running,
+            "packages": self.packages, "action": self.action,
+            "running": self.running,
             "ok": self.ok, "lines": list(self.lines),
             "started": self.started,
         }
@@ -180,30 +209,39 @@ class Installer:
             raise InstallError("Say which package to install.")
         return self.run_steps(wanted, commands(wanted))
 
-    def run_steps(self, names: list[str], steps: list[list[str]],
+    def run_steps(self, names: list[str], steps: list[Step],
                   env: Optional[dict] = None,
-                  said: tuple[str, str] = DONE_LINES,
+                  said: Said = DONE_LINES, wait: bool = False,
+                  action: str = "install",
                   ) -> dict:
-        """Run STEPS, fixed commands, one after another, as the install of
-        NAMES: what the page shows it as. ENV is added to the
-        environment they run in; SAID is the log's last line when they
-        worked, and when not."""
+        """Run STEPS, fixed commands and Flash's own jobs, one after
+        another, as the install of NAMES: what the page shows it as. ENV
+        is added to the environment they run in; SAID is the log's last
+        line when they worked, and when not. WAIT stays until they are
+        done, for a terminal. ACTION is what the page says it is doing:
+        install, upgrade or remove."""
 
         with self._lock:
             if self.running:
                 raise InstallError(
-                    f"{', '.join(self.packages)} is installing already."
+                    f"{', '.join(self.packages)} is being worked on "
+                    "already. Wait for it to finish."
                 )
             self.running = True
             self.ok = None
             self.packages = list(names)
+            self.action = action
             self.lines = []
             self.started = time.time()
             # As it starts: a quick one may be over before this returns.
             begun = self.snapshot()
-        threading.Thread(target=self._go,
-                         args=(list(names), steps, env, said),
-                         daemon=True).start()
+        going = threading.Thread(target=self._go,
+                                 args=(list(names), steps, env, said),
+                                 daemon=True)
+        going.start()
+        if wait:
+            going.join()
+            return self.snapshot()
         return begun
 
     def _say(self, line: str) -> None:
@@ -212,43 +250,66 @@ class Installer:
         del self.lines[:-KEPT_LINES]
         self._told({"line": line})
 
-    def _go(self, packages: list[str], steps: list[list[str]],
-            env: Optional[dict] = None,
-            said: tuple[str, str] = DONE_LINES,
+    def _command(self, command: list[str], env: Optional[dict]) -> int:
+        """Run COMMAND into the log: its exit code, -1 when it could not
+        start."""
+
+        try:
+            # Fixed commands: PACKAGES' or a tool's recipe.
+            running = self._run(  # nosec B603
+                command, stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                text=True, errors="replace", bufsize=1,
+                **({"env": {**os.environ, **env}} if env else {}),
+            )
+        except OSError as exc:
+            self._say(f"Could not run it: {exc}")
+            return -1
+        for line in running.stdout:
+            self._say(line)
+        return running.wait()
+
+    def _go(self, packages: list[str], steps: list[Step],
+            env: Optional[dict] = None, said: Said = DONE_LINES,
             ) -> None:
         ok = True
         try:
-            for command in steps:
-                self._say("$ " + " ".join(command))
-                try:
-                    # Fixed commands: PACKAGES' or a tool's recipe.
-                    running = self._run(  # nosec B603
-                        command, stdout=subprocess.PIPE,
-                        stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
-                        text=True, errors="replace", bufsize=1,
-                        **({"env": {**os.environ, **env}} if env else {}),
-                    )
-                except OSError as exc:
-                    self._say(f"Could not run it: {exc}")
-                    ok = False
-                    break
-                for line in running.stdout:
-                    self._say(line)
-                code = running.wait()
+            for step in steps:
+                if isinstance(step, Job):
+                    self._say(step.said)
+                    try:
+                        step.do(self._say,
+                                lambda command: self._command(command, env))
+                    except InstallError as exc:
+                        self._say(str(exc))
+                        ok = False
+                        break
+                    continue
+                self._say("$ " + (step.shown if isinstance(step, Command)
+                                  else " ".join(step)))
+                code = self._command(step, env)
                 if code != 0:
-                    self._say(f"It stopped with exit code {code}.")
+                    if code != -1:
+                        self._say(f"It stopped with exit code {code}.")
                     ok = False
                     break
         except Exception as exc:  # noqa: BLE001
-            self._say(f"The install failed: {exc}")
+            self._say(f"It failed: {exc}")
             ok = False
         # What was just installed is importable from now on.
         importlib.invalidate_caches()
-        self._say(said[0] if ok else said[1])
+        if callable(said):
+            try:
+                ok, last = said(ok)
+            except Exception as exc:  # noqa: BLE001 -- said, never raised
+                ok, last = False, f"Flash couldn't check how it went: {exc}"
+        else:
+            last = said[0] if ok else said[1]
+        self._say(last)
         with self._lock:
             self.running = False
             self.ok = ok
         done = {"state": "done", "ok": ok, "packages": packages}
         if said != DONE_LINES:
-            done["said"] = said[0] if ok else said[1]
+            done["said"] = last
         self._told(done)

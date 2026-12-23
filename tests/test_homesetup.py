@@ -222,6 +222,35 @@ def test_docker_not_running_is_said_plainly(monkeypatch):
         homesetup.install_steps(run=run)
 
 
+def test_a_docker_only_root_may_use_still_runs_it(monkeypatch, tmp_path):
+    monkeypatch.setattr(homesetup, "docker", lambda which=None: "docker")
+    monkeypatch.setattr(homesetup, "config_dir", lambda: tmp_path / "ha")
+
+    def run(command, **_kw):
+        return SimpleNamespace(returncode=1, stdout="",
+                               stderr="permission denied on docker.sock")
+
+    [step] = homesetup.install_steps("Linux", run=run)
+    assert f"docker pull {homesetup.IMAGE}" in step[4]
+    assert "'{{.Names}}'" in step[4] and "docker start" in step[4]
+    with pytest.raises(homesetup.SetupError, match="may not use it"):
+        homesetup.install_steps("Darwin", run=run)
+
+
+def test_the_guide_offers_docker_first(monkeypatch):
+    from flash import toolinstall
+
+    monkeypatch.setattr(homesetup, "docker", lambda which=None: None)
+    put = []
+    monkeypatch.setattr(toolinstall, "in_terminal",
+                        lambda *a: put.append(a[0]) or True)
+    ok, _ = guide(monkeypatch, ["", ""], [])
+    assert not ok and not put
+    monkeypatch.setattr(homesetup.platform, "system", lambda: "Darwin")
+    ok, said = guide(monkeypatch, ["y"], [])
+    assert not ok and put == ["docker"] and "accept its terms" in said[-1]
+
+
 def test_its_container_is_made_once_with_its_files_kept(
         monkeypatch, tmp_path):
     monkeypatch.setattr(homesetup, "docker", lambda which=None: "docker")

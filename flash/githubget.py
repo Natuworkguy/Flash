@@ -13,6 +13,8 @@ the same repository, the same branch, checked the same way after.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import os
 import re
 import shutil
@@ -27,6 +29,9 @@ API = "https://api.github.com/repos"
 # Hosts an archive may come from: GitHub's API answers with a redirect to
 # its download host.
 HOSTS = {"api.github.com", "codeload.github.com", "github.com"}
+# Where GitHub keeps the files of a release, which github.com sends to.
+FILE_HOSTS = HOSTS | {"release-assets.githubusercontent.com",
+                      "objects.githubusercontent.com"}
 REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 REF_RE = re.compile(r"^[A-Za-z0-9._/-]+$")
 # Larger than any repository Flash fetches; a stop for a runaway answer.
@@ -61,15 +66,23 @@ def lookup_works(host: str = "github.com") -> bool:
 class _GitHubOnly(urllib.request.HTTPRedirectHandler):
     """Redirects followed only to GitHub's own https hosts."""
 
+    hosts = HOSTS
+
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         target = urllib.request.urlparse(newurl)
-        if target.scheme != "https" or target.hostname not in HOSTS:
+        if target.scheme != "https" or target.hostname not in self.hosts:
             raise urllib.error.HTTPError(
                 newurl, code, "redirected away from GitHub", headers, fp)
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
-def _open(url: str, accept: str):
+class _GitHubFiles(_GitHubOnly):
+    """The same, and the hosts a release's files come from."""
+
+    hosts = FILE_HOSTS
+
+
+def _open(url: str, accept: str, files: bool = False):
     request = urllib.request.Request(  # nosec B310 -- https to GitHub only
         url, headers={"Accept": accept, "User-Agent": USER_AGENT})
     from . import netenv
@@ -77,7 +90,7 @@ def _open(url: str, accept: str):
     # The proxies a terminal would use (Flash's own, the login shell's,
     # else the Mac's), since Flash.app has none of the shell's.
     found = netenv.proxies()
-    handlers = [_GitHubOnly()]
+    handlers: list = [_GitHubFiles() if files else _GitHubOnly()]
     if found:
         handlers.append(urllib.request.ProxyHandler(found))
     opener = urllib.request.build_opener(*handlers)
@@ -203,3 +216,70 @@ def download(repo: str, ref: str, dest: Path) -> None:
     finally:
         Path(held).unlink(missing_ok=True)
 
+
+def release_file(repo: str, name: str) -> dict:
+    """The newest release of REPO with a file whose whole name matches
+    the pattern NAME: {"tag", "name", "url", "size", "sha256"} ("" when
+    GitHub gives no checksum)."""
+
+    _check(repo, "")
+    try:
+        with _open(f"{API}/{repo}/releases?per_page=10",
+                   "application/vnd.github+json") as answer:
+            releases = json.loads(answer.read(MAX_BYTES))
+    except (OSError, ValueError) as exc:
+        raise DownloadError(_why(exc)) from None
+    for release in releases if isinstance(releases, list) else []:
+        if release.get("draft"):
+            continue
+        for asset in release.get("assets") or []:
+            if not re.fullmatch(name, str(asset.get("name") or "")):
+                continue
+            kind, _, digest = str(asset.get("digest") or "").partition(":")
+            return {"tag": str(release.get("tag_name") or ""),
+                    "name": str(asset["name"]),
+                    "url": str(asset.get("browser_download_url") or ""),
+                    "size": int(asset.get("size") or 0),
+                    "sha256": digest if kind == "sha256" else ""}
+    raise DownloadError("its newest releases have nothing for this computer")
+
+
+def fetch_file(found: dict, dest: Path) -> None:
+    """Download FOUND (from release_file) to DEST, checked against its
+    size and checksum."""
+
+    if not str(found["url"]).startswith("https://github.com/"):
+        raise DownloadError("GitHub gave an address that isn't its own")
+    summed, got = hashlib.sha256(), 0
+    try:
+        with _open(found["url"], "application/octet-stream",
+                   files=True) as answer, open(dest, "wb") as out:
+            while True:
+                chunk = answer.read(1024 * 1024)
+                if not chunk:
+                    break
+                got += len(chunk)
+                if got > MAX_BYTES:
+                    raise DownloadError("the file was larger than expected")
+                summed.update(chunk)
+                out.write(chunk)
+    except (OSError, ValueError) as exc:
+        raise DownloadError(_why(exc)) from None
+    if found["size"] and got != found["size"]:
+        raise DownloadError("the download stopped part way")
+    if found["sha256"] and summed.hexdigest() != found["sha256"]:
+        raise DownloadError("the download didn't match its checksum")
+
+
+def unpack(archive_path: Path, dest: Path) -> None:
+    """Unpack a .tar.gz at ARCHIVE_PATH into DEST, its top folder taken
+    off, every file in it checked to land inside."""
+
+    try:
+        with tarfile.open(archive_path, "r:gz") as archive:
+            kwargs = ({"filter": "data"}
+                      if hasattr(tarfile, "data_filter") else {})
+            archive.extractall(  # nosec B202 -- _members checks each
+                dest, members=list(_members(archive, dest)), **kwargs)
+    except (tarfile.TarError, OSError, EOFError) as exc:
+        raise DownloadError(f"it could not be unpacked: {exc}") from None

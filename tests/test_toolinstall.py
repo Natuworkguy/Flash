@@ -1,5 +1,5 @@
 # pylint: disable=C0114,C0116
-"""Installing and upgrading Ollama and Docker from Settings."""
+"""Installing, upgrading and removing Ollama, llama.cpp and Docker."""
 
 import time
 
@@ -22,8 +22,8 @@ def _brew_has(*installed):
 
 def test_ollama_on_a_mac_with_homebrew():
     assert toolinstall.steps("ollama", "install", "Darwin",
-                             _which("brew"), has=_brew_has()) == [
-        ["/usr/bin/brew", "install", "ollama"]]
+                             _which("brew"), has=_brew_has())[0] == [
+        "/usr/bin/brew", "install", "ollama"]
     assert toolinstall.steps("ollama", "upgrade", "Darwin",
                              _which("brew"),
                              has=_brew_has("formula:ollama")) == [
@@ -118,13 +118,16 @@ def test_docker_on_a_mac_follows_the_chip():
 
 def test_linux_and_windows():
     assert "ollama.com/install.sh" in toolinstall.steps(
-        "ollama", "install", "Linux", _which("curl"))[0][2]
-    upgrade = toolinstall.steps("docker", "upgrade", "Linux",
-                                _which("curl", "apt-get"))
-    assert upgrade[-1][:4] == ["sudo", "-n", "apt-get", "install"]
-    assert "--only-upgrade" in upgrade[-1]
-    assert "sudo -n sh" in toolinstall.steps(
-        "docker", "install", "Linux", _which("curl"))[0][2]
+        "ollama", "install", "Linux", _which("curl"))[0][4]
+    [upgrade] = toolinstall.steps("docker", "upgrade", "Linux",
+                                  _which("curl", "apt-get"))
+    assert "apt-get install --only-upgrade" in upgrade[4]
+    [install] = toolinstall.steps("docker", "install", "Linux",
+                                  _which("curl"))
+    # As root, without ever waiting at a password prompt nobody sees, and
+    # with what to run in a terminal when it can't be asked for.
+    assert "get.docker.com" in install[4] and "sudo -n" in install[2]
+    assert install[5] == "flash setup docker"
     assert toolinstall.steps("docker", "upgrade", "Windows",
                              _which("winget"))[0][:5] == [
         "winget", "upgrade", "-e", "--id", "Docker.DockerDesktop"]
@@ -138,7 +141,7 @@ def test_what_cannot_be_done_here_says_so():
     with pytest.raises(installer.InstallError):
         toolinstall.steps("rm", "install", "Linux", _which("curl"))
     with pytest.raises(installer.InstallError):
-        toolinstall.steps("ollama", "remove", "Linux", _which("curl"))
+        toolinstall.steps("ollama", "melt", "Linux", _which("curl"))
 
 
 def test_an_ollama_that_is_here_only_upgrades():
@@ -226,3 +229,346 @@ def test_a_docker_image_is_one_name():
             sandbox.set_image(bad)
     with pytest.raises(sandbox.SandboxError):
         sandbox.set_backend("vm")
+
+
+# --- Removing ------------------------------------------------------------
+
+
+def _says(answers):
+    """subprocess.run for the questions find_copy asks: ANSWERS maps a
+    command's start to what it prints; anything else fails."""
+
+    from types import SimpleNamespace
+
+    def run(command, **_kw):
+        line = " ".join(command)
+        for start, said in answers.items():
+            if line.startswith(start):
+                return SimpleNamespace(returncode=0, stdout=said, stderr="")
+        return SimpleNamespace(returncode=1, stdout="", stderr="no")
+
+    return run
+
+
+@pytest.fixture(name="home")
+def _home(monkeypatch, tmp_path):
+    """A home of its own, with models Ollama and llama.cpp downloaded,
+    and one the person put there."""
+
+    home = tmp_path / "home"
+    models = home / ".ollama" / "models"
+    for part in ("blobs", "manifests"):
+        (models / part).mkdir(parents=True)
+        (models / part / "x").write_text("12345")
+    (models / "notes.txt").write_text("mine")
+    cache = home / ".cache" / "llama.cpp"
+    cache.mkdir(parents=True)
+    (cache / "a.gguf").write_text("model")
+    (cache / "a.gguf.json").write_text("{}")
+    (cache / "mine.txt").write_text("mine")
+    monkeypatch.setattr(toolinstall.Path, "home", lambda: home)
+    monkeypatch.setattr(toolinstall.paths, "FLASH_DIR", home / ".flash")
+    for name in ("OLLAMA_MODELS", "LLAMA_CACHE", "XDG_CACHE_HOME"):
+        monkeypatch.delenv(name, raising=False)
+    return home
+
+
+def _paths(monkeypatch, **where):
+    """The programs that are here, and where."""
+
+    monkeypatch.setattr(toolinstall, "_command",
+                        lambda tool, which: where.get(tool))
+
+
+def test_a_copy_goes_the_way_it_came(monkeypatch, home):
+    _paths(monkeypatch, ollama="/opt/homebrew/bin/ollama",
+           docker="/Applications/Docker.app/Contents/Resources/bin/docker",
+           llamacpp="/opt/homebrew/bin/llama-server")
+    brew = _brew_has("formula:ollama", "formula:llama.cpp")
+
+    def mac(tool, data=False):
+        return toolinstall.remove_steps(tool, data, "Darwin", _which("brew"),
+                                        brew, _says({}))
+
+    stop, gone = mac("ollama")
+    assert "services stop ollama" in stop[2]
+    assert gone == ["/usr/bin/brew", "uninstall", "ollama"]
+    assert mac("llamacpp")[-1] == ["/usr/bin/brew", "uninstall", "llama.cpp"]
+    # Docker came from its maker: the app goes to the Trash, not brew.
+    [trash] = mac("docker")
+    assert ".Trash/Docker" in trash[2] and "rm -rf" not in trash[2]
+    # Its data goes only when that was chosen.
+    clear, _ = mac("docker", True)
+    assert clear[2].startswith("/Applications/Docker.app/Contents/MacOS/"
+                               "uninstall")
+    assert home.exists()
+
+
+def test_an_ollama_from_its_installer_on_linux(monkeypatch, home):
+    _paths(monkeypatch, ollama="/usr/local/bin/ollama")
+    [kept] = toolinstall.remove_steps("ollama", False, "Linux", _which(),
+                                      _brew_has(), _says({}))
+    assert "rm -f -- /usr/local/bin/ollama" in kept[4]
+    assert "/usr/local/lib/ollama" in kept[4]
+    assert "blobs" not in kept[4] and "/usr/share/ollama" not in kept[4]
+    assert kept[5] == "flash setup ollama --remove"
+    _, wipe = toolinstall.remove_steps("ollama", True, "Linux", _which(),
+                                       _brew_has(), _says({}))
+    said = []
+    wipe.do(said.append, None)
+    models = home / ".ollama" / "models"
+    # Ollama's own two folders, and nothing else beside them.
+    assert [p.name for p in models.iterdir()] == ["notes.txt"]
+
+
+def test_packages_are_removed_without_taking_others(monkeypatch, home):
+    _paths(monkeypatch, docker="/usr/bin/docker", ollama="/usr/bin/ollama")
+    deb = _says({"dpkg-query -W -f=${db:Status-Status} docker-ce": "installed",
+                 "dpkg-query -W -f=${db:Status-Status} containerd.io":
+                 "installed",
+                 "dpkg-query -W -f=${db:Status-Status} docker.io":
+                 "config-files"})
+    which = _which("dpkg", "docker")
+    [step] = toolinstall.remove_steps("docker", False, "Linux", which,
+                                      _brew_has(), deb)
+    assert "dpkg --remove docker-ce" in step[4]
+    assert "containerd.io" in step[4] and "docker.io" not in step[4]
+    assert "/var/lib/docker" not in step[4]
+    [step] = toolinstall.remove_steps("docker", True, "Linux", which,
+                                      _brew_has(), deb)
+    assert "-- /var/lib/docker" in step[4]
+    # Kubernetes runs on the same containerd, so there it stays.
+    [step] = toolinstall.remove_steps(
+        "docker", True, "Linux", _which("dpkg", "kubelet"), _brew_has(), deb)
+    assert "containerd" not in step[4]
+    [step] = toolinstall.remove_steps(
+        "ollama", False, "Linux", _which("pacman"), _brew_has(),
+        _says({"pacman -Qoq /usr/bin/ollama": "ollama\n"}))
+    assert "pacman -R --noconfirm ollama" in step[4]
+
+
+def test_a_copy_flash_cant_place_is_left_alone(monkeypatch, home):
+    _paths(monkeypatch, ollama="/snap/bin/ollama",
+           llamacpp=str(home / "llama.cpp" / "build" / "llama-server"),
+           docker="/usr/bin/docker")
+    for tool, why in (("ollama", "sudo snap remove ollama"),
+                      ("llamacpp", "leaves it alone"),
+                      ("docker", "leaves it alone")):
+        plan = toolinstall.removal(tool, "Linux", _which(), _brew_has(),
+                                   _says({}))
+        assert not plan["can"] and why in plan["why"]
+        with pytest.raises(installer.InstallError, match=why):
+            toolinstall.remove_steps(tool, True, "Linux", _which(),
+                                     _brew_has(), _says({}))
+
+
+def test_what_goes_is_said_first(monkeypatch, home):
+    _paths(monkeypatch, ollama="/usr/local/bin/ollama",
+           docker="/usr/bin/docker", llamacpp="/usr/bin/llama-server")
+    plan = toolinstall.removal("ollama", "Linux", _which(), _brew_has(),
+                               _says({}))
+    assert plan["can"] and not plan["must"]
+    assert plan["data"] == "downloaded models" and plan["size"] == "14 bytes"
+    windows = toolinstall.removal(
+        "docker", "Windows", _which("winget"), _brew_has(),
+        _says({"winget list": "Docker Desktop", "/usr/bin/docker ps":
+               "homeassistant\ndb\n"}))
+    assert windows["must"]
+    assert any("2 running containers" in line for line in windows["also"])
+
+
+def test_docker_on_windows_needs_a_yes_to_its_data(monkeypatch, home):
+    _paths(monkeypatch, docker=r"C:\docker.exe")
+    ask = (_which("winget"), _brew_has(), _says({"winget list": "Docker"}))
+    with pytest.raises(installer.InstallError, match="always deletes"):
+        toolinstall.remove_steps("docker", False, "Windows", *ask)
+    [step] = toolinstall.remove_steps("docker", True, "Windows", *ask)
+    assert step[:2] == ["winget", "uninstall"]
+    # An option uninstall doesn't take would stop it.
+    assert "--accept-package-agreements" not in step
+
+
+@pytest.mark.parametrize("code", [0, 1])
+def test_windows_keeps_ollamas_models_through_its_uninstaller(
+        monkeypatch, home, code):
+    _paths(monkeypatch)
+    models = home / ".ollama" / "models"
+
+    def go(command):
+        if command[0] == "winget":
+            # What its uninstaller deletes is not there to delete.
+            assert not models.exists()
+        return code if command[0] == "winget" else 0
+
+    said = []
+    args = ([], False, said.append, go, lambda _s: None)
+    if code:
+        with pytest.raises(installer.InstallError):
+            toolinstall._windows_ollama(*args)  # pylint: disable=W0212
+    else:
+        toolinstall._windows_ollama(*args)  # pylint: disable=W0212
+    assert (models / "blobs" / "x").read_text() == "12345"
+    assert not (home / ".ollama-models-kept").exists()
+
+
+def test_nothing_is_removed_without_a_yes(monkeypatch, home):
+    _paths(monkeypatch, ollama="/usr/local/bin/ollama")
+    ran = []
+    here = installer.Installer(lambda _e: None,
+                               run=lambda *a, **k: ran.append(a))
+    with pytest.raises(installer.InstallError, match="needs a yes"):
+        toolinstall.start(here, "ollama", "remove")
+    assert not ran and not here.running
+    said = []
+    assert not toolinstall.in_terminal("ollama", True, True,
+                                       lambda q: said.append(q) or False,
+                                       said.append)
+    assert said[-1] == "Nothing was removed."
+    assert home.exists()
+
+
+def test_a_removal_says_what_is_left(monkeypatch):
+    here = {"ollama": "/usr/local/bin/ollama"}
+    _paths(monkeypatch)
+    ok, said = toolinstall.ending("ollama", kept=True)(True)
+    assert ok and said.endswith("models are still here.")
+    monkeypatch.setattr(toolinstall, "_command",
+                        lambda tool, which: here.get(tool))
+    ok, said = toolinstall.ending("ollama")(True)
+    assert not ok and "another one is still here" in said
+    ok, said = toolinstall.ending("ollama")(False)
+    assert not ok and "was not removed" in said
+
+
+def test_flash_gets_and_removes_its_own_llamacpp(monkeypatch, home):
+    import os
+    import tarfile
+
+    if os.name == "nt":
+        pytest.skip("Windows gets it from winget")
+    made = home / "made" / "llama-b42"
+    made.mkdir(parents=True)
+    (made / "llama-server").write_text("#!/bin/sh\necho version: 42 >&2\n")
+    (made / "llama-server").chmod(0o755)
+    (made / "libllama.so.0").write_text("lib")
+    (made / "libllama.so").symlink_to("libllama.so.0")
+    monkeypatch.setattr(toolinstall.githubget, "release_file",
+                        lambda repo, name: {"tag": "b42", "name": "x",
+                                            "size": 0})
+
+    def fetch(_found, dest):
+        with tarfile.open(dest, "w:gz") as archive:
+            archive.add(made, "llama-b42")
+
+    monkeypatch.setattr(toolinstall.githubget, "fetch_file", fetch)
+    monkeypatch.setattr(toolinstall.llamaserver, "PROGRAM_DIRS",
+                        (str(home / ".flash" / "programs" / "llama.cpp"),))
+    [job] = toolinstall.steps("llamacpp", "install", "Linux", _which(),
+                              "x86_64", _brew_has())
+    job.do(lambda _line: None, None)
+    place = toolinstall.own_llamacpp()
+    assert (place / "libllama.so").read_text() == "lib"
+    assert toolinstall.version("llamacpp", _which()) is None
+    _paths(monkeypatch, llamacpp=str(place / "llama-server"))
+    assert toolinstall.version("llamacpp") == "b42"
+    *_, gone = toolinstall.remove_steps("llamacpp", False, "Linux", _which(),
+                                        _brew_has(), _says({}))
+    gone.do(lambda _line: None, None)
+    assert not place.exists()
+    assert (home / ".cache" / "llama.cpp" / "a.gguf").exists()
+
+
+def test_a_llamacpp_that_wont_run_here_isnt_put_in(monkeypatch, home):
+    import os
+    import tarfile
+
+    if os.name == "nt":
+        pytest.skip("Windows gets it from winget")
+    old = toolinstall.own_llamacpp()
+    old.mkdir(parents=True)
+    (old / "llama-server").write_text("the one that works")
+    bad = home / "llama-server"
+    bad.write_text("#!/bin/sh\necho no libgomp >&2\nexit 127\n")
+    bad.chmod(0o755)
+    monkeypatch.setattr(toolinstall.githubget, "release_file",
+                        lambda repo, name: {"tag": "b43", "name": "x",
+                                            "size": 0})
+
+    def fetch(_found, dest):
+        with tarfile.open(dest, "w:gz") as archive:
+            archive.add(bad, "llama-b43/llama-server")
+
+    monkeypatch.setattr(toolinstall.githubget, "fetch_file", fetch)
+    with pytest.raises(installer.InstallError, match="no libgomp"):
+        toolinstall.fetch_llamacpp("x", lambda _line: None)
+    assert (old / "llama-server").read_text() == "the one that works"
+
+
+def test_only_llamacpps_own_downloads_are_deleted(monkeypatch, home):
+    _paths(monkeypatch, llamacpp="/usr/bin/brew")
+    *_, wipe = toolinstall.remove_steps(
+        "llamacpp", True, "Linux", _which("brew"),
+        _brew_has("formula:llama.cpp"), _says({}))
+    wipe.do(lambda _line: None, None)
+    left = [p.name for p in (home / ".cache" / "llama.cpp").iterdir()]
+    assert left == ["mine.txt"]
+
+
+def test_only_the_owner_changes_whats_on_the_computer(monkeypatch):
+    from types import SimpleNamespace
+
+    from flash import people, web
+
+    monkeypatch.setattr(people, "enabled", lambda: True)
+    monkeypatch.setattr(people, "role_of", lambda who: people.ADMIN)
+    monkeypatch.setattr(toolinstall, "status", lambda: [
+        {"tool": "docker", "can": ["upgrade", "remove"]}])
+    session = SimpleNamespace(installer=None)
+    for asked in ({"name": "install-tool", "arg": "docker remove",
+                   "sure": True},
+                  {"name": "install-tool", "arg": "docker install"},
+                  {"name": "tool-removal", "arg": "docker"},
+                  {"name": "home-setup", "arg": "install"}):
+        with pytest.raises(ValueError, match="Only the owner"):
+            web.command(session, asked)
+    shown = web.command(session, {"name": "tools"})
+    assert shown == {"tools": [{"tool": "docker", "can": []}], "mine": False}
+
+
+def test_settings_asks_before_each_removal():
+    from flash import settings_panel as sp
+
+    class Here:
+        served = True
+        ran: list = []
+
+        def run(self, body):
+            if body["name"] == "tools":
+                return {"tools": [{"tool": "docker", "name": "Docker",
+                                   "installed": True, "keeps": True,
+                                   "data": "containers",
+                                   "can": ["install", "upgrade", "remove"]}]}
+            self.ran.append(body)
+            return {}
+
+    panel = sp.Panel(Here())
+    rows = {r.id: r for r in sp._tools(panel)}  # pylint: disable=W0212
+    keep = rows["general.tools.docker.remove"]
+    wipe = rows["general.tools.docker.remove-all"]
+    assert "stay" in keep.confirm and "for good" in wipe.confirm
+    keep.write(panel, None)
+    wipe.write(panel, None)
+    assert [b.get("data", False) for b in Here.ran] == [False, True]
+    assert all(b["sure"] for b in Here.ran)
+
+
+def test_flash_setup_takes_programs():
+    from flash import cli
+
+    args = cli.parse_args(["setup", "llama.cpp", "--remove", "--purge"])
+    assert args.remove and args.purge
+    assert not cli.parse_args(["setup", "docker"]).remove
+    for wrong in (["setup", "models", "--remove"], ["doctor", "--remove"],
+                  ["setup", "docker", "--purge"]):
+        with pytest.raises(SystemExit):
+            cli.parse_args(wrong)

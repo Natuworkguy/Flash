@@ -64,12 +64,18 @@ system's own dialog when a step needs one. Every installer puts in what Flash
 uses as well as Flash: ffmpeg, mpv, yt-dlp, poppler, ImageMagick, LibreOffice,
 llama.cpp, Ollama, the voices and speech models, and a browser for page
 screenshots, then checks each one and says in plain words what didn't go in.
-It can also set up Home Assistant, only when you choose it: the box in the
-installer app, a question in the terminal, or `--home-assistant`
-(`-HomeAssistant` on Windows). Flash finds one on your network, or runs one
-in Docker, and links it to its smart home tools. `flash setup home-assistant`
-does the same later, and so does Settings, Connectors, Smart home, Set up for
-me; `flash setup models` fetches the speech models again. `--dev` (`-Dev` on
+Home Assistant is left out unless you choose it: the box in the installer
+app, or `--home-assistant` (`-HomeAssistant` on Windows). Add it from Flash
+any time, with Settings, Connectors, Smart home, Set up for me, or `flash
+setup home-assistant`: Flash finds one on your network, or runs one in
+Docker, installing Docker first if you say so, and links it to its smart home
+tools. Settings, General, Tools on this computer installs, upgrades and
+removes Ollama, llama.cpp and Docker, and so does `flash setup ollama`,
+`llama.cpp` or `docker`, with `--remove` to take one away. Models you
+downloaded, and Docker's containers, images and volumes, stay unless you
+choose to delete them too (`--purge`); on Windows, Docker's own uninstaller
+always deletes them, and Flash says so first. `flash setup models` fetches
+the speech models again. `--dev` (`-Dev` on
 Windows) installs the dev branch, where changes land first. It also adds a Flash shortcut (the Start menu on
 Windows, ~/Applications on a Mac, the applications menu on Linux) that
 opens Flash as an app of its own, starting it out of sight if it is not

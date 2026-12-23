@@ -15,8 +15,9 @@ SPEECH_TARGETS = ("share", "serve", "code", "status", "stop",
                   "connect", "test", "disconnect", "prepare", "add-fallback",
                   "fallback-local", "fallbacks", "remove-fallback", "move-fallback")
 # What `flash setup` sets up: the speech models voice mode downloads on
-# first use, and Home Assistant.
-SETUP_TARGETS = ("models", "home-assistant")
+# first use, Home Assistant, and the programs Flash works with.
+SETUP_PROGRAMS = ("ollama", "llama.cpp", "docker")
+SETUP_TARGETS = ("models", "home-assistant") + SETUP_PROGRAMS
 # The shells `flash completion` writes the hook for.
 SHELLS = ("bash", "zsh", "fish", "tcsh", "powershell")
 # zsh's completion system, which the hook's compdef needs, started when
@@ -34,7 +35,7 @@ COMMANDS_SAID = {
     "list": "list the installed extensions",
     "doctor": "check that everything Flash needs works",
     "completion": "print what turns on Tab completion",
-    "setup": "download the speech models, or set up Home Assistant",
+    "setup": "set up speech models, Home Assistant, Ollama and more",
     "speech": "share or connect remote speech processing",
 }
 # Where an extension to install can come from, offered as it is typed.
@@ -115,8 +116,9 @@ def build_parser() -> argparse.ArgumentParser:
             "flash in your shell (bash by default); "
             "uninstall takes Flash off this machine; "
             "setup models downloads the speech models voice mode uses, "
-            "and setup home-assistant finds, installs (with --here) and "
-            "connects Home Assistant; speech share starts a private speech "
+            "setup home-assistant finds, installs (with --here) and "
+            "connects Home Assistant, and setup ollama, llama.cpp or "
+            "docker installs it (with --remove, takes it away); speech share starts a private speech "
             "worker, and speech connect pairs another Flash"
         ),
     )
@@ -138,7 +140,9 @@ def build_parser() -> argparse.ArgumentParser:
         "--purge",
         action="store_true",
         help="with uninstall, also delete your chats, memories and "
-             "settings in ~/.flash without asking",
+             "settings in ~/.flash without asking; with setup --remove, "
+             "also delete downloaded models or Docker's containers, "
+             "images and volumes",
     )
     parser.add_argument(
         "--keep-data",
@@ -155,6 +159,12 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="with setup home-assistant, install Home Assistant on this "
              "computer (in Docker) when none answers, without asking",
+    )
+    parser.add_argument(
+        "--remove",
+        action="store_true",
+        help="with setup ollama, llama.cpp or docker, remove it from this "
+             "computer instead",
     )
     parser.add_argument(
         "--no-account",
@@ -429,6 +439,10 @@ def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
         parser.error(f"unexpected {args.target!r}")
     if (args.here or args.no_account) and args.command != "setup":
         parser.error("--here and --no-account go with setup home-assistant")
+    if args.remove and (args.command != "setup"
+                        or args.target not in SETUP_PROGRAMS):
+        parser.error("--remove goes with setup "
+                     + ", ".join(SETUP_PROGRAMS))
     # What the rest of Flash reads.
     args.extension_install = args.target if args.command == "install" \
         else None
@@ -439,7 +453,8 @@ def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
     args.extension_update = (args.target or "") \
         if args.command == "update" else None
     args.url = args.uri
-    if (args.purge or args.keep_data) and args.command != "uninstall":
+    if (args.purge or args.keep_data) and args.command != "uninstall" \
+            and not (args.purge and args.remove):
         parser.error("--purge and --keep-data go with uninstall")
     if args.purge and args.keep_data:
         parser.error("--purge or --keep-data, not both")

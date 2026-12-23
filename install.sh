@@ -5,8 +5,8 @@
 # Options:
 #     --dev                  the dev branch, where changes land before a release
 #     --home-assistant       set up Home Assistant too (for lights and other devices)
-#     --no-home-assistant    don't ask about Home Assistant
-#     --yes                  ask nothing; Home Assistant only with --home-assistant
+#     --no-home-assistant    leave Home Assistant out: what happens anyway, unless you ask for it
+#     --yes                  ask nothing
 #     --uninstall            remove Flash (add --purge to delete ~/.flash too)
 
 set -euo pipefail
@@ -332,23 +332,6 @@ sudo_ready() {
     asking sudo -v
 }
 
-# A yes or no, typed at the terminal even when this script came through a
-# pipe. No terminal, or --yes: the default.
-yes_or_no() {  # QUESTION DEFAULT(y|n)
-    local answer=""
-    if [ -n "$ASSUME_YES" ] || ! { : < /dev/tty; } 2>/dev/null; then
-        [ "$2" = "y" ]
-        return
-    fi
-    printf "  %s ${DIM}%s${RESET} " "$1" "$([ "$2" = "y" ] && echo "[Y/n]" || echo "[y/N]")" > /dev/tty
-    read -r answer < /dev/tty || answer=""
-    case "$answer" in
-        [Yy]*) return 0 ;;
-        [Nn]*) return 1 ;;
-        *) [ "$2" = "y" ] ;;
-    esac
-}
-
 uninstall() {
     banner
     echo "  Uninstalling Flash..."
@@ -379,7 +362,7 @@ uninstall() {
 BRANCH="main"
 UNINSTALL=""
 PURGE_FLAG=""
-HOME_ASSISTANT=""   # yes, no, or "" to ask
+HOME_ASSISTANT="no"   # only with --home-assistant, or the box in the installer app
 ASSUME_YES=""
 for arg in "$@"; do
     case "$arg" in
@@ -417,17 +400,6 @@ if [ "$BRANCH" = "dev" ]; then
     echo "  ${YELLOW}The dev version${RESET}${DIM}: changes land here before a release.${RESET}"
 fi
 echo ""
-
-# Home Assistant is only ever set up when it's chosen: here, with a flag,
-# or with the box in the installer app.
-if [ -z "$HOME_ASSISTANT" ]; then
-    if [ -z "${SETUP_WINDOW_DIR:-}" ] && yes_or_no "Set up Home Assistant too, for your lights and other devices?" n; then
-        HOME_ASSISTANT="yes"
-    else
-        HOME_ASSISTANT="no"
-    fi
-    echo ""
-fi
 
 TITLES=()
 [ "$SYSTEM" = "Darwin" ] && TITLES+=("Homebrew and Apple's tools")
@@ -1024,6 +996,11 @@ echo ""
 echo "    ${CLAY}flash${RESET}          ${DIM}in a terminal${RESET}"
 echo "    ${CLAY}flash --web${RESET}    ${DIM}in your browser${RESET}"
 echo "    ${CLAY}/voice on${RESET}      ${DIM}inside Flash, to talk to it${RESET}"
+if [ "$HOME_ASSISTANT" = "no" ]; then
+    echo ""
+    echo "  ${DIM}For lights and other devices, add Home Assistant from Flash's settings, or run${RESET}"
+    echo "  ${DIM}flash setup home-assistant.${RESET}"
+fi
 [ -n "$HA_NOTE" ] && { echo ""; echo "  $HA_NOTE"; }
 
 case ":$PATH:" in

@@ -171,6 +171,19 @@ See [docs/CONFIGURATION.md](CONFIGURATION.md).
 
 Make sure the target server is reachable and that `MODEL` has been pulled on it.
 
+### Installing and removing Ollama, llama.cpp and Docker
+
+Settings, General, Tools on this computer installs, upgrades and removes
+all three, and so does the terminal: `flash setup ollama`, `flash setup
+llama.cpp` or `flash setup docker`, with `--remove` to take one away. A
+removal goes the way the program came, whoever installed it, and says
+what it will do before you say yes. A copy Flash can't place (a snap, one
+you built yourself) is left alone, and Flash says where it is. Models you
+downloaded, and Docker's containers, images and volumes, stay unless you
+tick the box for them (`--purge` in the terminal). On Windows, Docker's
+own uninstaller always deletes them, so there that box has to be ticked.
+When you share Flash with other people, only its owner can do any of this.
+
 ### Running models with llama.cpp
 
 Flash can run chats on a llama.cpp server instead of Ollama. Start one
@@ -750,11 +763,13 @@ See [System One models](EXTENSIONS.md#system-one-models).
 
 Flash controls your smart home through [Home Assistant](https://www.home-assistant.io),
 which already talks to nearly every brand of light, plug, thermostat,
-blind, lock and speaker. Connect it once in Settings, Connectors (or
-`/smarthome connect http://homeassistant.local:8123` in the terminal)
-with its address and a long-lived access token, made on your Home
-Assistant profile page under Security. The token is kept in Flash's
-vault.
+blind, lock and speaker. Settings, Connectors, Smart home, Set up for me
+(or `flash setup home-assistant`) finds the one you have, or installs one
+on this computer in Docker, installing Docker first if you say so. The
+installers leave it out unless you ask. You can also connect it yourself,
+there or with `/smarthome connect http://homeassistant.local:8123`, with
+its address and a long-lived access token, made on your Home Assistant
+profile page under Security. The token is kept in Flash's vault.
 
 Then ask as you would anyone: "turn off the kitchen lights", "set the
 living room lamp to 30% warm white", "what's the temperature

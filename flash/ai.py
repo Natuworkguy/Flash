@@ -6304,7 +6304,28 @@ def _web_tunnel(arg: str) -> None:
 def _setup_command(args: Any) -> bool:
     """flash setup models: the speech models voice mode downloads on
     first use, fetched now. flash setup home-assistant: Home Assistant
-    found, installed here when chosen (--here), and connected."""
+    found, installed here when chosen (--here), and connected. flash
+    setup ollama, llama.cpp or docker: installed, or with --remove taken
+    away, each asked first unless --yes."""
+
+    from .cli import SETUP_PROGRAMS
+
+    if args.target in SETUP_PROGRAMS:
+        from . import toolinstall
+
+        def sure(question: str) -> bool:
+            if args.yes:
+                return True
+            if not sys.stdin.isatty():
+                console.print(Text("  Nobody is here to say yes: add --yes.",
+                                   style=DIM))
+                return False
+            return console.input(Text(f"  {question} [y/N] ")
+                                 ).strip().lower() in ("y", "yes")
+
+        return toolinstall.in_terminal(
+            args.target, args.remove, args.purge, sure,
+            lambda line: console.print(Text("  " + line, style=DIM)))
 
     if args.target == "home-assistant":
         from . import homesetup

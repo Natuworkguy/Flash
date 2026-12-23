@@ -13,10 +13,11 @@ param(
     [switch]$Purge,
     # The dev branch, where changes land before a release.
     [switch]$Dev,
-    # Set up Home Assistant too, for lights and other devices; -NoHomeAssistant doesn't ask.
+    # Set up Home Assistant too, for lights and other devices. Left out unless asked for, so -NoHomeAssistant is
+    # what happens anyway.
     [switch]$HomeAssistant,
     [switch]$NoHomeAssistant,
-    # Ask nothing: Home Assistant only with -HomeAssistant.
+    # Ask nothing.
     [switch]$Yes
 )
 
@@ -430,18 +431,8 @@ try {
     }
     Write-Host ""
 
-    # Home Assistant is only ever set up when it's chosen: here, with -HomeAssistant, or with the box in the
-    # installer app.
-    $WantHA = [bool]$HomeAssistant
-    if (-not $HomeAssistant -and -not $NoHomeAssistant -and -not $Yes -and -not $env:SETUP_WINDOW_DIR) {
-        $canAsk = $false
-        try { $canAsk = [Environment]::UserInteractive -and -not [Console]::IsInputRedirected } catch { }
-        if ($canAsk) {
-            $answer = Read-Host "  Set up Home Assistant too, for your lights and other devices? [y/N]"
-            $WantHA = ($answer -match '^\s*y')
-            Write-Host ""
-        }
-    }
+    # Home Assistant is only ever set up when it's chosen: with -HomeAssistant, or with the box in the installer app.
+    $WantHA = [bool]$HomeAssistant -and -not $NoHomeAssistant
 
     $Script:Titles = @("Programs Flash uses", "Getting Flash", "Python and pipx", "Installing Flash", "Voice mode",
         "Ollama, for models on this computer", "A browser for page screenshots", "Speech models")
@@ -733,6 +724,11 @@ try {
         Write-Host "    flash --web    " -ForegroundColor DarkYellow -NoNewline; Write-Host "in your browser, or Flash in the Start menu" -ForegroundColor DarkGray
         Write-Host "    /voice on      " -ForegroundColor DarkYellow -NoNewline; Write-Host "inside Flash, to talk to it" -ForegroundColor DarkGray
         if ($HaNote) { Write-Host ""; Write-Host "  $HaNote" }
+        if (-not $WantHA) {
+            Write-Host ""
+            Write-Host "  For lights and other devices, add Home Assistant from Flash's settings, or run" -ForegroundColor DarkGray
+            Write-Host "  flash setup home-assistant." -ForegroundColor DarkGray
+        }
 
         $PathEntries = $env:PATH -split ";"
         if ($PathEntries -notcontains $PipxBinDir) {
