@@ -1,6 +1,8 @@
 # pylint: disable=C0114,C0116
 
 import os
+import pathlib
+import types
 
 import pytest
 
@@ -38,6 +40,24 @@ from flash import (
     waits,
     workspace,
 )
+
+
+class _ThisSystem(types.ModuleType):
+    """os, with this machine's own name whatever a test calls it."""
+
+    name = os.name
+
+    def __getattr__(self, attribute):
+        return getattr(os, attribute)
+
+
+@pytest.fixture(autouse=True)
+def paths_are_this_systems(monkeypatch):
+    """A test may give os another system's name to try what Flash does
+    there. Path goes by that name too, and cannot make the other system's
+    kind of path, so it keeps this machine's."""
+
+    monkeypatch.setattr(pathlib, "os", _ThisSystem("os"), raising=False)
 
 
 @pytest.fixture(autouse=True)

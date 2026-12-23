@@ -178,8 +178,6 @@ def _fake_windows(monkeypatch):
     """A machine where flash cannot replace its own running files."""
 
     _fake_tools(monkeypatch)
-    # This machine's own kind of path: Path itself goes by os.name.
-    monkeypatch.setattr(updater, "Path", type(updater.Path()))
     monkeypatch.setattr(updater.os, "name", "nt")
     scheduled = []
     monkeypatch.setattr(updater, "_detached", scheduled.append)

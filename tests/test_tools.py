@@ -3,6 +3,7 @@
 import json
 import os
 import subprocess  # nosec B404
+import sys
 
 import pytest
 
@@ -70,13 +71,22 @@ def test_stop_ends_a_running_command_and_what_it_started(monkeypatch,
 
     monkeypatch.setattr(tools, "NO_COMMAND_CONFIRMATION", True)
     pid_file = tmp_path / "child"
+    # Its child and it, written so that every system's shell can start them.
+    script = tmp_path / "starts.py"
+    script.write_text(f"""
+import pathlib, subprocess, sys
+sleeper = [sys.executable, "-c", "import time; time.sleep(30)"]
+child = subprocess.Popen(sleeper)
+pathlib.Path({str(pid_file)!r}).write_text(str(child.pid))
+print("started", flush=True)
+child.wait()
+""", encoding="utf-8")
     said = {}
 
     def work():
         with tools.running_as("chat1"):
             said["out"] = shell_tool(
-                f"sleep 30 & echo $! > {pid_file}; echo started; wait",
-                timeout=60)
+                f'"{sys.executable}" "{script}"', timeout=60)
 
     runner = threading.Thread(target=work)
     started = time.monotonic()
@@ -103,12 +113,11 @@ def test_stop_ends_a_running_command_and_what_it_started(monkeypatch,
 def _ended(pid):
     """Whether PID is gone, or dead and waiting to be reaped."""
 
-    import os
     from pathlib import Path
 
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
+    from flash import sparks
+
+    if not sparks.alive(pid):
         return True
     status = Path(f"/proc/{pid}/status")
     if status.exists():
