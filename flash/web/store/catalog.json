@@ -74,6 +74,54 @@
       "about": "Shows Flash's work in Isola's island: its plan as a live checklist, a banner when it needs you or is done, a ping when a spark mentions you, and a Hey Flash conversation as it is spoken.",
       "screenshots": [],
       "official": true
+    },
+    {
+      "name": "riptide",
+      "title": "Riptide",
+      "source": "github@Natuworkguy/Riptide",
+      "category": "Creative",
+      "by": "XN Software",
+      "icon": "riptide.svg",
+      "blurb": "Send pictures and 3D models to Riptide, build 3D worlds there, and call with a face and a voice.",
+      "about": "Sends the pictures and 3D models Flash makes to the project open in Riptide, as layers to animate or put in a video, and builds 3D worlds there to film. A Send to Riptide button sits on any 3D model or picture, and /riptide sends the newest one. It also brings a video call engine: Flash calls someone with a face and a voice drawn in Riptide, and hears them as text. Riptide runs on your computer; set its address in the extension's settings.",
+      "screenshots": [],
+      "official": true
+    },
+    {
+      "name": "tv",
+      "title": "Flash TV",
+      "source": "github@Natuworkguy/flash-tv",
+      "category": "Devices",
+      "by": "XN Software",
+      "icon": "tv.svg",
+      "blurb": "Flash on your TV: it sees what is on screen and works the TV like its remote.",
+      "about": "Ask Flash from the TV. It knows what is on the screen, works the TV like its remote, and at Advanced it can move around, open apps and select things. From Flash you can see how each TV is doing and test it. The TV app installs separately, and the TV has to allow it.",
+      "screenshots": [],
+      "official": true
+    },
+    {
+      "name": "proton",
+      "title": "Proton",
+      "source": "github@Natuworkguy/flash-proton",
+      "category": "Mail",
+      "by": "XN Software",
+      "icon": "proton.svg",
+      "blurb": "Your Proton mail as an email account in Flash, on any plan, free included.",
+      "about": "Adds Proton mail as an email account in Flash, used like any other account there. It works on every plan, free included, and signs in from the extension, with no bridge program to run.",
+      "screenshots": [],
+      "official": true
+    },
+    {
+      "name": "jev",
+      "title": "@jev models",
+      "source": "github@Natuworkguy/flash-jev",
+      "category": "Models",
+      "by": "XN Software",
+      "icon": "jev.svg",
+      "blurb": "Jev as a System One model: typed answers with calibrated probabilities, as @jev/jev.",
+      "about": "Adds the hosted Jev decision model to Flash as a System One model, @jev/jev. It gives typed answers with calibrated probabilities. Add your own API key in the extension's settings.",
+      "screenshots": [],
+      "official": true
     }
   ]
 }

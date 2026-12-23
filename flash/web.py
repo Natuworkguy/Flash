@@ -8721,7 +8721,8 @@ def check_extension_versions(session: Optional[Session] = None
             version = latest_version(ext)
         except (store.StoreError, extensions.ExtensionError, OSError,
                 ValueError):
-            if ext.name in before:
+            if ext.name in before and extensions.is_newer(
+                    before[ext.name], ext.version):
                 found[ext.name] = before[ext.name]
             continue
         if extensions.is_newer(version, ext.version):
@@ -10614,7 +10615,17 @@ def command(session: Session, body: dict, browser: str = "",
             source = extensions.update_source(arg)
         except extensions.ExtensionError as exc:
             raise ValueError(str(exc)) from None
-        return _stage_extension(session, source)
+        staged = _stage_extension(session, source)
+        have = extensions.find(arg)
+        if have is not None and session.staged is not None and \
+                extensions.tree_digest(session.staged[1]) == \
+                extensions.tree_digest(have.path):
+            # Nothing changed out there: said so, and no dot left behind.
+            _discard_staged(session)
+            extensions.forget_newer(have.name)
+            session.hub.publish({"type": "status"})
+            return {**_extension_info(have), "current": True}
+        return staged
 
     if name == "extension-self-update":
         # From the extension's own page or programs ("update me"): from

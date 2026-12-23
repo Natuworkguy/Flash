@@ -499,3 +499,73 @@ def test_one_that_cant_be_looked_at_keeps_its_dot(monkeypatch):
 
     monkeypatch.setattr(store, "latest_version", fails)
     assert web.check_extension_versions() == {"old": "1.2.0"}
+
+
+def _folder(tmp_path, version):
+    folder = tmp_path / f"pal-{version}"
+    folder.mkdir()
+    _pal_manifest(folder, version)
+    (folder / "prompt.md").write_text("Be a pal.")
+    return folder
+
+
+def _pal_manifest(folder, version):
+    (folder / "flash-extension.json").write_text(json.dumps(
+        {"name": "pal", "description": "A pal.", "version": version,
+         "prompt": "prompt.md"}))
+
+
+def _put_in(folder):
+    checkout = extensions.fetch(f"path@{folder}")
+    try:
+        return extensions.install(checkout, f"path@{folder}")
+    finally:
+        extensions.discard(checkout)
+
+
+def test_an_update_put_in_any_way_takes_its_dot_away(tmp_path):
+    _put_in(_folder(tmp_path, "1.0.0"))
+    extensions.set_newer({"pal": "1.1.0"})
+    assert extensions.newer() == {"pal": "1.1.0"}
+    _put_in(_folder(tmp_path, "1.1.0"))
+    assert extensions.newer() == {}
+    assert web._extension_info(extensions.find("pal"))["newer"] == ""
+
+
+def test_an_older_copy_put_in_keeps_its_dot(tmp_path):
+    _put_in(_folder(tmp_path, "1.0.0"))
+    extensions.set_newer({"pal": "2.0.0"})
+    _put_in(_folder(tmp_path, "1.5.0"))
+    assert extensions.newer() == {"pal": "2.0.0"}
+
+
+def test_a_dot_never_shows_for_the_version_in_place(tmp_path):
+    _put_in(_folder(tmp_path, "0.3.0"))
+    # Found before, say, the version was raised by hand.
+    extensions.set_newer({"pal": "0.3.0", "gone": "1.0.0"})
+    assert extensions.newer() == {}
+    assert web._extension_info(extensions.find("pal"))["newer"] == ""
+
+
+def test_update_with_nothing_new_says_it_is_up_to_date(tmp_path):
+    folder = _folder(tmp_path, "1.0.0")
+    _put_in(folder)
+    extensions.set_newer({"pal": "1.0.0"})
+    session = web.Session(watch=False)
+    got = web.command(session, {"name": "extension-update", "arg": "pal"})
+    assert got["current"] is True and got["version"] == "1.0.0"
+    assert session.staged is None
+
+
+def test_update_with_a_change_is_shown_first_and_goes_in(tmp_path):
+    folder = _folder(tmp_path, "1.0.0")
+    _put_in(folder)
+    _pal_manifest(folder, "1.1.0")
+    extensions.set_newer({"pal": "1.1.0"})
+    session = web.Session(watch=False)
+    got = web.command(session, {"name": "extension-update", "arg": "pal"})
+    assert not got.get("current") and got["update"] is True
+    done = web.command(session, {"name": "extension-install",
+                                 "arg": got["id"]})
+    assert done["version"] == "1.1.0" and done["newer"] == ""
+    assert extensions.newer() == {}

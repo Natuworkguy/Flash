@@ -3231,10 +3231,17 @@ def is_newer(found: str, have: str) -> bool:
 
 
 def newer() -> dict[str, str]:
-    """{name: version} of each extension with a newer version out."""
+    """{name: version} of each extension with a newer version out than
+    the one in place now. One updated since the last look, however it
+    was updated, is left out."""
 
     with _newer_lock:
-        return dict(_newer)
+        found = dict(_newer)
+    if not found:
+        return {}
+    have = {e.name: e.version for e in installed()}
+    return {name: version for name, version in found.items()
+            if name in have and is_newer(version, have[name])}
 
 
 def set_newer(found: dict[str, str]) -> bool:
@@ -3423,7 +3430,13 @@ def install(checkout: Path, spec: str) -> Extension:
             previous.rmdir()
 
     reload()
-    return load(target)
+    extension = load(target)
+    # Whatever put it in (the page, the terminal, Flash itself), a copy
+    # at least as new as the one found out there is no longer behind.
+    with _newer_lock:
+        if not is_newer(_newer.get(extension.name, ""), extension.version):
+            _newer.pop(extension.name, None)
+    return extension
 
 
 def empty_folder(folder: Path) -> list[str]:

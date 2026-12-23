@@ -19630,6 +19630,13 @@ function extensionForm(given = {}) {
     submit.disabled = true;
     submit.textContent = "Fetching…";
     command("extension-update", given.update).then((found) => {
+      if (found.current) {
+        // The copy out there is the one in place: nothing to put in.
+        closeForm();
+        toast(`${found.name} is up to date${found.version ? ` (v${found.version})` : ""}`);
+        if (given.done) given.done(); else redrawSettingsTab("extensions");
+        return;
+      }
       staged = found;
       showPreview();
     }).catch((error) => {
