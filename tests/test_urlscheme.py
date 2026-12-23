@@ -124,6 +124,7 @@ def test_open_url_opens_the_web_ui():
 def test_open_finds_the_running_web_ui_or_starts_one(monkeypatch):
     from flash import web
 
+    monkeypatch.setenv(web.WINDOW_SETTING, "0")     # in the browser
     opened, served = [], []
     monkeypatch.setattr(web.webbrowser, "open", opened.append)
     monkeypatch.setattr(
@@ -179,6 +180,7 @@ def test_a_mac_registers_links_by_making_the_flash_app(monkeypatch):
 def test_a_link_opened_with_web_waits_in_the_web_ui(monkeypatch):
     from flash import web
 
+    monkeypatch.setenv(web.WINDOW_SETTING, "0")     # in the browser
     opened = []
     monkeypatch.setattr(web, "running_url",
                         lambda: "http://127.0.0.1:8765/?token=t")

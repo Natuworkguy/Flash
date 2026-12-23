@@ -61,6 +61,20 @@ def paths_are_this_systems(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def settings_go_back():
+    """A setting a test changes through Flash goes into os.environ too:
+    it ends with the test, not in the next one."""
+
+    before = dict(os.environ)
+    yield
+    for name in set(os.environ) - set(before):
+        del os.environ[name]
+    for name, value in before.items():
+        if os.environ.get(name) != value:
+            os.environ[name] = value
+
+
+@pytest.fixture(autouse=True)
 def outside_vscode(monkeypatch):
     """Tests never drive the developer's real VS Code.
 

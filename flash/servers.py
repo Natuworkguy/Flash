@@ -1293,6 +1293,10 @@ class _Handler(BaseHTTPRequestHandler):
             # Cut short: the browser is told so by the connection ending.
             self.close_connection = True
             return False
+        if length is not None:
+            # Python 3.10 marks an answer done only when read says so, and
+            # its connection takes nothing more until then.
+            got.read()
         return True
 
     def _with_chip(self, page: bytes, name: str, locked: bool) -> bytes:

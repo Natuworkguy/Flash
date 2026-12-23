@@ -300,6 +300,7 @@ def test_a_sub_agent_is_for_whoever_asked(office, monkeypatch):
         done.set()
 
     monkeypatch.setattr(agent, "_run", work)
+    monkeypatch.setattr(agent, "_agents", {})   # nobody else's list
     with people.acting(office.sam):
         theirs = agent.start("fetch it")
     assert done.wait(5)
