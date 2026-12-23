@@ -20484,23 +20484,50 @@ function drawAlertArrow(page = document.querySelector(".page.settings")) {
   if (!list.length) { alertAt = 0; return; }
   alertAt %= list.length;
   const b = dock.querySelector("button");
-  const next = list[alertAt];
-  const tip = list.length > 1 ? `${next.name} (${alertAt + 1} of ${list.length})` : next.name;
-  b.dataset.tip = tip;
-  b.setAttribute("aria-label", `Show what needs you: ${tip}`);
   const count = b.querySelector(".count");
   count.hidden = list.length < 2;
   count.textContent = list.length;
   aimAlertArrow();
 }
 
-// Down while what it points to is below, or on another tab; up once it is above.
+function tipAlertArrow(b, list) {
+  const next = list[alertAt];
+  const tip = list.length > 1 ? `${next.name} (${alertAt + 1} of ${list.length})` : next.name;
+  b.dataset.tip = tip;
+  b.setAttribute("aria-label", `Show what needs you: ${tip}`);
+}
+
+// On the open tab and wholly in sight (a row taller than the page counts
+// once it fills it), it needs no arrow to find it.
+function alertInView(a) {
+  const node = settingsTab === a.tab && !document.querySelector(".page.settings.searching") ? a.find() : null;
+  if (!node || !node.isConnected) return false;
+  const box = logEl.getBoundingClientRect(), r = node.getBoundingClientRect();
+  if (!r.height) return false;
+  return r.height > box.height ? r.top <= box.top && r.bottom >= box.bottom : r.top >= box.top && r.bottom <= box.bottom;
+}
+
+// Down while what it points to is below, or on another tab; up once it is
+// above. One already on the screen is passed over for the next that is not,
+// and with every one of them on the screen the arrow goes.
 function aimAlertArrow() {
-  const b = document.querySelector(".page.settings .settings-alert-arrow");
+  const page = document.querySelector(".page.settings");
+  const b = page && page.querySelector(".settings-alert-arrow");
   if (!b) return;
-  const list = shownAlerts();
-  const a = list[alertAt % (list.length || 1)];
-  const node = a && settingsTab === a.tab && !document.querySelector(".page.settings.searching") ? a.find() : null;
+  const dock = b.closest(".settings-alert-dock");
+  const list = shownAlerts(page);
+  if (!list.length) { dock.hidden = true; return; }
+  let at = -1;
+  for (let i = 0; i < list.length; i++) {
+    const k = (alertAt + i) % list.length;
+    if (!alertInView(list[k])) { at = k; break; }
+  }
+  dock.hidden = at < 0;
+  if (at < 0) return;
+  alertAt = at;
+  tipAlertArrow(b, list);
+  const a = list[alertAt];
+  const node = settingsTab === a.tab && !page.classList.contains("searching") ? a.find() : null;
   b.classList.toggle("up", !!node && node.getBoundingClientRect().bottom < logEl.getBoundingClientRect().top);
 }
 
@@ -27378,9 +27405,11 @@ function toBottom(force, smooth) {
   $("#jump").hidden = true;
 }
 
-// After anything new lands: keep up, or offer the way down.
+// After anything new lands: keep up, or offer the way down, only while
+// the bottom is out of sight (new words that land in view need no button).
 function keepUp() {
   if (follow) { toBottom(); return; }
+  if (nearBottom()) { $("#jump").hidden = true; return; }
   if (!document.body.classList.contains("empty") && view === "chat") { placeJump(); $("#jump").hidden = false; }
 }
 
@@ -34977,7 +35006,7 @@ window.addEventListener("keydown", (e) => {
   }
 });
 
-window.addEventListener("resize", () => { closeMenu(); slashOpen = false; placeJump(); });
+window.addEventListener("resize", () => { closeMenu(); slashOpen = false; placeJump(); if (nearBottom()) $("#jump").hidden = true; aimAlertArrow(); });
 
 // ---------------------------------------------------------------------------
 // Start
