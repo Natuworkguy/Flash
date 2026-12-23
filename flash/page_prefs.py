@@ -135,6 +135,7 @@ KEYS: dict[str, Callable[[str], str]] = {
     "theme": _one_of(*THEMES),
     "look": _look,
     "voice-look": _one_of(*VOICE_LOOKS),
+    "voice-sounds": _one_of("on", "off"),
     "chess-style": _one_of(*CHESS_STYLES),
     "model-tree": _one_of("0", "1"),
     "tree-bare": _one_of("0", "1"),

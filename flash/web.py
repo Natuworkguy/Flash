@@ -84,6 +84,7 @@ from . import (
     keepalive,
     learning,
     livedocs,
+    livetalk,
     llamacpp,
     llamaserver,
     loaders,
@@ -211,6 +212,22 @@ def _heard_speaker(pcm: bytes) -> dict:
         return {}
     return {"speaker": voiceprint.keep(verdict),
             "heard_as": "" if verdict.get("owner") else verdict["who"]}
+
+
+def _interpret_ask(text: str, own: Any) -> dict:
+    """{"interpret": {"a", "b"}} when TEXT asks for an interpreter, the
+    first language being the user's OWN (a browser's "en-GB");
+    {"interpret_over"} when it tells one to stop."""
+
+    from . import interpreter
+
+    if interpreter.over(text):
+        return {"interpret_over": True}
+    pair = interpreter.asked(text, str(own or "en").split("-")[0].lower())
+    return {"interpret": {
+        "a": pair[0], "b": pair[1],
+        "names": {c: interpreter.name(c) for c in pair},
+    }} if pair else {}
 
 
 def _speaker_for(body: dict) -> Optional[dict]:
@@ -893,6 +910,14 @@ NOTES_KEPT = 50
 NOTE_CHARS = 400
 
 
+def shown_pending(pending: list) -> list[dict]:
+    """What waits, as the pages list it: not the stretches of a sentence
+    still being said, which the chat shows itself."""
+
+    return [{k: v for k, v in p.items() if k != "hint"}
+            for p in pending if not p.get("live")]
+
+
 class Hub:
     """Every open page's event stream, fed from one place.
 
@@ -1126,7 +1151,7 @@ class Chat:
             "busy": self.busy,
             "queued": self.queued,
             "waiting_for": self.waiting_for if self.queued else "",
-            "pending": [dict(p) for p in self.pending],
+            "pending": shown_pending(self.pending),
             "log": self.log,
             "partial": self.partial,
             "thinking": self.thinking,
@@ -2555,6 +2580,9 @@ class Session:
         # page's microphone, so each change is told once (_voice_words).
         self.voice_words: dict[str, tuple[str, bool]] = {}
         self.voice_words_lock = threading.Lock()
+        # Sentences Flash acts on while they are still being said, for a
+        # chat's whiteboard (livetalk.Lines).
+        self.lines = livetalk.Lines()
         # Set to call off whichever of those is running.
         self.voice_stop = threading.Event()
         # "Hey Flash" heard on this computer's own microphone, with no
@@ -2832,6 +2860,8 @@ class Session:
                     following.get("files") or [],
                     note=following.get("note") or "",
                     chess=following.get("chess") or "",
+                    live=following.get("live") or "",
+                    hint=following.get("hint") or "",
                 )
 
         threading.Thread(target=work, daemon=True).start()
@@ -2994,6 +3024,12 @@ class Session:
         }
 
     # Voice ---------------------------------------------------------
+
+    def quick_write_step(self, step: dict) -> None:
+        """Something written in another app by voice: the pages show that
+        Flash is listening, and what went wrong."""
+
+        self.hub.publish({"type": "quick-write", **step})
 
     def set_up_voice(self, *, local: bool = False) -> None:
         """Download the voice models, once, telling every page how far
@@ -3740,7 +3776,7 @@ class Session:
         files: Optional[list] = None, heard: bool = False,
         note: str = "", quiet: str = "", deep: bool = False,
         asked_from: Optional[dict] = None, note_card: Optional[dict] = None,
-        chess: str = "",
+        chess: str = "", live: str = "", hint: str = "",
     ) -> dict:
         """Start a turn on a thread of its own and return at once.
 
@@ -3753,7 +3789,10 @@ class Session:
         line. CHESS is the game a move on the board in the chat was made
         in: the message goes to the model, but the page shows the move on
         the board, not as a message, and the turn is a quiet one, with no
-        notice that it began or finished.
+        notice that it began or finished. LIVE is the sentence a stretch
+        heard while it is still being said belongs to (livetalk): the chat
+        shows the sentence, once, and the stretch goes to the model with
+        HINT, what it is told about it.
         """
 
         text = text.strip()
@@ -3786,6 +3825,9 @@ class Session:
                     # Only when asked, so a plain one stays as it was.
                     **({"deep": deep} if deep else {}),
                     **({"chess": chess} if chess else {}),
+                    # Said, not typed: the model is told so.
+                    **({"heard": True} if heard else {}),
+                    **({"live": live, "hint": hint} if live else {}),
                 }
                 # Where it was asked from, kept beside it (not shown).
                 extensions.turn_from[f"{chat.id}:{item['id']}"] = {
@@ -3807,6 +3849,11 @@ class Session:
                 chat.voice_ended = False
                 waiting = False
 
+        if live and hint:
+            # Kept beside the message, for the model alone.
+            if not waiting:
+                self.voice_notes[chat.id] = "\n\n".join(
+                    p for p in (self.voice_notes.get(chat.id, ""), hint) if p)
         if waiting:
             self._publish_pending(chat)
             if mode == "now":
@@ -3814,7 +3861,7 @@ class Session:
             return {"pending": item["id"]}
 
         self._begin(chat, text, wake, attached, note=note, note_card=note_card,
-                    chess=chess)
+                    chess=chess, live=live)
         threading.Thread(
             target=self._run, args=(chat, text, attached, quiet, deep),
             kwargs={"chess": chess} if chess else {},
@@ -3826,11 +3873,14 @@ class Session:
         self, chat: Chat, text: str, wake: bool = False,
         files: Optional[list] = None, version: Optional[dict] = None,
         note: str = "", note_card: Optional[dict] = None, chess: str = "",
+        live: str = "", hint: str = "",
     ) -> None:
         """Put a turn's message in the chat, as its turn starts. An
         edited one says which of its versions it is. One nobody typed
         shows as NOTE, a line saying why it began. A move made on a
-        chess board says which game (CHESS): the page draws it there."""
+        chess board says which game (CHESS): the page draws it there. A
+        sentence heard live (LIVE) may be in the chat already, and HINT is
+        for the model alone."""
 
         if wake:
             self.started.pop(chat.id, None)
@@ -3838,6 +3888,14 @@ class Session:
                       note_card or {"type": "note", "text": note or WAKE_TEXT})
             return
         self.wakes[chat.id] = 0
+        if hint:
+            self.voice_notes[chat.id] = hint
+        said = self._live_entry(chat, live)
+        if said >= 0:
+            # Its turn starts with a sentence the chat shows already.
+            chat.log[said].setdefault("turn", uuid.uuid4().hex[:8])
+            self.started[chat.id] = said
+            return
         if chat.title == "New chat":
             # Untyped, a recording names its chat for what it is, and
             # pasted text by its first line, not by its file's name.
@@ -3860,8 +3918,194 @@ class Session:
             event["files"] = files
         if chess:
             event["chess"] = chess
+        if live:
+            event["live"] = live
         self.emit(chat, event)
         self.started[chat.id] = len(chat.log) - 1
+
+    # Words said while a turn runs (livetalk) -------------------------
+
+    @staticmethod
+    def _live_entry(chat: Chat, live: str) -> int:
+        """Where in CHAT's log the sentence LIVE is, or -1."""
+
+        if not live:
+            return -1
+        return next((i for i in range(len(chat.log) - 1, -1, -1)
+                     if chat.log[i].get("live") == live), -1)
+
+    def _show_live(self, chat: Chat, live: str, text: str) -> None:
+        """Show the sentence LIVE as TEXT, the words of it so far: where
+        it is in the chat, or as a message to the turn running now."""
+
+        at = self._live_entry(chat, live)
+        if at < 0:
+            self.emit(chat, {"type": "user", "text": text, "steer": True,
+                             "live": live})
+            return
+        if chat.log[at].get("text") == text:
+            return
+        chat.log[at]["text"] = text
+        self.hub.publish({"type": "user-words", "chat": chat.id,
+                          "live": live, "text": text})
+
+    def hear_line(
+        self, chat_id: str, stream: str, text: str, quiet: float = 0.0,
+        board: bool = False, pcm: bytes = b"", asked_from: Any = None,
+        note: Any = None, final: bool = False,
+    ) -> dict:
+        """The words so far (TEXT) of the sentence STREAM, being said to
+        CHAT_ID with its whiteboard up (BOARD), QUIET seconds after the
+        last of them: what can be drawn already goes to Flash. FINAL: the
+        sentence is over, and TEXT is all of it. {"live": {"chat"}} once
+        Flash has begun on it, so the page knows not to send it again."""
+
+        line = self.lines.lines.get(stream)
+        if final:
+            if line is None or not line.started:
+                self.lines.lines.pop(stream, None)
+                return {}
+            chat = self.chat(line.chat)
+            whole = text.strip() or line.cut.said
+            self._show_live(chat, stream, whole)
+            # Queued before the line is over, so the turn waiting for the
+            # rest of it can't end in between.
+            self.send(chat, whole, mode="steer", heard=True, live=stream,
+                      hint=livetalk.end_note(whole, line.cut.said),
+                      asked_from=asked_from)
+            self.lines.take(stream)
+            return {"live": {"chat": chat.id}}
+        if line is None:
+            line = self.lines.get(stream, chat_id, board)
+        line.at = time.monotonic()
+        if line.refused:
+            return {}
+        if pcm and not line.started:
+            line.pcm += pcm
+        stretch = line.cut.feed(text, quiet)
+        if not stretch:
+            return {"live": {"chat": line.chat}} if line.started else {}
+        first = not line.started
+        if first:
+            if self._not_theirs(bytes(line.pcm)):
+                # A guest's turn has few tools, the board not among them,
+                # and is settled once the whole sentence is heard.
+                line.refused = True
+                return {}
+            line.pcm.clear()
+            chat = self.chat(line.chat) if line.chat else self.new_chat()
+            if (chat.busy or chat.queued) and self._anothers(chat):
+                line.refused = True
+                return {}
+            line.chat = chat.id
+            line.started = True
+            if chat.busy or chat.queued:
+                self._show_live(chat, stream, stretch)
+            else:
+                self.voice_notes[chat.id] = humanvoice.note_for(note)
+            self.send(chat, stretch, mode="steer", heard=True, live=stream,
+                      hint=livetalk.LIVE_NOTE, asked_from=asked_from)
+        else:
+            chat = self.chat(line.chat)
+            self._show_live(chat, stream, line.cut.said)
+            self.send(chat, stretch, mode="steer", heard=True, live=stream,
+                      hint=livetalk.MORE_NOTE, asked_from=asked_from)
+        return {"live": {"chat": chat.id}}
+
+    @staticmethod
+    def _not_theirs(pcm: bytes) -> bool:
+        """Whether PCM was said by a voice held to a guest's tools."""
+
+        try:
+            from . import voiceprint
+
+            return bool(pcm) and voiceprint.guards() and \
+                voiceprint.limited(voiceprint.identify(pcm))
+        except Exception:  # noqa: BLE001 -- voices aren't known here
+            return False
+
+    @staticmethod
+    def _anothers(chat: Chat) -> bool:
+        """Whether CHAT's turn running now is someone else's, on a Flash
+        shared by a team, than whoever is asking."""
+
+        return people.enabled() and \
+            (people.current() or people.OWNER) != turn_person(chat)
+
+    def also(self, chat: Chat, text: str, speaker: Optional[dict] = None,
+             asked_from: Optional[dict] = None) -> dict:
+        """TEXT, said out loud while CHAT's turn runs. {"did"}: "stopped",
+        "answer" (with "say", to be read out now), "steer" (it goes to the
+        turn at its next step), "queued" (a turn of its own, next), or
+        "idle" when nothing is running and it is an ordinary turn."""
+
+        kind = livetalk.sort(text)
+        if not kind:
+            return {"did": ""}
+        with self._lock:
+            going = chat.busy or chat.queued
+        if not going:
+            return {"did": "idle"}
+        asked = {**dict(asked_from or {}),
+                 **({"speaker": speaker} if speaker else {})}
+        guest = False
+        if speaker:
+            from . import voiceprint  # only there once voices are known
+
+            guest = voiceprint.limited(speaker)
+        if guest or self._anothers(chat):
+            # A guest's words never join the owner's work, nor one
+            # person's another's: a turn of their own, with what they are
+            # allowed, once it is done.
+            self.send(chat, text, mode="queue", heard=True, asked_from=asked)
+            return {"did": "queued"}
+        if kind == "stop":
+            self.halt(chat)
+            return {"did": "stopped"}
+        if kind == "ask":
+            said = self._answer_aside(chat, text)
+            if said:
+                return {"did": "answer", "say": said}
+        self.send(chat, text, mode="steer", heard=True, asked_from=asked)
+        return {"did": "steer"}
+
+    def _answer_aside(self, chat: Chat, question: str) -> str:
+        """A short answer to QUESTION, given while CHAT's turn runs, from
+        what is known already; "" when it is for the work itself."""
+
+        from . import ai  # deferred: ai imports half of Flash
+        from . import btw as side
+
+        spark = sparks.find(chat.spark) if chat.spark else None
+        model = (
+            sparks.model_of(spark, chat_model(chat)) if spark
+            else chat_model(chat)
+        )
+        if not model:
+            return ""
+        log = list(chat.log)
+        began = max((i for i, e in enumerate(log) if e["type"] == "user"
+                     and not e.get("steer")), default=0)
+        steps = [str(e.get("label") or "") for e in log[began:]
+                 if e["type"] == "tool"]
+        messages = livetalk.side_messages(side.context(
+            list(chat.messages), question,
+            str(log[began].get("text") or "") if log else "", chat.partial,
+        ), steps)
+        try:
+            said = side.ask(ai._client(), model, messages,
+                            ai._chat_options()).strip()
+        except Exception:  # noqa: BLE001 -- the work itself answers then
+            return ""
+        if livetalk.passed(said):
+            return ""
+        with self._lock:
+            if chat.busy or chat.queued:
+                chat.asides.append((question, said))
+            else:
+                chat.messages.append(
+                    ai._message("user", side.aside(question, said)))
+        return said
 
     # Side questions ------------------------------------------------
 
@@ -4399,7 +4643,7 @@ class Session:
     def _publish_pending(self, chat: Chat) -> None:
         self.hub.publish({
             "type": "pending", "chat": chat.id,
-            "pending": [dict(p) for p in chat.pending],
+            "pending": shown_pending(chat.pending),
         })
 
     def take_asides(self, chat: Chat) -> list:
@@ -4421,6 +4665,8 @@ class Session:
             return []
         self._publish_pending(chat)
         for item in steers:
+            if item.get("live"):
+                continue        # in the chat already, as it was said
             event: dict = {"type": "user", "text": item["text"],
                            "steer": True}
             if item.get("files"):
@@ -4488,6 +4734,8 @@ class Session:
             return _saved_turn(saved)
         item = chat.pending.pop(0)
         chat.queued = True
+        if item.get("heard"):
+            chat.heard = True
         chat.stop.clear()
         # The turn it starts was asked from where it was.
         extensions.turn_from[chat.id] = extensions.turn_from.pop(
@@ -4714,6 +4962,8 @@ class Session:
                     following.get("files") or [],
                     note=following.get("note") or "",
                     chess=following.get("chess") or "",
+                    live=following.get("live") or "",
+                    hint=following.get("hint") or "",
                 )
 
 
@@ -7009,6 +7259,47 @@ def _respond(
                            result=str(output), during="chat")
             return output
 
+        def take_in(messages: list) -> int:
+            """What the user sent, or said, to steer this turn."""
+
+            taken = session.take_steers(chat)
+            for steer in taken:
+                said, shown_files = outgoing(ai, steer["text"],
+                                             steer.get("files"))
+                if steer.get("live"):
+                    # A stretch of a sentence still being said, or its end.
+                    said = f"{said}\n{steer.get('hint') or ''}"
+                else:
+                    note = livetalk.STEER_NOTE if steer.get("heard") \
+                        else STEER_NOTE
+                    said = (f"{note}"
+                            f"\n{said}")
+                messages.append(ai._message("user", said, shown_files or None))
+            return len(taken)
+
+        def more(said: loop.Reply, messages: list) -> bool:
+            """Before the turn ends: the rest of a sentence the user is
+            still saying, which this turn is drawing as it comes."""
+
+            def waiting() -> bool:
+                return any(p.get("live") for p in list(chat.pending))
+
+            if not session.lines.talking(chat.id) and not waiting():
+                return False
+            while not waiting():
+                if chat.stop.wait(0.05) or \
+                        not session.lines.talking(chat.id) and not waiting():
+                    return False
+            if livetalk.silent(said.content):
+                chat.partial = chat.thinking = ""
+                session.emit(chat, {"type": "partial-reset", "partial": "",
+                                    "thinking": ""})
+            else:
+                shown(said)
+            messages.append(ai._message("assistant", said.content or "\u2026"))
+            take_in(messages)
+            return True
+
         def after(messages: list, calls: list) -> None:
             nonlocal offered
             if any(name == "refresh_tools" for name, _ in calls):
@@ -7032,12 +7323,7 @@ def _respond(
 
             # Whatever the user sent to steer this turn, read before the
             # model decides its next step.
-            for steer in session.take_steers(chat):
-                said, shown_files = outgoing(ai, steer["text"],
-                                             steer.get("files"))
-                messages.append(ai._message(
-                    "user", f"{STEER_NOTE}\n{said}", shown_files or None,
-                ))
+            take_in(messages)
             # And what they asked on the side meanwhile, with the answer they
             # got.
             for question, said in session.take_asides(chat):
@@ -7051,7 +7337,7 @@ def _respond(
             done = loop.run(
                 convo, ask=ask, call=call, on_reply=shown, after_round=after,
                 stopping=chat.stop.is_set,
-                trim=flash_tools.trim_tool_output,
+                trim=flash_tools.trim_tool_output, more=more,
             )
         except Exception:
             kept = [] if guest else _resumable(
@@ -7064,6 +7350,9 @@ def _respond(
                 session.resumable[chat.id] = spark.id if spark else ""
             raise
         reply = getattr(done.reply, "streamed", None) or Streamed(stopped=True)
+        if tool_count and reply.content and livetalk.silent(reply.content):
+            # Drawn, with nothing said (livetalk): nothing to show either.
+            reply.content = ""
 
     # Woken by a save that asked nothing of it: nothing to show, and
     # nothing kept but that the file changed, for the next message.
@@ -10255,6 +10544,10 @@ def command(session: Session, body: dict, browser: str = "") -> dict:
             "missing": voice.web_missing(**_speech_model_options(remote)),
             "ready": _speech_models_present(remote),
             "install": voice.install_hint(),
+            # The languages the listening model knows; none when that
+            # can't be told (another Flash's, or an extension's).
+            **({} if remote["remote_stt"] or voice.hears() is None
+               else {"languages": voice.hears()}),
             **remote,
         }
 
@@ -10278,6 +10571,27 @@ def command(session: Session, body: dict, browser: str = "") -> dict:
         ai.set_config_var(voice.INTERRUPT_SETTINGS[arg][0], how)
         return {"voice_interrupt": voice.interrupt_how("voice"),
                 "call_interrupt": voice.interrupt_how("calls")}
+
+    if name == "quick-write":
+        # Writing in any app by holding a key (quickwrite.py): on or off,
+        # and "tidy" for whether dictated words are tidied first.
+        from . import quickwrite
+
+        if arg in ("on", "off"):
+            quickwrite.set_enabled(arg == "on", session.quick_write_step)
+        elif arg in ("tidy-on", "tidy-off"):
+            quickwrite.set_tidy(arg == "tidy-on")
+        elif arg:
+            raise ValueError("on, off, tidy-on or tidy-off")
+        return quickwrite.state()
+
+    if name == "interpreter":
+        # The languages it can go between; ARG, words said to a device
+        # that hears for itself, for whether they ask for it (or to stop).
+        from . import interpreter
+
+        return {"languages": interpreter.choices(),
+                **(_interpret_ask(arg, body.get("lang")) if arg else {})}
 
     if name == "voice-disfluency":
         if arg not in humanvoice.DISFLUENCIES:
@@ -11334,6 +11648,7 @@ MEMBER_READS = {
     "model", "hosts", "sparks", "skills", "backgrounds",
     "background-scene", "voice-models", "extensions", "flows", "tools",
     "install-status", "setup-status", "loader-tasks", "ext-status",
+    "interpreter", "quick-write",
 }
 
 
@@ -12640,6 +12955,19 @@ class Handler(BaseHTTPRequestHandler):
                 self._refuse()
             return
 
+        if url.path.startswith("/voice-sounds/"):
+            # Voice mode's own small sounds (voicesounds.py).
+            from . import voicesounds
+
+            wanted = url.path.removeprefix("/voice-sounds/") \
+                .removesuffix(".wav")
+            if wanted not in voicesounds.SOUNDS:
+                self._json({"error": "not found"}, HTTPStatus.NOT_FOUND)
+                return
+            self._send(HTTPStatus.OK, voicesounds.make(wanted), "audio/wav",
+                       {"Cache-Control": "private, max-age=86400"})
+            return
+
         if url.path.startswith("/extension-icon/"):
             # An installed extension's own picture ("icon" in its
             # manifest), drawn on the Extensions page. A picture can't
@@ -12914,6 +13242,39 @@ class Handler(BaseHTTPRequestHandler):
         status, result = speechworker.process(url.path, data)
         reply(status, result)
 
+    def _from_voice(self, body: dict) -> dict:
+        """Where words said out loud came from, for the turn they are in:
+        as /api/send works it out, without what is on a device's screen."""
+
+        device = self.server.session.access.about(self.browser)
+        paired = DEVICE_AGENT in device.get("agent", "")
+        kind = device_kind(device.get("product", "")) if paired else ""
+        return {
+            "from": "robot" if kind == "robot" else "voice",
+            "device": device.get("id", ""),
+            "name": device.get("name", "") or kind,
+            **({"paired": True, "kind": kind, "ext": device.get("ext", ""),
+                "product": device.get("product", ""),
+                "called": device.get("name", "")
+                or device_product(device.get("agent", ""))}
+               if paired else {}),
+            **({"person": people.current()}
+               if people.enabled() and people.current() else {}),
+        }
+
+    def _live_line(self, session: "Session", body: dict, words: str,
+                   pcm: bytes = b"") -> dict:
+        """The words so far of a sentence said with the whiteboard up."""
+
+        try:
+            quiet = max(0.0, float(body.get("quiet") or 0))
+        except (TypeError, ValueError):
+            quiet = 0.0
+        return session.hear_line(
+            str(body.get("chat") or ""), str(body.get("id") or "")[:32],
+            words, quiet=quiet, board=bool(body.get("board")), pcm=pcm,
+            asked_from=self._from_voice(body), note=body.get("voice_note"))
+
     def _team_sign_in(self, path: str) -> None:
         """Sign a person on a team in, by name and password or with an
         invite: the same cookie a browser gets from Flash's link, kept
@@ -13182,10 +13543,18 @@ class Handler(BaseHTTPRequestHandler):
                 _voice_words(session, stream, text, final=True)
             speaking = str(body.get("speaking") or "")
             return {
+                # The end of a sentence Flash was drawing as it was said:
+                # it has all of it now, and the page sends nothing more.
+                **(session.hear_line("", stream, text, final=True,
+                                     asked_from=self._from_voice(body))
+                   if stream else {}),
                 "text": text,
                 "final": True,
                 **voice.voice_command(text, speaking,
                                       bool(body.get("first"))),
+                # "Help me talk to someone who speaks French": the two
+                # languages to carry words between.
+                **_interpret_ask(text, body.get("lang")),
                 # Said over a reply, it is not a turn of its own to read.
                 **({} if speaking else {
                     "mood": session.ear.mood(pcm, text),
@@ -13227,7 +13596,46 @@ class Handler(BaseHTTPRequestHandler):
             # Words to show as they come, which the listening model's
             # (from /api/voice/hear) replace once the speaker stops; none
             # at all ("off") when the streaming model is set to none.
-            return {"text": words, "final": False, "off": off}
+            return {
+                "text": words, "final": False, "off": off,
+                **(self._live_line(session, body, words, pcm)
+                   if body.get("draw") and not end and not off else {}),
+            }
+
+        if path == "/api/voice/words":
+            # A device that hears for itself: the words so far of what is
+            # being said, or all of them ("final"), for the whiteboard.
+            stream = str(body.get("id") or "")[:32]
+            if not stream:
+                raise ValueError("which sentence is that?")
+            text = " ".join(str(body.get("text") or "").split())[:4000]
+            if body.get("final"):
+                return session.hear_line(
+                    "", stream, text, final=True,
+                    asked_from=self._from_voice(body))
+            return self._live_line(session, {**body, "draw": True}, text)
+
+        if path == "/api/voice/interpret":
+            # One line of a conversation between two people, said again
+            # in the other's language (interpreter.py).
+            from . import ai, interpreter
+
+            return interpreter.carry(
+                ai._client(), ai.Config.model or "",
+                str(body.get("text") or ""), body.get("a"), body.get("b"),
+                said_in=body.get("from"),
+                before=body.get("before") if isinstance(
+                    body.get("before"), list) else None,
+                options=ai._chat_options())
+
+        if path == "/api/voice/also":
+            # Said while Flash works on something: into the work, an
+            # answer at once, or stop (livetalk).
+            chat = session.chat(str(body.get("chat") or ""))
+            return session.also(
+                chat, " ".join(str(body.get("text") or "").split())[:4000],
+                speaker=_speaker_for(body),
+                asked_from=self._from_voice(body))
 
         if path == "/api/voice/wake":
             session.always.page_listening()
@@ -14224,6 +14632,11 @@ def _attach(server: "Server", standalone: bool) -> None:
     from . import whiteboard
 
     whiteboard.on_change(session.hub.publish)
+    # Writing in any app by holding a key, while it is switched on.
+    from . import quickwrite
+
+    if quickwrite.enabled():
+        quickwrite.follow(True, session.quick_write_step)
     # Widgets: a phone with Flash open draws its own again at once.
     from . import widgets
 

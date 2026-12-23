@@ -1264,6 +1264,34 @@ over Flash stops it and what you said is your next turn, as on a phone.
 Calls with sparks work that way by default; **Interrupting on spark
 calls** (or `CALL_INTERRUPT=word`) makes them wait for the word instead.
 
+In the web UI and in the phone app you can keep talking while Flash works.
+A change ("make it shorter", "and add Friday") goes into the work at its next
+step, a question ("how is it going?") is answered out loud at once while the
+work carries on, and "stop" stops it. "Okay" and other nods are let pass.
+
+With the whiteboard up, or as soon as you ask for a drawing, Flash hears you
+as you speak and draws each part once you've said it: "draw a box" is on the
+board while you're still saying "which is the head of a rocket".
+
+Voice mode plays short sounds of its own when it starts listening, has heard
+you, takes in something you added, finishes long work, closes, or hits
+trouble. **Voice mode sounds** in Settings turns them off.
+
+Ask Flash to **interpret** ("interpret between me and someone who speaks
+French") and it carries a conversation between two people: each says their
+line in their own language and Flash says it in the other's. "Stop
+interpreting" ends it. The listening model has to know both languages, so in
+the web UI pick a multilingual one; the phone app uses the phone's own.
+
+**Write in any app by voice**, off until you turn it on in Settings, types
+what you say wherever the cursor is. Hold the right Option key on a Mac (the
+right Ctrl key elsewhere) and talk; let go and the words are typed, without
+the ums and the parts you took back (**Tidy what I dictate**). Hold the right
+Command key (right Ctrl and right Shift elsewhere) to say what to write, or
+how to change the text you have selected, and Flash writes it there. In a
+terminal the words are copied instead of typed, and nothing goes into a
+password box. A Mac asks for the Accessibility permission first.
+
 Say **"voice off"** (or "stop listening", "exit voice mode") to end the
 conversation. That hands the prompt back but leaves voice mode armed, so
 pressing Enter starts talking again without re-enabling anything. To turn

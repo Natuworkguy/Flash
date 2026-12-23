@@ -1850,6 +1850,17 @@ body.spark-calling #on-call:not([hidden]) { display: flex; animation: rise-far 0
 @media (prefers-reduced-motion: reduce) { .guide-marks .pulse { display: none; } }
 .guide-say { margin: 0; font-size: 15px; line-height: 1.5; color: var(--text); }
 .block.guide.done .course-chip { color: var(--add); }
+/* The interpreter: what each person said, and the same in the other's language. */
+#voice-interp { margin: 0 0 10px; padding: 16px 18px 18px; border: 1px solid var(--border-strong); border-radius: 22px; background: var(--surface); box-shadow: var(--composer-shadow); animation: pop 0.2s var(--ease); }
+#voice-interp[hidden] { display: none; }
+#voice-interp .vi-top { display: flex; align-items: center; justify-content: space-between; gap: 14px; }
+#voice-interp .vi-top b { font-size: 14.5px; font-weight: 600; color: var(--text); }
+#voice-interp .vi-lines { display: flex; flex-direction: column; gap: 16px; margin-top: 16px; max-height: 38vh; overflow-y: auto; }
+#voice-interp .vi-lines:empty { display: none; }
+#voice-interp .vi-line { max-width: 82%; display: flex; flex-direction: column; gap: 4px; animation: word-in 0.25s var(--ease) both; }
+#voice-interp .vi-line.theirs { align-self: flex-end; text-align: right; }
+#voice-interp .vi-line small { font-size: 13px; line-height: 1.45; color: var(--text-3); }
+#voice-interp .vi-line span { font-size: 19px; line-height: 1.4; color: var(--text); }
 #voice-guide { margin: 0 0 10px; padding: 12px; border: 1px solid var(--border-strong); border-radius: 22px; background: var(--surface); box-shadow: var(--composer-shadow); animation: pop 0.2s var(--ease); }
 #voice-guide[hidden] { display: none; }
 #voice-guide .block.guide { max-width: none; margin: 0; }
@@ -5738,6 +5749,7 @@ html.mac-app:not(.mac-full) #board.side .board-top { padding-left: 20px; }
         <div id="spark-ask" hidden aria-live="polite"></div>
         <div id="incognito-note" hidden role="status"></div>
         <div id="voice-guide" hidden aria-live="polite"></div>
+        <div id="voice-interp" hidden role="log" aria-label="Interpreter"></div>
         <div id="voice" hidden role="group" aria-label="Voice mode">
           <button type="button" class="voice-orb" aria-label="Voice"><span></span><svg class="face" viewBox="0 0 58 58" aria-hidden="true"><g class="cheeks"><circle cx="15" cy="34" r="4.2"/><circle cx="43" cy="34" r="4.2"/></g><g class="brows"><path d="M17 17.5q4-2.6 8 0"/><path d="M33 17.5q4-2.6 8 0"/></g><g class="eyes"><g class="eye"><ellipse cx="21" cy="25.5" rx="3.3" ry="4.4"/><circle class="glint" cx="22.2" cy="23.8" r="1.1"/></g><g class="eye"><ellipse cx="37" cy="25.5" rx="3.3" ry="4.4"/><circle class="glint" cx="38.2" cy="23.8" r="1.1"/></g></g><path class="smile" d="M22.5 36.5q6.5 5.2 13 0"/><ellipse class="mouth" cx="29" cy="38" rx="4.6" ry="3.4"/></svg></button>
           <video class="voice-view" playsinline muted hidden></video>
@@ -6209,7 +6221,7 @@ function pref(key, fallback) { try { return localStorage.getItem("flash-" + key)
 // Settings the page once kept in each browser. Flash keeps them now, so
 // every page and /settings in the terminal share them; this browser keeps
 // a copy, for the moment before Flash answers.
-const SHARED_PREFS = ["theme", "look", "voice-look", "chess-style", "model-tree", "tree-bare", "hidden-models", "wake", "developer", "music-service", "music-out", "timer-jingle", "music-after"];
+const SHARED_PREFS = ["theme", "look", "voice-look", "chess-style", "model-tree", "tree-bare", "hidden-models", "wake", "developer", "music-service", "music-out", "timer-jingle", "music-after", "voice-sounds"];
 function savePref(key, value) {
   try { localStorage.setItem("flash-" + key, value); } catch (_) { /* per viewer only */ }
   const kept = info.page_prefs;
@@ -11140,6 +11152,7 @@ function userBlock(entry, at) {
   if (sent) return commentsBlock(sent, text, steered);
   const wrap = el("div", "block user-wrap turn");
   if (steered) wrap.appendChild(el("div", "steer-tag", `${icon("steer")}<span>Steered mid-turn</span>`));
+  if (entry.live) wrap.dataset.live = entry.live;
   if (files && files.length) wrap.appendChild(sentFiles(files));
   if (text) {
     const said = wrap.appendChild(el("div", "user"));
@@ -13063,6 +13076,40 @@ function drawGeneral(body) {
     toast(lookPick.value === "companion" ? "Your companion shows in voice mode now" : "The orb is back in voice mode");
   };
   body.appendChild(lookRow);
+
+  // The small sounds voice mode makes, and hearing them.
+  const soundsRow = el("button", "setting-row voice-sounds-row", `<span class="what"><b>Voice mode sounds</b><span>A soft note when Flash starts listening, has heard you, or takes in what you say while it works.</span></span><span class="switch" aria-hidden="true"></span>`);
+  soundsRow.type = "button";
+  soundsRow.setAttribute("role", "switch");
+  soundsRow.setAttribute("aria-checked", voiceSounds());
+  soundsRow.onclick = () => {
+    const on = soundsRow.getAttribute("aria-checked") !== "true";
+    soundsRow.setAttribute("aria-checked", on);
+    savePref("voice-sounds", on ? "on" : "off");
+    if (!on) return;
+    const ctx = new AudioContext();
+    voiceSound("listening", ctx);
+    setTimeout(() => ctx.close().catch(() => {}), 1500);
+  };
+  body.appendChild(soundsRow);
+
+  // Writing in any app: hold a key, talk, let go.
+  const writeRow = el("button", "setting-row quick-write-row", `<span class="what"><b>Write in any app by voice</b><span></span></span><span class="switch" aria-hidden="true"></span>`);
+  const tidyRow = el("button", "setting-row quick-tidy-row", `<span class="what"><b>Tidy what I dictate</b><span>Leaves out the ums, puts in the punctuation, and keeps what you settled on when you correct yourself. Off, your words are typed as they were heard.</span></span><span class="switch" aria-hidden="true"></span>`);
+  for (const row of [writeRow, tidyRow]) { row.type = "button"; row.setAttribute("role", "switch"); row.disabled = true; }
+  const showWrite = (q) => {
+    writeRow.disabled = !!q.missing && !q.on;
+    writeRow.setAttribute("aria-checked", !!q.on);
+    writeRow.querySelector(".what span").textContent = q.missing || `On the computer Flash runs on: hold ${q.keys.dictate} and talk, and your words are typed where the cursor is. Hold ${q.keys.write} to ask for something to be written, or select text first and say how to change it. The microphone is only open while you hold the key.`;
+    tidyRow.hidden = !q.on;
+    tidyRow.disabled = false;
+    tidyRow.setAttribute("aria-checked", !!q.tidy);
+  };
+  command("quick-write").then(showWrite).catch(() => { writeRow.hidden = tidyRow.hidden = true; });
+  tidyRow.hidden = true;
+  writeRow.onclick = () => command("quick-write", writeRow.getAttribute("aria-checked") === "true" ? "off" : "on").then(showWrite).catch(showFailure);
+  tidyRow.onclick = () => command("quick-write", tidyRow.getAttribute("aria-checked") === "true" ? "tidy-off" : "tidy-on").then(showWrite).catch(showFailure);
+  body.append(writeRow, tidyRow);
 
   // How chess pieces look, in this browser.
   const chessRow = el("div", "setting-row static chess-style-row", `<span class="what"><b>Chess pieces</b><span>How the pieces look when you play chess with Flash.</span></span><span class="side"><select aria-label="Chess pieces"><option value="carved">Carved</option><option value="metal">Gold and silver</option><option value="classic">Classic</option></select></span>`);
@@ -24987,7 +25034,7 @@ function setVoice(state, hint) {
     setup: ["Getting voice ready", "Downloading the voice models, once."],
     listening: ["Listening", "Speak, then pause. Say “stop voice” to finish."],
     hearing: ["Catching that", ""],
-    thinking: ["Flash is working", pendingAsk() ? "It is asking you something on screen." : "It will answer out loud."],
+    thinking: ["Flash is working", pendingAsk() ? "It is asking you something on screen." : "Keep talking if you like. It takes in what you say."],
     speaking: ["Speaking", "Say \u201cinterrupt\u201d, or tap the orb, to cut in."],
     paused: ["Paused", "Say \u201cresume\u201d, or tap the orb."],
     asking: ["Flash is asking", "Say \u201cyes\u201d or \u201cno\u201d."],
@@ -25109,6 +25156,8 @@ async function startVoice(team = null, how = "button") {
   // The few words said at once: made now, which warms the voice up too,
   // so the first reply starts without the wait of loading it.
   quickPrepare(sparkCall.on ? tcDmSpark(team) || "" : "");
+  voice.next = null;
+  if (how !== "wake") voiceSound("listening");
   drawOrb();
   voiceLoop();
 }
@@ -25186,6 +25235,10 @@ function endVoice() {
   if (voice.state === "setup") command("voice-cancel").catch(() => {});
   voice.on = false;
   if (voice.source) { try { voice.source.stop(); } catch (_) { /* already over */ } }
+  voice.interp = null;
+  drawInterp();
+  // Its closing sound plays on in a context of its own, as this one goes.
+  if (voice.ctx && !voice.team) { const last = new AudioContext(); voiceSound("closed", last); setTimeout(() => last.close().catch(() => {}), 1500); }
   // Ended here, before the context closes, so the reading finishes and
   // takes its mark off what was being said.
   if (voice.played) voice.played();
@@ -25263,7 +25316,7 @@ function hearChunk(samples) {
   let sum = 0;
   for (let i = 0; i < samples.length; i++) sum += samples[i] * samples[i];
   const rms = Math.sqrt(sum / samples.length);
-  if (voice.state === "listening" || voice.state === "asking") voice.level = Math.min(1, rms * 12);
+  if (voice.state === "listening" || voice.state === "asking" || voice.state === "thinking") voice.level = Math.min(1, rms * 12);
   const turn = voice.turn;
   if (!turn) return;
   const out = toVoiceRate(samples, voice.ctx.sampleRate);
@@ -25322,11 +25375,26 @@ function hearLive(turn) {
   const pcm = new Int16Array(parts.reduce((n, part) => n + part.length, 0));
   let at = 0;
   for (const part of parts) { pcm.set(part, at); at += part.length; }
-  api("/api/voice/live", { id: turn.id, data: base64Of(new Uint8Array(pcm.buffer)) })
+  api("/api/voice/live", { id: turn.id, data: base64Of(new Uint8Array(pcm.buffer)), ...drawingAlong(turn) })
     // No streaming model (Settings, Voice models): nothing more is sent.
-    .then((heard) => { if (heard.off) { turn.liveOff = true; return; } if (!turn.done && voice.on) { turn.partial = heard.text || turn.partial; showHeard(heard.text); } })
+    .then((heard) => { if (heard.off) { turn.liveOff = true; return; } if (heard.live) turn.drawing = true; if (!turn.done && voice.on) { turn.partial = heard.text || turn.partial; showHeard(heard.text); } })
     .catch(() => {})
     .finally(() => { turn.sending = false; if (turn.done) endLive(turn); });
+}
+
+// With the whiteboard up, or once they say to draw, the words go on to
+// Flash while they are still being said, and it draws as they talk. The
+// chat it draws in has to be there first.
+const DRAW_WORDS = /\b(?:draw|sketch|doodle)\b|\b(?:on|to|onto) the (?:white ?)?board\b/i;
+function drawingAlong(turn) {
+  if (!turn.o.draw || voice.team || voice.interp || !voice.ctx) return {};
+  const up = boardUp() && board.chat === current && !!current;
+  if (!up && !DRAW_WORDS.test(turn.partial || "")) return {};
+  if (!current) {
+    if (!turn.making) turn.making = createChat(viewProject || "", viewSpark || "").catch(() => {});
+    return {};
+  }
+  return { draw: true, chat: current, board: up, quiet: turn.heard ? turn.quiet : 0, voice_note: clockNote() };
 }
 
 function endLive(turn) {
@@ -25350,11 +25418,11 @@ async function hear(pcm, speaking = "") {
   const id = voice.liveId || "";
   voice.liveId = "";
   try {
-    const heard = await api("/api/voice/hear", { data: base64Of(new Uint8Array(pcm.buffer)), speaking, first, id });
+    const heard = await api("/api/voice/hear", { data: base64Of(new Uint8Array(pcm.buffer)), speaking, first, id, lang: navigator.language || "en" });
     if (heard && heard.text && heard.text.trim()) voice.firstTurn = false;
     return heard;
   }
-  catch (error) { if (voice.on) toast(error.message); return null; }
+  catch (error) { if (voice.on) { voiceSound("trouble"); toast(error.message); } return null; }
 }
 
 // Paused: waits for "resume", or a tap on the orb, and listens for
@@ -25412,8 +25480,8 @@ async function voiceLoop() {
   // it off (Settings, Voice): taken as what they said next.
   let carried = null;
   while (voice.on) {
-    let heard = carried;
-    carried = null;
+    let heard = carried || voice.next;
+    carried = voice.next = null;
     if (!heard && voice.pauseFor) { if (!(await pausedUntilResume())) return; continue; }
     if (!heard) {
       setVoice("listening");
@@ -25421,17 +25489,31 @@ async function voiceLoop() {
       // "Take your time." if they need it, before voice mode pauses.
       const asked = voice.askedLast;
       voice.askedLast = false;
-      const pcm = await listenOnce({ live: true, backchannel: true, patience: asked ? 16 : VOICE_PATIENCE });
+      const pcm = await listenOnce({ live: true, draw: true, backchannel: true, patience: asked ? 16 : VOICE_PATIENCE });
       if (!voice.on) return;
       if (voice.pauseFor) { if (!(await pausedUntilResume())) return; continue; }
       if (!pcm && asked && quickSay(info && info.voice_quiet && info.voice_quiet.think)) continue;
-      if (!pcm) { if (!(await pausedUntilResume())) return; continue; }
+      if (!pcm) { if (!(await pausedUntilResume())) return; voiceSound("listening"); continue; }
       setVoice("hearing");
+      if (voice.how !== "wake") voiceSound("heard");
       heard = await hear(pcm);
       if (!voice.on) return;
     }
     if (!heard || !heard.text || heard.alone) continue;
     showHeard(heard.text, true);
+    if (heard.live) {
+      // Flash was drawing it while they said it: only the answer is left.
+      voiceTell("heard", { text: heard.text });
+      showSpeaker(heard.heard_as || "");
+      setVoice("thinking");
+      const how = voiceHooked() ? await sayAsItLands(heard.text, heard.live) : await speakAsItComes(heard.text, false, heard.live);
+      if (!voice.on) return;
+      if (how === "exit" || voice.endAfter) { endVoice(); toast("Voice mode off"); return; }
+      if (how === "pause" && !(await pausedUntilResume())) return;
+      if (how && how.barge) carried = { text: how.barge, cut: how.cut || "", speaker: voice.bargeSpeaker || "" };
+      continue;
+    }
+    if (heard.interpret && !voice.team) { await interpretLoop(heard.interpret); if (!voice.on) return; continue; }
     // "Pause the music", "next song", "turn it down": done here, and a
     // wake-word turn goes back to listening for the next "Hey Flash".
     if (heard.music) {
@@ -25552,16 +25634,186 @@ function wholeSentences(text, done, first) {
   return { lines: said, used };
 }
 
+// Talking while Flash works: the microphone stays open, and what is said
+// goes into the work going on in CHATID, is answered on the spot when it
+// is only a question, or stops it (livetalk.py decides). With the board
+// up it is drawn as it is said, like any other sentence. BUSY says that
+// they are talking, or being answered, so the reply waits its turn.
+function listenAlong(chatId) {
+  const along = { over: false, turn: null, hearing: false };
+  along.busy = () => along.hearing || !!(along.turn && along.turn.heard && voice.turn === along.turn);
+  along.stop = () => { along.over = true; if (along.turn && voice.turn === along.turn) voice.turn.finish(null); };
+  (async () => {
+    while (!along.over && voice.on) {
+      const said = listenOnce({ live: true, draw: true, patience: Infinity, loud: VOICE_LOUD * 1.4 });
+      const turn = along.turn = voice.turn;
+      const pcm = await said;
+      if (along.turn === turn) along.turn = null;
+      if (along.over || !voice.on) return;
+      // Something else needed the microphone: it says when to go on.
+      if (!pcm) return;
+      along.hearing = true;
+      try { await sayAlong(await hear(pcm), chatId); }
+      finally { along.hearing = false; }
+      if (voice.cut) return;
+    }
+  })();
+  return along;
+}
+
+// HEARD, said while Flash was at work in CHATID. SAY says a short answer
+// to it: at once, or, while a reply is being read out, after the sentence.
+async function sayAlong(heard, chatId, say = sayLine) {
+  if (!voice.on || !heard || !heard.text) return;
+  if (heard.exit) { cutReading("exit"); return; }
+  if (heard.pause) { cutReading("pause"); return; }
+  if (heard.live) { showHeard(heard.text, true); voiceSound("taken"); return; }
+  if (heard.music) { await musicIntent(heard.music); return; }
+  showHeard(heard.text, true);
+  let r;
+  try {
+    r = heard.alone ? await command("stop", "", chatId).then(() => ({ did: "stopped" }))
+      : await api("/api/voice/also", { chat: chatId, text: heard.text, voice_note: { speaker: heard.speaker || "" } });
+  } catch (error) { toast(error.message); return; }
+  if (!voice.on) return;
+  if (r.did === "steer" || r.did === "queued") voiceSound("taken");
+  // The work ended as they said it: it is what they say next.
+  else if (r.did === "idle") voice.next = { text: heard.text, speaker: heard.speaker || "", mood: heard.mood || "", heard_as: heard.heard_as || "" };
+  else if (r.did === "answer" && r.say) await say(r.say);
+}
+
+// Voice mode's own small sounds (voicesounds.py), made by Flash: one as
+// it starts to listen, one as it has heard you, and so on. Not on calls.
+const soundsMade = new Map();
+const voiceSounds = () => pref("voice-sounds", "on") !== "off";
+async function voiceSound(name, ctx = voice.ctx) {
+  if (!voiceSounds() || !ctx || ctx.state === "closed" || voice.team) return;
+  try {
+    if (!soundsMade.has(name)) soundsMade.set(name, fetch(`/voice-sounds/${name}.wav`, { credentials: "same-origin" }).then((r) => { if (!r.ok) throw new Error(name); return r.arrayBuffer(); }));
+    const made = (await soundsMade.get(name)).slice(0);
+    if (ctx.state === "closed") return;
+    const audio = await ctx.decodeAudioData(made);
+    const source = ctx.createBufferSource();
+    source.buffer = audio;
+    source.connect(ctx.destination);
+    source.start();
+    // Its own sound coming back through the microphone is nobody talking.
+    voice.bcUntil = Math.max(voice.bcUntil || 0, performance.now() + audio.duration * 1000 + 80);
+  } catch (_) { soundsMade.delete(name); }
+}
+
+// The interpreter: two people, one Flash between them. What is said in
+// either language is said again in the other, until told to stop.
+const SHORT_LANG = { yue: "zh-HK", zh: "zh-CN", nb: "nb-NO", fil: "fil-PH" };
+function voiceFor(lang) {
+  if (!("speechSynthesis" in window)) return null;
+  const tag = (SHORT_LANG[lang] || lang).toLowerCase();
+  const fits = speechSynthesis.getVoices().filter((v) => { const l = v.lang.toLowerCase().replace("_", "-"); return (l === tag || l.split("-")[0] === tag.split("-")[0]) && !ROBOTIC.test(v.name); });
+  return fits.find((v) => NATURAL.test(v.name)) || fits.find((v) => v.default) || fits[0] || null;
+}
+
+async function sayIn(text, lang) {
+  if (lang === "en") { await sayLine(text); return true; }
+  const found = voiceFor(lang);
+  if (!found) return false;
+  await new Promise((resolve) => {
+    const said = new SpeechSynthesisUtterance(text);
+    said.voice = found;
+    said.lang = found.lang;
+    said.onend = said.onerror = resolve;
+    setTimeout(resolve, 4000 + text.length * 110);
+    speechSynthesis.speak(said);
+  });
+  return true;
+}
+
+function drawInterp() {
+  const box = $("#voice-interp"), it = voice.interp;
+  box.hidden = !it;
+  if (!it) { box.textContent = ""; return; }
+  if (!box.firstChild) {
+    box.innerHTML = `<div class="vi-top"><b></b><button type="button" class="btn small">Stop interpreting</button></div><div class="vi-lines"></div>`;
+    box.querySelector(".btn").onclick = () => { it.over = true; if (voice.turn) voice.turn.finish(null); };
+  }
+  box.querySelector("b").textContent = `${it.names[it.a]} and ${it.names[it.b]}`;
+  const lines = box.querySelector(".vi-lines");
+  for (const line of it.lines.slice(lines.childElementCount)) {
+    const row = lines.appendChild(el("div", `vi-line${line.from === it.a ? "" : " theirs"}`, "<small></small><span></span>"));
+    row.querySelector("small").textContent = line.text;
+    row.querySelector("span").textContent = line.said;
+    row.querySelector("span").lang = line.to;
+  }
+  lines.scrollTop = lines.scrollHeight;
+}
+
+async function interpretLoop(pair) {
+  const it = voice.interp = { ...pair, lines: [], over: false };
+  // The model that listens may know only some languages.
+  let hears = null;
+  try { hears = (await command("voice-status")).languages; } catch (_) { /* asked again when it matters */ }
+  const deaf = hears && [it.a, it.b].find((l) => !hears.includes(l));
+  if (deaf) {
+    voice.interp = null;
+    const why = `The model I listen with here doesn't know ${it.names[deaf]}.`;
+    toast(`${why} Pick one that does in Settings, Voice models, or use the phone app.`);
+    await sayLine(why);
+    return;
+  }
+  if ("speechSynthesis" in window) speechSynthesis.getVoices();
+  drawInterp();
+  const carry = async (text, from = "") => {
+    const r = await api("/api/voice/interpret", { text, a: it.a, b: it.b, from, before: it.lines.slice(-6).map((l) => ({ from: l.from, text: l.text, said: l.said })) });
+    if (!voice.on || it.over) return;
+    it.lines.push({ from: r.from, to: r.to, text, said: r.text });
+    drawInterp();
+    setVoice("speaking", "");
+    if (!(await sayIn(r.text, r.to)) && !it.told) { it.told = true; toast(`This browser has no ${it.names[r.to]} voice, so those lines are only shown`); }
+  };
+  setVoice("thinking", "");
+  // The other person is told who is talking to them, in their language.
+  try { await carry("Hello! I'm Flash, an AI. I'm interpreting for the two of us, so just talk normally and pause when you're done.", it.a); }
+  catch (error) { toast(error.message); }
+  let empty = 0;
+  while (voice.on && !it.over && empty < 3) {
+    setVoice("listening", "Talk in either language. Say \u201cstop interpreting\u201d to finish.");
+    const pcm = await listenOnce({ live: true, patience: 60 });
+    if (!voice.on || it.over) break;
+    if (!pcm) { empty++; continue; }
+    empty = 0;
+    setVoice("hearing");
+    const heard = await hear(pcm);
+    if (!voice.on || it.over) break;
+    if (!heard || !heard.text) continue;
+    if (heard.exit) { endVoice(); toast("Voice mode off"); return; }
+    if (heard.interpret_over) break;
+    showHeard(heard.text, true);
+    setVoice("thinking", "");
+    try { await carry(heard.text); } catch (error) { voiceSound("trouble"); toast(error.message); }
+  }
+  voice.interp = null;
+  drawInterp();
+}
+
 // Sends TEXT and says the reply as it is written, a sentence at a time,
 // the next made while one plays; a permission asked on the way is asked
 // out loud. Resolves as readAloud does: "done", "exit", "pause", "tap",
 // "interrupt", or {barge, cut} when talked over (the turn stops there).
-async function speakAsItComes(text, acked = false) {
+// LIVE: Flash has TEXT already, and has begun on it as it was said.
+function liveStart(live) {
+  const chat = chats.get(live.chat);
+  if (!chat) return 0;
+  for (let i = chat.log.length - 1; i >= 0; i--) if (chat.log[i].type === "user" && chat.log[i].live) return i;
+  return chat.log.length;
+}
+
+async function speakAsItComes(text, acked = false, live = null) {
   const before = current;
   const startedAt = current && chats.get(current) ? chats.get(current).log.length : 0;
-  await send(text);
-  const chatId = current;
-  const from = current === before ? startedAt : 0;
+  if (!live) await send(text);
+  const chatId = live ? live.chat : current;
+  const from = live ? liveStart(live) : current === before ? startedAt : 0;
+  const began = Date.now();
+  let along = null;
   const asked = new Set();
   const queue = [];
   let used = 0, said = 0, now = "", stopListening = null;
@@ -25598,14 +25850,23 @@ async function speakAsItComes(text, acked = false) {
       const got = wholeSentences(plain.slice(used), done, !said && !queue.length);
       used += got.used;
       for (const line of got.lines) queue.push({ line, audio: makeSpeech(line) });
+      // They are saying something, or being answered: it waits for them.
+      if (along && along.busy()) { await new Promise((r) => setTimeout(r, 60)); lastSound = Date.now(); continue; }
       if (queue.length) {
+        if (along) {
+          along.stop();
+          along = null;
+          // A longer piece of work: a sound first, for anyone who has
+          // turned to something else meanwhile.
+          if (!said && Date.now() - began > 20000) { voiceSound("done"); await new Promise((r) => setTimeout(r, 650)); }
+        }
         const item = queue.shift();
         let audio;
         try { audio = await item.audio; } catch (error) { if (voice.on) toast(error.message); continue; }
         if (!voice.on) return "exit";
         if (voice.cut) return await cutShort();
         if (voice.state !== "speaking") setVoice("speaking");
-        if (!stopListening) stopListening = listenForInterruptions(() => now);
+        if (!stopListening) stopListening = listenForInterruptions(() => now, (heard) => sayAlong(heard, chatId, (line) => queue.unshift({ line, audio: makeSpeech(line) })));
         now = item.line;
         said++;
         await playSpeech(audio);
@@ -25615,6 +25876,7 @@ async function speakAsItComes(text, acked = false) {
       const card = pendingAsk();
       if (card && !asked.has(card)) {
         stopHearing();
+        if (along) { along.stop(); along = null; }
         asked.add(card);
         await askAloud(card);
         if (!voice.on) return "exit";
@@ -25635,10 +25897,12 @@ async function speakAsItComes(text, acked = false) {
       }
       stopHearing();
       if (voice.state !== "thinking") setVoice("thinking");
+      if (!along || (!along.turn && !along.hearing)) along = listenAlong(chatId);
       await new Promise((r) => setTimeout(r, 120));
     }
   } finally {
     stopHearing();
+    if (along) along.stop();
     for (const item of queue) item.audio.catch(() => {});
   }
 }
@@ -25647,26 +25911,32 @@ async function speakAsItComes(text, acked = false) {
 // page once the turn it starts is over, or null if there was none. A
 // permission Flash asks for on the way is asked out loud, and answered
 // by voice.
-async function sayAsItLands(text) {
+async function sayAsItLands(text, live = null) {
   const before = current;
   const startedAt = current && chats.get(current) ? chats.get(current).log.length : 0;
-  await send(text);
+  if (!live) await send(text);
+  const chatId = live ? live.chat : current;
   const asked = new Set();
-  let said = 0;
+  let said = 0, along = null;
+  voice.cut = false;
+  const hush = () => { if (along) along.stop(); along = null; };
   for (;;) {
     await new Promise((r) => setTimeout(r, 250));
     if (!voice.on) return "exit";
+    if (voice.cut) { hush(); return voice.cut; }
+    if (along && along.busy()) continue;
     const card = pendingAsk();
     if (card && !asked.has(card)) {
+      hush();
       asked.add(card);
       await askAloud(card);
       if (!voice.on) return "exit";
       setVoice("thinking");
       continue;
     }
-    const chat = chats.get(current);
+    const chat = chats.get(chatId);
     if (!chat) continue;
-    const from = current === before ? startedAt : 0;
+    const from = live ? liveStart(live) : chatId === before ? startedAt : 0;
     const replies = chat.log.slice(from).filter((e) => e.type === "assistant" && e.text && e.text.trim());
     // Each one as soon as it is there, while Flash may still be at work.
     while (said < replies.length) {
@@ -25677,11 +25947,19 @@ async function sayAsItLands(text) {
       if (!voice.on) return "exit";
       const node = el("div");
       node.textContent = changed && typeof changed.text === "string" ? changed.text : spoken;
-      const how = await readAloud(node);
+      while (along && along.busy() && voice.on && !voice.cut) await new Promise((r) => setTimeout(r, 60));
+      hush();
+      const extra = [];
+      const how = await readAloud(node, "", null, (heard) => sayAlong(heard, chatId, (line) => extra.push(line)));
       if (how !== "done") return how;
+      for (const line of extra) if (voice.on) await sayLine(line);
       setVoice("thinking");
     }
-    if (chat.busy || chat.queued || chat.log.length <= from) continue;
+    if (chat.busy || chat.queued || chat.log.length <= from) {
+      if (!along || (!along.turn && !along.hearing)) along = listenAlong(chatId);
+      continue;
+    }
+    hush();
     return said ? "done" : null;
   }
 }
@@ -26827,7 +27105,9 @@ function cutReading(reason) {
 // While a reply is read out, keeps an ear open for the interrupt word,
 // "pause", or "stop voice". Only a louder sound counts as speech here, so
 // the reply itself, softened by the browser's echo cancelling, does not.
-function listenForInterruptions(line) {
+// TAKE is given what is said over the reading without cutting it off, when
+// it takes the word "interrupt" to do that.
+function listenForInterruptions(line, take = null) {
   let stopped = false;
   (async () => {
     while (!stopped && voice.on && voice.state === "speaking") {
@@ -26849,6 +27129,7 @@ function listenForInterruptions(line) {
       }
       if (heard.pause && !sparkCall.on) { cutReading("pause"); return; }
       if (heard.interrupt) { cutReading("interrupt"); return; }
+      if (take && !anything && heard.text && heard.text.trim().split(/\s+/).length > 2 && !echoOf(heard.text, line())) await take(heard);
     }
   })();
   return () => { stopped = true; if (voice.turn) voice.turn.finish(null); };
@@ -26866,7 +27147,7 @@ function echoOf(heard, line) {
 // while this one plays, so the gaps stay short. Resolves to how it ended:
 // "done", or what cut it short.
 // WHO: a spark on a call, {spark, name}: said in its voice, and captioned.
-async function readAloud(node, lead = "", who = null) {
+async function readAloud(node, lead = "", who = null, take = null) {
   const parts = sentencesOf(node.querySelector(".assistant") || node);
   if (!parts.length) parts.push({ text: "That reply is code. It is on screen.", range: null });
   // Who is speaking, in a team's chat, said before what they said.
@@ -26875,7 +27156,7 @@ async function readAloud(node, lead = "", who = null) {
   voice.cut = false;
   voice.barge = "";
   let now = "";
-  const stopListening = listenForInterruptions(() => now);
+  const stopListening = listenForInterruptions(() => now, take);
   const speak = (text) => makeSpeech(text, voice.ctx, who ? who.spark : "");
   let next = speak(parts[0].text);
   try {
@@ -26908,7 +27189,7 @@ function drawOrb() {
   if (!voice.on) return;
   const orb = $("#voice .voice-orb");
   let level = 0;
-  if (voice.state === "listening") level = voice.level;
+  if (voice.state === "listening" || (voice.state === "thinking" && voice.turn && voice.turn.heard)) level = voice.level;
   else if (voice.state === "speaking" && voice.analyser) {
     const data = new Uint8Array(voice.analyser.fftSize);
     voice.analyser.getByteTimeDomainData(data);
@@ -27688,6 +27969,7 @@ function apply(event) {
   if (event.type === "extension-setting") extDropHeard(event);
   if (event.type === "update") { info.update = event.update; onUpdate(); return; }
   if (event.type === "voice-setup") { voiceSetupEvent(event); return; }
+  if (event.type === "quick-write") return;
   if (event.type === "voice-model") { voiceModelEvent(event); return; }
   if (event.type === "sparks") { sparksChanged(); return; }
   if (event.type === "browsers") { if (view === "settings" && settingsTab === "security") renderBrowsers(); if (view === "devices") redrawDevices(); return; }
@@ -27734,6 +28016,18 @@ function apply(event) {
       // The browser in the panel is live only while the turn runs.
       if (here && viewing && viewing.kind === "browser") openBrowser(viewing.run, viewing.at);
       break;
+    case "user-words": {
+      // A sentence Flash acts on while it is still being said: its words
+      // so far, and in the end all of them as they were heard.
+      const at = chat.log.findIndex((e) => e.type === "user" && e.live === event.live);
+      if (at < 0) return;
+      chat.log[at].text = event.text;
+      const said = here && messagesEl.querySelector(`.user-wrap[data-live="${CSS.escape(event.live)}"]`);
+      if (said) said.replaceWith(userBlock(chat.log[at], at));
+      const drawn = here && messagesEl.querySelector(`.user-wrap[data-live="${CSS.escape(event.live)}"]`);
+      if (drawn) drawn.dataset.log = at;
+      return;
+    }
     case "cleared":
       chat.log = []; chat.partial = ""; chat.thinking = "";
       if (here) drawChat();

@@ -144,6 +144,28 @@ def default_listening() -> str:
     return DEFAULT_VOSK_MODEL
 
 
+# What Parakeet v3 was trained on.
+_PARAKEET_V3 = ("bg", "hr", "cs", "da", "nl", "en", "et", "fi", "fr", "de",
+                "el", "hu", "it", "lv", "lt", "mt", "pl", "pt", "ro", "sk",
+                "sl", "es", "sv", "ru", "uk")
+
+
+def hears() -> Optional[list[str]]:
+    """The languages the listening model in use knows, as codes, or None
+    when that can't be told."""
+
+    name = vosk_model()
+    if is_parakeet(name):
+        return list(_PARAKEET_V3) if name.endswith("v3") else ["en"]
+    if is_moonshine(name):
+        return ["en"]
+    if is_vosk(name):
+        found = re.search(r"-([a-z]{2})(?:-|$)", name.replace("-us", ""))
+        code = found.group(1) if found else "en"
+        return ["zh" if code == "cn" else code]
+    return None
+
+
 def listening_picked() -> bool:
     """Whether a listening model was picked, rather than the default."""
 

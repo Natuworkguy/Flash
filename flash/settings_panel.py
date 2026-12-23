@@ -1103,6 +1103,20 @@ GENERAL = Page("general", "General", [
         _pref("general.voice-look", "Voice mode look",
               "The orb, or a companion with a face.", "voice-look", "orb",
               [("orb", "Orb"), ("companion", "Companion")]),
+        _pref_switch("general.voice-sounds", "Voice mode sounds",
+                     "A soft note when Flash starts listening, has heard "
+                     "you, or takes in what you say while it works.",
+                     "voice-sounds", "on", "off", default=True),
+        Setting("general.quick-write", "Write in any app by voice",
+                "Hold a key and talk: what you say is typed where the "
+                "cursor is, in any app.",
+                read=lambda p: bool(p.read("quick-write").get("on")),
+                write=lambda p, on: p.run("quick-write", _onoff(on))),
+        Setting("general.quick-write-tidy", "Tidy what I dictate",
+                "Leaves out the ums and what you took back.",
+                read=lambda p: bool(p.read("quick-write").get("tidy")),
+                write=lambda p, on: p.run(
+                    "quick-write", "tidy-on" if on else "tidy-off")),
         _pref("general.chess-pieces", "Chess pieces",
               "How the pieces look when you play chess.", "chess-style",
               "carved", [("carved", "Carved"), ("metal", "Gold and silver"),

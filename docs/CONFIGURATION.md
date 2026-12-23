@@ -92,6 +92,8 @@ Requirements:
 | `VOICE_SILENCE_SECONDS` | No | `1.2` | `0.2` | How long you have to stop talking before Flash decides your turn is over. |
 | `VOICE_INTERRUPT_WORD` | No | `interrupt` | - | Word that stops a reply being read aloud when you say it over the top. Matched as a whole word; "stop talking" and "be quiet" always work as well. |
 | `VOICE_INTERRUPT` | No | `word` | `anything` | How a reply in voice mode is cut off: `word` waits for the interrupt word, `anything` stops it as soon as you talk over it and takes what you said as your next turn. Settings, General, Interrupting Flash. |
+| `QUICK_WRITE` | No | `0` | - | `1` has a key you hold type what you say into whatever app you are in. Usually set with Write in any app by voice in Settings. |
+| `QUICK_WRITE_TIDY` | No | `1` | - | `0` types what you dictate word for word, ums included. Usually set with Tidy what I dictate in Settings. |
 | `CALL_INTERRUPT` | No | `anything` | `word` | The same for calls with sparks: talk over the spark (`anything`), or say the interrupt word (`word`). Settings, General, Interrupting on spark calls. |
 | `SPARK_RETRY` | No | `1` | - | `1` has a spark whose model failed try again on its next shift, on its schedule. `0` stops it until you press Try again or give it another model. Usually set with Try again every shift in Settings, Sparks. |
 | `SPARK_CALLS` | No | `1` | - | `0` stops sparks from calling you: they are not offered the call and @mention you instead. Usually set with Let sparks call me in Settings, or `/call incoming off`. |

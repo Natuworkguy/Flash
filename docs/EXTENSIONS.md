@@ -675,6 +675,15 @@ or a room microphone can tell who is speaking. Recordings are 16 kHz mono
 | `/api/voice/enroll` | `name` and `clips` (three or more recordings), or `person` and `clips` to add lines | `person` |
 | `/api/voice/hint` | `names` in view, `owner: true` when the owner is, `seconds` (30 at most) | `in_view`: the names Flash knows |
 
+A device that talks with Flash itself, with its own microphone, has these
+too, sent the same way:
+
+| Path | Send | Get back |
+| --- | --- | --- |
+| `/api/voice/also` | `chat` and `text`: said while its turn runs | `did`: `answer` (with `say`, to read out), `steer`, `queued`, `stopped` or `idle` |
+| `/api/voice/words` | `id` (the sentence), `text` so far, `chat`, `board` (its whiteboard is up), `quiet` (seconds since the last word), `final` | `live`: the `chat` Flash is drawing in already, so the sentence isn't sent again |
+| `/api/voice/interpret` | `text`, the two languages `a` and `b`, `from` | `text` in the other language, `from`, `to` |
+
 `who` is a name, `guest` or `unsure` (`why: "short"` when too little was
 said); `verdict` is `null` until the owner has taught Flash their voice.
 `speaker` is a token: send it with the turn, as `voice_note:

@@ -118,6 +118,7 @@ def run(
     last_word: Optional[Callable[[int], str]] = None,
     retries: int = EMPTY_RETRIES,
     review: Optional[Callable[[str], str]] = None,
+    more: Optional[Callable[[Reply, list], bool]] = None,
 ) -> Result:
     """Run a turn to its answer.
 
@@ -128,7 +129,10 @@ def run(
     each reply that calls tools, before they run, so a page can show the
     words that came with them. REVIEW reads the answer it is about to end
     with and says what to fix, or "": the answer is sent back once with
-    that, as an unchecked code change is."""
+    that, as an unchecked code change is. MORE is asked before the turn
+    ends with a reply, given it and MESSAGES: it may wait for more from
+    the user (words still being said), puts what came, and the reply, in
+    MESSAGES, and says whether to go on."""
 
     from . import focus, verify
     from . import tools as flash_tools
@@ -147,6 +151,10 @@ def run(
         reply = result.reply
         if reply.error or reply.stopped:
             return result
+        if not reply.calls and more is not None and more(reply, messages):
+            result.reply = ask_until_said(ask, messages, True, retries,
+                                          on_retry=on_retry)
+            continue
         if not reply.calls:
             # About to end with code changed and not checked: sent back,
             # once, to run the project's checks.
