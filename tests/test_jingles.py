@@ -55,7 +55,7 @@ def test_a_ringing_timer_plays_the_jingle_not_a_phone_ring(monkeypatch):
     monkeypatch.setattr(jingles, "play_once",
                         lambda value="", going=None: played.append(value)
                         or False)
-    monkeypatch.setattr(clock, "ringing_now", lambda: not played)
+    monkeypatch.setattr(clock, "_rings_here", lambda: not played)
     clock._sound = None
     clock._ring_sound()
     clock._sound.join(2)

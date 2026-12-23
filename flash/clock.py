@@ -132,7 +132,6 @@ def mac_app_rings() -> bool:
     """Whether the Mac's Flash app is running and posts its own
     notifications for them (it keeps clock-mac.json, with its process)."""
 
-    import os
     import sys
 
     if sys.platform != "darwin":
@@ -145,13 +144,10 @@ def mac_app_rings() -> bool:
         return False
     if not told.get("allowed") or pid <= 0:
         return False
-    try:
-        os.kill(pid, 0)
-    except PermissionError:
-        return True
-    except OSError:
-        return False
-    return True
+    from . import sparks
+
+    # Asked without a signal: on Windows os.kill(pid, 0) sends Ctrl+C.
+    return sparks.alive(pid)
 
 
 # ---------------------------------------------------------------- reading what

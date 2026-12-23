@@ -7291,7 +7291,9 @@ def chat_markdown(chat: "Chat") -> str:
     out; a file sent along is named."""
 
     parts = [f"# {chat.title or 'Chat'}", ""]
-    stamp = time.strftime("%B %-d, %Y", time.localtime(chat.created))
+    made = time.localtime(chat.created)
+    # The day by itself: "%-d" is an error on Windows.
+    stamp = f"{time.strftime('%B', made)} {made.tm_mday}, {made.tm_year}"
     parts += [f"_{stamp}_", ""]
     for entry in chat.log:
         kind = entry.get("type")

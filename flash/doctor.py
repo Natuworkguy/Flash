@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import importlib.util
 import os
+import platform
 import re
 import shutil
 import subprocess  # nosec B404
@@ -59,8 +60,9 @@ def _packages() -> Check:
     missing = []
     for requirement in installer.required():
         name, _, marker = requirement.partition(";")
-        if marker and "Windows" in marker and os.name != "nt":
-            continue
+        only = re.search(r"platform_system\s*==\s*[\"'](\w+)", marker)
+        if only and only.group(1) != platform.system():
+            continue        # for another system than this one
         name = re.split(r"[<>=!~\[ ]", name.strip(), maxsplit=1)[0]
         module = {v: k for k, v in installer.IMPORT_NAMES.items()}.get(
             name, name).replace("-", "_")

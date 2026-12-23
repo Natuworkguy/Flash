@@ -18,6 +18,7 @@ class FakeMusic:
         monkeypatch.setattr(player, "_name_stream", lambda *a: None)
         monkeypatch.setattr(media, "ha_ready", lambda: False)
         monkeypatch.setattr(player, "publish", None)
+        monkeypatch.setattr(player, "ffmpeg", lambda: "ffmpeg")
 
     def script(self, script):
         self.scripts.append(script)

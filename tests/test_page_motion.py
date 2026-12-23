@@ -108,6 +108,9 @@ const shortModel = (m) => m;
 const esc = (t) => t;
 const icon = () => "";
 const renderExtStatus = () => {};
+const renderExtDrops = () => {};
+const askAccountsOnce = () => {};
+const modelAccount = () => null;
 let writes = 0;
 const classes = new Set();
 const classList = {

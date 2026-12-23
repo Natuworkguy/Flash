@@ -52,6 +52,17 @@ def test_the_cli_and_the_page_ask_for_it(monkeypatch):
     assert said["checks"][0]["name"] == "Python"  # nosec B101
 
 
+def test_a_package_for_another_system_is_not_missing(monkeypatch):
+    from flash import installer
+
+    monkeypatch.setattr(installer, "required", lambda: [
+        "rich", 'no-such-mac-thing; platform_system == "Darwin"'])
+    monkeypatch.setattr(doctor.platform, "system", lambda: "Linux")
+    assert doctor._packages().state == doctor.OK  # nosec B101
+    monkeypatch.setattr(doctor.platform, "system", lambda: "Darwin")
+    assert "no-such-mac-thing" in doctor._packages().said  # nosec B101
+
+
 def test_a_fix_that_is_a_command_runs_on_request(monkeypatch):
     monkeypatch.setattr(models, "installed_names", lambda client: {"b:1"})
     monkeypatch.setattr(doctor.shutil, "which", lambda name: "/bin/" + name)

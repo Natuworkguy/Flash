@@ -52,7 +52,8 @@ REQUIREMENTS = Path(__file__).resolve().parents[1] / "requirements.txt"
 # Where a package's import name is not its name.
 IMPORT_NAMES = {"dotenv": "python-dotenv", "docx": "python-docx",
                 "yaml": "pyyaml", "PIL": "pillow",
-                "dateutil": "python-dateutil"}
+                "dateutil": "python-dateutil", "pptx": "python-pptx",
+                "IOBluetooth": "pyobjc-framework-IOBluetooth"}
 
 
 def required() -> list[str]:

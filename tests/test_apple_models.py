@@ -110,14 +110,15 @@ def test_a_missing_helper_never_breaks_a_chat(monkeypatch, tmp_path):
 
 
 def test_every_swift_helper_goes_in_the_install():
+    import ast
     from pathlib import Path
 
-    import tomllib
-
     root = Path(apple_models.__file__).parent
-    data = tomllib.loads((root.parent / "pyproject.toml").read_text(
-        encoding="utf-8"))
-    kept = data["tool"]["setuptools"]["package-data"]["flash"]
+    text = (root.parent / "pyproject.toml").read_text(encoding="utf-8")
+    # The list by itself: Python 3.10 has nothing that reads TOML.
+    table = text.split("[tool.setuptools.package-data]", 1)[1]
+    listed = table.split("flash = ", 1)[1]
+    kept = ast.literal_eval(listed[:listed.index("\n]") + 2])
     for source in root.glob("*.swift"):
         assert any(Path(source.name).match(pattern) for pattern in kept), \
             source.name  # nosec B101
