@@ -155,7 +155,7 @@ def _there_and_back(h, axis, size, long, rest, back=None):
            0.25, 0.2)
 
 
-def _other(h, kind):  # noqa: C901 -- one short branch for each thing done
+def _other(h, kind):
     u, at = h.u, OPENS + h.u(-0.3, 2)
     if "walking" in kind and kind != "walking off":
         h.walk()
