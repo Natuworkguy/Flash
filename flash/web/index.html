@@ -27647,15 +27647,15 @@ function askSettled(id) {
 
 // Headphones --------------------------------------------------------------------------------------------------------
 // In Flash's own app on a Mac, macOS says when headphones are put in or taken out, when they are pressed while the
-// microphone is in use, and, in a call with several sparks, which way the head faces (window.swift, HeadLink). A
-// browser is told of the press alone.
+// microphone is in use, and, while something is said, which way the head faces (window.swift, HeadLink). A browser is
+// told of the press alone.
 const HEAD_NEWS = 60000;            // work this long is told about when it is done
-const heads = { worn: false, facing: 0, out: null, looking: [] };
+const heads = { worn: false, wide: false, facing: 0, out: null, looking: [] };
 const headApp = () => (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.flashHead) || null;
 function headTell(what, more = {}) { const app = headApp(); if (app) app.postMessage({ do: what, ...more }); }
 window.flashHead = (said) => {
-  if (said.what === "state") { heads.worn = !!said.worn; for (const done of heads.looking.splice(0)) done(heads.worn); }
-  else if (said.what === "facing") { heads.facing = said.left; headRoom(); }
+  if (said.what === "state") { heads.worn = !!said.worn; heads.wide = !!said.wide; for (const done of heads.looking.splice(0)) done(heads.worn); }
+  else if (said.what === "facing") { heads.facing = said.left; heads.wide = !!said.wide; headRoom(); }
   else if (said.what === "worn") headWorn(said.on);
   else if (said.what === "muted") pressedMute(said.on);
 };
@@ -27725,15 +27725,20 @@ function toldMute() {
   headTell("muted", { on: !on });
 }
 
-// A call with several sparks: each voice comes from its own place in the room, and stays there while the head turns.
-function headRoom() {
-  const ear = voice.ctx && voice.ctx.listener;
+// What is said comes from a place in the room, and stays there while the head turns: Flash from straight ahead, the
+// sparks of a call with several from around the table. Not in headphones that play the same in both ears just now, as
+// many do while their own microphone is in use: a voice has no place there, and would only sound dull.
+const headStays = () => heads.worn && heads.wide && pref("head-room", "on") !== "off";
+const headEar = () => (voice.on ? voice.ctx : reading.ctx);
+function headRoom(ctx = headEar()) {
+  const ear = ctx && ctx.listener;
   if (!ear) return;
   const turn = -heads.facing * Math.PI / 180;     // to the right
   const [x, z] = [Math.sin(turn), -Math.cos(turn)];
   if (ear.forwardX) { ear.forwardX.value = x; ear.forwardZ.value = z; } else if (ear.setOrientation) ear.setOrientation(x, 0, z, 0, 1, 0);
 }
-function headPlace(ctx, place) {
+function headPlace(ctx, place = 0) {
+  headRoom(ctx);
   const pan = ctx.createPanner();
   pan.panningModel = "HRTF";
   pan.distanceModel = "linear";
@@ -27766,20 +27771,25 @@ async function headNews(chat, took) {
 // Settings, Voice. Only in Flash's app, which is what hears of the headphones.
 function headRows(body) {
   if (!headApp()) return;
-  const row = el("button", "setting-row", `<span class="what"><b>Tell me when long work is done</b><span>Work that took over a minute, in a chat you aren’t looking at: Flash says so in your headphones.</span></span><span class="switch" aria-hidden="true"></span>`);
+  headRow(body, "head-room", "Voices stay in place as you turn your head", "In headphones that sense it, Flash talks from in front of you, and each spark in a group call from its own seat. It needs sound in both ears: many headphones play flat while their own microphone is on, so let the Mac’s microphone listen (System Settings, Sound, Input).", headKeep);
+  headRow(body, "head-news", "Tell me when long work is done", "Work that took over a minute, in a chat you aren’t looking at: Flash says so in your headphones.");
+}
+function headRow(body, key, name, about, then = () => {}) {
+  const row = el("button", "setting-row", `<span class="what"><b>${name}</b><span>${about}</span></span><span class="switch" aria-hidden="true"></span>`);
   row.type = "button";
   row.setAttribute("role", "switch");
-  row.setAttribute("aria-checked", String(pref("head-news", "on") !== "off"));
+  row.setAttribute("aria-checked", String(pref(key, "on") !== "off"));
   row.onclick = () => {
     const on = row.getAttribute("aria-checked") !== "true";
     row.setAttribute("aria-checked", String(on));
-    savePref("head-news", on ? "on" : "off");
+    savePref(key, on ? "on" : "off");
+    then();
   };
   body.appendChild(row);
 }
 
-// The places of a call's voices follow the head for as long as there is such a call.
-function headKeep() { headTell("keep", { facing: !!(voice.on && sparkCall.on && sparkCall.group) }); }
+// The head is followed only while voice mode is open or something is read out.
+function headKeep() { headTell("keep", { facing: !!headEar() && pref("head-room", "on") !== "off" }); }
 
 // A reply's sentences as they read on screen, each with the range of the
 // page it covers, so the one being said can be marked where it sits.
@@ -27998,10 +28008,10 @@ async function readAloudNode(key, node) {
   if (await haveOwnVoice()) {
     const ctx = reading.ctx = new AudioContext();
     // Headphones taken out: it stops where it is.
-    headLook();
+    headLook().then(headKeep);
     let source = null;
     finish = () => {
-      if (reading.ctx === ctx) reading.ctx = null;
+      if (reading.ctx === ctx) { reading.ctx = null; headKeep(); }
       try { if (source) source.stop(); } catch (_) { /* already over */ }
       ctx.close().catch(() => {});
     };
@@ -28017,7 +28027,7 @@ async function readAloudNode(key, node) {
       await new Promise((resolve) => {
         source = ctx.createBufferSource();
         source.buffer = audio;
-        source.connect(ctx.destination);
+        (headStays() && ctx.createPanner ? source.connect(headPlace(ctx)) : source).connect(ctx.destination);
         source.onended = resolve;
         source.start();
       });
@@ -28090,7 +28100,7 @@ function playSpeech(audio, spark = "") {
     source.connect(level);
     let out = level;
     const place = placeOf(spark);
-    if (place && heads.worn && sparkCall.on && voice.ctx.createPanner) {
+    if (headStays() && voice.ctx.createPanner) {
       out = level.connect(headPlace(voice.ctx, place));
     } else if (place && voice.ctx.createStereoPanner) {
       const pan = voice.ctx.createStereoPanner();

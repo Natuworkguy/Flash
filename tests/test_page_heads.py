@@ -15,12 +15,13 @@ pytestmark = pytest.mark.skipif(node is None, reason="needs node")
 
 START = "const HEAD_NEWS ="
 NAMES = ["function headLook(", "function headWorn(", "function headBack(",
-         "function pressedMute(", "async function headNews("]
+         "function pressedMute(", "async function headNews(",
+         "function headRoom(", "function headPlace(", "function headKeep("]
 
 # The page in Flash's own app: what it tells the app, and what macOS says of
 # the headphones.
 WORLD = """
-const told = [], lines = [], prefs = {}, sparkCall = { on: false }, toast = () => {}, setVoice = () => {}, headRoom = () => {};
+const told = [], lines = [], prefs = {}, sparkCall = { on: false }, toast = () => {}, setVoice = () => {};
 const muteVoice = (off) => { voice.muted = off; }, $ = () => ({});
 let ears = true, current = "b", meeting = false;
 const window = globalThis;
@@ -48,6 +49,8 @@ def run(script):
     for name in NAMES:
         i = page.index(name)
         parts.append(page[i:page.index("\n}\n", i) + 3])
+    i = page.index("const headStays =")
+    parts.append(page[i:page.index("function headRoom(", i)])
     done = subprocess.run(  # nosec B603
         [node, "-"],
         input=WORLD + "".join(parts) + f"(async () => {{{script}}})();",
@@ -90,3 +93,46 @@ voice.muted = false; window.flashHead({ what: "muted", on: true }); const off = 
 voice.on = true; window.flashHead({ what: "muted", on: true });
 show([off, voice.muted]);
 """) == [False, True]
+
+
+# A room as the browser's sound has it: where the voice is, and how far round
+# to the right of the nose that is once the head has turned.
+ROOM = """
+const at = () => ({ value: 0 });
+const ctx = { state: "running", listener: { forwardX: at(), forwardZ: at() }, createPanner: () => ({ positionX: at(), positionY: at(), positionZ: at() }) };
+const right = (pan) => {
+  const [fx, fz] = [ctx.listener.forwardX.value, ctx.listener.forwardZ.value], [x, z] = [pan.positionX.value, pan.positionZ.value];
+  return Math.round(Math.atan2(x * -fz + z * fx, x * fx + z * fz) * 180 / Math.PI);
+};
+"""
+
+
+def test_a_voice_stays_in_the_room_as_the_head_turns():
+    assert run(ROOM + """
+voice.on = true; voice.ctx = ctx; const seen = [];
+window.flashHead({ what: "facing", left: 0, wide: true });
+const flash = headPlace(ctx), spark = headPlace(ctx, 0.35);
+seen.push(right(flash), right(spark));
+window.flashHead({ what: "facing", left: 40, wide: true }); seen.push(right(flash), right(spark));
+window.flashHead({ what: "facing", left: -40, wide: true }); seen.push(right(flash), right(spark));
+show(seen);
+""") == [0, 48, 40, 88, -40, 8]
+
+
+def test_places_need_both_ears_and_the_switch():
+    assert run("""
+const seen = [];
+window.flashHead({ what: "state", worn: true, wide: false }); seen.push(headStays());
+window.flashHead({ what: "facing", left: 0, wide: true }); seen.push(headStays());
+prefs["head-room"] = "off"; seen.push(headStays());
+prefs["head-room"] = "on"; window.flashHead({ what: "worn", on: false }); seen.push(headStays());
+show(seen);
+""") == [False, True, False, False]
+
+
+def test_the_head_is_followed_only_while_something_is_said():
+    assert run("""
+headKeep(); reading.ctx = {}; headKeep(); reading.ctx = null; headKeep();
+voice.on = true; voice.ctx = {}; headKeep(); prefs["head-room"] = "off"; headKeep();
+show(told.map((m) => m.facing));
+""") == [False, True, False, True, False]

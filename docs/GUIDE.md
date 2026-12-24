@@ -1365,10 +1365,15 @@ them (macOS 14 or later, for headphones that report it):
   call.
 - **Take them out** and Flash stops where it is; put them back in and it goes
   on from there. The first time, allow Motion when the Mac asks.
-- **In a call with several sparks** each voice has its own place around you
-  that stays put as you turn your head.
+- **Turn your head** and voices stay where they are in the room, in headphones
+  that sense it: Flash in front of you, in voice mode and when it reads
+  something out, and in a call with several sparks each one in its own seat.
+  This needs sound in both ears. Many headphones play flat while their own
+  microphone is on, so for voice mode pick the Mac's microphone in System
+  Settings, Sound, Input.
 - **Long work** that ends in a chat you aren't looking at is told in them.
-  **Settings, Voice** turns that off.
+
+**Settings, Voice** has a switch for each of the last two.
 
 **Settings, Headphones** shows any connected Bluetooth headphones with their
 battery. macOS lets no app switch noise control on them, so that is done on

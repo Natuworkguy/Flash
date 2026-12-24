@@ -463,9 +463,8 @@ USAGE = {
     "NSLocalNetworkUsageDescription": "Flash's web UI can be opened from "
                                       "your other devices.",
     "NSMotionUsageDescription": "Flash waits while your headphones are out, "
-                                "and in a call with several sparks keeps "
-                                "each voice in its place as you turn your "
-                                "head.",
+                                "and keeps voices in their place in the "
+                                "room as you turn your head.",
     "NSBluetoothAlwaysUsageDescription": "Flash changes your headphones' "
                                          "listening mode when you ask.",
 }

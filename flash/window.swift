@@ -1050,9 +1050,10 @@ final class Ringer: NSObject, NSMenuDelegate {
 // What macOS itself tells an app of the headphones in use, for the page: whether they are in the ears and which way the
 // head faces (Core Motion's headphone manager, macOS 14), and a press on them while the microphone is in use
 // (AVAudioApplication, macOS 14). The page posts {do: "look"} to know whether they are in (answered with a "state";
-// ask: macOS may ask to allow it now), "keep" with facing while a call's voices have places around the head, "talk"
-// while the microphone is in use, and "muted" as it is turned off on screen. It is told {what: "state" | "worn" |
-// "facing" | "muted"} through window.flashHead.
+// ask: macOS may ask to allow it now), "keep" with facing while voices have places around the head, "talk" while the
+// microphone is in use, and "muted" as it is turned off on screen. It is told {what: "state" | "worn" | "facing" |
+// "muted"} through window.flashHead. The turning is read from Core Motion and the page places the voices itself: the
+// system's own head tracking, and somebody's own ear profile, need permissions a free developer account can't have.
 final class HeadLink: NSObject {
     private let say: ([String: Any]) -> Void
     private var source: NSObject?
@@ -1060,6 +1061,8 @@ final class HeadLink: NSObject {
     private var facing = 0.0
     private var before = 0.0
     private var facedAt = Date.distantPast
+    private var wide = false
+    private var measuredAt = Date.distantPast
     private var presses: NSObjectProtocol?
 
     init(say: @escaping ([String: Any]) -> Void) { self.say = say }
@@ -1083,7 +1086,7 @@ final class HeadLink: NSObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + (known || worn ? 0 : 1)) { [weak self] in self?.state() }
     }
 
-    private func state() { say(["what": "state", "worn": worn && Self.soundInEars()]) }
+    private func state() { say(["what": "state", "worn": worn && Self.soundInEars(), "wide": Self.ears() > 1]) }
 
     private func start(ask: Bool) -> Bool {
 #if compiler(>=5.9)
@@ -1113,7 +1116,7 @@ final class HeadLink: NSObject {
     private func follow(_ on: Bool) {
 #if compiler(>=5.9)
         guard #available(macOS 14.0, *) else { return }
-        if on { _ = start(ask: true) }
+        if on { _ = start(ask: false) }
         guard let manager = source as? CMHeadphoneMotionManager, manager.isDeviceMotionActive != on else { return }
         guard on else { manager.stopDeviceMotionUpdates(); return }
         facing = 0
@@ -1127,7 +1130,12 @@ final class HeadLink: NSObject {
             self.facing = (self.facing + speed * passed) * exp(-passed / 25)
             guard Date().timeIntervalSince(self.facedAt) > 0.033 else { return }
             self.facedAt = Date()
-            self.say(["what": "facing", "left": (self.facing * 10).rounded() / 10])
+            // Headphones can go down to one flat sound as their own microphone opens, and back as it closes.
+            if Date().timeIntervalSince(self.measuredAt) > 1 {
+                self.measuredAt = Date()
+                self.wide = Self.ears() > 1
+            }
+            self.say(["what": "facing", "left": (self.facing * 10).rounded() / 10, "wide": self.wide])
         }
 #endif
     }
@@ -1164,18 +1172,42 @@ final class HeadLink: NSObject {
     // Whether this Mac's sound goes over Bluetooth now. With headphones in as well, something can be said without the
     // room hearing it.
     static func soundInEars() -> Bool {
+        guard let device = output() else { return false }
+        var way = UInt32(0)
+        var size = UInt32(MemoryLayout<UInt32>.size)
+        var which = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyTransportType,
+                                               mScope: kAudioObjectPropertyScopeGlobal,
+                                               mElement: kAudioObjectPropertyElementMain)
+        guard AudioObjectGetPropertyData(device, &which, 0, nil, &size, &way) == noErr else { return false }
+        return way == kAudioDeviceTransportTypeBluetooth || way == kAudioDeviceTransportTypeBluetoothLE
+    }
+
+    // How many ears hear a sound of their own: one for headphones whose microphone is in use the old way, where a
+    // voice can't be anywhere.
+    static func ears() -> Int {
+        guard let device = output() else { return 0 }
+        var which = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyStreamConfiguration,
+                                               mScope: kAudioDevicePropertyScopeOutput,
+                                               mElement: kAudioObjectPropertyElementMain)
+        var size = UInt32(0)
+        guard AudioObjectGetPropertyDataSize(device, &which, 0, nil, &size) == noErr, size > 0 else { return 0 }
+        let room = UnsafeMutableRawPointer.allocate(byteCount: Int(size),
+                                                    alignment: MemoryLayout<AudioBufferList>.alignment)
+        defer { room.deallocate() }
+        guard AudioObjectGetPropertyData(device, &which, 0, nil, &size, room) == noErr else { return 0 }
+        let streams = UnsafeMutableAudioBufferListPointer(room.assumingMemoryBound(to: AudioBufferList.self))
+        return streams.reduce(0) { $0 + Int($1.mNumberChannels) }
+    }
+
+    private static func output() -> AudioDeviceID? {
         var device = AudioDeviceID(0)
         var size = UInt32(MemoryLayout<AudioDeviceID>.size)
         var which = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyDefaultOutputDevice,
                                                mScope: kAudioObjectPropertyScopeGlobal,
                                                mElement: kAudioObjectPropertyElementMain)
-        guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &which, 0, nil, &size, &device) == noErr
-        else { return false }
-        var way = UInt32(0)
-        size = UInt32(MemoryLayout<UInt32>.size)
-        which.mSelector = kAudioDevicePropertyTransportType
-        guard AudioObjectGetPropertyData(device, &which, 0, nil, &size, &way) == noErr else { return false }
-        return way == kAudioDeviceTransportTypeBluetooth || way == kAudioDeviceTransportTypeBluetoothLE
+        guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &which, 0, nil, &size, &device) == noErr,
+              device != 0 else { return nil }
+        return device
     }
 }
 
