@@ -2,7 +2,8 @@
 every paired device (the phone, the watch, any device app that reports
 them), what of each can be changed, and changing it.
 
-This computer's come from headphones.py (a Mac's Bluetooth); a device's
+This computer's come from headphones.py (a Mac's Bluetooth) or, where
+macOS itself has their controls, system_headphones.py; a device's
 from what it reported (device_headphones.py), changed by asking it.
 """
 
@@ -73,9 +74,10 @@ def _computer() -> dict:
     if sys.platform != "darwin":
         return {}
     from . import headphones as here
+    from . import system_headphones as system
 
     try:
-        found = here.status()
+        found = system.any_status()
     except here.HeadphoneError as exc:
         return {"device": COMPUTER, "name": "This computer", "at": time.time(),
                 "headphones": [], "can": str(exc)}
@@ -86,16 +88,21 @@ def _computer() -> dict:
         "id": "mode", "label": "Listening mode", "kind": "choice",
         "value": found.get("current"),
         "choices": [{"value": m["id"], "label": m["name"]}
-                    for m in found.get("modes") or []]}]
+                    for m in found["modes"]]}] if found.get("modes") else []
     one: dict[str, Any] = {"id": "computer", "name": found.get("name")
                            or "Headphones", "kind": "bluetooth"}
     try:
-        details = here.control("details")
+        details = system.any_control("details")
     except here.HeadphoneError:
         details = {}
     battery = details.get("battery")
     if isinstance(battery, dict) and battery:
-        one["battery"] = min(battery.values())
+        # What is worn, not the case it charges in.
+        worn = [v for k, v in battery.items() if k != "Case"]
+        one["battery"] = min(worn or battery.values())
+        if len(battery) > 1:
+            one["notes"] = "Battery: " + ", ".join(
+                f"{k.lower()} {v}%" for k, v in battery.items()) + "."
     if isinstance(details.get("self_voice"), int):
         controls.append({"id": "self_voice", "label": "Hear your own voice",
                          "kind": "choice", "value": details["self_voice"],
@@ -113,10 +120,11 @@ def _computer() -> dict:
 
 def _computer_set(control: str, value: Any) -> str:
     from . import headphones as here
+    from . import system_headphones as system
 
     try:
         if control == "mode":
-            found = here.status(int(value))
+            found = system.any_status(int(value))
             names = {m["id"]: m["name"] for m in found.get("modes") or []}
             return (f"The headphones on this computer are on "
                     f"{names.get(found.get('current'), 'the new mode')} now.")

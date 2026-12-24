@@ -43,15 +43,30 @@ final class HeadListener: NSObject {
     var moved: ((Double, Double) -> Void)?
     /// Movement began to come in, or stopped (an earbud out, the headphones gone).
     var changed: ((Bool) -> Void)?
+    /// Which way the head faces, in degrees to the left of where it has mostly faced: for sound that stays put in the
+    /// room while the head turns.
+    var turned: ((Double) -> Void)?
+    /// The headphones were put in, or both taken out.
+    var worn: ((Bool) -> Void)?
+    /// The head has hung forward for long.
+    var bowed: (() -> Void)?
     /// Plays the notes, and the sounds of an answer.
     var sounds = true
+    /// Goes on listening with no question out, for what follows the head all along.
+    var keep = false {
+        didSet { if keep { start() } else if !reader.waiting { stop(after: 6) } }
+    }
 
     private var source: NSObject?
+    private var activity: NSObject?
+    private var facing = 0.0
+    private var before = 0.0
+    private let posture = HeadPosture()
     private let reader = HeadReader()
     private let wheel = HeadWheel()
     private let player = HeadSounds()
     private var place = -1
-    private var heardAt = Date.distantPast
+    fileprivate var heardAt = Date.distantPast
     private var wasLive = false
     private var stopping: DispatchWorkItem?
     private var kept: [HeadSample] = []
@@ -72,6 +87,9 @@ final class HeadListener: NSObject {
         reader.reset()
         wheel.reset()
         kept = []
+        facing = 0
+        manager.delegate = self
+        startActivity()
         manager.startDeviceMotionUpdates(to: .main) { [weak self] motion, _ in
             guard let self, let motion else { return }
             self.take(motion)
@@ -79,12 +97,27 @@ final class HeadListener: NSObject {
 #endif
     }
 
-    /// Waits for a nod or a shake from now on. FIRM: the ask sends, deletes or pays, or might.
-    func open(firm: Bool) {
+    /// Whether its owner is walking or running, from the system itself where it can say (macOS 15, iOS 18).
+    private func startActivity() {
+#if compiler(>=6.0)
+        guard #available(macOS 15.0, iOS 18.0, *), activity == nil else { return }
+        let manager = CMHeadphoneActivityManager()
+        guard manager.isActivityAvailable else { return }
+        activity = manager
+        manager.startActivityUpdates(to: .main) { [weak self] doing, _ in
+            guard let doing else { return }
+            self?.reader.onTheMove = doing.walking || doing.running || doing.cycling
+        }
+#endif
+    }
+
+    /// Waits for a nod or a shake from now on. FIRM: the ask sends, deletes or pays, or might. WANTS: what counts as
+    /// an answer.
+    func open(firm: Bool, wants: Set<HeadAnswer> = [.yes, .no]) {
         start()
         stopping?.cancel()
         stopping = nil
-        reader.open(firm: firm)
+        reader.open(firm: firm, wants: wants)
         wheel.reset()
         if sounds { player.ready() }
     }
@@ -100,6 +133,7 @@ final class HeadListener: NSObject {
 
     private func stop(after seconds: Double) {
         stopping?.cancel()
+        guard !keep else { return }
         let stop = DispatchWorkItem { [weak self] in self?.stop() }
         stopping = stop
         DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: stop)
@@ -112,7 +146,12 @@ final class HeadListener: NSObject {
 #if os(iOS) || compiler(>=5.9)
         if #available(macOS 14.0, iOS 14.0, *) { (source as? CMHeadphoneMotionManager)?.stopDeviceMotionUpdates() }
 #endif
+#if compiler(>=6.0)
+        if #available(macOS 15.0, iOS 18.0, *) { (activity as? CMHeadphoneActivityManager)?.stopActivityUpdates() }
+#endif
         source = nil
+        activity = nil
+        reader.onTheMove = false
         heardAt = .distantPast
         player.rest()
         tell()
@@ -160,10 +199,16 @@ final class HeadListener: NSObject {
         let answer = reader.take(sample)
         let notch = wheel.take(sample, usual: (reader.usual(upDown: true), reader.usual(upDown: false)))
         moved?(wheel.upDown, wheel.leftRight)
+        // Where it mostly faces is ahead: somebody who turns their chair has it follow them in half a minute.
+        let dt = min(0.1, max(0, sample.at - before))
+        before = sample.at
+        facing = (facing + sample.yaw * dt) * exp(-dt / 25)
+        turned?(facing)
+        if posture.take(sample) { bowed?() }
         if let answer {
             if sounds { player.play(answer) }
             answered?(answer)
-        } else if asked, sounds, let notch {
+        } else if asked, sounds, reader.notes, let notch {
             player.play(notch)
         }
     }
@@ -188,11 +233,12 @@ final class HeadListener: NSObject {
         return HeadSample(at: motion.timestamp,
                           pitch: (r.x * ear.x + r.y * ear.y + r.z * ear.z) * degrees,
                           yaw: turn * degrees,
-                          roll: (r.x * front.x + r.y * front.y + r.z * front.z) * degrees)
+                          roll: (r.x * front.x + r.y * front.y + r.z * front.z) * degrees,
+                          bow: asin(max(-1, min(1, g.y / weight))) * degrees)
     }
 #endif
 
-    private func tell() {
+    fileprivate func tell() {
         let now = live
         guard now != wasLive else { return }
         wasLive = now
@@ -208,6 +254,23 @@ final class HeadListener: NSObject {
         watch()
     }
 }
+
+#if os(iOS) || compiler(>=5.9)
+@available(macOS 14.0, iOS 14.0, *)
+extension HeadListener: CMHeadphoneMotionManagerDelegate {
+    func headphoneMotionManagerDidConnect(_ manager: CMHeadphoneMotionManager) {
+        DispatchQueue.main.async { self.worn?(true) }
+    }
+
+    func headphoneMotionManagerDidDisconnect(_ manager: CMHeadphoneMotionManager) {
+        DispatchQueue.main.async {
+            self.heardAt = .distantPast
+            self.tell()
+            self.worn?(false)
+        }
+    }
+}
+#endif
 
 /// The sounds: small soft mallets, made here. A notch of the wheel is a tap a twentieth of a second long; yes rises,
 /// no falls, and "I couldn't tell" stays where it is.
@@ -253,6 +316,8 @@ final class HeadSounds {
         switch answer {
         case .yes: ring("yes", loud: 0.34, [(0, 587.33, 0.2, 0.7), (0.07, 880, 0.26, 0.9), (0.14, 1479.98, 0.42, 1)])
         case .no: ring("no", loud: 0.3, [(0, 440, 0.18, 0.9), (0.09, 293.66, 0.36, 1)])
+        // The word "huh?", sung: up a little, and left there.
+        case .tilt: ring("tilt", loud: 0.26, [(0, 587.33, 0.16, 0.8), (0.1, 739.99, 0.34, 1)])
         case .unsure: ring("unsure", loud: 0.22, [(0, 659.26, 0.12, 0.9), (0.16, 659.26, 0.16, 0.9)])
         }
     }

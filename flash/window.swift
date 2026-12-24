@@ -1050,14 +1050,17 @@ final class Ringer: NSObject, NSMenuDelegate {
 // The page posts {do: "look"} to know whether headphones are on that report the head's movement (answered with a
 // "state"), "start" as it begins to read a question out, "open" (with an id, and firm for one that sends, deletes or
 // pays) once it waits for the answer, "hold" while somebody talks, "close" when it waits no longer, "show" with on to
-// be told where the head is, "play" with which, "recording", and "settings" for macOS's own switch. It is told
-// {what: "state" | "answer" | "moved" | "recording"} through window.flashHead. The page does what a yes or a no does
+// be told where the head is, "keep" with posture or facing for what follows it all along, "talk" while the microphone is in
+// use and "muted" as it is turned off here, so a press on the headphones mutes it too, "play" with which, "recording", and "settings" for macOS's own switch. It is told
+// {what: "state" | "answer" | "moved" | "facing" | "worn" | "bowed" | "muted" | "recording"} through window.flashHead. The page does what a yes or a no does
 // everywhere else: nothing is answered here.
 final class HeadLink {
     private let listener = HeadListener.shared
     private let say: ([String: Any]) -> Void
     private var id = ""
     private var shownAt = Date.distantPast
+    private var facedAt = Date.distantPast
+    private var presses: NSObjectProtocol?
 
     init(say: @escaping ([String: Any]) -> Void) { self.say = say }
 
@@ -1068,16 +1071,22 @@ final class HeadLink {
             self.say(["what": "answer", "id": self.id, "answer": answer.rawValue])
         }
         listener.changed = { [weak self] _ in self?.state() }
+        listener.worn = { [weak self] on in self?.say(["what": "worn", "on": on]) }
+        listener.bowed = { [weak self] in self?.say(["what": "bowed"]) }
         switch asked["do"] as? String ?? "" {
         case "look": listener.look { [weak self] _ in self?.state(looked: true) }
         case "start": listener.start()
         case "open":
             id = asked["id"] as? String ?? ""
-            listener.open(firm: asked["firm"] as? Bool ?? true)
+            let wants = (asked["wants"] as? [String] ?? ["yes", "no"]).compactMap { HeadAnswer(rawValue: $0) }
+            listener.open(firm: asked["firm"] as? Bool ?? true, wants: Set(wants))
         case "hold": listener.hold()
         case "close": listener.close()
         case "stop": stop()
         case "show": show(asked["on"] as? Bool ?? false)
+        case "keep": keep(posture: asked["posture"] as? Bool ?? false, facing: asked["facing"] as? Bool ?? false)
+        case "talk": talk(asked["on"] as? Bool ?? false)
+        case "muted": mute(asked["on"] as? Bool ?? false)
         case "play": if let which = HeadAnswer(rawValue: asked["which"] as? String ?? "") { listener.play(which) }
         case "recording": say(["what": "recording", "text": listener.recording])
         case "settings":
@@ -1090,7 +1099,48 @@ final class HeadLink {
 
     func stop() {
         listener.moved = nil
+        listener.turned = nil
+        listener.keep = false
         listener.stop()
+    }
+
+    private func keep(posture: Bool, facing: Bool) {
+        listener.turned = !facing ? nil : { [weak self] left in
+            guard let self, Date().timeIntervalSince(self.facedAt) > 0.033 else { return }
+            self.facedAt = Date()
+            self.say(["what": "facing", "left": (left * 10).rounded() / 10])
+        }
+        let on = posture || facing
+        if listener.keep != on { listener.keep = on }
+    }
+
+    // Pressing the headphones turns the microphone off and on, as in a call: macOS says so to the app that listens
+    // (macOS 14). The page does the muting, wherever the press reached it from.
+    private func talk(_ on: Bool) {
+#if compiler(>=5.9)
+        guard #available(macOS 14.0, *) else { return }
+        let audio = AVAudioApplication.shared
+        if let presses { NotificationCenter.default.removeObserver(presses) }
+        presses = nil
+        guard on else {
+            try? audio.setInputMuteStateChangeHandler(nil)
+            return
+        }
+        try? audio.setInputMuted(false)
+        try? audio.setInputMuteStateChangeHandler { _ in true }
+        presses = NotificationCenter.default.addObserver(forName: AVAudioApplication.inputMuteStateChangeNotification,
+                                                         object: nil, queue: .main) { [weak self] note in
+            guard let off = note.userInfo?[AVAudioApplication.muteStateKey] as? Bool else { return }
+            self?.say(["what": "muted", "on": off])
+        }
+#endif
+    }
+
+    private func mute(_ off: Bool) {
+#if compiler(>=5.9)
+        guard #available(macOS 14.0, *), presses != nil, AVAudioApplication.shared.isInputMuted != off else { return }
+        try? AVAudioApplication.shared.setInputMuted(off)
+#endif
     }
 
     private func show(_ on: Bool) {

@@ -10124,21 +10124,21 @@ def command(session: Session, body: dict, browser: str = "",
 
     if name in ("headphones", "headphones-mode", "headphones-control",
                 "headphones-live"):
-        from . import headphones
+        from . import headphones, system_headphones
 
         try:
             if name == "headphones-live":
-                return headphones.live()
+                return system_headphones.any_live()
             if name == "headphones-control":
-                return headphones.control(
+                return system_headphones.any_control(
                     body.get("action"), body.get("value"), again=arg == "again"
                 )
             if name == "headphones-mode":
                 value = body.get("mode")
                 if not isinstance(value, int) or isinstance(value, bool):
                     raise ValueError("Choose a headphone mode.")
-                return headphones.status(value)
-            return headphones.status(again=arg == "again")
+                return system_headphones.any_status(value)
+            return system_headphones.any_status(again=arg == "again")
         except headphones.HeadphoneError as exc:
             raise ValueError(str(exc)) from exc
 

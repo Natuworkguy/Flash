@@ -17,21 +17,26 @@ START = "const HEAD_AGAIN ="
 NAMES = ["function headLook(", "function headWait(", "function headHold(",
          "function headAnswers(", "function headTip(", "function asksYesNo(",
          "function weighty(", "function headAsk(", "async function headAsks(",
-         "async function headQuestion(", "async function headFollow("]
+         "async function headQuestion(", "async function headFollow(",
+         "function headOver(", "function headChoose(", "function headWorn(",
+         "function headBack(", "function pressedMute(", "function headNews(",
+         "async function headTold(", "async function headSpeak("]
 
 # The page in Flash's own app: what it tells the app, and the headphones
 # answering as they are told to.
 WORLD = """
+const asks = [], cuts = [], sparkCall = { on: false }, toast = () => {}, setVoice = () => {}, uncue = (t) => t, spokenOf = (t) => t;
+const cutReading = (why) => cuts.push(why), muteVoice = (off) => { voice.muted = off; }, $ = () => ({});
 const told = [], answered = [], lines = [], sentOn = [], prefs = { "head-told": "3" };
 let ears = true, current = "a", meeting = false, nods = [];
 const window = globalThis;
 window.webkit = { messageHandlers: { flashHead: { postMessage: (m) => {
-  told.push(m.do);
+  told.push(m.do); if (m.do === "open") asks.push(m.wants.join());
   if (m.do === "look") setTimeout(() => window.flashHead({ what: "state", live: ears, ears, looked: true }), 1);
   if (m.do === "open") nods.forEach((answer, i) => setTimeout(() => window.flashHead({ what: "answer", id: m.id, answer }), 5 + i * 40));
 } } } };
 const pref = (key, other) => prefs[key] ?? other, savePref = (key, value) => { prefs[key] = value; };
-const card = { contains: () => false }, document = { activeElement: null };
+const card = { contains: () => false }, document = { activeElement: null, hidden: true, hasFocus: () => false };
 const messagesEl = { querySelector: () => card };
 const voice = { on: false, turn: null }, reading = { key: "" };
 const chat = { id: "a", title: "Groceries", log: [], busy: false, queued: 0 }, chats = new Map([["a", chat]]);
@@ -142,3 +147,57 @@ def test_what_cannot_be_taken_back_wants_a_clear_nod():
     assert run(f"show([{json.dumps(heavy)}.map(weighty), "
                f"{json.dumps(light)}.map(weighty)]);") == [
         [True] * 4, [False] * 2]
+
+
+def test_while_flash_talks_a_shake_stops_it_and_a_tilt_has_it_again():
+    assert run("""
+await headLook(); nods = ["no"]; headOver(); await wait(20);
+nods = ["tilt"]; headOver(); await wait(20);
+show([cuts, voice.barge, asks]);
+""") == [["tap", "barge"], "Say that again, shorter and simpler.",
+         ["no,tilt"] * 2]
+
+
+def test_the_head_goes_round_the_choices_a_flick_at_a_time():
+    assert run("""
+const lit = [], button = () => { const b = { classList: { toggle: (_, on) => { b.on = on; } } }; return b; };
+const options = ["Tacos", "Ramen", "Pizza"].map((text) => ({ text, button: button() }));
+const wheel = headChoose(options), at = [wheel.at()];
+const turn = (left, up = 0) => window.flashHead({ what: "moved", up, left });
+for (const left of [-14, -22, -9, -3, -16, 0, 15, 0, 14, 0, 9, 0]) { turn(left); at.push(wheel.at()); }
+turn(-14, 30); at.push(wheel.at());
+const on = options.map((o) => !!o.button.on); wheel.stop(); turn(-20);
+show([at, on, options.some((o) => o.button.on), wheel.at()]);
+""") == [["", "Tacos", "Tacos", "Tacos", "Tacos", "Ramen", "Ramen", "Tacos",
+          "Tacos", "Pizza", "Pizza", "Pizza", "Pizza", "Pizza"],
+         [False, False, True], False, "Pizza"]
+
+
+def test_long_work_is_told_about_and_read_out_for_a_nod():
+    done = """
+chat.log.push({ type: "assistant", text: "Two ways. Take the first." });
+nods = ["%s"]; headNews(chat, %d); await wait(150); show(lines);
+"""
+    ask = "Flash is done with Groceries. Want to hear it?"
+    assert run(done % ("yes", 90000)) == [ask, "Two ways.", "Take the first."]
+    assert run(done % ("no", 90000)) == [ask]
+    assert run(done % ("yes", 9000)) == []
+    assert run('prefs["head-news"] = "off";' + done % ("yes", 90000)) == []
+
+
+def test_taken_out_it_stops_where_it_is_until_they_are_back_in():
+    assert run("""
+const did = [], ctx = { state: "running", suspend: async () => { did.push("stop"); ctx.state = "suspended"; }, resume: async () => { did.push("go on"); } };
+reading.ctx = ctx; window.flashHead({ what: "worn", on: false }); const before = did.length;
+await headLook();
+for (const on of [false, false, true, true]) window.flashHead({ what: "worn", on });
+show([before, did]);
+""") == [0, ["stop", "go on"]]
+
+
+def test_a_press_on_the_headphones_mutes_voice_mode_alone():
+    assert run("""
+voice.muted = false; window.flashHead({ what: "muted", on: true }); const off = voice.muted;
+voice.on = true; window.flashHead({ what: "muted", on: true });
+show([off, voice.muted]);
+""") == [False, True]

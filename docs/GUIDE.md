@@ -1391,6 +1391,28 @@ Motion when the Mac asks. **Settings, Voice** has a switch for all of it, for
 reading permissions out and for the notes, and **Try nodding** to see what
 Flash makes of your nods first.
 
+Such headphones do more in Flash's own app:
+
+- **Tilt your head** to one side in voice mode, held a moment, to have the
+  answer again, shorter. **Shake it** to stop Flash talking.
+- **Turn your head** to go through choices Flash puts on screen, each said as
+  you reach it, and nod for the one you want.
+- **Press them** to mute your microphone and press again to unmute, as in a
+  call.
+- **Take them out** and Flash stops where it is; put them back in and it goes
+  on from there.
+- **Long work** in a chat you aren't looking at ends with "Flash is done with
+  it. Want to hear it?" A nod reads the answer out.
+- **A spark that calls** is answered with a nod and declined with a shake, and
+  in a call with several of them each voice has its own place around you that
+  stays put as you turn.
+- **Tell me to sit up**, off at first, says so when your head has hung forward
+  for about twelve minutes.
+
+In **Settings, Headphones** the Mac shows any connected headphones it controls
+itself, with their battery and, where macOS lets Flash, their noise control;
+"put my headphones on transparency" in a chat does the same.
+
 Ask Flash to **interpret** ("interpret between me and someone who speaks
 French") and it carries a conversation between two people: each says their
 line in their own language and Flash says it in the other's. "Stop

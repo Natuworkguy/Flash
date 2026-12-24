@@ -1,4 +1,5 @@
-// Nods and shakes of the head, from the movement headphones report, and the small wheel of notes that follows it.
+// Nods, shakes and tilts of the head, from the movement headphones report, the small wheel of notes that follows it,
+// and whether a head has been bent down for long.
 //
 // Nothing here knows a Mac from an iPhone, or one make of headphones from another: it is given how fast a head turns,
 // moment by moment, and says yes, no, or that it couldn't tell. headmotion.swift reads the headphones and plays the
@@ -10,6 +11,7 @@
 // is a leg out that stays; a glance stops at the far end long enough to read; a walk or a song's beat is legs like the
 // ones before the question, so a nod then has to stand well above them. An ask that sends, deletes or pays is FIRM: a
 // yes has to be two clear dips, or one brisk one with the head still after it. Anything less is "unsure", never a yes.
+// A tilt, an ear to its shoulder and held there, as people do over something they didn't catch, is "say that again".
 
 import Foundation
 
@@ -20,9 +22,12 @@ struct HeadSample {
     var pitch: Double
     var yaw: Double
     var roll: Double
+    /// How far the head hangs forward, in degrees below level, where that is known.
+    var bow = 0.0
 }
 
-enum HeadAnswer: String { case yes, no, unsure }
+/// UNSURE: something like a nod. TILT: the head laid on one side and held there.
+enum HeadAnswer: String { case yes, no, unsure, tilt }
 
 /// One notch of the wheel gone past: up and down, or left and right, and how many notches from the middle.
 struct HeadNotch: Equatable {
@@ -105,12 +110,23 @@ final class HeadReader {
     private var openedAt: Double?
     private var firm = false
     private var saidUnsure = -10.0
+    private var wants: Set<HeadAnswer> = [.yes, .no]
+    private var lean = 0.0
+    private var leaning: Double?
+
+    /// Its owner is walking, running or cycling, as the system tells it: one dip is then no clear yes to anything that
+    /// matters.
+    var onTheMove = false
 
     var waiting: Bool { openedAt != nil }
+    /// A yes is waited for: what the notes are for. While somebody talks, they would only be in the way.
+    var notes: Bool { waiting && wants.contains(.yes) }
 
-    /// Starts to wait for an answer now.
-    func open(firm: Bool) {
+    /// Starts to wait for an answer now, one of WANTS; anything else a head does meanwhile is nothing.
+    func open(firm: Bool, wants: Set<HeadAnswer> = [.yes, .no]) {
         self.firm = firm
+        self.wants = wants
+        leaning = nil
         openedAt = last ?? 0
         saidUnsure = -10
     }
@@ -129,6 +145,8 @@ final class HeadReader {
         yaw = Axis()
         recent = []
         last = nil
+        lean = 0
+        leaning = nil
     }
 
     func take(_ sample: HeadSample) -> HeadAnswer? {
@@ -156,10 +174,15 @@ final class HeadReader {
         if let old = recent.first, old.at < t - 4.5 { recent.removeAll { $0.at < t - 4 } }
         pitch.take(t, dt, sample.pitch)
         yaw.take(t, dt, sample.yaw)
+        // Where it rests is upright: it settles there slowly, so one laid on a shoulder stays laid for a while.
+        lean = (lean + sample.roll * dt) * exp(-dt / 5)
         guard let since = openedAt else { return nil }
         // A moment of it first, to know how the head was moving already.
         let from = max(since - Self.early, first + 0.3)
-        guard let said = shake(t, sample.yaw, from) ?? nod(t, sample.pitch, from) else { return nil }
+        let answers = [wants.contains(.no) ? shake(t, sample.yaw, from) : nil,
+                       wants.contains(.yes) ? nod(t, sample.pitch, from) : nil,
+                       wants.contains(.tilt) ? tilt(t, sample, from) : nil]
+        guard let said = answers.compactMap({ $0 }).first else { return nil }
         if said == .unsure {
             guard t - saidUnsure > 1.5 else { return nil }
             saidUnsure = t
@@ -233,7 +256,23 @@ final class HeadReader {
         // it is the second time of asking.
         let was = travel(start - 0.9, start)
         let plain = min(a.size, b.size) >= 12 || start > saidUnsure && start < saidUnsure + 9
-        return sure == 2 && plain && was.pitch + was.yaw + was.roll <= 0.45 * (a.size + b.size) ? .yes : .unsure
+        return sure == 2 && plain && !onTheMove && was.pitch + was.yaw + was.roll <= 0.45 * (a.size + b.size) ? .yes : .unsure
+    }
+
+    /// An ear laid to its shoulder, in one go, and held there a moment.
+    private func tilt(_ t: Double, _ now: HeadSample, _ from: Double) -> HeadAnswer? {
+        guard abs(lean) >= 13, abs(lean) <= 50, max(abs(now.pitch), abs(now.yaw), abs(now.roll)) < 14 else {
+            leaning = nil
+            return nil
+        }
+        let since = leaning ?? t
+        leaning = since
+        guard t - since >= 0.35 else { return nil }
+        let start = max(from, since - 0.9), went = travel(start, since)
+        guard since - 0.2 >= from, went.roll >= 11, went.roll >= 1.5 * went.pitch, went.roll >= 1.5 * went.yaw else { return nil }
+        lean = 0            // once for each time
+        leaning = nil
+        return .tilt
     }
 
     /// How surely the legs A and B, out and back, are one dip of a nod: 0 not at all, 1 perhaps, 2 yes.
@@ -348,5 +387,44 @@ final class HeadWheel {
         if abs(at - Double(was)) < 0.5 + 0.35 && (was != 0 || abs(at) < 1) { return was }
         if was == 0, abs(at) < 1 { return 0 }
         return max(-most, min(most, Int(at.rounded())))
+    }
+}
+
+/// A head that has hung forward for long, over a phone or a laptop: said once, then not again for a good while. What is
+/// upright is learned from the head itself, since no two pairs of headphones sit the same.
+final class HeadPosture {
+    static let over = 18.0          // degrees further down than it usually is
+    static let long = 12 * 60.0     // seconds of it
+    static let quiet = 40 * 60.0    // seconds until it may be said again
+
+    private var kept: [(at: Double, bow: Double)] = []
+    private var sum = 0.0
+    private var count = 0.0
+    private var second = 0.0
+    private var said = -Double.infinity
+
+    /// True when it is time to say so.
+    func take(_ sample: HeadSample) -> Bool {
+        if let last = kept.last, sample.at < last.at { kept = [] }          // another clock
+        guard sample.at >= second + 1 else {
+            sum += sample.bow
+            count += 1
+            return false
+        }
+        let bow = count > 0 ? sum / count : sample.bow
+        second = sample.at
+        sum = 0
+        count = 0
+        kept.append((sample.at, bow))
+        while let first = kept.first, first.at < sample.at - 45 * 60 { kept.removeFirst() }
+        guard kept.count > 60, sample.at - said >= Self.quiet else { return false }
+        let since = kept.filter { $0.at >= sample.at - Self.long }
+        // They were off for part of it: not known, so nothing said.
+        guard Double(since.count) >= 0.8 * Self.long else { return false }
+        let upright = kept.map(\.bow).sorted()[kept.count / 10]
+        let down = since.filter { $0.bow > upright + Self.over }.count
+        guard Double(down) >= 0.85 * Double(since.count) else { return false }
+        said = sample.at
+        return true
     }
 }

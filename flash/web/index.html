@@ -4014,6 +4014,7 @@ button.flow-node:hover { border-color: color-mix(in srgb, var(--c, var(--accent)
 .head-pad { position: relative; height: 150px; margin: 14px 0; border: 1px solid var(--border); border-radius: 14px; background: linear-gradient(var(--border), var(--border)) center / 100% 1px no-repeat, linear-gradient(var(--border), var(--border)) center / 1px 100% no-repeat, var(--bg); overflow: hidden; }
 .head-dot { position: absolute; left: calc(50% - 9px); top: calc(50% - 9px); width: 18px; height: 18px; border-radius: 50%; background: var(--accent); transition: transform 60ms linear; }
 .head-said { min-height: 1.5em; margin: 0 0 14px; font-weight: 600; }
+.ui-option.head-on { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 24%, transparent); }
 .head-buttons { justify-content: flex-start; flex-wrap: wrap; gap: 10px; }
 /* Merging one project into another: which one, then what moves. */
 .merge-targets { display: flex; flex-direction: column; gap: 8px; max-height: 280px; overflow-y: auto; }
@@ -20403,17 +20404,24 @@ async function checkHeadphonePill(force = false) {
 function drawHeadphonePill() {
   const pill = $("#hp-pill"), found = hpPill.found || {};
   const on = !!(found.connected && (found.modes || []).length);
+  const battery = Object.entries(found.battery || {}).filter(([part]) => part !== "case").map(([, level]) => level);
   pill.hidden = !on;
   if (!on) return;
   pill.querySelector(".hp-icon").innerHTML = icon("headphones");
   const now = (found.modes || []).find((m) => m.id === found.current);
   pill.querySelector(".hp-mode").textContent = now ? now.name : "";
-  pill.setAttribute("aria-label", `${found.name || "Headphones"}${now ? `, ${now.name}` : ""}: change their mode`);
+  pill.setAttribute("aria-label", `${found.name || "Headphones"}${now ? `, ${now.name}` : ""}${battery.length ? `, ${Math.min(...battery)}% battery` : ""}: change their mode`);
+}
+// "Left 80%, right 75%, case 40%", for headphones whose battery the Mac knows.
+function headphoneBattery(found) {
+  const parts = { all: "Battery", left: "Left", right: "Right", case: "Case" };
+  const said = Object.entries(parts).filter(([key]) => Number.isFinite(found.battery?.[key])).map(([key, name]) => `${name} ${found.battery[key]}%`);
+  return said.length ? `<br>${esc(said.join(" · "))}` : "";
 }
 $("#hp-pill").onclick = () => {
   const found = hpPill.found || {};
   openMenu($("#hp-pill"), [
-    { header: true, html: `<span class="menu-note"><b>${esc(found.name || "Headphones")}</b></span>` },
+    { header: true, html: `<span class="menu-note"><b>${esc(found.name || "Headphones")}</b>${headphoneBattery(found)}</span>` },
     ...(found.modes || []).map((m) => ({ html: `<span class="label">${esc(m.name)}</span>`, mode: m.id, current: m.id === found.current })),
     { html: `${icon("settings")}<span class="label">Headphone settings</span>`, settings: true, rule: true },
   ], async (row) => {
@@ -22465,7 +22473,9 @@ async function drawHeadphones(box, again = false) {
     <div class="email-card"><span class="what"><span class="name-row"><b>Headphones</b><span class="state"></span></span><span class="said">Checking…</span></span><span class="email-actions"></span></div>
     <p class="settings-sub" style="margin-top:8px">Flash can control <button type="button" class="headphone-supported" style="border:0;padding:0;background:none;color:inherit;font:inherit;cursor:pointer;text-decoration:underline dotted;text-underline-offset:3px">supported headphones</button> connected to the computer running Flash.</p>`;
   box.querySelector(".headphone-supported").onclick = () => openForm(
-    `<h2>Supported headphones</h2><p>Flash can change listening modes on these Bose models when connected to a Mac running Flash. Additional controls appear only when confirmed by the connected model and firmware.</p>
+    `<h2>Supported headphones</h2><p>On a Mac running Flash:</p>
+    <ul><li>Any headphones whose noise cancellation, transparency and adaptive modes show under Sound in the menu bar: their mode and the battery of each side and the case</li><li>Any Bluetooth headphones: the battery, where macOS knows it</li></ul>
+    <p>These Bose models, with more of their own controls where the connected model and firmware confirm them:</p>
     <ul><li>QuietComfort Ultra Headphones</li><li>QuietComfort Ultra Headphones (2nd Gen)</li><li>QuietComfort Headphones</li><li>QuietComfort 45</li><li>QuietComfort Earbuds</li><li>QuietComfort Ultra Earbuds (2nd Gen)</li></ul>
     <div class="buttons"><button type="submit" class="btn primary">Done</button></div>`, () => {});
   const card = box.querySelector(".email-card");
@@ -22489,7 +22499,8 @@ async function drawHeadphones(box, again = false) {
   }
   state.textContent = found.connected ? "Connected" : "Not connected";
   if (found.connected) card.querySelector("b").textContent = found.name;
-  message.textContent = found.connected ? "Listening mode" :
+  const about = (f) => ((f?.modes || []).length ? "Listening mode" : "Their controls can’t be reached from here.");
+  message.textContent = found.connected ? about(found) :
     found.error || "Connect supported headphones to the Mac running Flash. Watching for reconnection…";
   const select = document.createElement("select");
   select.className = "headphone-mode";
@@ -22503,7 +22514,7 @@ async function drawHeadphones(box, again = false) {
     }
   }
   showModes(found.modes || []);
-  select.hidden = !found.connected;
+  select.hidden = !(found.modes || []).length;
   select.disabled = !found.connected;
   function showMode(mode) {
     select.querySelector("[data-live-mode]")?.remove();
@@ -22514,7 +22525,7 @@ async function drawHeadphones(box, again = false) {
     }
     select.value = String(mode);
   }
-  if (found.connected) showMode(found.current);
+  if (found.connected && found.modes?.length) showMode(found.current);
   let loadDetails = null;
   select.onchange = async () => {
     select.disabled = true;
@@ -22547,9 +22558,9 @@ async function drawHeadphones(box, again = false) {
     found.current = mode; showMode(mode);
   }, (liveState, snapshot) => {
     state.textContent = liveState === "live" ? "Live" : "Disconnected";
-    select.hidden = liveState !== "live";
+    select.hidden = liveState !== "live" || !(snapshot?.basic?.modes || found.modes || []).length;
     if (snapshot?.basic?.name) card.querySelector("b").textContent = snapshot.basic.name;
-    message.textContent = liveState === "live" ? "Listening mode" :
+    message.textContent = liveState === "live" ? about(snapshot?.basic || found) :
       snapshot?.error || "Waiting for the headphones to reconnect…";
   }, found.connected);
   if (found.connected) loadDetails(again);
@@ -25607,6 +25618,7 @@ function muteVoice(off = !voice.muted) {
 
 function openMic() {
   if (voice.stream) voice.stream.getTracks().forEach((t) => { t.enabled = !voice.muted; });
+  toldMute();
 }
 
 // Its buttons, in voice mode and on the board; a call has its own.
@@ -25755,7 +25767,9 @@ async function startVoice(team = null, how = "button") {
   voice.next = null;
   if (how !== "wake") voiceSound("listening");
   // The first time, macOS asks whether Flash may: now, not over a question.
-  headLook();
+  pressToMute(true);
+  voice.lastSaid = "";
+  headLook().then(headKeep);
   drawOrb();
   keepVoiceReady();
   voiceLoop();
@@ -25856,6 +25870,8 @@ function endVoice() {
   if (voice.turn) voice.turn.finish(null);
   if (voice.tap) voice.tap();
   if (voice.setup) voice.setup("");
+  pressToMute(false);
+  heads.out = null;
   if (voice.stream) voice.stream.getTracks().forEach((t) => t.stop());
   if (voice.ctx) voice.ctx.close().catch(() => {});
   stopCam();
@@ -25866,6 +25882,7 @@ function endVoice() {
   Object.assign(voice, { ctx: null, stream: null, turn: null, tap: null, source: null, played: null, analyser: null, state: "", team: null, effect: "" });
   $("#voice").hidden = true;
   document.body.classList.remove("voice-on");
+  headKeep();
   updateSend();
   if (team) {
     // The orb goes back under the chat, for the next time.
@@ -26172,7 +26189,7 @@ async function voiceLoop() {
       const pcm = await listenOnce({ live: true, draw: true, backchannel: true, patience: asked ? 16 : VOICE_PATIENCE });
       nodding.stop();
       if (!voice.on) return;
-      if (nodding.said) { voice.next = { text: nodding.said === "yes" ? "Yes." : "No." }; continue; }
+      if (nodding.said) { voice.next = { text: nodding.text }; continue; }
       if (voice.pauseFor) { if (!(await pausedUntilResume())) return; continue; }
       if (!pcm && asked && quickSay(info && info.voice_quiet && info.voice_quiet.think)) continue;
       if (!pcm) { if (!(await pausedUntilResume())) return; voiceSound("listening"); continue; }
@@ -27309,6 +27326,7 @@ function showIncoming(ring) {
     command("team-chat-call", ring.team, null, { step: "decline", call: ring.call }).catch(() => {});
   };
   sparkCallRing(true, true);
+  headCall(ring, spark.name, pick.onclick, decline.onclick);
   pick.focus();
 }
 function callCaptionRaw(text) { const cap = $("#spark-call .sc-caption"); if (cap) cap.textContent = text; }
@@ -27550,16 +27568,26 @@ function askSettled(id) {
 // A browser hears nothing from headphones, so elsewhere all of this stays out of the way.
 const HEAD_AGAIN = "Was that a yes? Nod again, or say it.";
 const HEAD_SECONDS = 9;             // how long a question read out by itself waits for a nod
-const heads = { live: false, state: null, id: "", tell: null, looking: [], screen: null, waiting: [], busy: false, asking: "", over: null, heldAt: 0 };
+const HEAD_NEWS = 60000;            // work this long is told about when it is done
+const HEAD_REPEAT = "Say that again, shorter and simpler.";
+const heads = { live: false, state: null, id: "", tell: null, looking: [], screen: null, waiting: [], busy: false, asking: "", over: null, heldAt: 0,
+  facing: 0, up: 0, left: 0, flicked: null, out: null };
 const headApp = () => (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.flashHead) || null;
 const headLink = () => (pref("heads", "on") === "off" ? null : headApp());
 function headTell(what, more = {}) { const app = headApp(); if (app) app.postMessage({ do: what, sounds: pref("head-notes", "on") !== "off", ...more }); }
 window.flashHead = (said) => {
   if (said.what === "state") {
     heads.state = said;
-    heads.live = !!(said.live && said.ears);
+    const live = !!(said.live && said.ears);
+    if (live || heads.live) heads.wasLive = true;
+    heads.live = live;
     if (said.looked) for (const done of heads.looking.splice(0)) done(heads.live);
   } else if (said.what === "answer" && said.id === heads.id && heads.tell) heads.tell(said.answer);
+  else if (said.what === "moved") { heads.up = said.up; heads.left = said.left; if (heads.flicked) heads.flicked(); }
+  else if (said.what === "facing") { heads.facing = said.left; headRoom(); }
+  else if (said.what === "worn") headWorn(said.on);
+  else if (said.what === "muted") pressedMute(said.on);
+  else if (said.what === "bowed") headBowed();
   if (heads.screen) heads.screen(said);
 };
 // Listens to the headphones from now on; resolves to whether they say how the head moves, and are what is heard through.
@@ -27567,13 +27595,14 @@ function headLook() {
   if (!headLink()) return Promise.resolve(false);
   return new Promise((resolve) => { heads.looking.push(resolve); headTell("look"); setTimeout(() => resolve(false), 2500); });
 }
-// Waits for a nod or a shake: TELL gets "yes" or "no", once, or "unsure". The answer is what to call to stop waiting.
-function headWait(firm, tell) {
+// Waits for a nod or a shake (or what else WANTS says): TELL gets "yes" or "no", once, or "unsure". The answer is what
+// to call to stop waiting.
+function headWait(firm, tell, wants = ["yes", "no"]) {
   if (!headLink()) return () => {};
   const id = heads.id = Math.random().toString(36).slice(2, 12);
   const over = () => { if (heads.id !== id) return; heads.id = ""; heads.tell = null; headTell("close"); };
   heads.tell = (answer) => { if (answer !== "unsure") over(); tell(answer); };
-  headTell("open", { id, firm });
+  headTell("open", { id, firm, wants });
   return over;
 }
 // Somebody is talking: what the head does meanwhile is no answer.
@@ -27582,22 +27611,159 @@ function headHold() {
   heads.heldAt = performance.now();
   headTell("hold");
 }
-// For voice mode: what TEXT asked, answered with the head while the microphone listens. {said, stop}; the turn being
-// listened to ends as SAID comes in. ASK: it is one of Flash's own permission questions.
+// For voice mode: what TEXT asked, answered with the head while the microphone listens. {said, text, stop}; the turn
+// being listened to ends as SAID comes in, and TEXT is it in words. ASK: it is one of Flash's own permission questions.
+// Without a question, a head laid on one side still asks for the last answer again.
 function headAnswers(text, ask = false) {
-  const wait = { said: "", stop: () => { wait.over = true; } };
-  if (!text || !headLink()) return wait;
+  const wait = { said: "", text: "", stop: () => { wait.over = true; } };
+  if (!headLink() || (!text && !voice.lastSaid)) return wait;
   const begin = (there) => {
     if (!there || wait.over) return;
+    const picks = ask ? [] : headChoices();
+    let choosing = null;
     const stop = headWait(ask || weighty(text), (answer) => {
       if (answer === "unsure" && !ask) return;
+      if (choosing && answer === "no") { choosing.stop(); return; }
+      if (choosing && answer === "yes" && !choosing.at()) return;
       wait.said = answer;
+      wait.text = answer === "tilt" ? HEAD_REPEAT : choosing && answer === "yes" ? choosing.at() : answer === "yes" ? "Yes." : "No.";
       if (voice.turn) voice.turn.finish(null);
-    });
-    wait.stop = () => { wait.over = true; stop(); };
+    }, ask ? ["yes", "no"] : text || picks.length ? ["yes", "no", "tilt"] : ["tilt"]);
+    if (picks.length) choosing = headChoose(picks);
+    wait.stop = () => { wait.over = true; if (choosing) choosing.stop(); stop(); };
   };
-  if (ask) begin(heads.live); else (voice.heads || Promise.resolve(false)).then(begin);
+  if (ask || heads.live) begin(heads.live); else headLook().then(begin);
   return wait;
+}
+// While Flash talks: a shake of the head stops it, and a head laid on one side has it say that again, more simply.
+function headOver() {
+  if (!headLink() || !heads.live || sparkCall.on) return () => {};
+  return headWait(false, (answer) => {
+    if (answer === "no") cutReading("tap");
+    if (answer === "tilt") { voice.barge = HEAD_REPEAT; voice.bargeSpeaker = ""; cutReading("barge"); }
+  }, ["no", "tilt"]);
+}
+
+// The options Flash's last reply put on screen to pick from, still to be picked.
+function headChoices() {
+  const cards = [...messagesEl.querySelectorAll(".ui-options")];
+  const last = cards[cards.length - 1];
+  const users = [...messagesEl.querySelectorAll(".user-wrap")];
+  const said = users[users.length - 1];
+  if (!last || last.querySelector(":disabled") || (said && (last.compareDocumentPosition(said) & Node.DOCUMENT_POSITION_FOLLOWING))) return [];
+  return [...last.querySelectorAll(".ui-option")].map((b) => ({ text: b.dataset.text, button: b })).filter((o) => o.text);
+}
+// The head as a wheel through OPTIONS: turned right for the next, left for the one before, each said and lit as it
+// comes; a nod takes it, a shake puts it all away. {at, stop}.
+function headChoose(options) {
+  let at = -1, resting = true, over = false, playing = null;
+  const show = () => options.forEach((o, i) => o.button.classList.toggle("head-on", !over && i === at));
+  const say = async (line) => {
+    if (!voice.on || !voice.ctx || !(await haveOwnVoice().catch(() => false))) return;
+    const audio = await makeSpeech(line).catch(() => null);
+    if (!audio || audio.remote !== undefined || over || !voice.on || (at >= 0 && options[at].text !== line)) return;
+    if (playing) try { playing.stop(); } catch (_) { /* already over */ }
+    playing = voice.ctx.createBufferSource();
+    playing.buffer = audio;
+    playing.connect(voice.ctx.destination);
+    voice.bcUntil = Math.max(voice.bcUntil || 0, performance.now() + audio.duration * 1000 + 150);
+    playing.start();
+  };
+  heads.flicked = () => {
+    if (resting && Math.abs(heads.left) > 13 && Math.abs(heads.left) > 1.5 * Math.abs(heads.up)) {
+      resting = false;
+      at = (at < 0 && heads.left > 0 ? 0 : at) + (heads.left < 0 ? 1 : -1);
+      at = (at + options.length) % options.length;
+      show();
+      say(options[at].text);
+    } else if (!resting && Math.abs(heads.left) < 6) resting = true;
+  };
+  headTell("show", { on: true });
+  if (headTip()) say("Turn your head to go through them, and nod for the one you want.");
+  return {
+    at: () => (at < 0 ? "" : options[at].text),
+    stop: () => {
+      if (over) return;
+      over = true;
+      heads.flicked = null;
+      if (playing) try { playing.stop(); } catch (_) { /* already over */ }
+      show();
+      if (!heads.screen) headTell("show", { on: false });
+    },
+  };
+}
+
+// The headphones were taken out: Flash stops where it is, instead of carrying on out loud in the room, and goes on
+// from there once they are back in (or the orb is pressed).
+function headWorn(on) {
+  if (!headLink()) return;
+  if (!on && !heads.out && heads.wasLive && !sparkCall.on) {
+    const ctx = voice.on ? voice.ctx : reading.ctx;
+    if (!ctx || ctx.state !== "running") return;
+    heads.out = ctx;
+    ctx.suspend().catch(() => {});
+    if (voice.on) $("#voice .voice-hint").textContent = "Paused while your headphones are out. Put them back in, or tap the orb, to go on.";
+    else toast("Paused while your headphones are out");
+  } else if (on && heads.out) headBack();
+}
+function headBack() {
+  const ctx = heads.out;
+  heads.out = null;
+  if (!ctx) return false;
+  if (ctx.state !== "closed") ctx.resume().catch(() => {});
+  if (voice.on) setVoice(voice.state, voice.hint);
+  return true;
+}
+
+// The microphone turned off or on by pressing the headphones, which macOS tells the app that is listening.
+function pressedMute(off) {
+  if (!voice.on || off === undefined) return;
+  if (!sparkCall.on) { if (off !== !!voice.muted) muteVoice(off); return; }
+  const mute = $("#spark-call .sc-mute");
+  if ((mute.getAttribute("aria-pressed") === "true") !== off) mute.click();
+}
+// What the web has for the same: a page that uses the microphone is told of the press, and tells what it is set to.
+function pressToMute(on) {
+  const session = navigator.mediaSession;
+  if (session && session.setActionHandler) {
+    try { session.setActionHandler("togglemicrophone", on ? () => pressedMute(!(sparkCall.on ? $("#spark-call .sc-mute").getAttribute("aria-pressed") === "true" : voice.muted)) : null); } catch (_) { /* a browser without it */ }
+  }
+  if (on) for (const t of voice.stream ? voice.stream.getAudioTracks() : []) {
+    t.onmute = () => { if (!heads.out && document.hasFocus()) pressedMute(true); };
+    t.onunmute = () => { if (voice.muted) pressedMute(false); };
+  }
+  headTell("talk", { on });
+}
+function toldMute() {
+  const on = !(sparkCall.on ? $("#spark-call .sc-mute").getAttribute("aria-pressed") === "true" : voice.muted);
+  try { navigator.mediaSession?.setMicrophoneActive?.(on); } catch (_) { /* a browser without it */ }
+  headTell("muted", { on: !on });
+}
+
+// A call with several sparks: each voice comes from its own place in the room, and stays there while the head turns.
+function headRoom() {
+  const ear = voice.ctx && voice.ctx.listener;
+  if (!ear) return;
+  const turn = -heads.facing * Math.PI / 180;     // to the right
+  const [x, z] = [Math.sin(turn), -Math.cos(turn)];
+  if (ear.forwardX) { ear.forwardX.value = x; ear.forwardZ.value = z; } else if (ear.setOrientation) ear.setOrientation(x, 0, z, 0, 1, 0);
+}
+function headPlace(ctx, place) {
+  const pan = ctx.createPanner();
+  pan.panningModel = "HRTF";
+  pan.distanceModel = "linear";
+  pan.rolloffFactor = 0;
+  const angle = place * 2.4;                      // a round table: up to about seventy degrees either side
+  const at = [Math.sin(angle), 0, -Math.cos(angle)];
+  if (pan.positionX) [pan.positionX.value, pan.positionY.value, pan.positionZ.value] = at; else pan.setPosition(...at);
+  return pan;
+}
+
+// Bent over the screen for long (Settings, Voice; off until turned on).
+function headBowed() {
+  if (pref("head-posture", "off") !== "on") return;
+  toast("Your head has been down for a while. Sit up?");
+  if (!voice.on && !heads.busy && !reading.key && heads.live) headSpeak([{ text: "Your head has been down for a while. Sit up?" }]);
 }
 // Said the first few times, then left out: by then it is known.
 function headTip() {
@@ -27618,6 +27784,68 @@ function weighty(text) {
   return /\b(send|text|e-?mail|message|reply|call|post|publish|share|invite|delet|remov|eras|clear|wipe|trash|throw|format|overwrit|replac|reset|undo|revert|pay|buy|purchas|order|book|subscrib|transfer|donat|spend|cancel|submit|sign|merge|push|deploy|install|uninstall|run|restart|shut|unlock|open the|turn off|disarm|go ahead|proceed)/i.test(last);
 }
 
+// Work that took a while is done, in a chat that isn't being looked at: said in the headphones, with the answer read
+// out for a nod.
+function headNews(chat, took) {
+  if (voice.on || took < HEAD_NEWS || !headLink() || pref("head-news", "on") === "off" || chat.queued) return;
+  if (current === chat.id && !document.hidden && document.hasFocus()) return;
+  const reply = [...chat.log].reverse().find((e) => e.type === "assistant" && e.text);
+  if (!reply) return;
+  heads.waiting.push({ chat, news: reply });
+  if (!heads.busy) headAsks();
+}
+async function headTold(chat, reply) {
+  const stands = () => !voice.on && !chat.busy && chat.log.filter((e) => e.type === "assistant" && e.text).pop() === reply;
+  if (!stands()) return;
+  const said = await headQuestion(`Flash is done with ${chat.title}. Want to hear it?`, false);
+  if (said !== "yes" || !stands()) return;
+  const lines = uncue(spokenOf(reply.text)).split(/(?<=[.!?])\s+|\n+/).map((t) => t.trim()).filter((t) => /[\p{L}\p{N}]/u.test(t));
+  await headSpeak(lines.length ? lines.map((text) => ({ text })) : [{ text: "It is on screen: there is nothing in it to read out." }]);
+}
+// LINES said one after another in the headphones, until a shake of the head.
+async function headSpeak(lines) {
+  if (!(await haveOwnVoice())) return;
+  const ctx = reading.ctx = new AudioContext();
+  let over = false, source = null;
+  const close = headWait(false, () => { over = true; if (source) try { source.stop(); } catch (_) { /* already over */ } }, ["no"]);
+  musicDuck(true);
+  try {
+    let next = makeSpeech(lines[0].text, ctx);
+    for (let i = 0; i < lines.length && !over && !voice.on; i++) {
+      const audio = await next;
+      next = i + 1 < lines.length ? makeSpeech(lines[i + 1].text, ctx) : null;
+      if (next) next.catch(() => {});
+      if (over) break;
+      await new Promise((done) => {
+        source = ctx.createBufferSource();
+        source.buffer = audio;
+        source.connect(ctx.destination);
+        source.onended = done;
+        source.start();
+      });
+    }
+  } catch (_) { /* it is on screen */ } finally {
+    close();
+    musicDuck(false);
+    if (reading.ctx === ctx) reading.ctx = null;
+    ctx.close().catch(() => {});
+  }
+}
+// A spark calls: who, and what about, said over the ring; a nod answers, a shake declines.
+async function headCall(ring, name, answer, decline) {
+  if (voice.on || heads.busy || !headLink() || !(await headLook())) return;
+  const rings = () => sparkCall.incomingShown && sparkCall.incomingShown.call === ring.call;
+  heads.busy = true;
+  try {
+    while (rings()) {
+      const said = await headQuestion(`${name} is calling${ring.reason ? ` about ${ring.reason}` : ""}. Answer?`, false, ring.call);
+      if (!rings()) return;
+      if (said === "yes") { answer(); return; }
+      if (said === "no") { decline(); return; }
+    }
+  } finally { heads.busy = false; if (heads.waiting.length) headAsks(); }
+}
+
 // A permission asked for outside voice mode, with such headphones on: read out in them, once, then a few seconds for a
 // nod or a shake. The card stays on screen as ever for whoever would rather press.
 function headAsk(chat, event) {
@@ -27629,7 +27857,8 @@ async function headAsks() {
   heads.busy = true;
   try {
     while (heads.waiting.length) {
-      const { chat, event } = heads.waiting.shift();
+      const { chat, event, news } = heads.waiting.shift();
+      if (news) { if (!voice.on && !reading.key && (await headLook())) await headTold(chat, news); continue; }
       const settled = () => chat.log.some((e) => e.type === "answered" && e.id === event.id);
       if (settled() || voice.on || meeting || reading.key || !(await headLook())) continue;
       const card = () => (current === chat.id ? messagesEl.querySelector(`[data-ask="${event.id}"]`) : null);
@@ -27644,7 +27873,7 @@ async function headAsks() {
 }
 // LINE read out, then "yes", "no", or "" when nothing came of it in time or ID was settled some other way.
 async function headQuestion(line, firm, id = "") {
-  const ctx = new AudioContext();
+  const ctx = reading.ctx = new AudioContext();
   let over = "", source = null, close = () => {}, resolve = null;
   const answered = new Promise((r) => { resolve = r; });
   heads.asking = id;
@@ -27695,6 +27924,7 @@ async function headQuestion(line, firm, id = "") {
     heads.asking = "";
     heads.over = null;
     musicDuck(false);
+    if (reading.ctx === ctx) reading.ctx = null;
     setTimeout(() => ctx.close().catch(() => {}), 300);
   }
 }
@@ -27711,20 +27941,23 @@ async function headFollow(text, chatId) {
 function headRows(body) {
   if (!headApp()) return;
   const more = [];
-  for (const [key, title, about] of [
-    ["heads", "Answer with a nod", "Nod for yes and shake your head for no when Flash asks you something out loud, with headphones that follow your head."],
+  for (const [key, title, about, without = "on"] of [
+    ["heads", "Answer with a nod", "Nod for yes and shake your head for no when Flash asks you something out loud, with headphones that follow your head. In voice mode, tilt it to have the answer again, shorter; shake it to stop Flash talking; turn it to go through choices."],
     ["head-read", "Read permissions to me", "With those headphones on, a permission Flash needs is read out in them even when voice mode is off, and waits a few seconds for a nod."],
+    ["head-news", "Tell me when long work is done", "Work that took over a minute, in a chat you aren’t looking at: Flash says so in them, and reads you the answer if you nod."],
     ["head-notes", "Notes that follow my head", "While Flash waits for a nod: high notes as you look up and down, low ones as you turn, and one for the answer."],
+    ["head-posture", "Tell me to sit up", "When your head has hung forward for about twelve minutes. The headphones are listened to all the while, which uses some of their battery.", "off"],
   ]) {
     const row = el("button", "setting-row head-row", `<span class="what"><b>${title}</b><span>${about}</span></span><span class="switch" aria-hidden="true"></span>`);
     row.type = "button";
     row.setAttribute("role", "switch");
-    row.setAttribute("aria-checked", String(pref(key, "on") !== "off"));
+    row.setAttribute("aria-checked", String(pref(key, without) !== "off"));
     row.onclick = () => {
       const on = row.getAttribute("aria-checked") !== "true";
       row.setAttribute("aria-checked", String(on));
       savePref(key, on ? "on" : "off");
       if (key === "heads") { more.forEach((r) => { r.hidden = !on; }); if (!on) headTell("stop"); }
+      if (key === "heads" || key === "head-posture") headKeep();
       if (key === "head-notes" && on) headTell("play", { which: "yes" });
     };
     if (key !== "heads") more.push(row);
@@ -27737,21 +27970,30 @@ function headRows(body) {
   more.forEach((r) => { r.hidden = pref("heads", "on") === "off"; });
 }
 
+// What follows the head all along, question or not: posture, when it is watched, and the places of a call's voices.
+function headKeep() {
+  const app = headApp();
+  if (!app) return;
+  const on = pref("heads", "on") !== "off";
+  headTell("keep", { posture: on && pref("head-posture", "off") === "on", facing: on && voice.on && sparkCall.on && sparkCall.group });
+}
+setTimeout(headKeep, 3000);
+
 function tryHead() {
   const form = openForm(`<h2>Try nodding</h2><p class="sub head-state">Looking for your headphones…</p><div class="head-pad" aria-hidden="true"><i class="head-dot"></i></div><p class="head-said" aria-live="polite">&nbsp;</p><div class="dialog-buttons head-buttons"><button type="button" class="btn" data-copy data-tip="The last movements as numbers, to look into a nod that was missed">Copy the movement</button><button type="button" class="btn" data-allow hidden>Open System Settings</button><button type="button" class="btn primary" data-cancel>Done</button></div>`, async () => false);
   const state = form.querySelector(".head-state"), said = form.querySelector(".head-said"), dot = form.querySelector(".head-dot");
   const allow = form.querySelector("[data-allow]");
   const id = "try";
   let timer = 0;
-  const words = { yes: "Yes. That was a nod.", no: "No. That was a shake.", unsure: "Not sure. A quick nod, or two, is clearer." };
-  const again = () => { heads.id = id; heads.tell = null; headTell("open", { id, firm: true }); };
+  const words = { yes: "Yes. That was a nod.", no: "No. That was a shake.", unsure: "Not sure. A quick nod, or two, is clearer.", tilt: "Say that again. That was a tilt." };
+  const again = () => { heads.id = id; heads.tell = null; headTell("open", { id, firm: true, wants: ["yes", "no", "tilt"] }); };
   heads.screen = (m) => {
     if (!form.isConnected || $("#form").hidden) { finish(); return; }
     if (m.what === "state") {
       allow.hidden = m.permission !== "denied";
       state.textContent = m.permission === "denied" ? "macOS has turned this off for Flash: Privacy & Security, Motion & Fitness."
         : !m.possible ? "This Mac can’t hear from headphones. It needs macOS 14 or later."
-        : m.live ? "Your headphones are telling Flash how your head moves. Nod, then shake your head."
+        : m.live ? "Your headphones are telling Flash how your head moves. Nod, shake your head, then tilt it."
         : "Nothing is coming in yet. Put on headphones that follow your head, connected to this Mac.";
       if (m.live && !timer) { timer = 1; again(); }
     } else if (m.what === "moved") {
@@ -27764,7 +28006,7 @@ function tryHead() {
     }
   };
   const look = setInterval(() => { if (!form.isConnected || $("#form").hidden) finish(); else if (!heads.state || !heads.state.live) headTell("look"); }, 3000);
-  function finish() { clearInterval(look); heads.screen = null; if (heads.id === id) heads.id = ""; headTell("show", { on: false }); headTell("stop"); }
+  function finish() { clearInterval(look); heads.screen = null; if (heads.id === id) heads.id = ""; headTell("show", { on: false }); headTell("stop"); headKeep(); }
   form.querySelector("[data-cancel]").onclick = () => { finish(); closeForm(); };
   form.querySelector("[data-copy]").onclick = () => headTell("recording");
   allow.onclick = () => headTell("settings");
@@ -27991,9 +28233,12 @@ async function readAloudNode(key, node) {
   reading.stop = () => { stopped = true; done(); };
 
   if (await haveOwnVoice()) {
-    const ctx = new AudioContext();
+    const ctx = reading.ctx = new AudioContext();
+    // Headphones that can tell: taken out, it stops where it is.
+    headLook();
     let source = null;
     finish = () => {
+      if (reading.ctx === ctx) reading.ctx = null;
       try { if (source) source.stop(); } catch (_) { /* already over */ }
       ctx.close().catch(() => {});
     };
@@ -28084,7 +28329,9 @@ function playSpeech(audio, spark = "") {
     source.connect(level);
     let out = level;
     const place = placeOf(spark);
-    if (place && voice.ctx.createStereoPanner) {
+    if (place && heads.live && sparkCall.on && voice.ctx.createPanner) {
+      out = level.connect(headPlace(voice.ctx, place));
+    } else if (place && voice.ctx.createStereoPanner) {
       const pan = voice.ctx.createStereoPanner();
       pan.pan.value = place;
       level.connect(pan);
@@ -28162,7 +28409,8 @@ function listenForInterruptions(line, take = null) {
       if (take && !anything && heard.text && heard.text.trim().split(/\s+/).length > 2 && !echoOf(heard.text, line())) await take(heard);
     }
   })();
-  return () => { stopped = true; if (voice.turn) voice.turn.finish(null); };
+  const stopHead = headOver();
+  return () => { stopped = true; stopHead(); if (voice.turn) voice.turn.finish(null); };
 }
 
 // Whether HEARD is only LINE, being said, heard back through the speakers.
@@ -28455,6 +28703,7 @@ const drawVoiceLook = () => $("#voice").classList.toggle("companion", voiceLook(
 drawVoiceLook();
 
 $("#voice .voice-orb").onclick = () => {
+  if (headBack()) return;
   if (voice.state === "speaking") cutReading("tap");
   else if (voice.state === "paused" && voice.tap) voice.tap();
   else if (voice.state === "listening" && voice.muted) muteVoice(false);
@@ -29114,6 +29363,7 @@ function apply(event) {
     case "busy":
       chat.busy = event.busy;
       chat.stopping = false;
+      if (!event.busy && busySince.has(chat.id)) headNews(chat, Date.now() - busySince.get(chat.id));
       if (event.busy) startedWaiting(chat.id); else { const lazed = lazyNow(chat.id); busySince.delete(chat.id); runs.delete(chat.id); if (procrastinating.delete(chat.id) && lazed && here) lingerProcrastinating(chat.id); }
       if (event.busy) chat.queued = false;
       else { chat.partial = ""; chat.thinking = ""; chat.speaker = ""; refreshContext(); }

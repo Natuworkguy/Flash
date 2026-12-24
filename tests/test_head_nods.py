@@ -36,14 +36,16 @@ def reader(folder):
 def _run(tmp_path_factory):
     folder = tmp_path_factory.mktemp("head")
 
-    def run(moves):
+    def run(moves, more=""):
         """Each of MOVES, (firm, opens, holds, samples), as (answer, how
-        often it was unsure, when, notes)."""
+        often it was unsure, when, notes). MORE: what counts as an answer,
+        and that its owner walks (head/main.swift)."""
 
         text = "".join(
-            f"= {int(firm)} {opens} {','.join(map(str, holds))}\n"
+            f"= {int(firm)} {opens} {','.join(map(str, holds))}{more}\n"
             + "".join(f"{t:.4f} {p:.2f} {y:.2f} {r:.2f}\n"
                       for t, p, y, r in samples)
+            if firm is not None else f"= posture\n{samples}"
             for firm, opens, holds, samples in moves)
         (folder / "moves").write_text(text, encoding="utf-8")
         done = subprocess.run(  # nosec B603
@@ -155,6 +157,90 @@ def test_an_easy_question_is_seldom_answered_by_mistake(told):
         found = told[kind, False]
         most = 0.15 if kind == "talking" else 0.09
         assert found["yes"] + found["no"] <= most * ALL, (kind, found)
+
+
+WHILE_TALKING = " no,tilt"
+
+
+def _tilts(size, held, long=0.4):
+    """A head laid SIZE degrees on one shoulder in LONG seconds, held there
+    for HELD, and back up."""
+
+    samples = []
+    for i in range(500):
+        t = i / 50
+        roll = 0.0
+        for at, way in ((4, 1), (4 + long + held, -1)):
+            if at < t < at + long:
+                roll = way * size * math.pi / (2 * long) * math.sin(
+                    math.pi * (t - at) / long)
+        samples.append((t, 0.0, 0.1 * roll, roll))
+    return samples
+
+
+@needs_swift
+def test_an_ear_to_the_shoulder_is_say_that_again(run):
+    assert [run([(False, 2, (), _tilts(size, 0.8))], WHILE_TALKING)[0][0]
+            for size in (20, -20, 30, 16)] == ["tilt"] * 4
+    # A flick of the head, or one a little on one side, is not.
+    assert run([(False, 2, (), _tilts(20, 0.05)),
+                (False, 2, (), _tilts(8, 3))], WHILE_TALKING) == [
+        ("-", 0, 0.0, []), ("-", 0, 0.0, [])]
+    # Nor is it anything where only a yes or a no is waited for.
+    assert run([(True, 2, (), _tilts(20, 0.8))])[0][:2] == ("-", 0)
+
+
+@needs_swift
+def test_while_flash_talks_only_a_shake_or_a_tilt_is_anything(run):
+    for kind, answer, least in (("nods", "-", 1), ("shake", "no", 0.95)):
+        moves = []
+        for seed in range(40):
+            opens, samples = head_moves.make(kind, seed, 50)
+            moves.append((False, opens, (), samples))
+        found = [a for a, *_ in run(moves, WHILE_TALKING)]
+        assert found.count(answer) >= least * len(found), (kind, found)
+    # What a head does by itself seldom stops it or has it said again.
+    wrong = collections.Counter()
+    others = [k for k in head_moves.OTHER if k != "head on one side"]
+    for kind in others:     # that one is a tilt
+        moves = []
+        for seed in range(12):
+            opens, samples = head_moves.make(kind, seed, 50)
+            moves.append((False, opens, (), samples))
+        for answer, *_ in run(moves, WHILE_TALKING):
+            wrong[kind, answer] += answer != "-"
+    print({k: n for k, n in wrong.items() if n})
+    assert sum(wrong.values()) <= 0.01 * 12 * len(others), wrong
+
+
+@needs_swift
+def test_walking_one_dip_is_no_clear_yes_to_what_matters(run):
+    one, two = _dips((4, 16)), _dips((4, 16), (4.55, 16))
+    walks = " yes,no moving"
+    assert run([(True, 2, (), one)])[0][0] == "yes"
+    assert run([(True, 2, (), one)], walks)[0][:2] == ("-", 1)
+    assert run([(True, 2, (), two)], walks)[0][0] == "yes"
+    assert run([(False, 2, (), one)], walks)[0][0] == "yes"
+
+
+@needs_swift
+def test_a_head_bent_down_for_long_is_said_once(run):
+    def told(parts):
+        """PARTS: (minutes, how far down), one after another."""
+
+        samples, t = [], 1000.0
+        for minutes, bow in parts:
+            for _ in range(int(minutes * 60 * 4)):
+                samples.append((t, bow))
+                t += 0.25
+        lines = "".join(f"{t:.2f} {bow}\n" for t, bow in samples)
+        return run([(None, None, None, lines)])[0][0]
+
+    up, down = 8, 34
+    assert told([(20, up)]) == told([(20, up), (9, down), (10, up)]) == "-"
+    when = told([(15, up), (30, down)])
+    # Twelve minutes of it, and not a second time straight after.
+    assert when.count(",") == 0 and 10 * 60 < int(when) - 1000 - 900 < 780
 
 
 @needs_swift
