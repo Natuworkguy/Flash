@@ -1835,8 +1835,10 @@ before and after, so it knows what is playing in any app, never presses
 play on something already playing, and can tell you whether the key
 worked. The first time, macOS asks to let the app Flash runs in (Terminal,
 iTerm and the like) control Spotify and Music, and, for the media keys,
-to turn it on under Privacy & Security > Accessibility. Dark mode asks
-to control System Events.
+to turn it on under Privacy & Security > Accessibility. It asks about your
+browser too, so Flash can tell a song in a tab, which shows in its player,
+from an ordinary video, which doesn't. Dark mode asks to control System
+Events.
 
 Reading iMessages goes through what Messages keeps on your Mac, newest
 first, with who said it by their name in Contacts and group chats named;

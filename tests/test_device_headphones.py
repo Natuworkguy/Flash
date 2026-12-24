@@ -228,8 +228,9 @@ def test_tool_is_offered():
 
 
 def test_elsewhere_reads_another_app(monkeypatch):
-    from flash import player, system_playing
+    from flash import player, playing_site, system_playing
 
+    monkeypatch.setattr(playing_site, "is_music", lambda t: True)
     monkeypatch.setattr(player, "_on_mac", lambda: True)
     monkeypatch.setattr(player, "app_pids", lambda s: [])
     monkeypatch.setattr(player, "_cover", lambda t, a: "")

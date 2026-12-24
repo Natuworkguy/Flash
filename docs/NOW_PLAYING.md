@@ -52,6 +52,14 @@ it too; the same controls below go to that app, and `move` with a device
 sends the app's sound there. A change of song in the app comes as an event
 within a few seconds.
 
+When neither has a song, `now` is what any other app or browser tab plays,
+as the Mac's own Now Playing shows it (`app` is `elsewhere`; it has no
+volume and can't be moved). An ordinary video on a video site is left out:
+it isn't music. The Mac doesn't say which site a tab is on, so Flash asks
+the browser for its tabs, and macOS asks once whether it may (Privacy &
+Security, Automation). A browser that can't be asked shows only what names
+an album. Pause and play still reach a video left out, as the media keys do.
+
 When a song plays to its end, Flash plays the next one in its mix in the
 same place (`next`), the same one again (`loop`) or nothing (`stop`), as the
 `music-after` setting says; the new song comes as one event, with no empty

@@ -508,13 +508,13 @@ _put_away_elsewhere: dict[str, str] = {}
 
 
 def elsewhere() -> dict:
-    """The song or video another app or a browser tab plays on this Mac,
-    with the fields outside() has (app "elsewhere"); {} when none, when it
-    is Flash's own or a scripted app's, or not on a Mac."""
+    """The song another app or a browser tab plays on this Mac, with the
+    fields outside() has (app "elsewhere"); {} when none, when it is
+    Flash's own, a scripted app's or a video site's, or not on a Mac."""
 
     if not _on_mac():
         return {}
-    from . import system_playing
+    from . import playing_site, system_playing
 
     try:
         t = system_playing.now()
@@ -529,6 +529,8 @@ def elsewhere() -> dict:
     if "flash-now-playing" in path or pid == os.getpid():
         return {}
     if pid and any(pid in app_pids(s) for s in SCRIPTED):
+        return {}
+    if not playing_site.is_music(t):
         return {}
     paused = not t.get("playing")
     app = str(t.get("app") or "") or "Another app"
@@ -549,6 +551,22 @@ def elsewhere() -> dict:
             "duration": duration, "can_seek": duration > 0,
             "has_next": True, "has_previous": True,
             "at": round(time.time(), 2)}
+
+
+def video_elsewhere() -> str:
+    """The video a browser tab plays on this Mac, which elsewhere() leaves
+    out, as words ("Title in Browser"), or ""."""
+
+    if not _on_mac():
+        return ""
+    from . import playing_site, system_playing
+
+    with contextlib.suppress(Exception):
+        t = system_playing.now()
+        if t.get("title") and t.get("playing") and \
+                not playing_site.is_music(t):
+            return f"{t['title']} in {t.get('app') or 'a browser'}"
+    return ""
 
 
 def _elsewhere_control(shown: dict, action: str, value: Any) -> str:

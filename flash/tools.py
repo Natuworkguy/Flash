@@ -9532,6 +9532,9 @@ def _music_more(action: str, query: str, service: str) -> str:
                 + (f" by {shown['artist']}" if shown.get("artist") else "")
                 + f", {state} on {shown['where']}."
             )
+        video = player.video_elsewhere()
+        if video:
+            return f"No music is playing. A video is: {video}."
         try:
             return computer.do("now_playing")
         except computer.ComputerError:
