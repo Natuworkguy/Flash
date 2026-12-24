@@ -83,14 +83,14 @@ console.log(JSON.stringify([...on, voice.muted]));
 # A microphone that is open and sends nothing.
 MIC = """
 const MIC_LATE = 3000, MIC_EMPTY = 9000, heads = { out: null };
-let now = 0; const performance = { now: () => now };
+let now = 1000; const performance = { now: () => now };
 const said = []; let opened = 0;
 const sparkCall = { on: false }, voiceSound = () => {}, clearInterval = () => {};
 const setVoice = () => said.push(voice.mic.why);
 const reopenMic = () => { opened++; voice.mic.last = voice.mic.opened = voice.mic.at = now; };
 const track = { muted: false, label: "Desk" };
 const voice = { on: true, muted: false, state: "listening", ctx: { state: "running" }, stream: { getAudioTracks: () => [track] },
-  mic: { opened: 0, at: 0, sound: 0, tries: 0, last: 0, why: "", opening: false } };
+  mic: { opened: 1000, at: 1000, sound: 0, tries: 0, last: 0, why: "", quiet: "", began: 1000, opening: false } };
 const wait = (s, feed) => { for (let i = 0; i < s; i++) { now += 1000; if (feed) micHeard(feed); lookAtMic(); } };
 """
 
@@ -98,6 +98,7 @@ const wait = (s, feed) => { for (let i = 0; i < s; i++) { now += 1000; if (feed)
 def mic(script):
     page = PAGE.read_text(encoding="utf-8")
     parts = []
+    parts.append(page[page.index("const micName ="):].split("\n", 1)[0] + "\n")
     for name in ("function micHeard(", "function lookAtMic("):
         i = page.index(name)
         parts.append(page[i:page.index("\n}\n", i) + 3])
@@ -114,7 +115,7 @@ def test_a_microphone_that_sends_nothing_is_opened_again_then_said():
 wait(20); const [n, why] = [opened, voice.mic.why]; micHeard(Float32Array.of(0.1));
 console.log(JSON.stringify([n, why, voice.mic.why]));
 """)
-    assert opened == 2 and "Desk" in why and after == ""
+    assert opened >= 2 and "Desk" in why and after == ""
 
 
 def test_one_that_hears_or_is_muted_is_left_alone():
@@ -122,3 +123,16 @@ def test_one_that_hears_or_is_muted_is_left_alone():
 wait(60, Float32Array.of(0.0001)); voice.muted = true; wait(60);
 console.log(JSON.stringify([opened, said]));
 """) == [0, []]
+
+
+def test_a_silent_one_is_named_early_and_looked_at_again():
+    early, still, opened, after = mic("""
+const none = new Float32Array(8);
+wait(4, none); const early = voice.mic.quiet;
+wait(26, none); const [still, n] = [voice.mic.why, opened];
+wait(10, none); const more = opened - n;
+micHeard(Float32Array.of(0.1));
+console.log(JSON.stringify([early, still, more, voice.mic.why + voice.mic.quiet]));
+""")
+    assert "Desk" in early and "Desk" in still
+    assert opened >= 2 and after == ""

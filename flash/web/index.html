@@ -25581,6 +25581,7 @@ function setVoice(state, hint) {
     asking: ["Flash is asking", heads.live ? "Nod or shake your head, or say \u201cyes\u201d or \u201cno\u201d." : "Say \u201cyes\u201d or \u201cno\u201d."],
   }[state] || [state, ""];
   const deafened = !voice.muted && voice.mic && voice.mic.why;
+  const waiting = state === "listening" && !voice.muted && voice.mic && voice.mic.quiet;
   const off = deafened || voice.muted && hint !== "" && {
     listening: "Flash hears nothing until you turn it back on.",
     thinking: "Your microphone is off. Flash carries on.",
@@ -25588,8 +25589,8 @@ function setVoice(state, hint) {
     paused: "Your microphone is off. Tap the orb to go on.",
     asking: heads.live ? "Your microphone is off. Nod or shake your head, or answer on screen." : "Your microphone is off. Answer on screen.",
   }[state];
-  panel.querySelector(".voice-state").textContent = voice.muted && state === "listening" ? "Microphone off" : deafened && state === "listening" ? "Can\u2019t hear you" : words[0];
-  richText(panel.querySelector(".voice-hint"), off || (hint ?? words[1]));
+  panel.querySelector(".voice-state").textContent = voice.muted && state === "listening" ? "Microphone off" : deafened && (state === "listening" || state === "paused") ? "Can\u2019t hear you" : words[0];
+  richText(panel.querySelector(".voice-hint"), off || waiting || (hint ?? words[1]));
   // What was said stays up while it is worked out and sent; a new turn
   // of listening starts with none.
   if (state !== "hearing" && state !== "thinking") showHeard("");
@@ -25633,13 +25634,14 @@ function micRefused(error) {
 // opened again, and if that is no help voice mode says so: it is never
 // just silent.
 const MIC_LATE = 3000, MIC_EMPTY = 9000;
+const micName = () => { const t = voice.stream && voice.stream.getAudioTracks()[0]; return t && t.label ? `\u201c${t.label}\u201d` : "your microphone"; };
 function micHeard(samples) {
   const mic = voice.mic;
   if (!mic) return;
   mic.at = performance.now();
   for (let i = 0; i < samples.length; i += 7) if (samples[i] !== 0) {
     mic.sound = mic.at;
-    if (mic.why) { mic.why = ""; mic.tries = 0; if (voice.on) setVoice(voice.state); }
+    if (mic.why || mic.quiet) { mic.why = mic.quiet = ""; mic.tries = 0; if (voice.on) setVoice(voice.state); }
     return;
   }
 }
@@ -25647,7 +25649,7 @@ function micHeard(samples) {
 function watchMic() {
   clearInterval(voice.micWatch);
   const now = performance.now();
-  voice.mic = { opened: now, at: now, sound: 0, tries: 0, last: 0, why: "", opening: false };
+  voice.mic = { began: now, opened: now, at: now, sound: 0, tries: 0, last: 0, why: "", quiet: "", opening: false };
   followMic();
   voice.micWatch = setInterval(lookAtMic, 1000);
 }
@@ -25664,13 +25666,18 @@ function lookAtMic() {
   if (voice.ctx.state !== "running" && voice.ctx.state !== "closed") voice.ctx.resume().catch(() => {});
   const held = voice.stream.getAudioTracks().some((t) => t.muted);
   const late = now - mic.at > MIC_LATE;
-  const empty = mic.sound < mic.opened && now - mic.opened > (held ? MIC_LATE : MIC_EMPTY);
+  // Its name, early on: often it is just the wrong one.
+  if (!mic.sound && !mic.quiet && !mic.why && now - mic.began > MIC_LATE) {
+    mic.quiet = `Listening through ${micName()}. No sound from it yet.`;
+    setVoice(voice.state);
+  }
+  // Known to be silent, it is looked at more often: another may be picked.
+  const empty = mic.sound < mic.opened && now - mic.opened > (held || mic.why ? MIC_LATE : MIC_EMPTY);
   if (!late && !empty) return;
   // Once for one that may only be in a very quiet room.
-  if (mic.tries < (late || held ? 2 : 1) || now - mic.last > 15000) { mic.tries++; reopenMic(); if (!mic.why) return; }
+  if (mic.tries < (late || held ? 2 : 1) || mic.why) { mic.tries++; reopenMic(); if (!mic.why) return; }
   if (!mic.why) {
-    const name = (voice.stream.getAudioTracks()[0] || {}).label;
-    mic.why = `No sound is coming from ${name ? `\u201c${name}\u201d` : "your microphone"}. Pick another input in this computer's sound settings, or close the app that is using it.`;
+    mic.why = `No sound is coming from ${micName()}. Pick another input in this computer's sound settings, or close the app that is using it.`;
     voiceSound("trouble");
     setVoice(voice.state);
   }
@@ -26295,6 +26302,9 @@ async function voiceLoop() {
       if (nodding.said) { voice.next = { text: nodding.text }; continue; }
       if (voice.pauseFor) { if (!(await pausedUntilResume())) return; continue; }
       if (!pcm && asked && quickSay(info && info.voice_quiet && info.voice_quiet.think)) continue;
+      // Not a word came from a microphone that sends nothing: they may
+      // well be talking, or picking another, so it stays open.
+      if (!pcm && voice.mic && (voice.mic.why || voice.mic.quiet)) continue;
       if (!pcm) { if (!(await pausedUntilResume())) return; voiceSound("listening"); continue; }
       timeTurn(pcm);
       setVoice("hearing");
