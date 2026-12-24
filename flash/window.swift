@@ -7,7 +7,8 @@
 // Closing the window hides it; the Dock icon brings it back. The page gets the microphone (voice mode), file
 // pickers (uploads) and downloads (to Downloads); links to other sites open in the browser. Flash's timers and alarms
 // ring as the Mac's own: a notification at the second each comes due, with Stop and Snooze, and a running timer
-// counting down in the menu bar (Ringer, below).
+// counting down in the menu bar (Ringer, below). Headphones that report how the head moves answer Flash's questions with
+// a nod or a shake (HeadLink, below; headnods.swift and headmotion.swift, built in beside this file).
 
 import Cocoa
 import WebKit
@@ -17,6 +18,7 @@ import Contacts
 import ApplicationServices
 import UserNotifications
 import PDFKit
+import CoreAudio
 
 struct Launch: Decodable { let command: [String]; let log: String; let status: String; let running: String }
 
@@ -66,6 +68,12 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
         self?.clockAct(action, id)
     }
 
+    lazy var head = HeadLink { [weak self] told in
+        guard let self, let data = try? JSONSerialization.data(withJSONObject: told),
+              let text = String(data: data, encoding: .utf8) else { return }
+        self.web.evaluateJavaScript("window.flashHead && window.flashHead(\(text))", completionHandler: nil)
+    }
+
     // Set before launch is over, so a press on a notification that opened the app reaches it.
     func applicationWillFinishLaunching(_ note: Notification) {
         UNUserNotificationCenter.current().delegate = self
@@ -91,6 +99,8 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
         config.userContentController.add(self, name: "flashClock")
         // A whiteboard's sheets, for the Mac's own print window: a page in this app has none (printSheets, below).
         config.userContentController.add(self, name: "flashPrint")
+        // Nods and shakes, for a question the page has read out (HeadLink, below).
+        config.userContentController.add(self, name: "flashHead")
         web = WKWebView(frame: .zero, configuration: config)
         web.navigationDelegate = self
         web.uiDelegate = self
@@ -221,8 +231,9 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
         if message.name == "flashPermissions", message.frameInfo.isMainFrame, isFlash(message.frameInfo.securityOrigin) {
             permissionsAsked(message.body); return
         }
-        // Another Flash server's page, opened from this one, may open a link, print (macOS shows its print window)
-        // and match the window to its look; what macOS allows and this Mac's timers stay this Flash's own.
+        // Another Flash server's page, opened from this one, may open a link, print (macOS shows its print window),
+        // hear a nod to a question of its own and match the window to its look; what macOS allows and this Mac's timers
+        // stay this Flash's own.
         let shown = isFlash(message.frameInfo.securityOrigin) || isServer(message.frameInfo.securityOrigin)
         if message.name == "flashOpen", message.frameInfo.isMainFrame, shown,
            let text = message.body as? String, let url = URL(string: text),
@@ -240,6 +251,9 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
         if message.name == "flashWindow", message.frameInfo.isMainFrame, shown,
            let look = message.body as? [String: Any] {
             pageLook(look); return
+        }
+        if message.name == "flashHead", message.frameInfo.isMainFrame, shown, let asked = message.body as? [String: Any] {
+            head.take(asked); return
         }
         guard message.name == "flashWindow", message.frameInfo.isMainFrame, !full, let what = message.body as? String else { return }
         if what == "drag" {
@@ -575,6 +589,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
     // the page gone blank (its process ended): load it again
     func webViewWebContentProcessDidTerminate(_ view: WKWebView) { if let base = base { open(base) } }
     func webView(_ view: WKWebView, didFinish navigation: WKNavigation!) {
+        head.stop()             // whatever the last page was waiting for went with it
         tellPage()
         if view.pageZoom != 1 { setZoom(view.pageZoom) }
     }
@@ -1028,6 +1043,86 @@ final class Ringer: NSObject, NSMenuDelegate {
             return
         }
         act(pair[0], pair[1])
+    }
+}
+
+// ----- Answering with a nod or a shake -----
+// The page posts {do: "look"} to know whether headphones are on that report the head's movement (answered with a
+// "state"), "start" as it begins to read a question out, "open" (with an id, and firm for one that sends, deletes or
+// pays) once it waits for the answer, "hold" while somebody talks, "close" when it waits no longer, "show" with on to
+// be told where the head is, "play" with which, "recording", and "settings" for macOS's own switch. It is told
+// {what: "state" | "answer" | "moved" | "recording"} through window.flashHead. The page does what a yes or a no does
+// everywhere else: nothing is answered here.
+final class HeadLink {
+    private let listener = HeadListener.shared
+    private let say: ([String: Any]) -> Void
+    private var id = ""
+    private var shownAt = Date.distantPast
+
+    init(say: @escaping ([String: Any]) -> Void) { self.say = say }
+
+    func take(_ asked: [String: Any]) {
+        if let sounds = asked["sounds"] as? Bool { listener.sounds = sounds }
+        listener.answered = { [weak self] answer in
+            guard let self else { return }
+            self.say(["what": "answer", "id": self.id, "answer": answer.rawValue])
+        }
+        listener.changed = { [weak self] _ in self?.state() }
+        switch asked["do"] as? String ?? "" {
+        case "look": listener.look { [weak self] _ in self?.state(looked: true) }
+        case "start": listener.start()
+        case "open":
+            id = asked["id"] as? String ?? ""
+            listener.open(firm: asked["firm"] as? Bool ?? true)
+        case "hold": listener.hold()
+        case "close": listener.close()
+        case "stop": stop()
+        case "show": show(asked["on"] as? Bool ?? false)
+        case "play": if let which = HeadAnswer(rawValue: asked["which"] as? String ?? "") { listener.play(which) }
+        case "recording": say(["what": "recording", "text": listener.recording])
+        case "settings":
+            if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Motion") {
+                NSWorkspace.shared.open(url)
+            }
+        default: break
+        }
+    }
+
+    func stop() {
+        listener.moved = nil
+        listener.stop()
+    }
+
+    private func show(_ on: Bool) {
+        guard on else { listener.moved = nil; return }
+        listener.moved = { [weak self] up, left in
+            // Thirty times a second is as often as a screen needs it.
+            guard let self, Date().timeIntervalSince(self.shownAt) > 0.033 else { return }
+            self.shownAt = Date()
+            self.say(["what": "moved", "up": (up * 10).rounded() / 10, "left": (left * 10).rounded() / 10])
+        }
+    }
+
+    private func state(looked: Bool = false) {
+        say(["what": "state", "possible": HeadListener.possible, "permission": HeadListener.permission.rawValue,
+             "live": listener.live, "ears": Self.soundInEars(), "looked": looked])
+    }
+
+    // Whether this Mac's sound goes over Bluetooth now. With a head's movement coming in as well, that is headphones
+    // on somebody's head, and a question can be read out without the room hearing it.
+    static func soundInEars() -> Bool {
+        var device = AudioDeviceID(0)
+        var size = UInt32(MemoryLayout<AudioDeviceID>.size)
+        var which = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyDefaultOutputDevice,
+                                               mScope: kAudioObjectPropertyScopeGlobal,
+                                               mElement: kAudioObjectPropertyElementMain)
+        guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &which, 0, nil, &size, &device) == noErr
+        else { return false }
+        var way = UInt32(0)
+        size = UInt32(MemoryLayout<UInt32>.size)
+        which.mSelector = kAudioDevicePropertyTransportType
+        guard AudioObjectGetPropertyData(device, &which, 0, nil, &size, &way) == noErr else { return false }
+        return way == kAudioDeviceTransportTypeBluetooth || way == kAudioDeviceTransportTypeBluetoothLE
     }
 }
 

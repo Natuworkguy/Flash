@@ -62,6 +62,7 @@ from . import access as rules_of_access
 from . import agent as subagents
 from . import (
     agentguard,
+    askaloud,
     asked_on,
     background,
     briefing,
@@ -4020,6 +4021,7 @@ class Session:
             self.asks[entry.id] = entry
             self.emit(chat, {
                 "type": "ask", "id": entry.id, "question": question,
+                "say": askaloud.said(question, entry.draft),
                 **({"draft": entry.draft} if entry.draft else {}),
                 **({"rule": entry.rule["words"]} if entry.rule else {}),
             })

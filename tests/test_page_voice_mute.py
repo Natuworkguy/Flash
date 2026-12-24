@@ -25,7 +25,7 @@ const sparkCall = { on: false };
 const track = { enabled: true };
 const drawMute = () => {}, voiceSound = () => {}, showHeard = () => {}, setVoice = () => {}, endPause = () => 1;
 const toVoiceRate = (samples) => Int16Array.from(samples, (x) => x * 1000);
-const hearLive = () => {};
+const hearLive = () => {}, headHold = () => {};
 const turn = { o: { loud: 0.01, pause: 1.2, patience: 8, longest: 60 }, parts: [new Int16Array(4)], heard: true, quiet: 0.3, elapsed: 1,
   sent: 1, sending: false, id: "a", partial: "open the", whole: null, finish: (pcm) => { ended.push(pcm.length); voice.turn = null; } };
 const voice = { on: true, muted: false, state: "listening", missed: [], turn, ctx: { sampleRate: 48000 }, stream: { getTracks: () => [track] } };

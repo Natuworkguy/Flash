@@ -1372,6 +1372,25 @@ Voice mode plays short sounds of its own when it starts listening, has heard
 you, takes in something you added, finishes long work, closes, or hits
 trouble. **Voice mode sounds** in Settings turns them off.
 
+**Answer with a nod.** With headphones that follow how your head moves, nod
+for yes or shake your head for no when Flash asks something out loud. In voice
+mode that is any yes or no question; outside it, Flash reads a permission it
+needs in those headphones ("The message to Mom is: 'Also get eggs.' Send
+it?") and waits a few seconds, with the card on screen as ever; and a reply
+you had read aloud that ends on a yes or no question takes a nod as well. A
+nod is the same press as **Allow** or **Send**, a shake the same as **Deny**.
+While it waits you hear your head move: high notes going up and down, low ones
+turning left and right, and a short tune for the answer.
+
+Your head counts only while a question waits. Walking, glancing at a screen
+and nodding along while someone talks are left alone, and when a yes would
+send, delete or pay, a movement Flash isn't sure of is never taken for one: it
+asks again. It works in Flash's own app on a Mac with macOS 14 or later (a
+browser can't hear from headphones) and in the phone app. The first time, allow
+Motion when the Mac asks. **Settings, Voice** has a switch for all of it, for
+reading permissions out and for the notes, and **Try nodding** to see what
+Flash makes of your nods first.
+
 Ask Flash to **interpret** ("interpret between me and someone who speaks
 French") and it carries a conversation between two people: each says their
 line in their own language and Flash says it in the other's. "Stop
