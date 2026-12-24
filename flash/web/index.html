@@ -2639,7 +2639,7 @@ body.page-projects #dock, body.page-settings #dock, body.page-tool #dock { displ
 #own-music.om-pill .om-art { grid-row: auto; width: 32px; height: 32px; border-radius: 50%; }
 #own-music.om-pill .om-art svg { width: 16px; height: 16px; }
 #own-music.om-pill .om-title { font-size: 13px; }
-#own-music.om-pill :is(.om-sub, .om-row, .om-prev, .om-next, .om-like, .om-film, .om-close, .om-fold) { display: none !important; }
+#own-music.om-pill :is(.om-sub, .om-row, .om-prev, .om-next, .om-like, .om-close, .om-fold) { display: none !important; }
 #own-music.om-pill .om-play { width: 32px !important; height: 32px !important; }
 #own-music .om-menu .om-asleep { color: var(--text-3); }
 @media (prefers-reduced-motion: reduce) { #own-music, #own-music.om-leaving { animation: none; } }
@@ -5835,7 +5835,7 @@ html.mac-app:not(.mac-full) #board.side .board-top { padding-left: 20px; }
           <button type="button" class="icon-btn voice-end" data-tip="End voice mode" data-keys="Esc" aria-label="End voice mode"></button>
         </div>
         <div id="music-bar" hidden aria-label="Music"><span class="music-art"><span id="music-frame"></span></span><span class="music-what"><b class="music-title"></b><small class="music-said">Flash's player</small></span><button type="button" class="icon-btn music-toggle" aria-label="Pause"></button><input type="range" class="music-volume" min="0" max="100" value="70" aria-label="Volume"><button type="button" class="icon-btn music-close" aria-label="Stop"></button></div>
-        <div id="own-music" hidden role="region" aria-label="Now playing"><span class="om-art"></span><span class="om-words"><b class="om-title"></b><small class="om-sub"></small></span><span class="om-keys"><button type="button" class="icon-btn om-prev" aria-label="Previous" data-tip="Previous"></button><button type="button" class="icon-btn om-play" aria-label="Pause"></button><button type="button" class="icon-btn om-next" aria-label="Next" data-tip="Next"></button><button type="button" class="icon-btn om-like" aria-label="Like this song" data-tip="Like this song"></button><button type="button" class="icon-btn om-film" aria-label="Music video" data-tip="Music video"></button><button type="button" class="icon-btn om-fold" aria-label="Make it small" data-tip="Make it small"></button><button type="button" class="icon-btn om-close" aria-label="Stop" data-tip="Stop"></button></span><span class="om-row"><span class="om-seek"><span class="om-at">0:00</span><input type="range" class="om-bar" min="0" max="100" step="1" value="0" aria-label="Where in the song"><span class="om-len">0:00</span></span><span class="om-live" hidden>Live</span><span class="om-vol"><span class="om-vol-icon"></span><input type="range" min="0" max="100" value="70" aria-label="Volume"></span><span class="om-out"><button type="button" aria-haspopup="menu" aria-label="Play on"></button><span class="om-menu" role="menu" hidden></span></span></span></div>
+        <div id="own-music" hidden role="region" aria-label="Now playing"><span class="om-art"></span><span class="om-words"><b class="om-title"></b><small class="om-sub"></small></span><span class="om-keys"><button type="button" class="icon-btn om-prev" aria-label="Previous" data-tip="Previous"></button><button type="button" class="icon-btn om-play" aria-label="Pause"></button><button type="button" class="icon-btn om-next" aria-label="Next" data-tip="Next"></button><button type="button" class="icon-btn om-like" aria-label="Like this song" data-tip="Like this song"></button><button type="button" class="icon-btn om-fold" aria-label="Make it small" data-tip="Make it small"></button><button type="button" class="icon-btn om-close" aria-label="Stop" data-tip="Stop"></button></span><span class="om-row"><span class="om-seek"><span class="om-at">0:00</span><input type="range" class="om-bar" min="0" max="100" step="1" value="0" aria-label="Where in the song"><span class="om-len">0:00</span></span><span class="om-live" hidden>Live</span><span class="om-vol"><span class="om-vol-icon"></span><input type="range" min="0" max="100" value="70" aria-label="Volume"></span><span class="om-out"><button type="button" aria-haspopup="menu" aria-label="Play on"></button><span class="om-menu" role="menu" hidden></span></span></span></div>
         <div class="shell"><div class="glow" aria-hidden="true"></div>
         <div id="timer-bar" hidden aria-label="Timers and alarms" aria-live="polite"></div>
         <div id="board-bar" hidden aria-label="Whiteboard"></div>
@@ -26157,7 +26157,6 @@ async function waitForResume() {
     if (!voice.on) return false;
     if (heard && heard.exit) { endVoice(); toast("Voice mode off"); return false; }
     if (heard && heard.resume) return true;
-    if (heard) filmSays(heard.text);
   }
 }
 
@@ -26236,8 +26235,6 @@ async function voiceLoop() {
     if (heard.interpret && !voice.team) { await interpretLoop(heard.interpret); if (!voice.on) return; continue; }
     // "Pause the music", "next song", "turn it down": done here, and a
     // wake-word turn goes back to listening for the next "Hey Flash".
-    if (heard.music_video) { openFilm({ query: heard.music_video.song, wish: heard.music_video.wish }); if (voice.how === "wake") { endVoice(); return; } continue; }
-    if (filmSays(heard.text)) continue;
     if (heard.music) {
       await musicIntent(heard.music);
       if (voice.how === "wake") { endVoice(); return; }
@@ -26408,8 +26405,6 @@ async function sayAlong(heard, chatId, say = sayLine, goOn = false) {
   if (heard.pause) { cutReading("pause"); return; }
   if (heard.live) { showHeard(heard.text, true); voiceSound("taken"); return; }
   if (heard.music) { await musicIntent(heard.music); return; }
-  if (heard.music_video) { openFilm({ query: heard.music_video.song, wish: heard.music_video.wish }); return; }
-  if (filmSays(heard.text)) return;
   showHeard(heard.text, true);
   let r;
   try {
@@ -28832,7 +28827,6 @@ function drawMusic() {
 
 async function musicPlay(id, title) {
   music.title = title;
-  music.id = id;
   music.playing = true;
   drawMusic();
   const YT = await youtubeApi();
@@ -28876,72 +28870,6 @@ async function musicIntent(said) {
   // The player shows what changed: no note, unless it couldn't.
   if (music.title && musicDo(mine, level)) return;
   try { await command("music", said, null); refreshOwnMusic(); } catch (error) { showFailure(error); }
-}
-
-// A music video, filmed live to the song that plays (web/film): loaded the
-// first time one is asked for. FILM is the one being watched.
-let film = null, filmLoading = null;
-
-function loadFilm() {
-  filmLoading = filmLoading || ["kit", "engine", "places", "stage", "ear", "director", "reel", "film"]
-    .reduce((before, part) => before.then(() => loadScript(`/static/film/${part}.js`)), Promise.resolve())
-    .catch((e) => { filmLoading = null; throw e; });
-  return filmLoading;
-}
-
-// QUERY names a song to play first; without it, the one playing. WISH is
-// what they want in it.
-async function openFilm({ query = "", wish = "" } = {}) {
-  if (film) { if (query) film.play(query); if (wish) film.say(wish); return; }
-  try {
-    await loadFilm();
-    if (film) return;
-    const show = new window.FlashFilm.Show({
-      api, icon, toast,
-      command: (arg, extra = {}) => command("music-video", arg, current, extra),
-      // The page's own player, and what Flash plays elsewhere.
-      page: () => {
-        const p = music.title && music.player;
-        if (!p || !p.getCurrentTime) return null;
-        const data = (p.getVideoData && p.getVideoData()) || {};
-        return { id: data.video_id || music.id, title: data.title || music.title, position: p.getCurrentTime(), duration: p.getDuration ? p.getDuration() : 0, paused: !music.playing };
-      },
-      guess: () => {
-        const n = ownMusic.now || {};
-        return n.title ? { title: n.title, artist: n.artist, position: ownMusicPosition(), paused: n.paused } : null;
-      },
-      hear: async (pcm) => (await api("/api/voice/hear", { speaking: "", first: false, id: "", lang: navigator.language || "en", data: base64Of(new Uint8Array(pcm.buffer)) })).text,
-      // Quieter while they talk, so they are heard over the song.
-      talk: (on) => {
-        musicDuck(on);
-        const n = ownMusic.now || {};
-        if (n.title && Number.isFinite(n.volume)) command("music-player", "volume", null, { value: on ? Math.round(n.volume * 0.2) : film && film.volume || n.volume }).catch(() => {});
-        if (on && film) film.volume = n.volume;
-      },
-      closed: () => { film = null; },
-    }, { query, wish });
-    film = show;
-    show.open();
-  } catch (error) { film = null; showFailure(error); }
-}
-
-// Said while one is on: "Flash, make it night", "more city", "slower".
-const FILM_WORDS = /^(?:(?:hey |ok |okay )?flash\b[, ]*)?(?=(?:make (?:it|them|her|him)|more|less|no more|add|show|slower|faster|closer|wider|cut to|go to|take (?:it|us)|put (?:it|them)|change|switch|new story|surprise)\b)/i;
-function filmSays(text) {
-  const said = String(text || "").trim();
-  if (!film || !FILM_WORDS.test(said)) return false;
-  film.say(said.replace(/^(?:(?:hey |ok |okay )?flash\b[, ]*)/i, ""));
-  return true;
-}
-
-function onMusicVideo(event) {
-  if (event.film) { if (film) film.news(event); return; }
-  if (document.hidden) return; // the page being looked at shows it
-  if (event.action === "start") openFilm({ query: event.song || "", wish: event.wish || "" });
-  else if (!film) toast("No music video is on");
-  else if (event.action === "change") film.say(event.wish || "");
-  else if (event.action === "save") film.keep();
-  else if (event.action === "stop") film.close();
 }
 
 function onMusic(event) {
@@ -29098,7 +29026,6 @@ function onNowPlaying(event) {
     if (voice.state === "listening" && voice.turn) voice.turn.finish(null);
   }
   showOwnMusic(now);
-  if (film) film.playing(now);
   if (event.error) toast(event.error);
 }
 
@@ -29120,8 +29047,6 @@ function watchOwnMusic() {
   bar.querySelector(".om-next").onclick = () => ownMusicDo("next");
   bar.querySelector(".om-play").onclick = () => ownMusicDo(ownMusic.now.paused ? "resume" : "pause");
   bar.querySelector(".om-fold").innerHTML = icon("chevUp");
-  bar.querySelector(".om-film").innerHTML = icon("film");
-  bar.querySelector(".om-film").onclick = (e) => { e.stopPropagation(); openFilm(); };
   bar.querySelector(".om-like").innerHTML = icon("heart");
   bar.querySelector(".om-like").onclick = async (e) => {
     e.stopPropagation();
@@ -29326,7 +29251,6 @@ function apply(event) {
   if (event.type === "chats" || event.type === "status" || event.type === "projects") { if (event.type === "status") refreshSetup(true); refreshLite(); return; }
   if (event.type === "music") { onMusic(event); return; }
   if (event.type === "now-playing") { onNowPlaying(event); return; }
-  if (event.type === "music-video") { onMusicVideo(event); return; }
   if (event.type === "clock") { clockRefresh(); return; }
   if (event.type === "whiteboard") { boardEvent(event); return; }
   if (event.type === "whiteboard-print") { boardPrintAsked(event); return; }
@@ -30645,11 +30569,6 @@ async function send(text, mode = "steer") {
   const files = attached.map((a) => a.id);
   if (!text && !files.length) return;
   if (!files.length && text.startsWith("/") && runSlash(text)) return;
-  // "Make a music video for this": it opens at once, with no turn.
-  if (!files.length && text.length < 160 && /\bmusic\s*video\b/i.test(text)) {
-    const film = await command("music-video", "asked", current, { text }).then((r) => r.asked, () => null);
-    if (film) { clearInput(); openFilm({ query: film.song, wish: film.wish }); return; }
-  }
   const running = chats.get(current);
   if (running && (running.busy || running.queued)) {
     if (text) sent.push(text);
@@ -32598,7 +32517,6 @@ function openPlus() {
   if (canRecord) rows.push({ html: `${icon("users")}<span class="label">Record a meeting</span><span class="desc">Flash works along live, writes it up after</span>`, act: startMeeting });
   if (navigator.clipboard && navigator.clipboard.read) rows.push({ html: `${icon("copy")}<span class="label">Paste an image</span>`, act: pasteImage });
   rows.push({ html: `${icon("edit")}<span class="label">Whiteboard</span><span class="desc">${current && board.chats.has(current) ? "open this chat's board" : "a board for this chat"}</span>`, act: () => boardOpen() });
-  rows.push({ html: `${icon("film")}<span class="label">Music video</span><span class="desc">live, to the song that's playing</span>`, act: () => openFilm() });
   rows.push({ html: `${icon("branch")}<span class="label">Work in a worktree</span><span class="desc">a branch of its own, local only</span>`, act: () => openWorktrees($("#plus-btn")) });
   rows.push({ header: true, rule: true, html: "" });
   const thinkOn = thinkBtn.getAttribute("aria-pressed") === "true";
@@ -35774,7 +35692,6 @@ const ACTIONS = [
   { label: "New chat", keys: "Alt N", slash: "/new", run: newChat },
   { label: "New incognito chat", keys: "Alt Shift N", slash: "/incognito", run: newIncognitoChat },
   { label: "Switch model", keys: "Alt M", slash: "/model", run: () => openModels() },
-  { label: "Music video, live to the song that's playing", keys: "", slash: "/musicvideo", run: () => openFilm() },
   { label: "Switch host", keys: "Alt H", slash: "/host", run: () => openModels(true) },
   { label: "Projects", keys: "Alt P", slash: "/projects", run: showProjects },
   { label: "Settings and usage", keys: "Alt ,", slash: "/settings", run: () => showSettings() },
@@ -35934,7 +35851,6 @@ function runSlash(text) {
     send(`Look back through my messages, mail, calendar and chats: ${arg}`);
     return true;
   }
-  if (word === "/musicvideo") { clearInput(); openFilm({ query: arg }); return true; }
   if (word === "/background" && arg) { clearInput(); command("background", arg).then(() => toast(arg === "off" ? "Background off" : `Background: ${arg}`), showFailure); return true; }
   if (extCommands().some((c) => c.slash === word)) { runExtCommand(text); return true; }
   const action = ACTIONS.find((a) => a.slash === word);

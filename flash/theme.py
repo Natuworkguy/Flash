@@ -650,14 +650,6 @@ def tool_music(event: dict) -> Optional[str]:
     return said if isinstance(said, str) else None
 
 
-def tool_music_video(event: dict) -> bool:
-    """Hand the live music video to the page (music_video): False where
-    there is no page to film it on (the terminal)."""
-
-    sink = _sink()
-    return bool(sink("music-video", json.dumps(event), "")) if sink else False
-
-
 def tool_course(subject: str) -> bool:
     """Show SUBJECT's course on the page, in the chat this turn is in
     (tutor): False where there is no page (the terminal)."""
