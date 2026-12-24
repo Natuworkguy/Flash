@@ -2705,15 +2705,44 @@ def transcribe(pcm: bytes) -> tuple[str, str]:
     records it. Returns `(text, "")`, or `("", reason)` when the listening
     model cannot be used."""
 
-    hearing, why = _hearing(live=False)
-    if hearing is None:
+    def finish(hearing):
+        block = BLOCK_FRAMES * 2
+        try:
+            for start in range(0, len(pcm) - len(pcm) % 2, block):
+                hearing.feed(pcm[start:start + block])
+            text = hearing.final()
+            # Apple's recognizer reports errors separately from valid silence.
+            why = getattr(hearing, "error", "")
+            return ("", why) if why else (text, "")
+        except Exception:  # noqa: BLE001 -- release a failed native stream
+            try:
+                hearing.close()
+            except Exception:  # noqa: BLE001
+                logging.getLogger(__name__).warning(
+                    "Could not close a failed listening stream.")
+            raise
+
+    try:
+        hearing, why = _hearing(live=False)
+        if hearing is None:
+            return "", why
+        return finish(hearing)
+    except Exception as exc:  # noqa: BLE001 -- speech engine runtime failure
+        # Never include the actual audio, transcript or extension error
+        # contents in the log. A native runtime can fail after loading.
+        why = ("The listening model failed (" + type(exc).__name__
+               + "). Pick another listening model in Settings > Voice models.")
+        logging.getLogger(__name__).warning("%s", why)
+        # Keep the established policy: only the automatically selected
+        # Parakeet model may transparently fall back to installed Vosk.
+        try:
+            fallback, _ = _fallback_hearing(False, why)
+            if fallback is not None:
+                return finish(fallback)
+        except Exception:  # noqa: BLE001
+            logging.getLogger(__name__).warning(
+                "The local listening fallback also failed.")
         return "", why
-
-    block = BLOCK_FRAMES * 2
-    for start in range(0, len(pcm) - len(pcm) % 2, block):
-        hearing.feed(pcm[start:start + block])
-
-    return hearing.final(), ""
 
 
 # The web page's words as they are spoken: it sends the microphone a

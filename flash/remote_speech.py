@@ -3,6 +3,7 @@
 import base64
 import hashlib
 import json
+import logging
 import os
 import ssl
 import threading
@@ -157,7 +158,24 @@ def _fallbacks() -> list[dict]:
     if raw is None:
         # No remote fallback is ever added without explicit trust.
         return [{"url": "local", "stt": True, "tts": True}]
-    return json.loads(raw)
+    try:
+        items = json.loads(raw)
+        if not isinstance(items, list) or len(items) > MAX_FALLBACKS:
+            raise ValueError
+        for item in items:
+            if (not isinstance(item, dict)
+                    or type(item.get("stt")) is not bool
+                    or type(item.get("tts")) is not bool
+                    or not isinstance(item.get("url"), str)):
+                raise ValueError
+            if item["url"] != "local":
+                validate(item["url"], item.get("key", ""))
+                if not isinstance(item.get("cert", ""), str):
+                    raise ValueError
+    except (ValueError, TypeError, AttributeError):
+        raise ValueError("Saved speech fallbacks are invalid. Reconnect "
+                         "speech in Settings.") from None
+    return items
 
 
 def fallbacks() -> list[dict]:
@@ -226,9 +244,20 @@ def with_fallback(kind: str, value, local):
     Cool down each failed route separately for listening and speaking.
     The next request retries the preferred route after its cooldown.
     """
-    if not enabled(kind):
-        return local(value)
     empty = "" if kind == "stt" else b""
+
+    def local_result():
+        try:
+            return local(value)
+        except Exception as exc:  # noqa: BLE001 -- speech engine failure
+            logging.getLogger(__name__).warning(
+                "Local speech %s failed: %s", kind, type(exc).__name__)
+            label = "listening" if kind == "stt" else "speaking"
+            return empty, (f"The local {label} engine failed. Choose another "
+                           "model in Settings > Voice models.")
+
+    if not enabled(kind):
+        return local_result()
     if kind == "stt" and (not value or len(value) > MAX_PCM or len(value) % 2):
         return (
             empty,
@@ -249,18 +278,19 @@ def with_fallback(kind: str, value, local):
     except ValueError as exc:
         errors.append(str(exc))
     primary_url = routes[0][0] if routes else ""
-    for item in _fallbacks():
+    try:
+        items = _fallbacks()
+    except ValueError as exc:
+        errors.append(str(exc))
+        items = []
+    for item in items:
         if item[kind] and item["url"] != primary_url:
             routes.append(
                 (item["url"], item.get("key", ""), item.get("cert", ""))
             )
     for url, key, cert in routes:
         if url == "local":
-            try:
-                result, why = local(value)
-            # A failed local engine should not stop failover.
-            except Exception:  # noqa: BLE001
-                result, why = empty, "The local speech engine failed."
+            result, why = local_result()
             if not why:
                 return result, ""
             errors.append("Local: " + why)
@@ -281,7 +311,12 @@ def with_fallback(kind: str, value, local):
             errors.append(url + ": temporarily unavailable")
             continue
         operation = transcribe if kind == "stt" else synthesize
-        result, why = operation(value, settings=(url, key), cert=cert)
+        try:
+            result, why = operation(value, settings=(url, key), cert=cert)
+        except Exception as exc:  # noqa: BLE001 -- try the next trusted route
+            logging.getLogger(__name__).warning(
+                "Remote speech %s failed: %s", kind, type(exc).__name__)
+            result, why = empty, "The remote speech request failed."
         if not why:
             return result, ""
         errors.append(url + ": " + why)
@@ -346,6 +381,9 @@ def _post(path: str, data: dict, *, settings=None, cert=None) -> dict:
                 out.extend(piece)
                 if len(out) > MAX_REPLY:
                     raise ValueError("The remote speech reply was too large.")
+    except httpx.ReadTimeout:
+        raise ValueError("The remote speech worker timed out while "
+                         "processing speech.") from None
     except httpx.HTTPError:
         raise ValueError("Could not reach the remote speech worker.") from None
     try:

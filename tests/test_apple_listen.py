@@ -88,6 +88,9 @@ def test_a_refusal_is_said_not_crashed(mac, monkeypatch):
     h = apple_listen.AppleHearing()
     h.feed(b"\x01\x00" * 100)
     assert h.final() == "" and "off for Flash" in h.error
+    monkeypatch.setattr(voice, "vosk_model", lambda: "apple")
+    assert voice.transcribe(b"\x01\x00" * 100) == (
+        "", "Speech recognition is off for Flash.")
 
 
 def test_not_offered_off_a_mac(monkeypatch):

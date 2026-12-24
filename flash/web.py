@@ -25,6 +25,7 @@ import html
 import io
 import ipaddress
 import json
+import logging
 import os
 import re
 import secrets
@@ -14455,6 +14456,16 @@ class Handler(BaseHTTPRequestHandler):
             self._json({"error": "not found"}, HTTPStatus.NOT_FOUND)
         except (ValueError, calls.CallError) as exc:
             self._json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+        except Exception as exc:  # noqa: BLE001 -- voice must answer with JSON
+            if url.path not in ("/api/voice/hear", "/api/voice/live",
+                                "/api/voice/say"):
+                raise
+            logging.getLogger(__name__).warning(
+                "Voice request %s failed: %s", url.path, type(exc).__name__)
+            self._json({"error": "Flash could not finish processing speech "
+                        "on this computer. Try again, or check Voice models "
+                        "and Remote speech in Settings."},
+                       HTTPStatus.INTERNAL_SERVER_ERROR)
 
     def _shared_speech(self, url) -> None:
         def reply(status, data):

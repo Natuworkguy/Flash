@@ -205,6 +205,46 @@ def test_a_picked_parakeet_that_will_not_load_says_why(parakeet,
     assert hearing is None and "no GPU" in why  # nosec B101
 
 
+
+@pytest.mark.parametrize("picked", [False, True])
+def test_runtime_inference_failure_uses_only_default_fallback(
+        parakeet, monkeypatch, tmp_path, picked):
+    if picked:
+        monkeypatch.setenv("VOICE_VOSK_MODEL", voice.DEFAULT_PARAKEET)
+    (tmp_path / voice.DEFAULT_VOSK_MODEL / "am").mkdir(parents=True)
+
+    def broken(model, pcm):
+        raise RuntimeError("private recording contents")
+
+    monkeypatch.setattr(voice, "_parakeet_text", broken)
+    seen = []
+
+    class Recognizer:
+        def __init__(self, model, rate):
+            pass
+
+        def AcceptWaveform(self, pcm):
+            seen.append(pcm)
+            return False
+
+        def FinalResult(self):
+            return '{"text":"fallback heard"}'
+
+    vosk = types.ModuleType("vosk")
+    vosk.KaldiRecognizer = Recognizer
+    monkeypatch.setitem(sys.modules, "vosk", vosk)
+    monkeypatch.setattr(voice, "_load_vosk", lambda directory: object())
+    pcm = _pcm(3000, 1.0)
+    text, why = voice.transcribe(pcm)
+    if picked:
+        assert not text and "listening model failed" in why
+        assert "private recording contents" not in why and not seen
+    else:
+        assert (text, why) == ("fallback heard", "")
+        assert b"".join(seen) == pcm
+
+
+
 def test_parakeet_elsewhere_says_where_it_runs(monkeypatch):
     monkeypatch.setenv("VOICE_VOSK_MODEL", voice.DEFAULT_PARAKEET)
     monkeypatch.setattr("platform.system", lambda: "Linux")

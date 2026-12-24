@@ -26097,6 +26097,21 @@ function base64Of(bytes) {
   return btoa(text);
 }
 
+// A fetch error in WebKit is often just "Load failed". Distinguish a lost
+// connection from a structured error from the host or its speech engine.
+// Do not retry an uncertain final recording automatically: a live turn
+// may already have acted on its words.
+async function speechApi(path, body) {
+  try { return await api(path, body); }
+  catch (error) {
+    if (error instanceof TypeError || error.name === "NetworkError") {
+      const action = path.endsWith("/say") ? "speaking" : "listening";
+      throw new Error(`Flash lost its connection while ${action}. Check that the Flash host is running and try again.`);
+    }
+    throw error;
+  }
+}
+
 // What was said, and what it asks of voice mode. SPEAKING is the line
 // Flash is reading out, so its own words coming back through the
 // microphone are not taken for an interruption. Null if it failed.
@@ -26110,9 +26125,10 @@ async function hear(pcm, speaking = "") {
     const ask = { speaking, first, id, lang: navigator.language || "en" };
     // Heard whole already, at the pause that ended it: only the rest of
     // the answer is asked for (who said it, what it asks of voice mode).
-    let heard = pcm.whole && id ? await api("/api/voice/hear", { ...ask, settled: pcm.whole.size }) : null;
-    if (!heard || heard.again) heard = await api("/api/voice/hear", { ...ask, data: base64Of(new Uint8Array(pcm.buffer)) });
-    if (heard && heard.text && heard.text.trim()) voice.firstTurn = false;
+    let heard = pcm.whole && id ? await speechApi("/api/voice/hear", { ...ask, settled: pcm.whole.size }) : null;
+    if (!heard || heard.again) heard = await speechApi("/api/voice/hear", { ...ask, data: base64Of(new Uint8Array(pcm.buffer)) });
+    if (!heard || typeof heard.text !== "string") throw new Error("Flash returned no transcription result. Check the speech server and try again.");
+    if (heard.text.trim()) voice.firstTurn = false;
     return heard;
   }
   catch (error) { if (voice.on) { voiceSound("trouble"); toast(error.message); } return null; }
@@ -28145,7 +28161,8 @@ function makeSpeech(line, ctx = voice.ctx, spark = "") {
   if (voice.on && !spark && ctx === voice.ctx) line = withSessionVoice(line, voice.effect);
   // Through the device: it makes the speech itself, from the words.
   if (voice.on && voice.speaker && !spark && ctx === voice.ctx) return Promise.resolve({ remote: line });
-  return api("/api/voice/say", { text: line, ...(spark ? { spark } : {}) }).then((r) => {
+  return speechApi("/api/voice/say", { text: line, ...(spark ? { spark } : {}) }).then((r) => {
+    if (typeof r.audio !== "string" || !r.audio) throw new Error("Flash returned no speech audio. Check the speaking model.");
     const raw = atob(r.audio);
     const bytes = new Uint8Array(raw.length);
     for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);

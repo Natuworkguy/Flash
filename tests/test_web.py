@@ -845,6 +845,42 @@ def test_remote_speech_fallbacks_through_voice_endpoints(server, monkeypatch):
         )
 
 
+def test_voice_runtime_error_returns_json_and_next_turn_recovers(
+        server, monkeypatch):
+    from flash import voice
+
+    monkeypatch.setenv("FLASH_REMOTE_STT", "0")
+
+    def crash(pcm):
+        raise RuntimeError("private audio details")
+
+    monkeypatch.setattr(voice, "transcribe", crash)
+    status, body = request(server, "POST", "/api/voice/hear",
+                           {"data": "AAA="})
+    assert status == 400
+    assert "local listening engine failed" in json.loads(body)["error"]
+    assert "private audio details" not in body.decode()
+    monkeypatch.setattr(voice, "transcribe", lambda pcm: ("hello", ""))
+    status, body = request(server, "POST", "/api/voice/hear",
+                           {"data": "AAA="})
+    assert status == 200 and json.loads(body)["text"] == "hello"
+
+
+def test_voice_postprocessing_failure_returns_json_not_dropped_connection(
+        server, monkeypatch):
+    monkeypatch.setattr(web.voice, "transcribe", lambda pcm: ("hello", ""))
+
+    def crash(*args):
+        raise RuntimeError("private transcript")
+
+    monkeypatch.setattr(web, "_interpret_ask", crash)
+    status, body = request(server, "POST", "/api/voice/hear",
+                           {"data": "AAA="})
+    assert status == 500
+    assert "could not finish processing speech" in json.loads(body)["error"]
+    assert "private transcript" not in body.decode()
+
+
 class TestLocks:
     def test_no_token_no_entry(self, server):
         assert request(server, "GET", "/", token=False)[0] == 403

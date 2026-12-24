@@ -165,3 +165,32 @@ def test_bad_backup_never_saved_and_disconnect_clears(setup, monkeypatch):
     speech.disconnect()
     assert speech.FALLBACK_KEY not in setup
     assert not speech.enabled("tts")
+
+
+def test_invalid_fallbacks_do_not_break_primary(setup, monkeypatch):
+    setup[speech.FALLBACK_KEY] = '{"stt":true}'
+    monkeypatch.setattr(speech, "transcribe", lambda *a, **kw: ("primary", ""))
+    assert speech.with_fallback("stt", b"\0\0", lambda _: ("", "")) == (
+        "primary", "")
+    monkeypatch.setattr(speech, "transcribe", lambda *a, **kw: ("", "offline"))
+    text, why = speech.with_fallback("stt", b"\0\0", lambda _: ("local", ""))
+    assert not text and "Saved speech fallbacks are invalid" in why
+
+
+def test_unexpected_remote_failure_still_uses_authorized_fallback(
+        setup, monkeypatch):
+    monkeypatch.setattr(speech, "check", lambda *a: {"stt": True, "tts": True})
+    speech.change_fallbacks("add-fallback",
+                            code=speech.encode_code(BACKUP, SECOND))
+    seen = []
+
+    def hear(value, *, settings, cert):
+        seen.append(settings[0])
+        if settings[0] == PRIMARY:
+            raise RuntimeError("private connection detail")
+        return "backup", ""
+
+    monkeypatch.setattr(speech, "transcribe", hear)
+    assert speech.with_fallback("stt", b"\0\0", lambda _: ("local", "")) == (
+        "backup", "")
+    assert seen == [PRIMARY, BACKUP]

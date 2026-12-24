@@ -45,6 +45,21 @@ def test_worker_is_loopback_only_and_has_no_chat_endpoints(worker):
         assert ok.headers["cache-control"] == "no-store"
 
 
+def test_worker_engine_crash_returns_service_error(worker, monkeypatch):
+    def crash(pcm):
+        raise RuntimeError("private recording details")
+
+    monkeypatch.setattr(voice, "transcribe", crash)
+    with httpx.Client(base_url=worker, trust_env=False,
+                      headers={"Authorization": f"Bearer {KEY}"}) as client:
+        result = client.post(remote_speech.HEAR_PATH, json={"audio": "AAA="})
+        assert result.status_code == 503
+        assert result.json() == {"error": "speech engine failed"}
+        monkeypatch.setattr(voice, "transcribe", lambda pcm: ("heard", ""))
+        assert client.post(remote_speech.HEAR_PATH, json={
+            "audio": "AAA="}).json() == {"text": "heard"}
+
+
 def test_client_and_worker_exchange_only_the_clip_or_text(worker, monkeypatch):
     monkeypatch.setenv("FLASH_REMOTE_SPEECH_URL", "https://speech.example:8443")
     monkeypatch.setenv("FLASH_REMOTE_SPEECH_KEY", KEY)

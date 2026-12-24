@@ -4,6 +4,7 @@ import argparse
 import base64
 import hmac
 import json
+import logging
 import os
 import secrets
 import threading
@@ -69,7 +70,12 @@ def process(path: str, data: dict) -> tuple[int, dict]:
         if path == protocol.CHECK_PATH:
             if data:
                 raise ValueError
-            return 200, readiness()
+            try:
+                return 200, readiness()
+            except Exception as exc:  # noqa: BLE001 -- engine unavailable
+                logging.getLogger(__name__).warning(
+                    "Speech worker readiness failed: %s", type(exc).__name__)
+                return 503, {"error": "speech engine failed"}
         if path == protocol.HEAR_PATH:
             if set(data) != {"audio"}:
                 raise ValueError
@@ -99,6 +105,10 @@ def process(path: str, data: dict) -> tuple[int, dict]:
         if why:
             return 503, {"error": "speech engine not ready"}
         return 200, response
+    except Exception as exc:  # noqa: BLE001 -- failed engine, not a lost link
+        logging.getLogger(__name__).warning(
+            "Speech worker %s failed: %s", path, type(exc).__name__)
+        return 503, {"error": "speech engine failed"}
     finally:
         _slots.release()
 
