@@ -23,7 +23,8 @@ import subprocess  # nosec B404 -- this module, run again on its own
 import sys
 import threading
 import time
-from typing import Any, Callable, Optional
+from collections.abc import Callable
+from typing import Any, Optional
 
 from .headphones import HeadphoneError
 
