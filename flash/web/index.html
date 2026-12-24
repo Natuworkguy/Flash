@@ -25580,14 +25580,15 @@ function setVoice(state, hint) {
     paused: ["Paused", "Say \u201cresume\u201d, or tap the orb."],
     asking: ["Flash is asking", heads.live ? "Nod or shake your head, or say \u201cyes\u201d or \u201cno\u201d." : "Say \u201cyes\u201d or \u201cno\u201d."],
   }[state] || [state, ""];
-  const off = voice.muted && hint !== "" && {
+  const deafened = !voice.muted && voice.mic && voice.mic.why;
+  const off = deafened || voice.muted && hint !== "" && {
     listening: "Flash hears nothing until you turn it back on.",
     thinking: "Your microphone is off. Flash carries on.",
     speaking: "Your microphone is off. Tap the orb to cut in.",
     paused: "Your microphone is off. Tap the orb to go on.",
     asking: heads.live ? "Your microphone is off. Nod or shake your head, or answer on screen." : "Your microphone is off. Answer on screen.",
   }[state];
-  panel.querySelector(".voice-state").textContent = voice.muted && state === "listening" ? "Microphone off" : words[0];
+  panel.querySelector(".voice-state").textContent = voice.muted && state === "listening" ? "Microphone off" : deafened && state === "listening" ? "Can\u2019t hear you" : words[0];
   richText(panel.querySelector(".voice-hint"), off || (hint ?? words[1]));
   // What was said stays up while it is worked out and sent; a new turn
   // of listening starts with none.
@@ -25614,6 +25615,89 @@ function muteVoice(off = !voice.muted) {
   } else if (voice.state === "listening") voiceSound("listening");
   drawMute();
   setVoice(voice.state, voice.hint);
+}
+
+// Its own voice cancelled out, the room's noise and levels evened, and,
+// where the browser can, other voices than the nearest set apart.
+const askForMic = () => navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true, voiceIsolation: true } });
+
+function micRefused(error) {
+  const name = error && error.name;
+  if (name === "NotFoundError") return "There is no microphone to listen with. Connect one, or pick one in this computer's sound settings, then try again.";
+  if (name === "NotAllowedError") return "Flash isn't allowed to use the microphone. Allow it for Flash in this computer's privacy settings, then try again.";
+  return `The microphone didn't open${error && error.message ? ` (${error.message})` : ""}. Another app may be using it. Try again.`;
+}
+
+// Whether any sound comes from the microphone at all. One that sends
+// nothing (asleep, unplugged, taken by a call, held off by the system) is
+// opened again, and if that is no help voice mode says so: it is never
+// just silent.
+const MIC_LATE = 3000, MIC_EMPTY = 9000;
+function micHeard(samples) {
+  const mic = voice.mic;
+  if (!mic) return;
+  mic.at = performance.now();
+  for (let i = 0; i < samples.length; i += 7) if (samples[i] !== 0) {
+    mic.sound = mic.at;
+    if (mic.why) { mic.why = ""; mic.tries = 0; if (voice.on) setVoice(voice.state); }
+    return;
+  }
+}
+
+function watchMic() {
+  clearInterval(voice.micWatch);
+  const now = performance.now();
+  voice.mic = { opened: now, at: now, sound: 0, tries: 0, last: 0, why: "", opening: false };
+  followMic();
+  voice.micWatch = setInterval(lookAtMic, 1000);
+}
+
+function followMic() {
+  for (const t of voice.stream.getTracks()) t.onended = () => { if (voice.on && voice.stream && voice.stream.getTracks().includes(t)) reopenMic(); };
+}
+
+function lookAtMic() {
+  if (!voice.on) { clearInterval(voice.micWatch); return; }
+  const mic = voice.mic, now = performance.now();
+  // Off on purpose, or the headphones out: nothing is meant to come.
+  if (voice.muted || heads.out || sparkCall.on || mic.opening) { mic.opened = mic.at = now; return; }
+  if (voice.ctx.state !== "running" && voice.ctx.state !== "closed") voice.ctx.resume().catch(() => {});
+  const held = voice.stream.getAudioTracks().some((t) => t.muted);
+  const late = now - mic.at > MIC_LATE;
+  const empty = mic.sound < mic.opened && now - mic.opened > (held ? MIC_LATE : MIC_EMPTY);
+  if (!late && !empty) return;
+  // Once for one that may only be in a very quiet room.
+  if (mic.tries < (late || held ? 2 : 1) || now - mic.last > 15000) { mic.tries++; reopenMic(); if (!mic.why) return; }
+  if (!mic.why) {
+    const name = (voice.stream.getAudioTracks()[0] || {}).label;
+    mic.why = `No sound is coming from ${name ? `\u201c${name}\u201d` : "your microphone"}. Pick another input in this computer's sound settings, or close the app that is using it.`;
+    voiceSound("trouble");
+    setVoice(voice.state);
+  }
+}
+
+// The microphone opened afresh, in the same conversation.
+async function reopenMic() {
+  const mic = voice.mic, ctx = voice.ctx;
+  if (!mic || mic.opening || !voice.on) return;
+  mic.opening = true;
+  mic.last = performance.now();
+  let stream = null;
+  try { stream = await askForMic(); }
+  catch (error) { if (voice.on && voice.ctx === ctx) { mic.why = micRefused(error); mic.tries = 2; setVoice(voice.state); } }
+  mic.opening = false;
+  mic.opened = mic.at = performance.now();
+  if (!stream) return;
+  if (!voice.on || voice.ctx !== ctx) { stream.getTracks().forEach((t) => t.stop()); return; }
+  const old = voice.stream;
+  if (voice.micSource) voice.micSource.disconnect();
+  voice.stream = stream;
+  if (old) old.getTracks().forEach((t) => t.stop());
+  openMic();
+  voice.micSource = ctx.createMediaStreamSource(stream);
+  voice.micSource.connect(voice.micTap);
+  followMic();
+  followPresses();
 }
 
 function openMic() {
@@ -25683,6 +25767,8 @@ async function startVoice(team = null, how = "button") {
   if (!canRecord) { toast("Voice mode needs this page opened on this computer, or over HTTPS"); return; }
   voice.on = true;
   voice.muted = false;
+  voice.mic = null;
+  voice.unheard = "";
   voice.told = "";
   drawMute();
   voice.cut = false;
@@ -25722,19 +25808,14 @@ async function startVoice(team = null, how = "button") {
     if (why) { toast(`Voice mode could not get ready: ${why}`); endVoice(); return; }
     if (!voice.on) return;
   }
-  try {
-    // Its own voice cancelled out, the room's noise and levels evened,
-    // and, where the browser can, other voices than the nearest set apart.
-    voice.stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true, voiceIsolation: true } });
-  } catch (_) {
-    toast("Flash could not use the microphone. Allow it for this page, then try again.");
-    endVoice();
-    return;
-  }
+  try { voice.stream = await askForMic(); }
+  catch (error) { toast(micRefused(error)); endVoice(); return; }
   if (!voice.on) { voice.stream.getTracks().forEach((t) => t.stop()); return; }
   openMic();
   voice.ctx = new AudioContext();
-  const source = voice.ctx.createMediaStreamSource(voice.stream);
+  // Opened a while after the press that began this, it may start asleep.
+  if (voice.ctx.state === "suspended") voice.ctx.resume().catch(() => {});
+  const source = voice.micSource = voice.ctx.createMediaStreamSource(voice.stream);
   // A script processor, not a worklet: it needs no module file, and a
   // chunk of a few thousand samples at a time is plenty for speech.
   const tap = voice.ctx.createScriptProcessor(2048, 1, 1);
@@ -25743,7 +25824,13 @@ async function startVoice(team = null, how = "button") {
   source.connect(tap);
   tap.connect(hush);
   hush.connect(voice.ctx.destination);
-  tap.onaudioprocess = (e) => hearChunk(e.inputBuffer.getChannelData(0));
+  voice.micTap = tap;
+  tap.onaudioprocess = (e) => {
+    const samples = e.inputBuffer.getChannelData(0);
+    micHeard(samples);
+    hearChunk(samples);
+  };
+  watchMic();
   voice.analyser = voice.ctx.createAnalyser();
   voice.analyser.fftSize = 512;
   voice.analyser.connect(voice.ctx.destination);
@@ -25879,7 +25966,8 @@ function endVoice() {
   const team = voice.team;
   voice.muted = false;
   drawMute();
-  Object.assign(voice, { ctx: null, stream: null, turn: null, tap: null, source: null, played: null, analyser: null, state: "", team: null, effect: "" });
+  clearInterval(voice.micWatch);
+  Object.assign(voice, { ctx: null, stream: null, mic: null, micSource: null, micTap: null, turn: null, tap: null, source: null, played: null, analyser: null, state: "", team: null, effect: "" });
   $("#voice").hidden = true;
   document.body.classList.remove("voice-on");
   headKeep();
@@ -26131,7 +26219,7 @@ async function hear(pcm, speaking = "") {
     if (heard.text.trim()) voice.firstTurn = false;
     return heard;
   }
-  catch (error) { if (voice.on) { voiceSound("trouble"); toast(error.message); } return null; }
+  catch (error) { if (voice.on) { voiceSound("trouble"); toast(error.message); voice.unheard = error.message; } return null; }
 }
 
 // Paused: waits for "resume", or a tap on the orb, and listens for
@@ -26193,7 +26281,7 @@ async function voiceLoop() {
     carried = voice.next = null;
     if (!heard && voice.pauseFor) { if (!(await pausedUntilResume())) return; continue; }
     if (!heard) {
-      setVoice("listening");
+      setVoice("listening", voice.unheard || undefined);
       // After a question that needs thought, they get longer, and a
       // "Take your time." if they need it, before voice mode pauses.
       const asked = voice.askedLast;
@@ -26211,8 +26299,12 @@ async function voiceLoop() {
       timeTurn(pcm);
       setVoice("hearing");
       if (voice.how !== "wake") voiceSound("heard");
+      voice.unheard = "";
       heard = await hear(pcm);
       if (!voice.on) return;
+      // Something was said, and no words came of it: told so, not left
+      // to wonder.
+      if (heard && !heard.text.trim() && !heard.alone && pcm.spokeUntil - pcm.began > 500) voice.unheard = "I heard you, but couldn\u2019t make out the words. Say it again?";
       if (voice.timed) voice.timed.heard = performance.now();
       // Only the end of what Flash itself was saying, back through the
       // microphone.
@@ -27736,18 +27828,31 @@ function pressedMute(off) {
 // What the web has for the same: a page that uses the microphone is told of the press, and tells what it is set to.
 function pressToMute(on) {
   const session = navigator.mediaSession;
-  if (session && session.setActionHandler) {
+  if (session && session.setActionHandler && !headApp()) {
     try { session.setActionHandler("togglemicrophone", on ? () => pressedMute(!(sparkCall.on ? $("#spark-call .sc-mute").getAttribute("aria-pressed") === "true" : voice.muted)) : null); } catch (_) { /* a browser without it */ }
   }
-  if (on) for (const t of voice.stream ? voice.stream.getAudioTracks() : []) {
-    t.onmute = () => { if (!heads.out && document.hasFocus()) pressedMute(true); };
-    t.onunmute = () => { if (voice.muted) pressedMute(false); };
-  }
+  if (on) followPresses();
   headTell("talk", { on });
+}
+// A browser also holds a microphone off by itself (as it opens, as the sound moves to other headphones, for a call), so
+// one that comes straight back was no press. Flash's own app is told of a press by macOS itself (HeadLink).
+function followPresses() {
+  if (headApp()) return;
+  for (const t of voice.stream ? voice.stream.getAudioTracks() : []) {
+    let held = 0;
+    t.onmute = () => {
+      clearTimeout(held);
+      const mic = voice.mic;
+      // Only one that was hearing can be pressed off.
+      if (!heads.out && document.hasFocus() && mic && mic.sound > mic.opened) held = setTimeout(() => { if (t.muted && voice.stream && voice.stream.getTracks().includes(t)) { voice.pressedOff = true; pressedMute(true); } }, 700);
+    };
+    t.onunmute = () => { clearTimeout(held); if (voice.muted && voice.pressedOff) pressedMute(false); voice.pressedOff = false; };
+  }
 }
 function toldMute() {
   const on = !(sparkCall.on ? $("#spark-call .sc-mute").getAttribute("aria-pressed") === "true" : voice.muted);
-  try { navigator.mediaSession?.setMicrophoneActive?.(on); } catch (_) { /* a browser without it */ }
+  // Not in Flash's own app, where it would hold the page's microphone off as well.
+  if (!headApp() && voice.on) try { navigator.mediaSession?.setMicrophoneActive?.(on); } catch (_) { /* a browser without it */ }
   headTell("muted", { on: !on });
 }
 

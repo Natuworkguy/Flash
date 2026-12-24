@@ -24,6 +24,7 @@ import unicodedata
 import wave
 import zipfile
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
@@ -1532,6 +1533,30 @@ WARM_SECONDS = 60.0
 _parakeet_timer: Optional[threading.Timer] = None
 
 
+# MLX keeps to the thread it was started in: what one thread loads, another
+# may not use ("There is no Stream in current thread"), and it only finds
+# out once somebody speaks. The web server answers each request in a thread
+# of its own, so all of it is done in this one.
+_mlx_worker: Optional[ThreadPoolExecutor] = None
+_mlx_lock = threading.Lock()
+_mlx_here = threading.local()
+
+
+def _on_mlx(work: Callable, *args):
+    """WORK(*ARGS), done in the one thread that uses MLX."""
+
+    global _mlx_worker
+
+    if getattr(_mlx_here, "yes", False):
+        return work(*args)
+    with _mlx_lock:
+        if _mlx_worker is None:
+            _mlx_worker = ThreadPoolExecutor(
+                1, "flash-listening",
+                initializer=lambda: setattr(_mlx_here, "yes", True))
+    return _mlx_worker.submit(work, *args).result()
+
+
 def _load_parakeet():
     """Load and cache the Parakeet model in use, as _load_listener does
     Vosk's, in the half precision MLX runs it quickest in."""
@@ -1540,9 +1565,19 @@ def _load_parakeet():
 
     name = vosk_model()
     if _parakeet is None or _parakeet[0] != name:
-        from parakeet_mlx import from_pretrained
+        def load():
+            from parakeet_mlx import from_pretrained
 
-        _parakeet = (name, from_pretrained(str(MODELS_DIR / name)))
+            model = from_pretrained(str(MODELS_DIR / name))
+            weights = getattr(model, "parameters", None)
+            if weights is not None:
+                # Read in now, not as each is first needed.
+                import mlx.core as mx
+
+                mx.eval(weights())
+            return model
+
+        _parakeet = (name, _on_mlx(load))
     _parakeet_touch()
 
     return _parakeet[1]
@@ -1585,10 +1620,13 @@ def _parakeet_idle() -> None:
 def _parakeet_free() -> None:
     """Give back the memory MLX keeps for reuse."""
 
-    try:
+    def free() -> None:
         import mlx.core as mx
 
         mx.clear_cache()
+
+    try:
+        _on_mlx(free)
     except Exception:  # noqa: BLE001, S110  (MLX not here, or too old)
         pass
 
@@ -1596,6 +1634,10 @@ def _parakeet_free() -> None:
 def _parakeet_text(model, pcm: bytes) -> str:
     """What was said in PCM, 16 kHz mono 16-bit, heard whole by MODEL."""
 
+    return _on_mlx(_parakeet_words, model, pcm)
+
+
+def _parakeet_words(model, pcm: bytes) -> str:
     import mlx.core as mx
     import numpy
     from parakeet_mlx.audio import get_logmel
@@ -2730,8 +2772,7 @@ def transcribe(pcm: bytes) -> tuple[str, str]:
     except Exception as exc:  # noqa: BLE001 -- speech engine runtime failure
         # Never include the actual audio, transcript or extension error
         # contents in the log. A native runtime can fail after loading.
-        why = ("The listening model failed (" + type(exc).__name__
-               + "). Pick another listening model in Settings > Voice models.")
+        why = _broke(exc)
         logging.getLogger(__name__).warning("%s", why)
         # Keep the established policy: only the automatically selected
         # Parakeet model may transparently fall back to installed Vosk.
@@ -2799,18 +2840,40 @@ def hear_live(stream: str, pcm: bytes, end: bool = False) -> tuple[str, str]:
         _let_go(gone)
         found = kept
     _, hearing, lock = found
+
+    def feed(sound: bytes) -> str:
+        block = BLOCK_FRAMES * 2
+        said = hearing.words()
+        for start in range(0, len(sound) - len(sound) % 2, block):
+            said = hearing.feed(sound[start:start + block])
+        return said
+
     with lock:
         kept_pcm = _live_pcm.setdefault(stream, bytearray())
         if len(kept_pcm) < MAX_TURN_SECONDS * SAMPLE_RATE * 2:
             kept_pcm += pcm
-        block = BLOCK_FRAMES * 2
-        words = hearing.words()
-        for start in range(0, len(pcm) - len(pcm) % 2, block):
-            words = hearing.feed(pcm[start:start + block])
+        try:
+            words = feed(pcm)
+        except Exception as exc:  # noqa: BLE001 -- the engine broke
+            # What hears instead starts from the beginning of the turn.
+            hearing, why = _fallback_hearing(True, _broke(exc))
+            if hearing is None:
+                with _live_lock:
+                    _live.pop(stream, None)
+                return "", why
+            words = feed(bytes(kept_pcm))
     with _live_lock:
         if stream in _live:
             _live[stream] = (time.monotonic(), hearing, lock)
     return words, ""
+
+
+def _broke(exc: Exception) -> str:
+    """What to say of a listening model that failed as it was used: never
+    what it was hearing."""
+
+    return (f"The listening model failed ({type(exc).__name__}). Pick "
+            "another listening model in Settings > Voice models.")
 
 
 def warm() -> None:
@@ -2850,7 +2913,11 @@ def settle(stream: str) -> Optional[tuple[int, str]]:
         own = getattr(hearing, "settled", None)
         # The listening model's own live words: only the last stretch is
         # left to hear, not all of the turn again.
-        text = own() if own is not None and not streaming_apart() else None
+        try:
+            text = own() if own is not None and not streaming_apart() \
+                else None
+        except Exception:  # noqa: BLE001 -- heard whole at the end, then
+            return None
     if text is None:
         if len(pcm) > SETTLE_SECONDS * SAMPLE_RATE * 2:
             return None

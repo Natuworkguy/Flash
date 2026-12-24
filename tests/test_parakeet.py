@@ -2,6 +2,7 @@
 
 import array
 import sys
+import threading
 import types
 
 import pytest
@@ -432,3 +433,73 @@ def test_parakeet_is_let_go_after_a_while_unused(parakeet, monkeypatch):
     timers[-1].run()
     assert voice._parakeet is None and freed  # nosec B101
     assert voice._parakeet_timer is None  # nosec B101
+
+
+def test_mlx_is_only_ever_used_from_one_thread(parakeet, monkeypatch):
+    # The web server hears each piece in a thread of its own, and MLX
+    # refuses what another thread loaded.
+    monkeypatch.undo()
+    seen = []
+
+    def load(path):
+        seen.append(("load", threading.get_ident()))
+        return _FakeModel(path)
+
+    def words(model, pcm):
+        seen.append(("hear", threading.get_ident()))
+        return "hello"
+
+    monkeypatch.setattr(voice, "_parakeet", None)
+    monkeypatch.setattr(voice, "_parakeet_words", words)
+    module = types.ModuleType("parakeet_mlx")
+    module.from_pretrained = load
+    monkeypatch.setitem(sys.modules, "parakeet_mlx", module)
+    said = []
+    for work in (voice._load_parakeet,
+                 lambda: said.append(voice._parakeet_text(None, b"")),
+                 lambda: said.append(voice._parakeet_text(None, b""))):
+        one = threading.Thread(target=work)
+        one.start()
+        one.join()
+
+    assert [what for what, _ in seen] == ["load", "hear", "hear"]  # nosec
+    assert len({ident for _, ident in seen}) == 1  # nosec B101
+    assert said == ["hello", "hello"]  # nosec B101
+
+
+@pytest.mark.parametrize("picked", [False, True])
+def test_live_words_go_on_when_parakeet_breaks(parakeet, monkeypatch,
+                                               picked):
+    if picked:
+        monkeypatch.setenv("VOICE_VOSK_MODEL", voice.DEFAULT_PARAKEET)
+
+    def broken(model, pcm):
+        raise RuntimeError("private recording contents")
+
+    class Other:
+        got = b""
+
+        def words(self):
+            return ""
+
+        def feed(self, pcm):
+            self.got += pcm
+            return "heard by the other"
+
+        def close(self):
+            pass
+
+    other = Other()
+    monkeypatch.setattr(voice, "_parakeet_text", broken)
+    monkeypatch.setattr(
+        voice, "_fallback_hearing",
+        lambda live, why: (None, why) if picked else (other, ""))
+    said = _pcm(3000, 1.0)
+    text, why = voice.hear_live("broken", said)
+    voice.hear_live("broken", b"", end=True)
+    if picked:
+        assert not text and "listening model failed" in why  # nosec B101
+        assert "private" not in why  # nosec B101
+    else:
+        assert (text, why) == ("heard by the other", "")  # nosec B101
+        assert other.got == said  # nosec B101
