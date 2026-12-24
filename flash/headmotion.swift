@@ -106,7 +106,11 @@ final class HeadListener: NSObject {
         activity = manager
         manager.startActivityUpdates(to: .main) { [weak self] doing, _ in
             guard let doing else { return }
-            self?.reader.onTheMove = doing.walking || doing.running || doing.cycling
+            var moving = doing.walking || doing.running
+#if os(iOS)
+            moving = moving || doing.cycling
+#endif
+            self?.reader.onTheMove = moving
         }
 #endif
     }
