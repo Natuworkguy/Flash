@@ -4011,11 +4011,6 @@ button.flow-node:hover { border-color: color-mix(in srgb, var(--c, var(--accent)
 .suggest-row.sel svg { color: var(--accent); }
 .suggest-row.sel .name { color: var(--text); }
 .dialog-buttons .spacer { flex: 1; }
-.head-pad { position: relative; height: 150px; margin: 14px 0; border: 1px solid var(--border); border-radius: 14px; background: linear-gradient(var(--border), var(--border)) center / 100% 1px no-repeat, linear-gradient(var(--border), var(--border)) center / 1px 100% no-repeat, var(--bg); overflow: hidden; }
-.head-dot { position: absolute; left: calc(50% - 9px); top: calc(50% - 9px); width: 18px; height: 18px; border-radius: 50%; background: var(--accent); transition: transform 60ms linear; }
-.head-said { min-height: 1.5em; margin: 0 0 14px; font-weight: 600; }
-.ui-option.head-on { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 24%, transparent); }
-.head-buttons { justify-content: flex-start; flex-wrap: wrap; gap: 10px; }
 /* Merging one project into another: which one, then what moves. */
 .merge-targets { display: flex; flex-direction: column; gap: 8px; max-height: 280px; overflow-y: auto; }
 .merge-target { display: flex; flex-direction: column; gap: 2px; width: 100%; padding: 10px 14px; text-align: left; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); transition: border-color 0.2s var(--ease), background 0.2s var(--ease); }
@@ -22474,7 +22469,7 @@ async function drawHeadphones(box, again = false) {
     <p class="settings-sub" style="margin-top:8px">Flash can control <button type="button" class="headphone-supported" style="border:0;padding:0;background:none;color:inherit;font:inherit;cursor:pointer;text-decoration:underline dotted;text-underline-offset:3px">supported headphones</button> connected to the computer running Flash.</p>`;
   box.querySelector(".headphone-supported").onclick = () => openForm(
     `<h2>Supported headphones</h2><p>On a Mac running Flash:</p>
-    <ul><li>Any headphones whose noise cancellation, transparency and adaptive modes show under Sound in the menu bar: their mode and the battery of each side and the case</li><li>Any Bluetooth headphones: the battery, where macOS knows it</li></ul>
+    <ul><li>Any Bluetooth headphones: their battery, with each side and the case where macOS knows it</li></ul>
     <p>These Bose models, with more of their own controls where the connected model and firmware confirm them:</p>
     <ul><li>QuietComfort Ultra Headphones</li><li>QuietComfort Ultra Headphones (2nd Gen)</li><li>QuietComfort Headphones</li><li>QuietComfort 45</li><li>QuietComfort Earbuds</li><li>QuietComfort Ultra Earbuds (2nd Gen)</li></ul>
     <div class="buttons"><button type="submit" class="btn primary">Done</button></div>`, () => {});
@@ -25578,7 +25573,7 @@ function setVoice(state, hint) {
     thinking: ["Flash is working", pendingAsk() ? "It is asking you something on screen." : "Keep talking if you like. It takes in what you say."],
     speaking: ["Speaking", "Say \u201cinterrupt\u201d, or tap the orb, to cut in."],
     paused: ["Paused", "Say \u201cresume\u201d, or tap the orb."],
-    asking: ["Flash is asking", heads.live ? "Nod or shake your head, or say \u201cyes\u201d or \u201cno\u201d." : "Say \u201cyes\u201d or \u201cno\u201d."],
+    asking: ["Flash is asking", "Say \u201cyes\u201d or \u201cno\u201d."],
   }[state] || [state, ""];
   const deafened = !voice.muted && voice.mic && voice.mic.why;
   const waiting = state === "listening" && !voice.muted && voice.mic && voice.mic.quiet;
@@ -25587,7 +25582,7 @@ function setVoice(state, hint) {
     thinking: "Your microphone is off. Flash carries on.",
     speaking: "Your microphone is off. Tap the orb to cut in.",
     paused: "Your microphone is off. Tap the orb to go on.",
-    asking: heads.live ? "Your microphone is off. Nod or shake your head, or answer on screen." : "Your microphone is off. Answer on screen.",
+    asking: "Your microphone is off. Answer on screen.",
   }[state];
   panel.querySelector(".voice-state").textContent = voice.muted && state === "listening" ? "Microphone off" : deafened && (state === "listening" || state === "paused") ? "Can\u2019t hear you" : words[0];
   richText(panel.querySelector(".voice-hint"), off || waiting || (hint ?? words[1]));
@@ -25863,7 +25858,7 @@ async function startVoice(team = null, how = "button") {
   // The first time, macOS asks whether Flash may: now, not over a question.
   pressToMute(true);
   voice.lastSaid = "";
-  headLook().then(headKeep);
+  headLook(true).then(headKeep);
   drawOrb();
   keepVoiceReady();
   voiceLoop();
@@ -26073,7 +26068,7 @@ function hearChunk(samples, again = null) {
   const room = voice.floor || VOICE_LOUD / 3;
   voice.floor = rms < room ? Math.max(rms, VOICE_LOUD / 20) : room * 1.002;
   const loud = rms >= Math.max(turn.o.loud, room * 3, (voice.userLevel || 0) * 0.25);
-  if (loud) { voice.userLevel = voice.userLevel ? voice.userLevel * 0.95 + rms * 0.05 : rms; headHold(); }
+  if (loud) voice.userLevel = voice.userLevel ? voice.userLevel * 0.95 + rms * 0.05 : rms;
   // A "mm-hm" of Flash's own playing: neither their speech nor a pause.
   const backchanneling = again ? again.own : at < (voice.bcUntil || 0);
   // Waiting for speech, only the last second or so is kept, so a long
@@ -26293,13 +26288,8 @@ async function voiceLoop() {
       // "Take your time." if they need it, before voice mode pauses.
       const asked = voice.askedLast;
       voice.askedLast = false;
-      // A question a yes or a no answers takes a nod or a shake too.
-      const nodding = headAnswers(voice.askedYesNo);
-      voice.askedYesNo = "";
       const pcm = await listenOnce({ live: true, draw: true, backchannel: true, patience: asked ? 16 : VOICE_PATIENCE });
-      nodding.stop();
       if (!voice.on) return;
-      if (nodding.said) { voice.next = { text: nodding.text }; continue; }
       if (voice.pauseFor) { if (!(await pausedUntilResume())) return; continue; }
       if (!pcm && asked && quickSay(info && info.voice_quiet && info.voice_quiet.think)) continue;
       // Not a word came from a microphone that sends nothing: they may
@@ -26761,8 +26751,6 @@ async function speakAsItComes(text, acked = false, live = null) {
         if (!stopListening) stopListening = listenForInterruptions(() => now, (heard) => sayAlong(heard, chatId, (line) => queue.unshift({ line, audio: prepare(line) })));
         now = item.line;
         said++;
-        // A question on its way: how the head moves meanwhile is known by the time it can be answered.
-        if (item.line.includes("?")) voice.heads = headLook();
         const next = setInterval(() => { if (voice.on && !voice.cut) gather(); }, 60);
         try { await playSpeech(audio); } finally { clearInterval(next); }
         lastSound = Date.now();
@@ -26785,7 +26773,6 @@ async function speakAsItComes(text, acked = false, live = null) {
         if (!said && raw.trim()) { said++; queue.push({ line: "That reply is code. It is on screen.", audio: makeSpeech("That reply is code. It is on screen.") }); continue; }
         // Ended on a question: they get time to think about it.
         voice.askedLast = /\?["')\]]*$/.test(uncue(now).trim());
-        voice.askedYesNo = voice.askedLast && asksYesNo(uncue(spokenOf(raw)).trim()) ? uncue(spokenOf(raw)).trim() : "";
         return said ? "done" : null;
       }
       const waited = Date.now() - lastSound;
@@ -27439,7 +27426,6 @@ function showIncoming(ring) {
     command("team-chat-call", ring.team, null, { step: "decline", call: ring.call }).catch(() => {});
   };
   sparkCallRing(true, true);
-  headCall(ring, spark.name, pick.onclick, decline.onclick);
   pick.focus();
 }
 function callCaptionRaw(text) { const cap = $("#spark-call .sc-caption"); if (cap) cap.textContent = text; }
@@ -27633,28 +27619,14 @@ async function askAloud(card) {
   const detail = what.trim().replace(/\s+/g, " ");
   const said = detail.length > 160 ? `${detail.slice(0, 160)}, and more on screen` : detail;
   const line = card.dataset.say || `Flash asks: ${question} ${said ? `${said}.` : ""}`.trim();
-  const looked = headLook();
-  await sayLine(headLink() ? line : `${line} Say yes or no.`);
-  if (headLink()) {
-    if (!(await looked)) await sayLine("Say yes or no.");
-    else if (headTip()) await sayLine("Nod for yes, or shake your head for no.");
-  }
+  await sayLine(`${line} Say yes or no.`);
   const open = () => voice.on && card.isConnected && !card.classList.contains("done");
   if (!open()) return;
-  let unsure = 0;
-  const nodding = headAnswers(question, true);
   try {
     for (let tries = 0; tries < 3 && open(); tries++) {
       setVoice("asking");
-      const pcm = nodding.said ? null : await listenOnce();
+      const pcm = await listenOnce();
       if (!open()) return;
-      if (nodding.said === "yes" || nodding.said === "no") { await answer(card.dataset.ask, nodding.said === "yes" ? "y" : "n"); return; }
-      if (nodding.said) {
-        // Something like a nod: never a yes by itself.
-        nodding.said = "";
-        if (++unsure < 4) { tries--; await sayLine(HEAD_AGAIN); }
-        continue;
-      }
       if (!pcm) continue;
       const heard = await hear(pcm);
       if (!voice.on) return;
@@ -27665,152 +27637,39 @@ async function askAloud(card) {
       if (NO.test(said)) { answerPending("n"); return; }
       await sayLine("Say yes or no.");
     }
-  } finally { nodding.stop(); voice.asking = ""; }
+  } finally { voice.asking = ""; }
 }
 
 // Answered some other way (a press here, the phone): nothing waits for it any more.
 function askSettled(id) {
   if (voice.on && voice.asking === id && voice.turn) voice.turn.finish(null);
-  if (heads.asking === id && heads.over) heads.over("");
 }
 
-// Nods and shakes ---------------------------------------------------------------------------------------------------
-// In Flash's own app on a Mac, headphones that report how the head moves answer a question Flash has read out: a nod
-// is the same press as Allow or Send, a shake as Deny. The app listens and decides what a movement was, playing small
-// notes that follow the head (window.swift, HeadLink); this page says when a question is out, and does the answering.
-// A browser hears nothing from headphones, so elsewhere all of this stays out of the way.
-const HEAD_AGAIN = "Was that a yes? Nod again, or say it.";
-const HEAD_SECONDS = 9;             // how long a question read out by itself waits for a nod
+// Headphones --------------------------------------------------------------------------------------------------------
+// In Flash's own app on a Mac, macOS says when headphones are put in or taken out, when they are pressed while the
+// microphone is in use, and, in a call with several sparks, which way the head faces (window.swift, HeadLink). A
+// browser is told of the press alone.
 const HEAD_NEWS = 60000;            // work this long is told about when it is done
-const HEAD_REPEAT = "Say that again, shorter and simpler.";
-const heads = { live: false, state: null, id: "", tell: null, looking: [], screen: null, waiting: [], busy: false, asking: "", over: null, heldAt: 0,
-  facing: 0, up: 0, left: 0, flicked: null, out: null };
+const heads = { worn: false, facing: 0, out: null, looking: [] };
 const headApp = () => (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.flashHead) || null;
-const headLink = () => (pref("heads", "on") === "off" ? null : headApp());
-function headTell(what, more = {}) { const app = headApp(); if (app) app.postMessage({ do: what, sounds: pref("head-notes", "on") !== "off", ...more }); }
+function headTell(what, more = {}) { const app = headApp(); if (app) app.postMessage({ do: what, ...more }); }
 window.flashHead = (said) => {
-  if (said.what === "state") {
-    heads.state = said;
-    const live = !!(said.live && said.ears);
-    if (live || heads.live) heads.wasLive = true;
-    heads.live = live;
-    if (said.looked) for (const done of heads.looking.splice(0)) done(heads.live);
-  } else if (said.what === "answer" && said.id === heads.id && heads.tell) heads.tell(said.answer);
-  else if (said.what === "moved") { heads.up = said.up; heads.left = said.left; if (heads.flicked) heads.flicked(); }
+  if (said.what === "state") { heads.worn = !!said.worn; for (const done of heads.looking.splice(0)) done(heads.worn); }
   else if (said.what === "facing") { heads.facing = said.left; headRoom(); }
   else if (said.what === "worn") headWorn(said.on);
   else if (said.what === "muted") pressedMute(said.on);
-  else if (said.what === "bowed") headBowed();
-  if (heads.screen) heads.screen(said);
 };
-// Listens to the headphones from now on; resolves to whether they say how the head moves, and are what is heard through.
-function headLook() {
-  if (!headLink()) return Promise.resolve(false);
-  return new Promise((resolve) => { heads.looking.push(resolve); headTell("look"); setTimeout(() => resolve(false), 2500); });
-}
-// Waits for a nod or a shake (or what else WANTS says): TELL gets "yes" or "no", once, or "unsure". The answer is what
-// to call to stop waiting.
-function headWait(firm, tell, wants = ["yes", "no"]) {
-  if (!headLink()) return () => {};
-  const id = heads.id = Math.random().toString(36).slice(2, 12);
-  const over = () => { if (heads.id !== id) return; heads.id = ""; heads.tell = null; headTell("close"); };
-  heads.tell = (answer) => { if (answer !== "unsure") over(); tell(answer); };
-  headTell("open", { id, firm, wants });
-  return over;
-}
-// Somebody is talking: what the head does meanwhile is no answer.
-function headHold() {
-  if (!heads.tell || performance.now() - heads.heldAt < 250) return;
-  heads.heldAt = performance.now();
-  headTell("hold");
-}
-// For voice mode: what TEXT asked, answered with the head while the microphone listens. {said, text, stop}; the turn
-// being listened to ends as SAID comes in, and TEXT is it in words. ASK: it is one of Flash's own permission questions.
-// Without a question, a head laid on one side still asks for the last answer again.
-function headAnswers(text, ask = false) {
-  const wait = { said: "", text: "", stop: () => { wait.over = true; } };
-  if (!headLink() || (!text && !voice.lastSaid)) return wait;
-  const begin = (there) => {
-    if (!there || wait.over) return;
-    const picks = ask ? [] : headChoices();
-    let choosing = null;
-    const stop = headWait(ask || weighty(text), (answer) => {
-      if (answer === "unsure" && !ask) return;
-      if (choosing && answer === "no") { choosing.stop(); return; }
-      if (choosing && answer === "yes" && !choosing.at()) return;
-      wait.said = answer;
-      wait.text = answer === "tilt" ? HEAD_REPEAT : choosing && answer === "yes" ? choosing.at() : answer === "yes" ? "Yes." : "No.";
-      if (voice.turn) voice.turn.finish(null);
-    }, ask ? ["yes", "no"] : text || picks.length ? ["yes", "no", "tilt"] : ["tilt"]);
-    if (picks.length) choosing = headChoose(picks);
-    wait.stop = () => { wait.over = true; if (choosing) choosing.stop(); stop(); };
-  };
-  if (ask || heads.live) begin(heads.live); else headLook().then(begin);
-  return wait;
-}
-// While Flash talks: a shake of the head stops it, and a head laid on one side has it say that again, more simply.
-function headOver() {
-  if (!headLink() || !heads.live || sparkCall.on) return () => {};
-  return headWait(false, (answer) => {
-    if (answer === "no") cutReading("tap");
-    if (answer === "tilt") { voice.barge = HEAD_REPEAT; voice.bargeSpeaker = ""; cutReading("barge"); }
-  }, ["no", "tilt"]);
-}
-
-// The options Flash's last reply put on screen to pick from, still to be picked.
-function headChoices() {
-  const cards = [...messagesEl.querySelectorAll(".ui-options")];
-  const last = cards[cards.length - 1];
-  const users = [...messagesEl.querySelectorAll(".user-wrap")];
-  const said = users[users.length - 1];
-  if (!last || last.querySelector(":disabled") || (said && (last.compareDocumentPosition(said) & Node.DOCUMENT_POSITION_FOLLOWING))) return [];
-  return [...last.querySelectorAll(".ui-option")].map((b) => ({ text: b.dataset.text, button: b })).filter((o) => o.text);
-}
-// The head as a wheel through OPTIONS: turned right for the next, left for the one before, each said and lit as it
-// comes; a nod takes it, a shake puts it all away. {at, stop}.
-function headChoose(options) {
-  let at = -1, resting = true, over = false, playing = null;
-  const show = () => options.forEach((o, i) => o.button.classList.toggle("head-on", !over && i === at));
-  const say = async (line) => {
-    if (!voice.on || !voice.ctx || !(await haveOwnVoice().catch(() => false))) return;
-    const audio = await makeSpeech(line).catch(() => null);
-    if (!audio || audio.remote !== undefined || over || !voice.on || (at >= 0 && options[at].text !== line)) return;
-    if (playing) try { playing.stop(); } catch (_) { /* already over */ }
-    playing = voice.ctx.createBufferSource();
-    playing.buffer = audio;
-    playing.connect(voice.ctx.destination);
-    voice.bcUntil = Math.max(voice.bcUntil || 0, performance.now() + audio.duration * 1000 + 150);
-    playing.start();
-  };
-  heads.flicked = () => {
-    if (resting && Math.abs(heads.left) > 13 && Math.abs(heads.left) > 1.5 * Math.abs(heads.up)) {
-      resting = false;
-      at = (at < 0 && heads.left > 0 ? 0 : at) + (heads.left < 0 ? 1 : -1);
-      at = (at + options.length) % options.length;
-      show();
-      say(options[at].text);
-    } else if (!resting && Math.abs(heads.left) < 6) resting = true;
-  };
-  headTell("show", { on: true });
-  if (headTip()) say("Turn your head to go through them, and nod for the one you want.");
-  return {
-    at: () => (at < 0 ? "" : options[at].text),
-    stop: () => {
-      if (over) return;
-      over = true;
-      heads.flicked = null;
-      if (playing) try { playing.stop(); } catch (_) { /* already over */ }
-      show();
-      if (!heads.screen) headTell("show", { on: false });
-    },
-  };
+// Resolves to whether headphones that can tell are in the ears and heard through. ASK: macOS may ask to allow it now.
+function headLook(ask = false) {
+  if (!headApp()) return Promise.resolve(false);
+  return new Promise((resolve) => { heads.looking.push(resolve); headTell("look", { ask }); setTimeout(() => resolve(false), 2500); });
 }
 
 // The headphones were taken out: Flash stops where it is, instead of carrying on out loud in the room, and goes on
 // from there once they are back in (or the orb is pressed).
 function headWorn(on) {
-  if (!headLink()) return;
-  if (!on && !heads.out && heads.wasLive && !sparkCall.on) {
+  heads.worn = on;
+  if (!on && !heads.out && !sparkCall.on) {
     const ctx = voice.on ? voice.ctx : reading.ctx;
     if (!ctx || ctx.state !== "running") return;
     heads.out = ctx;
@@ -27885,260 +27744,42 @@ function headPlace(ctx, place) {
   return pan;
 }
 
-// Bent over the screen for long (Settings, Voice; off until turned on).
-function headBowed() {
-  if (pref("head-posture", "off") !== "on") return;
-  toast("Your head has been down for a while. Sit up?");
-  if (!voice.on && !heads.busy && !reading.key && heads.live) headSpeak([{ text: "Your head has been down for a while. Sit up?" }]);
-}
-// Said the first few times, then left out: by then it is known.
-function headTip() {
-  const told = Number(pref("head-told", "0")) || 0;
-  if (told < 3) savePref("head-told", String(told + 1));
-  return told < 3;
-}
-// Whether TEXT ends on a question a yes or a no answers (presets.asks_yes_or_no).
-function asksYesNo(text) {
-  const plain = String(text || "").replace(/[*_`>#]+/g, "").trim();
-  if (!plain.endsWith("?")) return false;
-  const last = plain.slice(0, -1).split(/(?<=[.!?])\s+|\n+/).pop().trim();
-  return /^(should|shall|do|does|did|can|could|would|will|is|are|was|were|may|might|want|have|has|ok|okay|any)\b/i.test(last) && !/\bor\b/i.test(last);
-}
-// A question whose yes sends, deletes or spends something, or lets somebody in: only a clear nod will do.
-function weighty(text) {
-  const last = String(text || "").trim().split(/(?<=[.!?])\s+|\n+/).pop();
-  return /\b(send|text|e-?mail|message|reply|call|post|publish|share|invite|delet|remov|eras|clear|wipe|trash|throw|format|overwrit|replac|reset|undo|revert|pay|buy|purchas|order|book|subscrib|transfer|donat|spend|cancel|submit|sign|merge|push|deploy|install|uninstall|run|restart|shut|unlock|open the|turn off|disarm|go ahead|proceed)/i.test(last);
-}
-
-// Work that took a while is done, in a chat that isn't being looked at: said in the headphones, with the answer read
-// out for a nod.
-function headNews(chat, took) {
-  if (voice.on || took < HEAD_NEWS || !headLink() || pref("head-news", "on") === "off" || chat.queued) return;
+// Work that took a while is done, in a chat that isn't being looked at: said in the headphones.
+async function headNews(chat, took) {
+  if (took < HEAD_NEWS || pref("head-news", "on") === "off" || chat.queued) return;
   if (current === chat.id && !document.hidden && document.hasFocus()) return;
-  const reply = [...chat.log].reverse().find((e) => e.type === "assistant" && e.text);
-  if (!reply) return;
-  heads.waiting.push({ chat, news: reply });
-  if (!heads.busy) headAsks();
-}
-async function headTold(chat, reply) {
-  const stands = () => !voice.on && !chat.busy && chat.log.filter((e) => e.type === "assistant" && e.text).pop() === reply;
-  if (!stands()) return;
-  const said = await headQuestion(`Flash is done with ${chat.title}. Want to hear it?`, false);
-  if (said !== "yes" || !stands()) return;
-  const lines = uncue(spokenOf(reply.text)).split(/(?<=[.!?])\s+|\n+/).map((t) => t.trim()).filter((t) => /[\p{L}\p{N}]/u.test(t));
-  await headSpeak(lines.length ? lines.map((text) => ({ text })) : [{ text: "It is on screen: there is nothing in it to read out." }]);
-}
-// LINES said one after another in the headphones, until a shake of the head.
-async function headSpeak(lines) {
-  if (!(await haveOwnVoice())) return;
-  const ctx = reading.ctx = new AudioContext();
-  let over = false, source = null;
-  const close = headWait(false, () => { over = true; if (source) try { source.stop(); } catch (_) { /* already over */ } }, ["no"]);
-  musicDuck(true);
+  const quiet = () => !voice.on && !reading.key && !meeting;
+  if (!quiet() || !(await headLook()) || !quiet() || chat.busy || !(await haveOwnVoice())) return;
+  const ctx = new AudioContext();
   try {
-    let next = makeSpeech(lines[0].text, ctx);
-    for (let i = 0; i < lines.length && !over && !voice.on; i++) {
-      const audio = await next;
-      next = i + 1 < lines.length ? makeSpeech(lines[i + 1].text, ctx) : null;
-      if (next) next.catch(() => {});
-      if (over) break;
-      await new Promise((done) => {
-        source = ctx.createBufferSource();
-        source.buffer = audio;
-        source.connect(ctx.destination);
-        source.onended = done;
-        source.start();
-      });
-    }
+    const source = ctx.createBufferSource();
+    source.buffer = await makeSpeech(`Flash is done with ${chat.title}.`, ctx);
+    source.connect(ctx.destination);
+    musicDuck(true);
+    await new Promise((done) => { source.onended = done; source.start(); });
   } catch (_) { /* it is on screen */ } finally {
-    close();
     musicDuck(false);
-    if (reading.ctx === ctx) reading.ctx = null;
     ctx.close().catch(() => {});
   }
 }
-// A spark calls: who, and what about, said over the ring; a nod answers, a shake declines.
-async function headCall(ring, name, answer, decline) {
-  if (voice.on || heads.busy || !headLink() || !(await headLook())) return;
-  const rings = () => sparkCall.incomingShown && sparkCall.incomingShown.call === ring.call;
-  heads.busy = true;
-  try {
-    while (rings()) {
-      const said = await headQuestion(`${name} is calling${ring.reason ? ` about ${ring.reason}` : ""}. Answer?`, false, ring.call);
-      if (!rings()) return;
-      if (said === "yes") { answer(); return; }
-      if (said === "no") { decline(); return; }
-    }
-  } finally { heads.busy = false; if (heads.waiting.length) headAsks(); }
-}
 
-// A permission asked for outside voice mode, with such headphones on: read out in them, once, then a few seconds for a
-// nod or a shake. The card stays on screen as ever for whoever would rather press.
-function headAsk(chat, event) {
-  if (voice.on || event.own_screen || !headLink() || pref("head-read", "on") === "off") return;
-  heads.waiting.push({ chat, event });
-  if (!heads.busy) headAsks();
-}
-async function headAsks() {
-  heads.busy = true;
-  try {
-    while (heads.waiting.length) {
-      const { chat, event, news } = heads.waiting.shift();
-      if (news) { if (!voice.on && !reading.key && (await headLook())) await headTold(chat, news); continue; }
-      const settled = () => chat.log.some((e) => e.type === "answered" && e.id === event.id);
-      if (settled() || voice.on || meeting || reading.key || !(await headLook())) continue;
-      const card = () => (current === chat.id ? messagesEl.querySelector(`[data-ask="${event.id}"]`) : null);
-      const typing = () => { const c = card(); return !!(c && c.contains(document.activeElement) && document.activeElement !== c); };
-      if (settled() || typing()) continue;
-      const line = event.say || `Flash asks: ${String(event.question || "").split("\n")[0]}`;
-      const said = await headQuestion(current === chat.id ? line : `In ${chat.title}. ${line}`, true, event.id);
-      // Changed by hand meanwhile, it is for whoever is changing it to send.
-      if ((said === "yes" || said === "no") && !settled() && !typing()) await answer(event.id, said === "yes" ? "y" : "n");
-    }
-  } finally { heads.busy = false; headTell("close"); }
-}
-// LINE read out, then "yes", "no", or "" when nothing came of it in time or ID was settled some other way.
-async function headQuestion(line, firm, id = "") {
-  const ctx = reading.ctx = new AudioContext();
-  let over = "", source = null, close = () => {}, resolve = null;
-  const answered = new Promise((r) => { resolve = r; });
-  heads.asking = id;
-  heads.over = (answer) => { over = "over"; if (source) try { source.stop(); } catch (_) { /* already over */ } resolve(answer); };
-  const say = async (text) => {
-    if (over) return;
-    if (!(await haveOwnVoice())) {
-      if (!("speechSynthesis" in window)) return;
-      await new Promise((done) => {
-        const said = new SpeechSynthesisUtterance(text);
-        browserVoice(said, text);
-        said.onend = said.onerror = done;
-        setTimeout(done, 4000 + text.length * 90);
-        speechSynthesis.speak(said);
-      });
-      return;
-    }
-    const audio = await makeSpeech(text, ctx);
-    if (over) return;
-    await new Promise((done) => {
-      source = ctx.createBufferSource();
-      source.buffer = audio;
-      source.connect(ctx.destination);
-      source.onended = done;
-      source.start();
-    });
-  };
-  musicDuck(true);
-  let timer = 0;
-  const giveUp = () => { clearTimeout(timer); timer = setTimeout(() => resolve(""), HEAD_SECONDS * 1000); };
-  try {
-    if (line) await say(line);
-    if (line && !over && headTip()) await say("Nod for yes, or shake your head for no.");
-    if (over || voice.on) return "";
-    let unsure = 0;
-    close = headWait(firm, (answer) => {
-      if (answer !== "unsure") { resolve(answer); return; }
-      if (++unsure > 2) return;
-      giveUp();
-      say("Was that a yes? Nod again.").then(giveUp).catch(() => {});
-    });
-    giveUp();
-    const answer = await answered;
-    return voice.on ? "" : answer;
-  } catch (_) { return ""; } finally {
-    clearTimeout(timer);
-    close();
-    heads.asking = "";
-    heads.over = null;
-    musicDuck(false);
-    if (reading.ctx === ctx) reading.ctx = null;
-    setTimeout(() => ctx.close().catch(() => {}), 300);
-  }
-}
-// A reply just read aloud ended on a yes or no question: the head answers it as the next message.
-async function headFollow(text, chatId) {
-  const waits = () => { const chat = chats.get(chatId); return current === chatId && !!chat && !chat.busy && !chat.queued && !voice.on && !heads.busy; };
-  if (!waits() || !heads.live) return;
-  const at = chats.get(chatId).log.length;
-  const said = await headQuestion("", weighty(text));
-  if ((said === "yes" || said === "no") && waits() && chats.get(chatId).log.length === at) send(said === "yes" ? "Yes." : "No.");
-}
-
-// Settings, Voice: answering with the head, and trying it. Only in Flash's app, which is what hears the headphones.
+// Settings, Voice. Only in Flash's app, which is what hears of the headphones.
 function headRows(body) {
   if (!headApp()) return;
-  const more = [];
-  for (const [key, title, about, without = "on"] of [
-    ["heads", "Answer with a nod", "Nod for yes and shake your head for no when Flash asks you something out loud, with headphones that follow your head. In voice mode, tilt it to have the answer again, shorter; shake it to stop Flash talking; turn it to go through choices."],
-    ["head-read", "Read permissions to me", "With those headphones on, a permission Flash needs is read out in them even when voice mode is off, and waits a few seconds for a nod."],
-    ["head-news", "Tell me when long work is done", "Work that took over a minute, in a chat you aren’t looking at: Flash says so in them, and reads you the answer if you nod."],
-    ["head-notes", "Notes that follow my head", "While Flash waits for a nod: high notes as you look up and down, low ones as you turn, and one for the answer."],
-    ["head-posture", "Tell me to sit up", "When your head has hung forward for about twelve minutes. The headphones are listened to all the while, which uses some of their battery.", "off"],
-  ]) {
-    const row = el("button", "setting-row head-row", `<span class="what"><b>${title}</b><span>${about}</span></span><span class="switch" aria-hidden="true"></span>`);
-    row.type = "button";
-    row.setAttribute("role", "switch");
-    row.setAttribute("aria-checked", String(pref(key, without) !== "off"));
-    row.onclick = () => {
-      const on = row.getAttribute("aria-checked") !== "true";
-      row.setAttribute("aria-checked", String(on));
-      savePref(key, on ? "on" : "off");
-      if (key === "heads") { more.forEach((r) => { r.hidden = !on; }); if (!on) headTell("stop"); }
-      if (key === "heads" || key === "head-posture") headKeep();
-      if (key === "head-notes" && on) headTell("play", { which: "yes" });
-    };
-    if (key !== "heads") more.push(row);
-    body.appendChild(row);
-  }
-  const tryRow = el("div", "setting-row static head-row", `<span class="what"><b>Try nodding</b><span>See what Flash makes of your nods and shakes, before anything depends on one.</span></span><span class="side"><button type="button" class="btn small">Try it</button></span>`);
-  tryRow.querySelector(".btn").onclick = tryHead;
-  more.push(tryRow);
-  body.appendChild(tryRow);
-  more.forEach((r) => { r.hidden = pref("heads", "on") === "off"; });
-}
-
-// What follows the head all along, question or not: posture, when it is watched, and the places of a call's voices.
-function headKeep() {
-  const app = headApp();
-  if (!app) return;
-  const on = pref("heads", "on") !== "off";
-  headTell("keep", { posture: on && pref("head-posture", "off") === "on", facing: on && voice.on && sparkCall.on && sparkCall.group });
-}
-setTimeout(headKeep, 3000);
-
-function tryHead() {
-  const form = openForm(`<h2>Try nodding</h2><p class="sub head-state">Looking for your headphones…</p><div class="head-pad" aria-hidden="true"><i class="head-dot"></i></div><p class="head-said" aria-live="polite">&nbsp;</p><div class="dialog-buttons head-buttons"><button type="button" class="btn" data-copy data-tip="The last movements as numbers, to look into a nod that was missed">Copy the movement</button><button type="button" class="btn" data-allow hidden>Open System Settings</button><button type="button" class="btn primary" data-cancel>Done</button></div>`, async () => false);
-  const state = form.querySelector(".head-state"), said = form.querySelector(".head-said"), dot = form.querySelector(".head-dot");
-  const allow = form.querySelector("[data-allow]");
-  const id = "try";
-  let timer = 0;
-  const words = { yes: "Yes. That was a nod.", no: "No. That was a shake.", unsure: "Not sure. A quick nod, or two, is clearer.", tilt: "Say that again. That was a tilt." };
-  const again = () => { heads.id = id; heads.tell = null; headTell("open", { id, firm: true, wants: ["yes", "no", "tilt"] }); };
-  heads.screen = (m) => {
-    if (!form.isConnected || $("#form").hidden) { finish(); return; }
-    if (m.what === "state") {
-      allow.hidden = m.permission !== "denied";
-      state.textContent = m.permission === "denied" ? "macOS has turned this off for Flash: Privacy & Security, Motion & Fitness."
-        : !m.possible ? "This Mac can’t hear from headphones. It needs macOS 14 or later."
-        : m.live ? "Your headphones are telling Flash how your head moves. Nod, shake your head, then tilt it."
-        : "Nothing is coming in yet. Put on headphones that follow your head, connected to this Mac.";
-      if (m.live && !timer) { timer = 1; again(); }
-    } else if (m.what === "moved") {
-      dot.style.transform = `translate(${Math.max(-110, Math.min(110, -m.left * 3))}px, ${Math.max(-60, Math.min(60, -m.up * 3))}px)`;
-    } else if (m.what === "answer") {
-      said.textContent = words[m.answer] || "";
-      if (m.answer !== "unsure") setTimeout(() => { if (heads.screen) again(); }, 900);
-    } else if (m.what === "recording") {
-      navigator.clipboard.writeText(`seconds,up,left,side (degrees a second)\n${m.text}`).then(() => toast("Copied. It is only how your head moved."), showFailure);
-    }
+  const row = el("button", "setting-row", `<span class="what"><b>Tell me when long work is done</b><span>Work that took over a minute, in a chat you aren’t looking at: Flash says so in your headphones.</span></span><span class="switch" aria-hidden="true"></span>`);
+  row.type = "button";
+  row.setAttribute("role", "switch");
+  row.setAttribute("aria-checked", String(pref("head-news", "on") !== "off"));
+  row.onclick = () => {
+    const on = row.getAttribute("aria-checked") !== "true";
+    row.setAttribute("aria-checked", String(on));
+    savePref("head-news", on ? "on" : "off");
   };
-  const look = setInterval(() => { if (!form.isConnected || $("#form").hidden) finish(); else if (!heads.state || !heads.state.live) headTell("look"); }, 3000);
-  function finish() { clearInterval(look); heads.screen = null; if (heads.id === id) heads.id = ""; headTell("show", { on: false }); headTell("stop"); headKeep(); }
-  form.querySelector("[data-cancel]").onclick = () => { finish(); closeForm(); };
-  form.querySelector("[data-copy]").onclick = () => headTell("recording");
-  allow.onclick = () => headTell("settings");
-  headTell("show", { on: true });
-  headTell("look");
+  body.appendChild(row);
 }
+
+// The places of a call's voices follow the head for as long as there is such a call.
+function headKeep() { headTell("keep", { facing: !!(voice.on && sparkCall.on && sparkCall.group) }); }
 
 // A reply's sentences as they read on screen, each with the range of the
 // page it covers, so the one being said can be marked where it sits.
@@ -28346,11 +27987,6 @@ async function readAloudNode(key, node) {
     if (inChat) markSpoken(range);
     else if (window.CSS && CSS.highlights) CSS.highlights.set("speaking", new Highlight(range));
   };
-  // The last reply of the chat, ending on a yes or no question, takes a nod.
-  const spoken = parts.map((p) => p.text).join(" ");
-  const latest = inChat && nodes.some((n) => n.closest("[data-reply]")?.querySelector(".actions.keep"));
-  const follows = latest && asksYesNo(spoken) ? current : "";
-  if (follows) headLook();
   const done = () => {
     finish();
     unmarkSpoken();
@@ -28361,7 +27997,7 @@ async function readAloudNode(key, node) {
 
   if (await haveOwnVoice()) {
     const ctx = reading.ctx = new AudioContext();
-    // Headphones that can tell: taken out, it stops where it is.
+    // Headphones taken out: it stops where it is.
     headLook();
     let source = null;
     finish = () => {
@@ -28388,7 +28024,6 @@ async function readAloudNode(key, node) {
       if (stopped) return;
     }
     done();
-    if (follows) headFollow(spoken, follows);
   } else if ("speechSynthesis" in window) {
     finish = () => speechSynthesis.cancel();
     for (const part of parts) {
@@ -28404,7 +28039,6 @@ async function readAloudNode(key, node) {
       if (stopped) return;
     }
     done();
-    if (follows) headFollow(spoken, follows);
   } else {
     done();
     toast("This browser cannot read aloud");
@@ -28456,7 +28090,7 @@ function playSpeech(audio, spark = "") {
     source.connect(level);
     let out = level;
     const place = placeOf(spark);
-    if (place && heads.live && sparkCall.on && voice.ctx.createPanner) {
+    if (place && heads.worn && sparkCall.on && voice.ctx.createPanner) {
       out = level.connect(headPlace(voice.ctx, place));
     } else if (place && voice.ctx.createStereoPanner) {
       const pan = voice.ctx.createStereoPanner();
@@ -28536,8 +28170,7 @@ function listenForInterruptions(line, take = null) {
       if (take && !anything && heard.text && heard.text.trim().split(/\s+/).length > 2 && !echoOf(heard.text, line())) await take(heard);
     }
   })();
-  const stopHead = headOver();
-  return () => { stopped = true; stopHead(); if (voice.turn) voice.turn.finish(null); };
+  return () => { stopped = true; if (voice.turn) voice.turn.finish(null); };
 }
 
 // Whether HEARD is only LINE, being said, heard back through the speakers.
@@ -29512,7 +29145,6 @@ function apply(event) {
       } else if (event.type === "ask") {
         toast(`“${chat.title}” needs your permission`);
       }
-      if (event.type === "ask") headAsk(chat, event);
     }
   }
   if (here) keepUp();

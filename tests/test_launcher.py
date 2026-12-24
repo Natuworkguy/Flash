@@ -199,11 +199,9 @@ def test_a_mac_with_swift_gets_flash_in_a_window_of_its_own(
         "running"
     ].endswith("running.json")
     swift = next(a for a in ran if a[0] == "/usr/bin/swiftc")
-    assert "WebKit" in swift and "CoreMotion" in swift
-    # the window's own file as the one that starts it, and its parts beside it
-    assert [Path(a).name for a in swift if a.endswith(".swift")] == [
-        "main.swift", "headnods.swift", "headmotion.swift"]
-    assert "nod" in info["NSMotionUsageDescription"]
+    assert str(launcher.WINDOW_SOURCE) in swift and "WebKit" in swift
+    assert "CoreMotion" in swift
+    assert "headphones" in info["NSMotionUsageDescription"]
     # up to date now; a different Flash makes it again
     made = []
     monkeypatch.setattr(launcher, "_mac", lambda target,

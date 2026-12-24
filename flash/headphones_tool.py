@@ -2,8 +2,8 @@
 every paired device (the phone, the watch, any device app that reports
 them), what of each can be changed, and changing it.
 
-This computer's come from headphones.py (a Mac's Bluetooth) or, where
-macOS itself has their controls, system_headphones.py; a device's
+This computer's come from headphones.py (a Mac's Bluetooth) or, for
+any others, what macOS says of them (system_headphones.py); a device's
 from what it reported (device_headphones.py), changed by asking it.
 """
 
@@ -103,6 +103,8 @@ def _computer() -> dict:
         if len(battery) > 1:
             one["notes"] = "Battery: " + ", ".join(
                 f"{k.lower()} {v}%" for k, v in battery.items()) + "."
+    if found.get("system"):
+        one["notes"] = f"{one.get('notes', '')} {system.BY_HAND}".strip()
     if isinstance(details.get("self_voice"), int):
         controls.append({"id": "self_voice", "label": "Hear your own voice",
                          "kind": "choice", "value": details["self_voice"],

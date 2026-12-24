@@ -415,10 +415,6 @@ end launch
 
 
 WINDOW_SOURCE = Path(__file__).with_name("window.swift")
-# Built in beside it: nods and shakes, from headphones that report how the
-# head moves. The phone's app carries the same two files.
-WINDOW_PARTS = (Path(__file__).with_name("headnods.swift"),
-                Path(__file__).with_name("headmotion.swift"))
 # What window.swift is built with: the window, what it asks macOS for
 # itself (Settings, Health check, Request permissions), and the
 # notifications Flash's timers and alarms ring with.
@@ -466,9 +462,10 @@ USAGE = {
                                         "drives when you ask.",
     "NSLocalNetworkUsageDescription": "Flash's web UI can be opened from "
                                       "your other devices.",
-    "NSMotionUsageDescription": "Flash takes a nod for yes and a shake of "
-                                "your head for no, from headphones that "
-                                "can tell.",
+    "NSMotionUsageDescription": "Flash waits while your headphones are out, "
+                                "and in a call with several sparks keeps "
+                                "each voice in its place as you turn your "
+                                "head.",
     "NSBluetoothAlwaysUsageDescription": "Flash changes your headphones' "
                                          "listening mode when you ask.",
 }
@@ -593,9 +590,7 @@ def _window_stamp(base: list[str]) -> str:
     # What macOS is told Flash asks for is in it too: a new one makes the
     # app again, or macOS ends the part of Flash that asks.
     return hashlib.sha256(
-        WINDOW_SOURCE.read_bytes()
-        + b"".join(part.read_bytes() for part in WINDOW_PARTS)
-        + json.dumps(base).encode()
+        WINDOW_SOURCE.read_bytes() + json.dumps(base).encode()
         + json.dumps(USAGE, sort_keys=True).encode()
     ).hexdigest()
 
@@ -612,16 +607,11 @@ def _window_app(target: Path, base: list[str], swiftc: str) -> None:
     contents = work / f"{NAME}.app" / "Contents"
     (contents / "MacOS").mkdir(parents=True)
     (contents / "Resources").mkdir()
-    # Built from more than one file, the one that starts the app has to be
-    # called main.swift.
-    main = work / "main.swift"
-    shutil.copyfile(WINDOW_SOURCE, main)
     arch = "arm64" if platform.machine() == "arm64" else "x86_64"
     done = subprocess.run(  # nosec B603 -- a fixed tool, on Flash's own source
         [swiftc, "-O", "-target", f"{arch}-apple-macos12.0",
          *[a for f in WINDOW_FRAMEWORKS for a in ("-framework", f)],
-         str(main), *map(str, WINDOW_PARTS),
-         "-o", str(contents / "MacOS" / NAME)],
+         str(WINDOW_SOURCE), "-o", str(contents / "MacOS" / NAME)],
         capture_output=True, text=True, timeout=600, check=False)
     if done.returncode:
         raise ShortcutError(

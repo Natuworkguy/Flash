@@ -7,8 +7,8 @@
 // Closing the window hides it; the Dock icon brings it back. The page gets the microphone (voice mode), file
 // pickers (uploads) and downloads (to Downloads); links to other sites open in the browser. Flash's timers and alarms
 // ring as the Mac's own: a notification at the second each comes due, with Stop and Snooze, and a running timer
-// counting down in the menu bar (Ringer, below). Headphones that report how the head moves answer Flash's questions with
-// a nod or a shake (HeadLink, below; headnods.swift and headmotion.swift, built in beside this file).
+// counting down in the menu bar (Ringer, below). What macOS tells an app of the headphones in use goes to the page
+// (HeadLink, below).
 
 import Cocoa
 import WebKit
@@ -19,6 +19,7 @@ import ApplicationServices
 import UserNotifications
 import PDFKit
 import CoreAudio
+import CoreMotion
 
 struct Launch: Decodable { let command: [String]; let log: String; let status: String; let running: String }
 
@@ -98,7 +99,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
         config.userContentController.add(self, name: "flashClock")
         // A whiteboard's sheets, for the Mac's own print window: a page in this app has none (printSheets, below).
         config.userContentController.add(self, name: "flashPrint")
-        // Nods and shakes, for a question the page has read out (HeadLink, below).
+        // Headphones taken out, pressed, or turned with the head (HeadLink, below).
         config.userContentController.add(self, name: "flashHead")
         web = WKWebView(frame: .zero, configuration: config)
         web.navigationDelegate = self
@@ -231,8 +232,8 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
             permissionsAsked(message.body); return
         }
         // Another Flash server's page, opened from this one, may open a link, print (macOS shows its print window),
-        // hear a nod to a question of its own and match the window to its look; what macOS allows and this Mac's timers
-        // stay this Flash's own.
+        // be told of the headphones and match the window to its look; what macOS allows and this Mac's timers stay this
+        // Flash's own.
         let shown = isFlash(message.frameInfo.securityOrigin) || isServer(message.frameInfo.securityOrigin)
         if message.name == "flashOpen", message.frameInfo.isMainFrame, shown,
            let text = message.body as? String, let url = URL(string: text),
@@ -1045,72 +1046,90 @@ final class Ringer: NSObject, NSMenuDelegate {
     }
 }
 
-// ----- Answering with a nod or a shake -----
-// The page posts {do: "look"} to know whether headphones are on that report the head's movement (answered with a
-// "state"), "start" as it begins to read a question out, "open" (with an id, and firm for one that sends, deletes or
-// pays) once it waits for the answer, "hold" while somebody talks, "close" when it waits no longer, "show" with on to
-// be told where the head is, "keep" with posture or facing for what follows it all along, "talk" while the microphone is in
-// use and "muted" as it is turned off here, so a press on the headphones mutes it too, "play" with which, "recording", and "settings" for macOS's own switch. It is told
-// {what: "state" | "answer" | "moved" | "facing" | "worn" | "bowed" | "muted" | "recording"} through window.flashHead. The page does what a yes or a no does
-// everywhere else: nothing is answered here.
-final class HeadLink {
-    private let listener = HeadListener.shared
+// ----- Headphones -----
+// What macOS itself tells an app of the headphones in use, for the page: whether they are in the ears and which way the
+// head faces (Core Motion's headphone manager, macOS 14), and a press on them while the microphone is in use
+// (AVAudioApplication, macOS 14). The page posts {do: "look"} to know whether they are in (answered with a "state";
+// ask: macOS may ask to allow it now), "keep" with facing while a call's voices have places around the head, "talk"
+// while the microphone is in use, and "muted" as it is turned off on screen. It is told {what: "state" | "worn" |
+// "facing" | "muted"} through window.flashHead.
+final class HeadLink: NSObject {
     private let say: ([String: Any]) -> Void
-    private var id = ""
-    private var shownAt = Date.distantPast
+    private var source: NSObject?
+    private var worn = false
+    private var facing = 0.0
+    private var before = 0.0
     private var facedAt = Date.distantPast
     private var presses: NSObjectProtocol?
 
     init(say: @escaping ([String: Any]) -> Void) { self.say = say }
 
     func take(_ asked: [String: Any]) {
-        if let sounds = asked["sounds"] as? Bool { listener.sounds = sounds }
-        listener.answered = { [weak self] answer in
-            guard let self else { return }
-            self.say(["what": "answer", "id": self.id, "answer": answer.rawValue])
-        }
-        listener.changed = { [weak self] _ in self?.state() }
-        listener.worn = { [weak self] on in self?.say(["what": "worn", "on": on]) }
-        listener.bowed = { [weak self] in self?.say(["what": "bowed"]) }
         switch asked["do"] as? String ?? "" {
-        case "look": listener.look { [weak self] _ in self?.state(looked: true) }
-        case "start": listener.start()
-        case "open":
-            id = asked["id"] as? String ?? ""
-            let wants = (asked["wants"] as? [String] ?? ["yes", "no"]).compactMap { HeadAnswer(rawValue: $0) }
-            listener.open(firm: asked["firm"] as? Bool ?? true, wants: Set(wants))
-        case "hold": listener.hold()
-        case "close": listener.close()
-        case "stop": stop()
-        case "show": show(asked["on"] as? Bool ?? false)
-        case "keep": keep(posture: asked["posture"] as? Bool ?? false, facing: asked["facing"] as? Bool ?? false)
+        case "look": look(ask: asked["ask"] as? Bool ?? false)
+        case "keep": follow(asked["facing"] as? Bool ?? false)
         case "talk": talk(asked["on"] as? Bool ?? false)
         case "muted": mute(asked["on"] as? Bool ?? false)
-        case "play": if let which = HeadAnswer(rawValue: asked["which"] as? String ?? "") { listener.play(which) }
-        case "recording": say(["what": "recording", "text": listener.recording])
-        case "settings":
-            if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Motion") {
-                NSWorkspace.shared.open(url)
-            }
         default: break
         }
     }
 
-    func stop() {
-        listener.moved = nil
-        listener.turned = nil
-        listener.keep = false
-        listener.stop()
+    func stop() { follow(false) }
+
+    private func look(ask: Bool) {
+        let known = source != nil
+        guard start(ask: ask) else { state(); return }
+        // Newly asked, macOS takes a moment to say whether any are in.
+        DispatchQueue.main.asyncAfter(deadline: .now() + (known || worn ? 0 : 1)) { [weak self] in self?.state() }
     }
 
-    private func keep(posture: Bool, facing: Bool) {
-        listener.turned = !facing ? nil : { [weak self] left in
-            guard let self, Date().timeIntervalSince(self.facedAt) > 0.033 else { return }
+    private func state() { say(["what": "state", "worn": worn && Self.soundInEars()]) }
+
+    private func start(ask: Bool) -> Bool {
+#if compiler(>=5.9)
+        guard #available(macOS 14.0, *) else { return false }
+        if source != nil { return true }
+        let allowed = CMHeadphoneMotionManager.authorizationStatus()
+        guard allowed == .authorized || ask && allowed == .notDetermined else { return false }
+        let manager = CMHeadphoneMotionManager()
+        guard manager.isDeviceMotionAvailable else { return false }
+        source = manager
+        manager.delegate = self
+        manager.startConnectionStatusUpdates()
+        return true
+#else
+        return false
+#endif
+    }
+
+    fileprivate func wear(_ on: Bool) {
+        guard worn != on else { return }
+        worn = on
+        say(["what": "worn", "on": on])
+    }
+
+    // The way the head faces, in degrees to the left of ahead. Ahead is where it mostly faces: somebody who turns their
+    // chair has it follow them in half a minute.
+    private func follow(_ on: Bool) {
+#if compiler(>=5.9)
+        guard #available(macOS 14.0, *) else { return }
+        if on { _ = start(ask: true) }
+        guard let manager = source as? CMHeadphoneMotionManager, manager.isDeviceMotionActive != on else { return }
+        guard on else { manager.stopDeviceMotionUpdates(); return }
+        facing = 0
+        before = 0
+        manager.startDeviceMotionUpdates(to: .main) { [weak self] motion, _ in
+            guard let self, let motion else { return }
+            let up = motion.gravity, turn = motion.rotationRate
+            let speed = -(turn.x * up.x + turn.y * up.y + turn.z * up.z) * 180 / Double.pi
+            let passed = min(0.1, max(0, motion.timestamp - self.before))
+            self.before = motion.timestamp
+            self.facing = (self.facing + speed * passed) * exp(-passed / 25)
+            guard Date().timeIntervalSince(self.facedAt) > 0.033 else { return }
             self.facedAt = Date()
-            self.say(["what": "facing", "left": (left * 10).rounded() / 10])
+            self.say(["what": "facing", "left": (self.facing * 10).rounded() / 10])
         }
-        let on = posture || facing
-        if listener.keep != on { listener.keep = on }
+#endif
     }
 
     // Pressing the headphones turns the microphone off and on, as in a call: macOS says so to the app that listens
@@ -1142,23 +1161,8 @@ final class HeadLink {
 #endif
     }
 
-    private func show(_ on: Bool) {
-        guard on else { listener.moved = nil; return }
-        listener.moved = { [weak self] up, left in
-            // Thirty times a second is as often as a screen needs it.
-            guard let self, Date().timeIntervalSince(self.shownAt) > 0.033 else { return }
-            self.shownAt = Date()
-            self.say(["what": "moved", "up": (up * 10).rounded() / 10, "left": (left * 10).rounded() / 10])
-        }
-    }
-
-    private func state(looked: Bool = false) {
-        say(["what": "state", "possible": HeadListener.possible, "permission": HeadListener.permission.rawValue,
-             "live": listener.live, "ears": Self.soundInEars(), "looked": looked])
-    }
-
-    // Whether this Mac's sound goes over Bluetooth now. With a head's movement coming in as well, that is headphones
-    // on somebody's head, and a question can be read out without the room hearing it.
+    // Whether this Mac's sound goes over Bluetooth now. With headphones in as well, something can be said without the
+    // room hearing it.
     static func soundInEars() -> Bool {
         var device = AudioDeviceID(0)
         var size = UInt32(MemoryLayout<AudioDeviceID>.size)
@@ -1174,6 +1178,18 @@ final class HeadLink {
         return way == kAudioDeviceTransportTypeBluetooth || way == kAudioDeviceTransportTypeBluetoothLE
     }
 }
+
+#if compiler(>=5.9)
+@available(macOS 14.0, *)
+extension HeadLink: CMHeadphoneMotionManagerDelegate {
+    func headphoneMotionManagerDidConnect(_ manager: CMHeadphoneMotionManager) {
+        DispatchQueue.main.async { self.wear(true) }
+    }
+    func headphoneMotionManagerDidDisconnect(_ manager: CMHeadphoneMotionManager) {
+        DispatchQueue.main.async { self.wear(false) }
+    }
+}
+#endif
 
 let app = NSApplication.shared
 let delegate = App()

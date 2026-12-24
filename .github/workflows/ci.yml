@@ -115,11 +115,7 @@ jobs:
       - name: Build Install Flash.app
         run: installer/mac/build.sh dist
       - name: Compile the Flash app's window
-        run: |
-          mkdir -p /tmp/window && cp flash/window.swift /tmp/window/main.swift
-          swiftc -O -target "$(uname -m)-apple-macos12.0" -o /tmp/flash-window /tmp/window/main.swift flash/headnods.swift flash/headmotion.swift -framework Cocoa -framework WebKit -framework AVFoundation -framework Speech -framework Contacts -framework ApplicationServices -framework UserNotifications -framework CoreMotion -framework CoreAudio
-      - name: The same two files, as the phone's app has them
-        run: xcrun -sdk iphoneos swiftc -typecheck -target arm64-apple-ios17.0 flash/headnods.swift flash/headmotion.swift
+        run: swiftc -O -target "$(uname -m)-apple-macos12.0" -o /tmp/flash-window flash/window.swift -framework Cocoa -framework WebKit -framework AVFoundation -framework Speech -framework Contacts -framework ApplicationServices -framework UserNotifications -framework CoreMotion -framework CoreAudio
       - name: Compile the listening helper
         run: swiftc -O -o /tmp/flash-listen flash/apple_listen.swift
       - name: Compile the helper for Apple's models
