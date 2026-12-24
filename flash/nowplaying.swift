@@ -37,8 +37,6 @@ commands.togglePlayPauseCommand.addTarget { _ in
     say(paused ? "resume" : "pause")
     return .success
 }
-commands.nextTrackCommand.addTarget { _ in say("next"); return .success }
-commands.previousTrackCommand.addTarget { _ in say("previous"); return .success }
 commands.stopCommand.addTarget { _ in say("stop"); return .success }
 commands.changePlaybackPositionCommand.addTarget { event in
     guard let event = event as? MPChangePlaybackPositionCommandEvent else {
@@ -54,6 +52,16 @@ let few = 15.0
 func jump(_ by: Double) {
     let now = place + (paused ? 0 : Date().timeIntervalSince(placedAt))
     say("seek", max(0, length > 0 ? min(now + by, length - 1) : now + by))
+}
+// Pressing headphones twice or three times always comes as these two.
+var alone = false
+commands.nextTrackCommand.addTarget { _ in
+    if alone { jump(few) } else { say("next") }
+    return .success
+}
+commands.previousTrackCommand.addTarget { _ in
+    if alone { jump(-few) } else { say("previous") }
+    return .success
 }
 commands.skipForwardCommand.preferredIntervals = [NSNumber(value: few)]
 commands.skipBackwardCommand.preferredIntervals = [NSNumber(value: few)]
@@ -123,11 +131,12 @@ func show(_ said: [String: Any]) {
     let next = (said["has_next"] as? Bool) ?? false
     let previous = (said["has_previous"] as? Bool) ?? false
     let seeks = (said["can_seek"] as? Bool) ?? false
-    commands.nextTrackCommand.isEnabled = next
-    commands.previousTrackCommand.isEnabled = previous
+    alone = seeks && !next && !previous
+    commands.nextTrackCommand.isEnabled = next || alone
+    commands.previousTrackCommand.isEnabled = previous || alone
     commands.changePlaybackPositionCommand.isEnabled = seeks
-    commands.skipForwardCommand.isEnabled = seeks && !next && !previous
-    commands.skipBackwardCommand.isEnabled = seeks && !next && !previous
+    commands.skipForwardCommand.isEnabled = alone
+    commands.skipBackwardCommand.isEnabled = alone
 }
 
 Thread {
