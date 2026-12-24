@@ -1,8 +1,11 @@
 // Flash's own player on the Mac's Now Playing (Control Center and the
-// lock screen), and under the keyboard's play/pause, next and previous keys.
+// lock screen), and under the keyboard's play/pause, next and previous keys
+// and a press on the headphones: once to play or pause, twice to skip, three
+// times to go back.
 //
 // Reads one JSON object a line on stdin: title, artist, art (an https
-// address), position, duration, paused, has_next, has_previous, can_seek;
+// address), position, duration, paused, has_next, has_previous, can_seek,
+// spoken (a reply read aloud, not music);
 // an empty one when nothing plays. Writes one line for each key pressed:
 // {"do": "pause" | "resume" | "next" | "previous" | "stop" | "seek",
 //  "value": seconds}. Ends when stdin closes (Flash stopped).
@@ -16,6 +19,9 @@ setvbuf(stdout, nil, _IOLBF, 0)
 let center = MPNowPlayingInfoCenter.default()
 let commands = MPRemoteCommandCenter.shared()
 var paused = true
+var place = 0.0          // seconds in, and when it was there
+var placedAt = Date()
+var length = 0.0
 var artAddress = ""
 var artwork: MPMediaItemArtwork?
 
@@ -39,6 +45,24 @@ commands.changePlaybackPositionCommand.addTarget { event in
         return .commandFailed
     }
     say("seek", event.positionTime)
+    return .success
+}
+
+// Nothing to skip to, as in one long video or recording: a skip goes on, or
+// back, a few seconds in it.
+let few = 15.0
+func jump(_ by: Double) {
+    let now = place + (paused ? 0 : Date().timeIntervalSince(placedAt))
+    say("seek", max(0, length > 0 ? min(now + by, length - 1) : now + by))
+}
+commands.skipForwardCommand.preferredIntervals = [NSNumber(value: few)]
+commands.skipBackwardCommand.preferredIntervals = [NSNumber(value: few)]
+commands.skipForwardCommand.addTarget { event in
+    jump((event as? MPSkipIntervalCommandEvent)?.interval ?? few)
+    return .success
+}
+commands.skipBackwardCommand.addTarget { event in
+    jump(-((event as? MPSkipIntervalCommandEvent)?.interval ?? few))
     return .success
 }
 
@@ -73,17 +97,21 @@ func show(_ said: [String: Any]) {
         return
     }
     paused = (said["paused"] as? Bool) ?? false
+    place = number(said["position"]) ?? 0
+    placedAt = Date()
+    length = number(said["duration"]) ?? 0
+    let spoken = (said["spoken"] as? Bool) ?? false
     var info: [String: Any] = [
         MPMediaItemPropertyTitle: title,
         MPNowPlayingInfoPropertyPlaybackRate: paused ? 0.0 : 1.0,
-        MPNowPlayingInfoPropertyElapsedPlaybackTime: number(said["position"]) ?? 0.0,
+        MPNowPlayingInfoPropertyElapsedPlaybackTime: place,
     ]
     if let artist = said["artist"] as? String, !artist.isEmpty {
         info[MPMediaItemPropertyArtist] = artist
     }
-    if let length = number(said["duration"]), length > 0 {
+    if length > 0 {
         info[MPMediaItemPropertyPlaybackDuration] = length
-    } else {
+    } else if !spoken {
         info[MPNowPlayingInfoPropertyIsLiveStream] = true
     }
     if let art = said["art"] as? String, !art.isEmpty {
@@ -92,9 +120,14 @@ func show(_ said: [String: Any]) {
     }
     center.nowPlayingInfo = info
     center.playbackState = paused ? .paused : .playing
-    commands.nextTrackCommand.isEnabled = (said["has_next"] as? Bool) ?? false
-    commands.previousTrackCommand.isEnabled = (said["has_previous"] as? Bool) ?? false
-    commands.changePlaybackPositionCommand.isEnabled = (said["can_seek"] as? Bool) ?? false
+    let next = (said["has_next"] as? Bool) ?? false
+    let previous = (said["has_previous"] as? Bool) ?? false
+    let seeks = (said["can_seek"] as? Bool) ?? false
+    commands.nextTrackCommand.isEnabled = next
+    commands.previousTrackCommand.isEnabled = previous
+    commands.changePlaybackPositionCommand.isEnabled = seeks
+    commands.skipForwardCommand.isEnabled = seeks && !next && !previous
+    commands.skipBackwardCommand.isEnabled = seeks && !next && !previous
 }
 
 Thread {

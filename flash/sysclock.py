@@ -123,6 +123,13 @@ def _mac_shortcuts() -> list[str]:
                                    if x.strip()]
 
 
+def mac_shortcuts() -> list[str]:
+    """The names of the shortcuts on this Mac, asked for twice a minute at
+    most."""
+
+    return _cached("mac-shortcuts", 30, _mac_shortcuts)
+
+
 def _kclock_intro(path: str = KCLOCK_TIMERS) -> Optional[str]:
     return _ok(["gdbus", "introspect", "--session", "--dest", KCLOCK,
                 "--object-path", path], timeout=4)
@@ -164,8 +171,7 @@ def route() -> dict:
                     "why": "This Mac has no Clock app (it came with macOS "
                            "13). Flash rings its timers itself.",
                     "takes_back": True}
-        have = _cached("mac-shortcuts", 30, _mac_shortcuts)
-        ready = shortcut_name() in have
+        ready = shortcut_name() in mac_shortcuts()
         return {"id": "mac-clock", "name": "Clock", "ready": ready,
                 "why": "" if ready else (
                     f"Clock needs a shortcut named “{shortcut_name()}” to "

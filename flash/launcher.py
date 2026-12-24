@@ -465,8 +465,9 @@ USAGE = {
     "NSMotionUsageDescription": "Flash waits while your headphones are out, "
                                 "and keeps voices in their place in the "
                                 "room as you turn your head.",
-    "NSBluetoothAlwaysUsageDescription": "Flash changes your headphones' "
-                                         "listening mode when you ask.",
+    "NSBluetoothAlwaysUsageDescription": "Flash connects your headphones and "
+                                         "changes their listening mode when "
+                                         "you ask.",
 }
 
 # Flash.app's own signature. macOS keeps what Flash.app was allowed (Full

@@ -2,41 +2,49 @@
 every paired device (the phone, the watch, any device app that reports
 them), what of each can be changed, and changing it.
 
-This computer's come from headphones.py (a Mac's Bluetooth) or, for
-any others, what macOS says of them (system_headphones.py); a device's
-from what it reported (device_headphones.py), changed by asking it.
+This computer's come from computer_headphones.py; a device's from what it
+reported (device_headphones.py), changed by asking it.
 """
 
 from __future__ import annotations
 
-import sys
 import time
 from typing import Any
 
+from . import computer_headphones as here
 from . import device_headphones as on_devices
+from .computer_headphones import COMPUTER
+from .headphones import HeadphoneError
 
-COMPUTER = "computer"
-# How loud the headphones play your own voice back, as they number it.
-OWN_VOICE = {0: "Off", 3: "Low", 2: "Medium", 1: "High"}
-ACTIONS = ("list", "set", "check")
+ACTIONS = ("list", "set", "check", "connect", "disconnect")
 
 SCHEMA: dict[str, Any] = {
     "type": "function",
     "function": {
         "name": "headphones",
         "description": (
-            "Headphones connected to this computer, or to a paired phone, "
-            "watch or other device with Flash's app: list what is connected "
-            "where, with each one's controls ([id]s), their values and "
-            "choices; set one control (headphones' listening mode, hearing "
-            "your own voice, two devices at once, bass, midrange, treble, "
-            "the phone's volume, which microphone Flash's voice mode uses, "
-            "whatever the device says it can change); check asks the "
-            "devices to look again, for when they say nothing yet or 'as it "
-            "said N min ago'. Only what a device lists can change: never "
-            "promise a control it didn't list. Switching, say, to a "
-            "listening mode is the user's to ask for; it can be switched "
-            "back, so no yes is needed first."
+            "Headphones and earbuds connected to this computer, or to a "
+            "paired phone, watch or other device with Flash's app: list "
+            "what is connected where, with each one's battery and controls "
+            "([id]s), their values and choices, and what is paired with "
+            "this computer but not connected; set one control (noise "
+            "control or listening mode, volume, whether this computer "
+            "plays through them, which microphone it uses, music playing, "
+            "next and previous song, voices staying in place, muting the "
+            "user in voice mode, hearing your own voice, bass, midrange, "
+            "treble, two devices at once, whatever is listed); connect or "
+            "disconnect a pair on this computer; check asks the devices to "
+            "look again, for when they say nothing yet or 'as it said N "
+            "min ago'. Always list first: only what is listed can change, "
+            "so never promise a control that isn't there. What the user "
+            "asks for here can be changed back, so no yes is needed first. "
+            "Setting noise_setup opens the Shortcuts app with one button "
+            "for the user to press, once; do it when they ask for noise "
+            "control and it isn't set up. Apple gives apps no way to "
+            "change Conversation Awareness, Personalized Volume, Loud "
+            "Sound Reduction, what a press does, ear detection or the name "
+            "of AirPods: say so, and that they are in the system's own "
+            "settings."
         ),
         "parameters": {
             "type": "object",
@@ -48,7 +56,7 @@ SCHEMA: dict[str, Any] = {
                     "with headphones.")},
                 "headphones": {"type": "string", "description": (
                     "Which headphones there, by name or [id], when there "
-                    "are more than one.")},
+                    "are more than one; connect: which paired ones.")},
                 "control": {"type": "string", "description": (
                     "set: the control's [id] or label from list.")},
                 "value": {"type": "string", "description": (
@@ -64,105 +72,30 @@ class ToolError(ValueError):
     pass
 
 
-# This computer -----------------------------------------------------------
-
-
-def _computer() -> dict:
-    """This computer's supported headphones in a device report's shape;
-    {} when none, or not a Mac."""
-
-    if sys.platform != "darwin":
-        return {}
-    from . import headphones as here
-    from . import system_headphones as system
-
-    try:
-        found = system.any_status()
-    except here.HeadphoneError as exc:
-        return {"device": COMPUTER, "name": "This computer", "at": time.time(),
-                "headphones": [], "can": str(exc)}
-    if not found.get("connected"):
-        return {"device": COMPUTER, "name": "This computer",
-                "at": time.time(), "headphones": []}
-    controls = [{
-        "id": "mode", "label": "Listening mode", "kind": "choice",
-        "value": found.get("current"),
-        "choices": [{"value": m["id"], "label": m["name"]}
-                    for m in found["modes"]]}] if found.get("modes") else []
-    one: dict[str, Any] = {"id": "computer", "name": found.get("name")
-                           or "Headphones", "kind": "bluetooth"}
-    try:
-        details = system.any_control("details")
-    except here.HeadphoneError:
-        details = {}
-    battery = details.get("battery")
-    if isinstance(battery, dict) and battery:
-        # What is worn, not the case it charges in.
-        worn = [v for k, v in battery.items() if k != "Case"]
-        one["battery"] = min(worn or battery.values())
-        if len(battery) > 1:
-            one["notes"] = "Battery: " + ", ".join(
-                f"{k.lower()} {v}%" for k, v in battery.items()) + "."
-    if found.get("system"):
-        one["notes"] = f"{one.get('notes', '')} {system.BY_HAND}".strip()
-    if isinstance(details.get("self_voice"), int):
-        controls.append({"id": "self_voice", "label": "Hear your own voice",
-                         "kind": "choice", "value": details["self_voice"],
-                         "choices": [{"value": k, "label": v}
-                                     for k, v in OWN_VOICE.items()]})
-    multi = details.get("multipoint")
-    if isinstance(multi, dict) and multi.get("editable"):
-        controls.append({"id": "multipoint", "label": "Two devices at once",
-                         "kind": "toggle", "value": multi.get("enabled")})
-    one["controls"] = on_devices.clean_headphones(
-        [{**one, "controls": controls}])[0]["controls"]
-    return {"device": COMPUTER, "name": "This computer", "at": time.time(),
-            "headphones": [one]}
-
-
-def _computer_set(control: str, value: Any) -> str:
-    from . import headphones as here
-    from . import system_headphones as system
-
-    try:
-        if control == "mode":
-            found = system.any_status(int(value))
-            names = {m["id"]: m["name"] for m in found.get("modes") or []}
-            return (f"The headphones on this computer are on "
-                    f"{names.get(found.get('current'), 'the new mode')} now.")
-        here.control(control, value)
-    except here.HeadphoneError as exc:
-        raise ToolError(str(exc)) from None
-    return "Done on the headphones connected to this computer."
-
-
 # Finding ------------------------------------------------------------------
 
 
-def _places(fresh_computer: bool = True) -> list[dict]:
-    places = []
-    if fresh_computer:
-        mine = _computer()
-        if mine:
-            places.append(mine)
-    places += on_devices.reports()
-    return places
+def places() -> list[dict]:
+    """This computer, when it is a Mac, and every device that reported."""
+
+    mine = here.report()
+    return ([mine] if mine else []) + on_devices.reports()
 
 
-def _find_place(places: list[dict], device: str) -> dict:
+def _find_place(every: list[dict], device: str) -> dict:
     said = device.strip().lower()
     if said:
-        for place in places:
+        for place in every:
             if said in (place["device"].lower(), place["name"].lower()) or (
                     said in ("computer", "mac", "this computer")
                     and place["device"] == COMPUTER):
                 return place
-        for place in places:
+        for place in every:
             if said in place["name"].lower():
                 return place
         raise ToolError(f"No paired device called {device!r} has said what "
                         "headphones it has. list shows the ones that have.")
-    with_some = [p for p in places if p["headphones"]]
+    with_some = [p for p in every if p["headphones"]]
     if len(with_some) == 1:
         return with_some[0]
     if not with_some:
@@ -214,14 +147,18 @@ def _find_control(h: dict, control: str) -> dict:
 # Saying -------------------------------------------------------------------
 
 
-def _listing(places: list[dict]) -> str:
+def _listing(every: list[dict]) -> str:
     now = time.time()
     lines = [on_devices.describe(p["name"], p["headphones"],
-                                 now - p["at"]) for p in places]
-    for p in places:
+                                 now - p["at"]) for p in every]
+    for p in every:
         if p.get("can"):
             lines.append(f"{p['name']}: {p['can']}")
-    if not places:
+        if p.get("paired"):
+            lines.append("Paired with this computer, not connected: "
+                         + ", ".join(f"{o['name']} [{o['id']}]"
+                                     for o in p["paired"]) + ".")
+    if not every:
         return ("No headphones anywhere Flash can see: none on this "
                 "computer, and no paired phone or watch has said it has "
                 "any. The Flash app on the device has to be open, or "
@@ -229,19 +166,14 @@ def _listing(places: list[dict]) -> str:
     return "\n".join(lines)
 
 
-def run(action: str = "list", device: str = "", headphones: str = "",
-        control: str = "", value: Any = None) -> str:
-    action = (action or "list").strip().lower()
-    if action not in ACTIONS:
-        raise ToolError(f"action is one of {', '.join(ACTIONS)}.")
-    if action == "check":
-        for place in on_devices.reports():
-            on_devices.ask(place["device"], wait=6)
-        return _listing(_places())
-    places = _places()
-    if action == "list":
-        return _listing(places)
-    place = _find_place(places, device)
+# Changing -----------------------------------------------------------------
+
+
+def change(device: str, headphones: str, control: str, value: Any) -> str:
+    """Sets CONTROL of HEADPHONES on DEVICE to VALUE; what it is now, in
+    words."""
+
+    place = _find_place(places(), device)
     h = _find_headphones(place, headphones)
     c = _find_control(h, control)
     try:
@@ -249,7 +181,10 @@ def run(action: str = "list", device: str = "", headphones: str = "",
     except ValueError as exc:
         raise ToolError(str(exc)) from None
     if place["device"] == COMPUTER:
-        return _computer_set(c["id"], chosen)
+        try:
+            return here.change(h, c["id"], chosen)
+        except HeadphoneError as exc:
+            raise ToolError(str(exc)) from None
     answer = on_devices.ask(place["device"], h["id"], c["id"], chosen)
     if not answer.get("ok"):
         raise ToolError(answer.get("said") or
@@ -262,3 +197,44 @@ def run(action: str = "list", device: str = "", headphones: str = "",
     shown = on_devices.describe_control(now_is) if now_is else ""
     return " ".join(x for x in (said or f"Changed on {h['name']}.",
                                 f"Now {shown}." if shown else "") if x)
+
+
+def link(headphones: str, on: bool) -> str:
+    """Connects or disconnects HEADPHONES (a name or an address; "" when
+    there is only one) on this computer."""
+
+    mine = here.report()
+    if not mine:
+        raise ToolError("Flash can only connect headphones on a Mac. On a "
+                        "phone, pick them in its Bluetooth settings.")
+    able = mine["paired"] if on else mine["headphones"]
+    said = headphones.strip().lower()
+    found = [o for o in able if not said or said == o["id"].lower()
+             or said in o["name"].lower()]
+    if len(found) != 1:
+        named = ", ".join(o["name"] for o in found or able)
+        if not able:
+            raise ToolError("None are paired with this computer and "
+                            "waiting." if on else
+                            "None are connected to this computer.")
+        raise ToolError(f"Say which: {named}." if len(found) > 1 or not said
+                        else f"No such headphones. There are: {named}.")
+    try:
+        return here.link(found[0]["id"], found[0]["name"], on)
+    except (HeadphoneError, ValueError) as exc:
+        raise ToolError(str(exc)) from None
+
+
+def run(action: str = "list", device: str = "", headphones: str = "",
+        control: str = "", value: Any = None) -> str:
+    action = (action or "list").strip().lower()
+    if action not in ACTIONS:
+        raise ToolError(f"action is one of {', '.join(ACTIONS)}.")
+    if action in ("connect", "disconnect"):
+        return link(headphones, action == "connect")
+    if action == "set":
+        return change(device, headphones, control, value)
+    if action == "check":
+        for place in on_devices.reports():
+            on_devices.ask(place["device"], wait=6)
+    return _listing(places())

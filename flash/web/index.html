@@ -1520,6 +1520,19 @@ body.course-open { overflow: hidden; }
 .headphone-band { display: grid; grid-template-columns: 4.5em minmax(60px, 1fr) 2em; align-items: center; gap: 6px; }
 .headphone-band input { width: 100%; }
 .headphone-details .what { min-width: 100px; }
+.headphone-places .side { flex-wrap: wrap; gap: 10px; align-items: center; }
+.headphone-places output { min-width: 3em; text-align: right; font-variant-numeric: tabular-nums; }
+.hp-every { margin: 8px 0 20px; padding-left: 20px; display: grid; gap: 6px; }
+.hp-groups { display: grid; gap: 24px; }
+.hp-groups section { display: grid; gap: 14px; }
+.hp-groups h3 { margin: 0; font-size: 15px; }
+.hp-groups .settings-sub { margin: 0; }
+.hp-model { display: grid; gap: 8px; }
+.hp-works { display: flex; flex-wrap: wrap; gap: 6px; }
+.hp-work { font: 11.5px var(--sans); color: var(--text-2); background: none; border: 1px solid var(--border); border-radius: 999px; padding: 2px 9px; cursor: pointer; }
+.hp-work[aria-expanded="true"] { color: var(--text); border-color: var(--border-strong); }
+.hp-word { font-size: 13px; color: var(--text-2); }
+.hp-limits { margin: 24px 0; }
 .headphone-mode { font: 13.5px var(--sans); color: var(--text); background: var(--bg); border: 1px solid var(--border-strong); border-radius: 9px; padding: 8px 32px 8px 12px; min-width: 130px; max-width: 100%; }
 .tool .diff { padding: 6px 0; }
 .tool .diff span { display: block; padding: 0 14px; }
@@ -6206,7 +6219,7 @@ const voice = { on: false, state: "", ctx: null, stream: null, level: 0, turn: n
 let view = "chat";         // "chat" | "projects" | "project" | "settings" | "skills" | "sparks" | "extensions"
 let viewProject = null;    // the project page shown, or the project a new chat starts in
 let viewSpark = null;      // the spark a new chat is with, before its first message
-const reading = { key: null, stop: null, place: null };  // what the play button is reading, and on which page
+const reading = { key: null, stop: null, place: null, act: null, page: Math.random().toString(36).slice(2) };  // what the play button is reading, and on which page
 let ownVoice = null;       // whether Flash's own voice is here: null until asked
 let sparkList = [];        // each spark's id, name, handle and colour, for badges
 const sparkOf = (id) => (id && sparkList.find((s) => s.id === id)) || null;
@@ -6300,7 +6313,7 @@ function pref(key, fallback) { try { return localStorage.getItem("flash-" + key)
 // Settings the page once kept in each browser. Flash keeps them now, so
 // every page and /settings in the terminal share them; this browser keeps
 // a copy, for the moment before Flash answers.
-const SHARED_PREFS = ["theme", "look", "voice-look", "chess-style", "model-tree", "tree-bare", "hidden-models", "wake", "developer", "music-service", "music-out", "timer-jingle", "music-after", "voice-sounds"];
+const SHARED_PREFS = ["theme", "look", "voice-look", "chess-style", "model-tree", "tree-bare", "hidden-models", "wake", "developer", "music-service", "music-out", "timer-jingle", "music-after", "voice-sounds", "head-room", "head-news"];
 function savePref(key, value) {
   try { localStorage.setItem("flash-" + key, value); } catch (_) { /* per viewer only */ }
   const kept = info.page_prefs;
@@ -20398,13 +20411,14 @@ async function checkHeadphonePill(force = false) {
 }
 function drawHeadphonePill() {
   const pill = $("#hp-pill"), found = hpPill.found || {};
-  const on = !!(found.connected && (found.modes || []).length);
   const battery = Object.entries(found.battery || {}).filter(([part]) => part !== "case").map(([, level]) => level);
+  const on = !!(found.connected && ((found.modes || []).length || battery.length));
   pill.hidden = !on;
   if (!on) return;
   pill.querySelector(".hp-icon").innerHTML = icon("headphones");
   const now = (found.modes || []).find((m) => m.id === found.current);
-  pill.querySelector(".hp-mode").textContent = now ? now.name : "";
+  // Which mode they are on, or, where macOS keeps that to itself, their battery.
+  pill.querySelector(".hp-mode").textContent = now ? now.name : battery.length ? `${Math.min(...battery)}%` : "";
   pill.setAttribute("aria-label", `${found.name || "Headphones"}${now ? `, ${now.name}` : ""}${battery.length ? `, ${Math.min(...battery)}% battery` : ""}: change their mode`);
 }
 // "Left 80%, right 75%, case 40%", for headphones whose battery the Mac knows.
@@ -20418,9 +20432,11 @@ $("#hp-pill").onclick = () => {
   openMenu($("#hp-pill"), [
     { header: true, html: `<span class="menu-note"><b>${esc(found.name || "Headphones")}</b>${headphoneBattery(found)}</span>` },
     ...(found.modes || []).map((m) => ({ html: `<span class="label">${esc(m.name)}</span>`, mode: m.id, current: m.id === found.current })),
+    ...(found.setup ? [{ html: '<span class="label">Set up noise control</span>', setup: true }] : []),
     { html: `${icon("settings")}<span class="label">Headphone settings</span>`, settings: true, rule: true },
   ], async (row) => {
     if (row.settings) { showSettings("connectors"); return; }
+    if (row.setup) { setUpNoise(found.address); return; }
     if (row.mode === found.current) return;
     try {
       const after = await command("headphones-mode", "", null, { mode: row.mode });
@@ -22466,13 +22482,8 @@ async function drawHeadphones(box, again = false) {
   if (!box.isConnected) return;
   box.innerHTML = `<h2 class="settings-section settings-gap">Headphones</h2>
     <div class="email-card"><span class="what"><span class="name-row"><b>Headphones</b><span class="state"></span></span><span class="said">Checking…</span></span><span class="email-actions"></span></div>
-    <p class="settings-sub" style="margin-top:8px">Flash can control <button type="button" class="headphone-supported" style="border:0;padding:0;background:none;color:inherit;font:inherit;cursor:pointer;text-decoration:underline dotted;text-underline-offset:3px">supported headphones</button> connected to the computer running Flash.</p>`;
-  box.querySelector(".headphone-supported").onclick = () => openForm(
-    `<h2>Supported headphones</h2><p>On a Mac running Flash:</p>
-    <ul><li>Any Bluetooth headphones: their battery, with each side and the case where macOS knows it</li></ul>
-    <p>These Bose models, with more of their own controls where the connected model and firmware confirm them:</p>
-    <ul><li>QuietComfort Ultra Headphones</li><li>QuietComfort Ultra Headphones (2nd Gen)</li><li>QuietComfort Headphones</li><li>QuietComfort 45</li><li>QuietComfort Earbuds</li><li>QuietComfort Ultra Earbuds (2nd Gen)</li></ul>
-    <div class="buttons"><button type="submit" class="btn primary">Done</button></div>`, () => {});
+    <p class="settings-sub" style="margin-top:8px">Flash can control <button type="button" class="headphone-supported" style="border:0;padding:0;background:none;color:inherit;font:inherit;cursor:pointer;text-decoration:underline dotted;text-underline-offset:3px">supported headphones and earbuds</button> connected to the computer running Flash, or to a phone with Flash’s app. You can ask it in any chat or by voice, too.</p>`;
+  box.querySelector(".headphone-supported").onclick = showSupportedHeadphones;
   const card = box.querySelector(".email-card");
   const state = card.querySelector(".state"), message = card.querySelector(".said");
   const actions = card.querySelector(".email-actions");
@@ -22494,9 +22505,19 @@ async function drawHeadphones(box, again = false) {
   }
   state.textContent = found.connected ? "Connected" : "Not connected";
   if (found.connected) card.querySelector("b").textContent = found.name;
-  const about = (f) => ((f?.modes || []).length ? "Listening mode" : "Their controls can’t be reached from here.");
+  const about = (f) => {
+    if (!f?.system) return "Listening mode";
+    if (f.setup) return "Noise control needs one shortcut, added once.";
+    if (!(f.modes || []).length) return f.battery && Object.keys(f.battery).length ? headphoneBattery(f).slice(4) : "Ready";
+    const last = f.modes.find((m) => m.id === f.last);
+    return last ? `Noise control. Flash set ${last.name} last; macOS doesn’t say if you changed it since.` : "Noise control. macOS doesn’t say which mode they are on.";
+  };
   message.textContent = found.connected ? about(found) :
-    found.error || "Connect supported headphones to the Mac running Flash. Watching for reconnection…";
+    found.error || "Connect your headphones to the Mac running Flash. Watching for reconnection…";
+  const setup = el("button", "btn small primary", "Set up noise control");
+  setup.type = "button";
+  setup.hidden = !found.setup;
+  setup.onclick = () => setUpNoise(found.address);
   const select = document.createElement("select");
   select.className = "headphone-mode";
   select.setAttribute("aria-label", "Headphone listening mode");
@@ -22513,6 +22534,11 @@ async function drawHeadphones(box, again = false) {
   select.disabled = !found.connected;
   function showMode(mode) {
     select.querySelector("[data-live-mode]")?.remove();
+    if (!Number.isInteger(mode) || !mode && found.system) {
+      const none = document.createElement("option");
+      none.value = ""; none.textContent = "Choose a mode"; none.disabled = true; none.dataset.liveMode = "1";
+      select.prepend(none); select.value = ""; return;
+    }
     if (!Array.from(select.options).some(option => Number(option.value) === mode)) {
       const live = document.createElement("option");
       live.value = String(mode); live.textContent = "Live custom settings";
@@ -22520,7 +22546,8 @@ async function drawHeadphones(box, again = false) {
     }
     select.value = String(mode);
   }
-  if (found.connected && found.modes?.length) showMode(found.current);
+  const modeOf = (f) => f.system ? f.last : f.current;
+  if (found.connected && found.modes?.length) showMode(modeOf(found));
   let loadDetails = null;
   select.onchange = async () => {
     select.disabled = true;
@@ -22528,38 +22555,142 @@ async function drawHeadphones(box, again = false) {
     try {
       const requested = Number(select.value);
       const result = await command("headphones-mode", "", null, { mode: requested });
-      showMode(result.current);
       found = result;
+      showMode(modeOf(result));
+      if (result.system) message.textContent = about(result);
       if (loadDetails) await loadDetails(true);
-      if (result.current !== requested) toast("The headphones haven't switched modes yet.");
+      if (modeOf(result) !== requested) toast("The headphones haven't switched modes yet.");
     } catch (error) {
       showFailure(error);
       // An acknowledged write followed by a failed read is not proof that
       // the old mode still holds. Let the live reader refresh the actual mode.
       try {
         const actual = await command("headphones");
-        if (actual.connected) { found = actual; showModes(actual.modes); showMode(actual.current); }
+        if (actual.connected) { found = actual; showModes(actual.modes); showMode(modeOf(actual)); }
       } catch (_) { /* live reader will report the failed connection */ }
     } finally {
       if (loadDetails) loadDetails.lock(false);
       else select.disabled = false;
     }
   };
-  actions.append(select, refresh);
+  actions.append(select, setup, refresh);
   const detailPanel = el("div", "headphone-details");
-  box.append(detailPanel);
+  const everywhere = el("div", "headphone-places");
+  box.append(detailPanel, everywhere);
+  drawHeadphonePlaces(everywhere);
   loadDetails = makeHeadphoneDetails(detailPanel, select, refresh, (mode, basic) => {
     if (basic?.modes) { found.modes = basic.modes; showModes(basic.modes); }
     found.current = mode; showMode(mode);
   }, (liveState, snapshot) => {
     state.textContent = liveState === "live" ? "Live" : "Disconnected";
-    select.hidden = liveState !== "live" || !(snapshot?.basic?.modes || found.modes || []).length;
+    const basic = snapshot?.basic;
+    if (basic?.system && JSON.stringify(basic.modes) !== select.dataset.modes) { found = basic; showModes(basic.modes); showMode(modeOf(basic)); }
+    select.hidden = liveState !== "live" || !(basic?.modes || found.modes || []).length;
+    setup.hidden = liveState !== "live" || !(basic || found).setup;
     if (snapshot?.basic?.name) card.querySelector("b").textContent = snapshot.basic.name;
     message.textContent = liveState === "live" ? about(snapshot?.basic || found) :
       snapshot?.error || "Waiting for the headphones to reconnect…";
   }, found.connected);
   if (found.connected) loadDetails(again);
   else loadDetails.startLive();
+}
+
+// The one shortcut noise control goes through on headphones macOS keeps to
+// itself (noise_shortcut.py): made here, and added with a press in Shortcuts.
+async function setUpNoise(address) {
+  try {
+    const done = await command("headphones-set", "", null, { device: "computer", headphones: address || "", control: "noise_setup", value: true });
+    toast(done.said);
+  } catch (error) { showFailure(error); }
+}
+
+// Which headphones and earbuds Flash works with, and what works on each. A
+// word on what works is a press away.
+async function showSupportedHeadphones() {
+  let list;
+  try { list = await command("headphones-supported"); } catch (error) { showFailure(error); return; }
+  const form = openForm(`<h2>${esc(list.title)}</h2>
+    <p class="settings-sub">On every pair, with a Mac or an iPhone:</p>
+    <ul class="hp-every">${list.every.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>
+    <div class="hp-groups">${list.groups.map((g) => `<section><h3>${esc(g.name)}</h3>${g.about ? `<p class="settings-sub">${esc(g.about)}</p>` : ""}${
+      g.models.map((m) => `<div class="hp-model"><b>${esc(m.name)}</b>${m.works.length ? `<span class="hp-works">${m.works.map((w) => `<button type="button" class="hp-work" data-work="${esc(w)}" aria-expanded="false">${esc(w)}</button>`).join("")}</span><span class="hp-word" hidden></span>` : ""}</div>`).join("")}</section>`).join("")}</div>
+    <p class="settings-sub hp-limits">${esc(list.limits)}</p>
+    <div class="buttons"><button type="submit" class="btn primary">Done</button></div>`, () => {});
+  const words = new Map(list.words.map((w) => [w.name, w.about]));
+  form.querySelectorAll(".hp-work").forEach((b) => { b.onclick = () => {
+    const word = b.closest(".hp-model").querySelector(".hp-word"), open = b.getAttribute("aria-expanded") === "true";
+    b.closest(".hp-model").querySelectorAll(".hp-work").forEach((o) => o.setAttribute("aria-expanded", "false"));
+    b.setAttribute("aria-expanded", String(!open));
+    word.hidden = open; word.textContent = words.get(b.dataset.work) || "";
+  }; });
+}
+
+// Everything else there is to change on headphones, on this computer and on
+// paired devices, drawn from what each says it has. A control the card and
+// its details above already have is left to them.
+const HP_ABOVE = ["mode", "noise", "noise_setup", "bass", "midrange", "treble", "self_voice", "immersive", "wind_block", "multipoint"];
+const HP_ABOUT = {
+  volume: "How loud they are.", output: "Off plays through the computer’s own speakers.",
+  microphone: "Many headphones play flat while their own microphone is on. Another one keeps their full sound.",
+  place: "Flash talks from in front of you as you turn your head.", news: "Work that took over a minute, in a chat you aren’t looking at.",
+  mute: "Flash goes on working and talking.",
+};
+async function drawHeadphonePlaces(box) {
+  let places;
+  try { places = (await command("headphones-places")).places || []; } catch (_) { return; }
+  if (!box.isConnected) return;
+  box.replaceChildren();
+  const heading = (text) => { const h = el("h2", "settings-section settings-gap"); h.textContent = text; box.append(h); };
+  const row = (title, about) => {
+    const r = el("div", "setting-row static"), what = el("span", "what"), name = el("b"), said = el("span"), side = el("span", "side");
+    name.textContent = title; said.textContent = about || ""; what.append(name, said); r.append(what, side); box.append(r);
+    return side;
+  };
+  const act = async (part, run) => {
+    part.disabled = true;
+    try { const done = await run(); if (done && done.said) toast(done.said); } catch (error) { showFailure(error); }
+    drawHeadphonePlaces(box);
+  };
+  for (const place of places) {
+    const here = place.device === "computer";
+    for (const pair of place.headphones) {
+      const left = pair.controls.filter((c) => c.id !== "mute" && !(here && HP_ABOVE.includes(c.id)));
+      if (!left.length) continue;
+      heading(here ? pair.name : `${pair.name} on ${place.name}`);
+      if (!here && Number.isFinite(pair.battery)) row("Battery", `${pair.battery}%`);
+      const set = (part, c, value) => act(part, () => command("headphones-set", "", null, { device: place.device, headphones: pair.id, control: c.id, value }));
+      for (const c of left) {
+        const side = row(c.label, c.read_only ? String(c.value ?? "Unknown") : HP_ABOUT[c.id]);
+        if (c.read_only) continue;
+        if (c.kind === "choice" || c.kind === "toggle") {
+          const pick = document.createElement("select");
+          pick.className = "headphone-mode"; pick.setAttribute("aria-label", c.label);
+          const entries = c.kind === "choice" ? c.choices.map((o) => [o.value, o.label]) : [[true, "On"], [false, "Off"]];
+          if (!entries.some(([v]) => v === c.value)) entries.unshift(["", "Choose"]);
+          entries.forEach(([v, text], n) => { const o = document.createElement("option"); o.value = String(n); o.textContent = text; o.disabled = v === ""; pick.append(o); });
+          pick.value = String(Math.max(0, entries.findIndex(([v]) => v === c.value)));
+          pick.onchange = () => set(pick, c, entries[Number(pick.value)][0]);
+          side.append(pick);
+        } else if (c.kind === "level") {
+          const level = document.createElement("input"), read = el("output");
+          Object.assign(level, { type: "range", min: String(c.min), max: String(c.max), step: "1" });
+          level.value = String(c.value ?? c.min); level.setAttribute("aria-label", c.label);
+          const show = () => { read.textContent = `${level.value}${c.unit || ""}`; };
+          show(); level.oninput = show; level.onchange = () => set(level, c, Number(level.value));
+          side.append(level, read);
+        } else if (c.kind === "action") {
+          const press = el("button", "btn small"); press.type = "button"; press.textContent = c.label;
+          press.onclick = () => set(press, c, true); side.append(press);
+        }
+      }
+    }
+    for (const one of place.paired || []) {
+      if (one === place.paired[0]) heading("Paired with this Mac");
+      const press = el("button", "btn small", "Connect"); press.type = "button";
+      press.onclick = () => act(press, () => command("headphones-link", "", null, { headphones: one.id, on: true }));
+      row(one.name, "Not connected").append(press);
+    }
+  }
 }
 
 // Detail requests are separate from the basic mode list: the main card can
@@ -22677,11 +22808,11 @@ function makeHeadphoneDetails(panel, modeSelect, refresh, showMode, showLiveStat
   function paint() {
     if (!panel.isConnected) return;
     panel.replaceChildren();
-    heading("Device information");
     const info = [data.device_name, data.firmware && `Firmware ${data.firmware}`, data.product_id && `Model ${data.product_id}`].filter(Boolean).join(" · ");
-    row("Headphone information", info || "Not reported");
+    if (info) { heading("Device information"); row("Headphone information", info); }
+    else if (data.battery && Object.keys(data.battery).length) heading("Battery");
     if (data.battery && Object.keys(data.battery).length) row("Battery", Object.entries(data.battery).map(([name, percent]) => `${name}: ${percent}%`).join(" · "));
-    heading("Sound");
+    if (Array.isArray(data.eq) || Number.isInteger(data.self_voice) || Number.isInteger(data.immersive)) heading("Sound");
     if (Array.isArray(data.eq) && data.eq.length === 3) {
       const side = row("Equalizer", "Set bass, midrange and treble on the headphones.");
       const block = el("div", "headphone-eq"), sliders = [];
@@ -27961,6 +28092,16 @@ function stopReading() {
   if (reading.stop) reading.stop();
 }
 
+// What is read aloud here has the media keys, and a press on the headphones, while it is read, where Flash runs on this
+// computer and can hold them. TITLE is empty when it is over.
+function tellKeys(title, paused = false) {
+  const body = JSON.stringify({ name: "reading-now", page: reading.page, title, paused });
+  // One after the other, and still sent as the page closes.
+  const tell = () => fetch("/api/command", { method: "POST", headers: { "Content-Type": "application/json" }, body, credentials: "same-origin", keepalive: true }).catch(() => { /* only its button, then */ });
+  tellKeys.told = (tellKeys.told || Promise.resolve()).then(tell);
+}
+window.addEventListener("pagehide", () => { if (reading.key) { tellKeys.told = null; stopReading(); } });
+
 // Where the page is: a chat, or one of the other pages. Reading aloud
 // stops on leaving where it started; the same chat drawn again, as it
 // is for every new message, is not leaving it.
@@ -28000,10 +28141,25 @@ async function readAloudNode(key, node) {
   const done = () => {
     finish();
     unmarkSpoken();
-    if (reading.key === key) { reading.key = null; reading.stop = null; reading.place = null; }
+    if (reading.key === key) { reading.key = null; reading.stop = null; reading.place = null; reading.act = null; tellKeys(""); }
     markPlaying(key, false);
   };
   reading.stop = () => { stopped = true; done(); };
+  // A press on the headphones, or a media key: pause and go on, a sentence forward, a sentence back.
+  let held = false, step = 0, hold = () => {}, cut = () => {};
+  let letOn = () => {};
+  const named = parts[0].text.replace(/\s+/g, " ").slice(0, 80);
+  const goOn = async () => { while (held && !stopped) await new Promise((on) => { letOn = on; }); };
+  const setHeld = (on) => { if (held === on) return; held = on; hold(on); if (!on) letOn(); tellKeys(named, on); };
+  reading.act = (what) => {
+    if (what === "stop") stopReading();
+    else if (what === "pause") setHeld(true);
+    else if (what === "resume") setHeld(false);
+    else if (what === "next" || what === "previous") { step = what === "next" ? 1 : -1; setHeld(false); cut(); }
+  };
+  const wasStop = reading.stop;
+  reading.stop = () => { wasStop(); letOn(); };
+  tellKeys(named, false);
 
   if (await haveOwnVoice()) {
     const ctx = reading.ctx = new AudioContext();
@@ -28015,20 +28171,32 @@ async function readAloudNode(key, node) {
       try { if (source) source.stop(); } catch (_) { /* already over */ }
       ctx.close().catch(() => {});
     };
+    hold = (on) => { if (!heads.out) (on ? ctx.suspend() : ctx.resume()).catch(() => {}); };
     // The next sentence is made while this one plays.
-    let next = makeSpeech(parts[0].text, ctx);
-    for (let i = 0; i < parts.length; i++) {
+    const made = new Map();
+    const make = (i) => {
+      if (!made.has(i)) { const sound = makeSpeech(parts[i].text, ctx); sound.catch(() => {}); made.set(i, sound); }
+      return made.get(i);
+    };
+    for (let i = 0; i < parts.length; i = Math.max(0, i + (step || 1))) {
+      step = 0;
       let audio;
-      try { audio = await next; } catch (error) { if (!stopped) { toast(error.message); done(); } return; }
+      cut = () => {};
+      try { audio = await make(i); } catch (error) { if (!stopped) { toast(error.message); done(); } return; }
+      await goOn();
       if (stopped) return;
-      next = i + 1 < parts.length ? makeSpeech(parts[i + 1].text, ctx) : null;
-      if (next) next.catch(() => {});
+      if (step) continue;
+      if (i + 1 < parts.length) make(i + 1);
+      for (const old of made.keys()) if (old < i - 1) made.delete(old);
       mark(parts[i].range);
+      tellKeys(named, false);
       await new Promise((resolve) => {
         source = ctx.createBufferSource();
         source.buffer = audio;
         (headStays() && ctx.createPanner ? source.connect(headPlace(ctx)) : source).connect(ctx.destination);
         source.onended = resolve;
+        const playing = source;
+        cut = () => { try { playing.stop(); } catch (_) { /* already over */ } };
         source.start();
       });
       if (stopped) return;
@@ -28036,14 +28204,20 @@ async function readAloudNode(key, node) {
     done();
   } else if ("speechSynthesis" in window) {
     finish = () => speechSynthesis.cancel();
-    for (const part of parts) {
+    hold = (on) => (on ? speechSynthesis.pause() : speechSynthesis.resume());
+    cut = () => speechSynthesis.cancel();
+    for (let i = 0; i < parts.length; i = Math.max(0, i + (step || 1))) {
+      step = 0;
+      const part = parts[i];
       mark(part.range);
+      tellKeys(named, false);
       await new Promise((resolve) => {
         const said = new SpeechSynthesisUtterance(part.text);
         browserVoice(said, part.text);
         said.onend = said.onerror = resolve;
         // A browser with no voice to speak in may never say it finished.
-        setTimeout(resolve, 4000 + part.text.length * 90);
+        const late = () => (held ? setTimeout(late, 1000) : resolve());
+        setTimeout(late, 4000 + part.text.length * 90);
         speechSynthesis.speak(said);
       });
       if (stopped) return;
@@ -29009,7 +29183,10 @@ function apply(event) {
   if (event.type === "chats" || event.type === "status" || event.type === "projects") { if (event.type === "status") refreshSetup(true); refreshLite(); return; }
   if (event.type === "music") { onMusic(event); return; }
   if (event.type === "now-playing") { onNowPlaying(event); return; }
+  if (event.type === "reading-do") { if (event.page === reading.page && reading.act) reading.act(event.do); return; }
   if (event.type === "clock") { clockRefresh(); return; }
+  // Asked of Flash for its headphones: the microphone, wherever voice mode is open.
+  if (event.type === "headphones-do") { if (event.do === "mute") pressedMute(!!event.on); return; }
   if (event.type === "whiteboard") { boardEvent(event); return; }
   if (event.type === "whiteboard-print") { boardPrintAsked(event); return; }
   if (event.type === "server-stopping") { setTimeout(serverStopped, 500); return; }
@@ -29327,6 +29504,8 @@ function showSharedPref(key, value) {
     const next = resolveTheme(themeChoice);
     if (next !== document.documentElement.dataset.theme) wipeTheme(next);
     else tellWindowLook();
+  } else if (key === "head-room") {
+    headKeep();
   } else if (key === "look") {
     look = readLook();
     applyLook();

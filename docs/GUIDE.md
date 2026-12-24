@@ -1375,9 +1375,28 @@ them (macOS 14 or later, for headphones that report it):
 
 **Settings, Voice** has a switch for each of the last two.
 
-**Settings, Headphones** shows any connected Bluetooth headphones with their
-battery. macOS lets no app switch noise control on them, so that is done on
-the headphones or under Sound in the menu bar.
+**A press on them, or a media key,** plays and pauses what Flash plays or
+reads aloud on the Mac: twice skips on, three times goes back. While a reply
+is read aloud that is a sentence at a time, and in one long recording with
+nothing to skip to it is fifteen seconds. When Flash is done the presses go
+back to whatever had them. In voice mode a press mutes you instead. This
+needs Xcode's command line tools, as Control Center's player does.
+
+**Settings, Headphones** shows connected headphones and earbuds with their
+battery and what can be changed on them: volume, whether the Mac plays
+through them, which microphone it uses, connecting and disconnecting. The
+**supported headphones and earbuds** link lists the models and what works on
+each. You can also ask, in a chat or in voice mode: "switch to my AirPods",
+"turn on transparency", "use the Mac's microphone", "how much battery do my
+earbuds have".
+
+macOS has one official way for an app to switch AirPods noise control: a
+shortcut. **Set up noise control** makes it and opens it in Shortcuts, where
+you press Add Shortcut, once. Some Macs refuse that action; Flash says so
+when it happens, and the switch under Sound in the menu bar still works. No
+app is told which mode is on now, so Flash shows the last one it set. Apple
+gives apps no way to change Conversation Awareness, Personalized Volume, Loud
+Sound Reduction, what a press or swipe does, ear detection or the name.
 
 Ask Flash to **interpret** ("interpret between me and someone who speaks
 French") and it carries a conversation between two people: each says their

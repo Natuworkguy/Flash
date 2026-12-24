@@ -10124,6 +10124,30 @@ def command(session: Session, body: dict, browser: str = "",
         except headphones.HeadphoneError as exc:
             raise ValueError(str(exc)) from exc
 
+    if name in ("headphones-places", "headphones-set", "headphones-link",
+                "headphones-supported", "headphones-shortcut"):
+        # Everything Flash can change on headphones, here and on paired
+        # devices, as the "headphones" tool has it (headphones_tool.py).
+        from . import headphone_models, headphones_tool, noise_shortcut
+
+        if name == "headphones-supported":
+            return headphone_models.listing()
+        which = str(body.get("headphones") or "")
+        try:
+            if name == "headphones-shortcut":
+                return noise_shortcut.for_phone(
+                    str(body.get("name") or "")[:60], which)
+            if name == "headphones-link":
+                return {"said": headphones_tool.link(
+                    which, body.get("on") is True)}
+            if name == "headphones-set":
+                return {"said": headphones_tool.change(
+                    str(body.get("device") or ""), which,
+                    str(body.get("control") or ""), body.get("value"))}
+        except (headphones_tool.ToolError, noise_shortcut.NoiseError) as exc:
+            raise ValueError(str(exc)) from None
+        return {"places": headphones_tool.places()}
+
     if name in ("device-headphones", "device-headphones-asks",
                 "device-headphones-done", "headphone-profiles"):
         # A paired device's headphones (device_headphones.py): what it says
@@ -14536,6 +14560,25 @@ class Handler(BaseHTTPRequestHandler):
                 and DEVICE_AGENT not in about.get("agent", "")
                 and _runs_this_computer())
 
+    def _reading_now(self, body: dict) -> dict:
+        """A page on this computer reads something aloud, holds it or is
+        over with it: a press on the headphones, or a media key, is its
+        meanwhile (nowplaying.py)."""
+
+        from . import nowplaying
+
+        if not self._at_this_computer() or not nowplaying.usable():
+            return {"keys": False}
+        hub = self.server.session.hub
+
+        def pressed(page: str, verb: str) -> None:
+            hub.publish({"type": "reading-do", "page": page, "do": verb})
+
+        nowplaying.reading(str(body.get("page") or "")[:40],
+                           str(body.get("title") or ""),
+                           body.get("paused") is True, pressed)
+        return {"keys": True}
+
     def _servers(self, body: dict) -> dict:
         """The Flash servers page: other Flashes, added and opened from
         this one (servers.py). Each opens on this computer, signed in as
@@ -15092,6 +15135,8 @@ class Handler(BaseHTTPRequestHandler):
                 )
             }
 
+        if path == "/api/command" and body.get("name") == "reading-now":
+            return self._reading_now(body)
         if path == "/api/command":
             return command(session, body, self.browser,
                            self.for_extension)

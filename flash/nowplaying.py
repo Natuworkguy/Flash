@@ -1,6 +1,11 @@
 """What Flash plays itself, on the Mac's Now Playing (Control Center and
-the lock screen), with the keyboard's media keys playing, pausing and
-skipping it.
+the lock screen), with the keyboard's media keys and a press on the
+headphones playing, pausing and skipping it.
+
+A reply the page reads aloud on this computer has them while it is read:
+pause and go on, a sentence forward, a sentence back. After it they are the
+music's again, or whichever app's had them before. Voice mode takes no hold
+of them: there a press is the microphone's.
 
 A small helper (nowplaying.swift, built the first time with Xcode's command
 line tools) holds Now Playing; Flash hands it what plays as it changes and
@@ -22,6 +27,8 @@ import shutil
 import subprocess  # nosec B404
 import sys
 import threading
+import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Optional
 
@@ -33,6 +40,12 @@ _lock = threading.Lock()
 _wanted: queue.Queue[dict] = queue.Queue()
 _worker: Optional[threading.Thread] = None
 _failed = ""
+_music: dict = {}
+_reading: dict = {}
+# How long a reading holds the keys with no word from its page, which says
+# where it is at every sentence: a page that was closed says nothing more.
+READING_SECONDS = 120
+PAUSED_SECONDS = 1800
 
 
 def usable() -> bool:
@@ -75,36 +88,86 @@ def shown(now: dict) -> dict:
         return {}
     return {k: now.get(k) for k in (
         "title", "artist", "art", "position", "duration", "paused",
-        "has_next", "has_previous", "can_seek")}
+        "has_next", "has_previous", "can_seek", "spoken")}
 
 
 def show(now: dict) -> None:
     """Hand NOW (player.now()) to Now Playing, starting the helper the
     first time something plays. Never waits and never fails."""
 
+    global _music
+
+    with _lock:
+        _music = dict(now)
+        if not _read_now():
+            _tell(_music)
+
+
+def reading(page: str, title: str, paused: bool = False,
+            asked: Optional[Callable[[str, str], None]] = None) -> None:
+    """PAGE reads TITLE aloud, or holds it when PAUSED; no TITLE when it is
+    over. A key pressed meanwhile goes to ASKED, with PAGE and the verb."""
+
+    global _reading
+
+    with _lock:
+        if title:
+            _reading = {"page": page, "title": title[:200], "paused": paused,
+                        "asked": asked, "at": time.monotonic()}
+            _tell({"title": title[:200], "artist": "Read aloud by Flash",
+                   "paused": paused, "spoken": True,
+                   "has_next": True, "has_previous": True})
+        elif _reading.get("page") == page:
+            _reading = {}
+            _tell(_music)
+
+
+def _read_now() -> bool:
+    """Something is read aloud, by a page that is still there (_lock)."""
+
+    global _reading
+
+    lasts = PAUSED_SECONDS if _reading.get("paused") else READING_SECONDS
+    if _reading and time.monotonic() - _reading["at"] > lasts:
+        _reading = {}
+    return bool(_reading)
+
+
+def _tell(now: dict) -> None:
     global _worker
 
     if sys.platform != "darwin" or "PYTEST_CURRENT_TEST" in os.environ:
         return
-    with _lock:
-        if _failed or (_worker is None and not now.get("title")):
-            return
-        _wanted.put(shown(now))
-        if _worker is None or not _worker.is_alive():
-            _worker = threading.Thread(target=_run, daemon=True,
-                                       name="now-playing")
-            _worker.start()
+    if _failed or (_worker is None and not now.get("title")):
+        return
+    _wanted.put(shown(now))
+    if _worker is None or not _worker.is_alive():
+        _worker = threading.Thread(target=_run, daemon=True,
+                                   name="now-playing")
+        _worker.start()
 
 
 def heard(line: str, control: Any) -> None:
     """A key the helper heard (one LINE of its output), done by CONTROL
-    (player.control)."""
+    (player.control), or by the page that reads aloud."""
 
     with contextlib.suppress(ValueError, TypeError):
         said = json.loads(line)
         verb = str(said.get("do") or "")
-        if verb in VERBS:
-            with contextlib.suppress(Exception):
+        if verb not in VERBS:
+            return
+        with _lock:
+            held = bool(_reading)
+            read = dict(_reading) if _read_now() else {}
+            if held and not read:
+                _tell(_music)
+        if held and not read:
+            return
+        with contextlib.suppress(Exception):
+            if read:
+                if read["asked"]:
+                    read["asked"](read["page"], verb)
+            else:
                 control(verb, said.get("value") or 0)
 
 

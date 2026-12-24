@@ -3,8 +3,9 @@ knows of (left, right and case where they tell).
 
 headphones.py speaks to headphones by a protocol of their own; these are
 known only through what macOS says of them in System Information, whoever
-made them. macOS gives apps no way to read or switch their noise control,
-so Flash says how to do that by hand.
+made them. macOS lets no app switch their noise control but its own Shortcuts
+app, so Flash goes through a shortcut there (noise_shortcut.py). Which mode
+they are on is told to no app at all.
 """
 
 from __future__ import annotations
@@ -16,11 +17,11 @@ import threading
 import time
 from typing import Any, Optional
 
+from . import headphone_models as models
+from . import noise_shortcut
 from .headphones import HeadphoneError
 
-BY_HAND = ("macOS lets no app switch these headphones' noise control. Press "
-           "and hold them to switch, or pick it under Sound in the menu "
-           "bar.")
+BY_HAND = ("These headphones have no noise control Flash can switch.")
 KEEP = 20.0
 
 _lock = threading.Lock()
@@ -35,13 +36,21 @@ def _percent(value: Any) -> Optional[int]:
     return int(digits) if digits and int(digits) <= 100 else None
 
 
-def connected(report: Any) -> list[dict]:
+def _code(value: Any) -> int:
+    try:
+        return int(str(value or "0"), 16)
+    except ValueError:
+        return 0
+
+
+def connected(report: Any, where: str = "device_connected") -> list[dict]:
     """The headphones in System Information's Bluetooth REPORT: each one's
-    name and battery (left, right, case, or one for them all)."""
+    name, address, numbers and battery (left, right, case, or one for them
+    all). WHERE "device_not_connected" for the paired ones that are off."""
 
     found = []
     for place in report if isinstance(report, list) else []:
-        for entry in place.get("device_connected") or []:
+        for entry in place.get(where) or []:
             for name, about in (entry.items()
                                 if isinstance(entry, dict) else []):
                 if not isinstance(about, dict):
@@ -54,40 +63,83 @@ def connected(report: Any) -> list[dict]:
                     for part, key in (("left", "Left"), ("right", "Right"),
                                       ("case", "Case"), ("all", "Main")))
                     if level is not None}
-                found.append({"name": str(name), "battery": battery})
+                found.append({
+                    "name": str(name), "battery": battery,
+                    "address": str(about.get("device_address") or ""),
+                    "vendor": _code(about.get("device_vendorID")),
+                    "product": _code(about.get("device_productID"))})
     return found
 
 
-def _report() -> list[dict]:
+def _report() -> Any:
     try:
         done = subprocess.run(  # nosec B603 -- macOS's own tool
             ["/usr/sbin/system_profiler", "SPBluetoothDataType", "-json"],
             capture_output=True, text=True, timeout=20,
             stdin=subprocess.DEVNULL, check=False)
-        return connected(json.loads(done.stdout)["SPBluetoothDataType"])
+        return json.loads(done.stdout)["SPBluetoothDataType"]
     except (OSError, subprocess.SubprocessError, ValueError, KeyError):
         return []
 
 
+def _look(again: bool = False) -> dict:
+    """{"on": the connected ones, "off": the paired ones that aren't}."""
+
+    if sys.platform != "darwin":
+        return {"on": [], "off": []}
+    with _lock:
+        if again or not _kept or time.monotonic() - _kept["at"] >= KEEP:
+            report = _report()
+            _kept.update(at=time.monotonic(), said={
+                "on": connected(report),
+                "off": connected(report, "device_not_connected")})
+        return dict(_kept["said"])
+
+
+def forget() -> None:
+    with _lock:
+        _kept.clear()
+
+
+def on(again: bool = False) -> list[dict]:
+    """Every connected pair, whoever made it."""
+
+    return _look(again)["on"]
+
+
+def off() -> list[dict]:
+    """Paired with this Mac, and not connected."""
+
+    return _look()["off"]
+
+
 def status(mode: Optional[int] = None, again: bool = False) -> dict:
     """The connected pair in the shape headphones.status has, with its
-    battery, or {"connected": False}."""
+    battery, or {"connected": False}. MODE switches its noise control."""
 
     if sys.platform != "darwin":
         return {"connected": False, "available": False}
+    found = on(again)
+    if not found:
+        return {"connected": False, "available": True}
+    one = found[0]
+    able = models.noise_modes(one["vendor"], one["product"])
+    said: dict[str, Any] = {
+        "connected": True, "available": True, "system": True,
+        "name": one["name"] or "Headphones", "current": None,
+        "battery": one["battery"], "address": one["address"], "modes": []}
     if mode is not None:
-        raise HeadphoneError(BY_HAND)
-    with _lock:
-        fresh = _kept and time.monotonic() - _kept["at"] < KEEP
-        if fresh and not again:
-            return dict(_kept["said"])
-        found = _report()
-        said: dict[str, Any] = {"connected": bool(found), "available": True}
-        if found:
-            said.update(name=found[0]["name"] or "Headphones", current=None,
-                        system=True, battery=found[0]["battery"], modes=[])
-        _kept.update(at=time.monotonic(), said=dict(said))
-        return said
+        if not able:
+            raise HeadphoneError(BY_HAND)
+        try:
+            noise_shortcut.switch(mode, one["address"])
+        except noise_shortcut.NoiseError as exc:
+            raise HeadphoneError(str(exc)) from None
+    if able:
+        ready = noise_shortcut.ready()
+        said.update(modes=able if ready else [], setup=not ready,
+                    last=noise_shortcut.last(one["address"]))
+    return said
 
 
 def details(found: dict) -> dict:

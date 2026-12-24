@@ -180,7 +180,7 @@ def test_an_extension_adds_profiles(tmp_path):
 
 @pytest.fixture
 def no_computer(monkeypatch):
-    monkeypatch.setattr(headphones_tool, "_computer", lambda: {})
+    monkeypatch.setattr(headphones_tool.here, "report", lambda: {})
 
 
 def test_tool_lists(no_computer):
