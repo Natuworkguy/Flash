@@ -205,7 +205,6 @@ def test_a_picked_parakeet_that_will_not_load_says_why(parakeet,
     assert hearing is None and "no GPU" in why  # nosec B101
 
 
-
 @pytest.mark.parametrize("picked", [False, True])
 def test_runtime_inference_failure_uses_only_default_fallback(
         parakeet, monkeypatch, tmp_path, picked):
@@ -242,7 +241,6 @@ def test_runtime_inference_failure_uses_only_default_fallback(
     else:
         assert (text, why) == ("fallback heard", "")
         assert b"".join(seen) == pcm
-
 
 
 def test_parakeet_elsewhere_says_where_it_runs(monkeypatch):

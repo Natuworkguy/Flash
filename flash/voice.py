@@ -2714,7 +2714,7 @@ def transcribe(pcm: bytes) -> tuple[str, str]:
             # Apple's recognizer reports errors separately from valid silence.
             why = getattr(hearing, "error", "")
             return ("", why) if why else (text, "")
-        except Exception:  # noqa: BLE001 -- release a failed native stream
+        except Exception:
             try:
                 hearing.close()
             except Exception:  # noqa: BLE001
