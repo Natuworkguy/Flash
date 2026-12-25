@@ -12061,6 +12061,8 @@ function drawSettings() {
   messagesEl.appendChild(page);
   const tabs = page.querySelector(".tabs");
   const thumb = tabs.querySelector(".thumb");
+  const search = page.querySelector(".settings-search input");
+  const DRAW = { general: drawGeneral, usage: drawUsage, memory: drawMemory, email: drawEmail, connectors: drawConnectors, security: drawSecurity, people: drawPeople, developer: drawDeveloper };
   const select = (tab, animate) => {
     settingsTab = tab;
     replaceUrl = true;
@@ -12087,7 +12089,8 @@ function drawSettings() {
     const old = page.querySelector(".tab-body");
     const body = el("div", "tab-body");
     old.replaceWith(body);
-    ({ general: drawGeneral, usage: drawUsage, memory: drawMemory, email: drawEmail, connectors: drawConnectors, security: drawSecurity, people: drawPeople, developer: drawDeveloper })[tab](body);
+    // One that can't be drawn says so, and the others still open.
+    try { const drawn = DRAW[tab](body); if (drawn && drawn.catch) drawn.catch(showFailure); } catch (error) { showFailure(error); }
   };
   tabs.onclick = (e) => {
     const b = e.target.closest("button");
@@ -12097,8 +12100,6 @@ function drawSettings() {
   select(settingsTab, false);
 
   // Search: every tab drawn once, live (each control still works), with only what matches shown.
-  const search = page.querySelector(".settings-search input");
-  const DRAW = { general: drawGeneral, usage: drawUsage, memory: drawMemory, email: drawEmail, connectors: drawConnectors, security: drawSecurity, people: drawPeople, developer: drawDeveloper };
   let found = null, timer = 0;
   const run = () => {
     const q = search.value.trim().toLowerCase();
@@ -13358,11 +13359,11 @@ function drawGeneral(body) {
     } catch (error) { showMonitor(monitor); showFailure(error); }
   };
   body.insertAdjacentHTML("beforeend", `<h2 class="settings-section settings-gap">Who's talking</h2><p class="settings-sub">Flash learns your voice, and anyone else's you add, so it knows who it is talking to. A voice it doesn't know is a guest: they can ask for lights, music, timers, the weather and searches, but can't hear your mail, messages, calendar or files, and can't unlock, disarm or open anything. Doors and locks still ask before they open, whoever is talking.</p><div class="vp-box"></div>`);
-  drawVoicePrint(body.querySelector(".vp-box:last-of-type"), info.voice_print || {});
+  drawVoicePrint(body.querySelector(".vp-box"), info.voice_print || {});
   // Timers and alarms: the jingle they play, here and on the watch.
   body.insertAdjacentHTML("beforeend", `<h2 class="settings-section settings-gap">Timers and alarms</h2><div class="jingle-box"></div><div class="sysclock-box"></div>`);
-  drawJingles(body.querySelector(".jingle-box:last-of-type"));
-  drawSystemClock(body.querySelector(".sysclock-box:last-of-type"));
+  drawJingles(body.querySelector(".jingle-box"));
+  drawSystemClock(body.querySelector(".sysclock-box"));
   body.insertAdjacentHTML("beforeend", `<h2 class="settings-section settings-gap">Calls</h2>`);
   body.appendChild(monitorRow);
   body.appendChild(monitorDeviceRow);
@@ -24065,11 +24066,11 @@ function drawVoicePrint(box, vp) {
     return;
   }
   const people = vp.people || [];
-  const me = people.find((p) => p.owner);
+  const mine = people.find((p) => p.owner);   // the owner's own voice, once taught (me is who this page is)
   const redraw = (fresh) => { info.voice_print = fresh; drawVoicePrint(box, fresh); };
   const wakeOnly = vp.for === "wake";
   const onWords = wakeOnly ? "On: your Hey Flash wakes Flash more readily, and one in a voice it doesn't know doesn't. Everyone who speaks gets your answers." + (me.team ? " At a shared device that is a visitor's, so pick Who gets what for those." : "") : "On: guests get a guest's answers when they speak to Flash. Typing here is always you.";
-  const sw = el("button", "setting-row", `<span class="what"><b>Know who's talking</b><span>${me ? onWords : me.team ? "Teach Flash your voice first, then add everyone else. Until then, everyone who speaks to a shared device is a visitor." : "Teach Flash your voice first. Until then, everyone who speaks is treated as you."}</span></span><span class="switch" aria-hidden="true"></span>`);
+  const sw = el("button", "setting-row", `<span class="what"><b>Know who's talking</b><span>${mine ? onWords : me.team ? "Teach Flash your voice first, then add everyone else. Until then, everyone who speaks to a shared device is a visitor." : "Teach Flash your voice first. Until then, everyone who speaks is treated as you."}</span></span><span class="switch" aria-hidden="true"></span>`);
   sw.type = "button";
   sw.setAttribute("role", "switch");
   sw.setAttribute("aria-checked", vp.on !== false);
@@ -24161,11 +24162,11 @@ function drawVoicePrint(box, vp) {
   }
   if (people.length) box.append(list);
   const row = el("div", "vp-buttons");
-  const teach = el("button", `btn${me ? "" : " primary"}`, me ? `${icon("plus")}Add someone` : `${icon("mic")}Teach Flash your voice`);
+  const teach = el("button", `btn${mine ? "" : " primary"}`, mine ? `${icon("plus")}Add someone` : `${icon("mic")}Teach Flash your voice`);
   teach.type = "button";
-  teach.onclick = () => voiceTrainer({ ask: !!me, done: redraw });
+  teach.onclick = () => voiceTrainer({ ask: !!mine, done: redraw });
   row.append(teach);
-  if (me) {
+  if (mine) {
     const test = el("button", "btn with-icon", `${icon("voice")}<span>Who am I?</span>`);
     test.type = "button";
     test.onclick = () => voiceTrainer({ test: true, done: redraw });

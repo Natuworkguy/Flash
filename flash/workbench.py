@@ -93,6 +93,7 @@ def _git(folder: str, *args: str, seconds: int = GIT_SECONDS,
     try:
         done = subprocess.run(  # nosec B603 B607
             ["git", "-C", folder, *args], capture_output=True, text=True,
+            encoding="utf-8", errors="replace",
             timeout=seconds, env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
     except FileNotFoundError:
         raise WorkbenchError("Git isn't installed on this computer.") from None

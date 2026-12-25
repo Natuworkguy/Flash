@@ -15482,11 +15482,14 @@ def _interfaces() -> tuple[str, dict[str, list[str]]]:
     default, found = "", {}
     try:
         said = subprocess.run(["route", "-n", "get", "default"],
-                              capture_output=True, text=True, timeout=3).stdout
+                              capture_output=True, text=True,
+                              encoding="utf-8", errors="replace",
+                              timeout=3).stdout
         default = next((line.split(":", 1)[1].strip()
                         for line in said.splitlines()
                         if line.strip().startswith("interface:")), "")
         said = subprocess.run(["ifconfig"], capture_output=True, text=True,
+        encoding="utf-8", errors="replace",
                               timeout=3).stdout
     except (OSError, subprocess.SubprocessError):
         return default, found

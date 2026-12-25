@@ -281,7 +281,7 @@ def teach(clips: list[bytes]) -> dict:
     home.mkdir(parents=True, exist_ok=True)
     np.savez(home / "templates.npz", *feats)
     (home / "voice.json").write_text(
-        json.dumps({"spread": spread, "count": len(feats)}))
+        json.dumps({"spread": spread, "count": len(feats)}), encoding="utf-8")
     with _lock:
         _cache["at"] = None
     return {"count": len(feats), "spread": round(spread, 3)}
@@ -309,7 +309,8 @@ def _load() -> Optional[tuple[list, float]]:
         if _cache["at"] == stamp:
             return _cache["data"]
         try:
-            spread = float(json.loads(meta.read_text())["spread"])
+            spread = float(json.loads(
+                meta.read_text(encoding="utf-8"))["spread"])
             with np.load(home / "templates.npz") as z:
                 templates = [z[k] for k in z.files]
         except (OSError, ValueError, KeyError):

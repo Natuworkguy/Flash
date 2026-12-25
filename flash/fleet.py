@@ -273,7 +273,7 @@ class Fleet:
             try:
                 done = subprocess.run(  # nosec B602 -- the user's own command
                     command, shell=True, cwd=m.path, capture_output=True,
-                    text=True,
+                    text=True, encoding="utf-8", errors="replace",
                     timeout=CHECK_TIMEOUT, check=False)
                 m.check = done.returncode == 0
                 said = (done.stdout + done.stderr).strip().splitlines()

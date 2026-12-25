@@ -82,7 +82,8 @@ def _connected_addresses():
     try:
         done = subprocess.run(  # nosec B603 B607 -- macOS's own tool
             ["/usr/sbin/system_profiler", "SPBluetoothDataType", "-json"],
-            capture_output=True, text=True, timeout=20,
+            capture_output=True, text=True,
+            encoding="utf-8", errors="replace", timeout=20,
             stdin=subprocess.DEVNULL, check=False)
         found = json.loads(done.stdout)["SPBluetoothDataType"]
     except Exception:  # noqa: BLE001 -- unknown is said as unknown
@@ -594,7 +595,8 @@ def _ask_helper(mode):
     env = _helper_env()
     try:
         done = subprocess.run(  # nosec B603 -- this module, with a mode number
-            _helper_command(mode), capture_output=True, text=True, env=env,
+            _helper_command(mode), capture_output=True, text=True,
+            encoding="utf-8", errors="replace", env=env,
             timeout=HELPER_TIMEOUT, stdin=subprocess.DEVNULL, check=False)
     except subprocess.TimeoutExpired as exc:
         raise HeadphoneError(
@@ -607,7 +609,8 @@ def _ask_helper(mode):
     if done.returncode < 0 or not done.stdout.strip():
         mark = _crash_mark()
         mark.parent.mkdir(parents=True, exist_ok=True)
-        mark.write_text(f"{time.time():.0f} {done.returncode}\n")
+        mark.write_text(f"{time.time():.0f} {done.returncode}\n",
+                        encoding="utf-8")
         raise HeadphoneError(
             "Checking for headphones failed on this Mac, so Flash stopped "
             "trying. Flash kept running; Check again tries once more."

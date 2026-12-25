@@ -11,7 +11,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import httpx
 
-from . import sparks, web
+from . import quiet, sparks, web
 
 START_TIMEOUT = 40
 
@@ -114,15 +114,12 @@ def _start(port: int | None, lan: bool) -> int:
     log = web._running_path().parent / "background.log"
     args = [sys.executable, *web._safe_path(), "-m", "flash",
             *web.restart_args(chosen, lan)]
-    flags = ({"creationflags": subprocess.DETACHED_PROCESS |
-              subprocess.CREATE_NEW_PROCESS_GROUP}
-             if os.name == "nt" else {"start_new_session": True})
     child = None
     try:
         with _private_log(log) as out:
             child = subprocess.Popen(  # nosec B603 -- current interpreter
                 args, stdin=subprocess.DEVNULL, stdout=out,
-                stderr=subprocess.STDOUT, **flags)
+                stderr=subprocess.STDOUT, **quiet.apart())
         deadline = time.monotonic() + START_TIMEOUT
         while time.monotonic() < deadline:
             if child.poll() is not None:

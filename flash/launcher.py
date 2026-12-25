@@ -577,7 +577,8 @@ def _swiftc() -> Optional[str]:
         return None
     try:
         done = subprocess.run(["xcrun", "--find", "swiftc"],  # nosec B603 B607
-                              capture_output=True, text=True, timeout=30,
+                              capture_output=True, text=True,
+                              encoding="utf-8", errors="replace", timeout=30,
                               check=False)
     except (OSError, subprocess.SubprocessError):
         return None
@@ -612,7 +613,8 @@ def _window_app(target: Path, base: list[str], swiftc: str) -> None:
         [swiftc, "-O", "-target", f"{arch}-apple-macos12.0",
          *[a for f in WINDOW_FRAMEWORKS for a in ("-framework", f)],
          str(WINDOW_SOURCE), "-o", str(contents / "MacOS" / NAME)],
-        capture_output=True, text=True, timeout=600, check=False)
+        capture_output=True, text=True,
+        encoding="utf-8", errors="replace", timeout=600, check=False)
     if done.returncode:
         raise ShortcutError(
             "Swift would not build Flash's window: "
@@ -672,7 +674,8 @@ def _mac(target: Path, argv: list[str]) -> None:
     source.write_text(_applescript(base), encoding="utf-8")
     done = subprocess.run(  # nosec B603 B607 -- a fixed tool
         ["osacompile", "-o", str(target), str(source)],
-        capture_output=True, text=True, timeout=60, check=False)
+        capture_output=True, text=True,
+        encoding="utf-8", errors="replace", timeout=60, check=False)
     if done.returncode or not target.exists():
         raise ShortcutError("macOS would not make the Flash app: "
                             + (done.stderr.strip() or "no reason given"))

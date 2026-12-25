@@ -32,7 +32,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
-from . import sparks
+from . import quiet, sparks
 
 NAME = "flash-sparks"
 LABEL = "io.github.natuworkguy.flash.sparks"
@@ -115,9 +115,9 @@ def command(service: Service = SPARKS) -> list[str]:
 
     python = Path(sys.executable)
     if _host() == "windows":
-        quiet = python.with_name("pythonw.exe")
-        if quiet.is_file():
-            python = quiet
+        windowless = python.with_name("pythonw.exe")
+        if windowless.is_file():
+            python = windowless
     script = _checkout_script()
     if script is not None:
         return [str(python), str(script), service.flag]
@@ -367,17 +367,10 @@ def _spawn(service: Service = SPARKS) -> None:
 
     log = _log(service)
     log.parent.mkdir(parents=True, exist_ok=True)
-    options: dict = {}
-    if os.name == "nt":
-        options["creationflags"] = getattr(
-            subprocess, "DETACHED_PROCESS", 0
-        ) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
-    else:
-        options["start_new_session"] = True
     with open(log, "ab") as out:
         subprocess.Popen(  # nosec B603 -- this Python, fixed arguments
             command(service), cwd=str(Path.home()), stdin=subprocess.DEVNULL,
-            stdout=out, stderr=out, **options,
+            stdout=out, stderr=out, **quiet.apart(),
         )
 
 

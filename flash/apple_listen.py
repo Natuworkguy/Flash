@@ -77,7 +77,7 @@ def app() -> Path:
         if (
             exe.is_file()
             and stamp.is_file()
-            and stamp.read_text() == _source_tag()
+            and stamp.read_text(encoding="utf-8") == _source_tag()
         ):
             return home
         shutil.rmtree(home, ignore_errors=True)
@@ -96,7 +96,7 @@ def app() -> Path:
         swiftc = shutil.which("swiftc") or "swiftc"
         built = subprocess.run(  # nosec B603 -- our own source
             [swiftc, "-O", str(SOURCE), "-o", str(exe)], capture_output=True,
-            text=True,
+            text=True, encoding="utf-8", errors="replace",
             timeout=BUILD_SECONDS, check=False)
         if built.returncode:
             shutil.rmtree(home, ignore_errors=True)
@@ -107,7 +107,7 @@ def app() -> Path:
         subprocess.run(["codesign", "--force", "--sign", "-",
                         str(home)],  # nosec B603 B607
                        capture_output=True, timeout=60, check=False)
-        stamp.write_text(_source_tag())
+        stamp.write_text(_source_tag(), encoding="utf-8")
         return home
 
 

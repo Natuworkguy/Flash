@@ -150,7 +150,7 @@ class Checker:
                         from . import xcode
 
                         return xcode.crash_summary(
-                            path.read_text(errors="replace"))
+                            path.read_text(errors="replace", encoding="utf-8"))
             # macOS writes it a moment after the app is gone.
             time.sleep(0.5)
         return ""

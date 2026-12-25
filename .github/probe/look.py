@@ -148,13 +148,15 @@ with sync_playwright() as p:
     page.unroute("**/api/command")
     page.goto(base + "/")
     page.wait_for_timeout(2500)
+    page.evaluate("document.getElementById('setup')?.remove()")
+    print("DOTS", page.evaluate("[...document.querySelectorAll('*')].filter(n => !n.children.length && /ChatGPT plan/.test(n.textContent)).map(n => n.textContent)"))
     page.click("#settings-btn")
     page.wait_for_timeout(2500)
     page.fill(".settings-search input", "test")
     page.wait_for_timeout(4000)
     page.screenshot(path="out/search.png")
     keys = page.evaluate("Object.keys(info)")
-    print("INFO KEYS", keys)
+    print("INFO KEYS", len(keys))
     for t in TABS:
         for k in keys:
             said = page.evaluate("""([t, k]) => { const was = info[k]; delete info[k];

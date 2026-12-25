@@ -42,6 +42,7 @@ def _git(folder: str, *args: str, check: bool = True) -> str:
     try:
         done = subprocess.run(  # nosec B603 B607 -- git with fixed arguments
             ["git", "-C", folder, *args], capture_output=True, text=True,
+            encoding="utf-8", errors="replace",
             timeout=TIMEOUT, check=False,
         )
     except FileNotFoundError:
@@ -197,7 +198,8 @@ def merge(folder: str, path: str) -> str:
         return f"{target} already has everything from {wt['branch']}."
     done = subprocess.run(  # nosec B603 B607 -- git with fixed arguments
         ["git", "-C", main, "merge", "--no-ff", "--no-edit", wt["branch"]],
-        capture_output=True, text=True, timeout=TIMEOUT, check=False)
+        capture_output=True, text=True,
+        encoding="utf-8", errors="replace", timeout=TIMEOUT, check=False)
     if done.returncode != 0:
         _git(main, "merge", "--abort", check=False)
         raise WorktreeError(f"{wt['branch']} does not merge cleanly into "

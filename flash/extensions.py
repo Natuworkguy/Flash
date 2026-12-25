@@ -2246,6 +2246,10 @@ def environment(extension: Extension, chat: str = "") -> dict[str, str]:
     env["PYTHONPATH"] = os.pathsep.join(
         part for part in (here, env.get("PYTHONPATH", "")) if part
     )
+    # Flash reads what a program says as UTF-8, and writes to it so. A
+    # Python program on Windows would use the system's own, where every
+    # "·", "é" or curly quote it prints came out as a mark.
+    env["PYTHONIOENCODING"] = "utf-8"
     return env
 
 

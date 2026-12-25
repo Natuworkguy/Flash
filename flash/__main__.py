@@ -15,7 +15,7 @@ def _repair(error: ModuleNotFoundError) -> None:
     this Python, and start Flash again the same way. Anything else, or a
     second time, is raised as it was."""
 
-    from . import installer
+    from . import installer, quiet
 
     if os.environ.get(REPAIRED) or not installer.repair(error):
         raise error
@@ -24,7 +24,7 @@ def _repair(error: ModuleNotFoundError) -> None:
     # flash.py would be taken for Flash.
     safe = ["-P"] if sys.version_info >= (3, 11) else []
     sys.exit(subprocess.call(  # nosec B603  (this Python, Flash, its args)
-        [sys.executable, *safe, "-m", "flash", *sys.argv[1:]], env=again))
+        [quiet.same_python(), *safe, "-m", "flash", *sys.argv[1:]], env=again))
 
 
 def _no_console() -> None:

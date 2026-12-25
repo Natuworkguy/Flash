@@ -387,7 +387,7 @@ def _index_path() -> Path:
 
 def _read_index() -> list[dict]:
     try:
-        data = json.loads(_index_path().read_text())
+        data = json.loads(_index_path().read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return []
     return [p for p in data.get("people", []) if isinstance(p, dict)] \
@@ -398,7 +398,7 @@ def _write_index(people: list[dict]) -> None:
     home = _home()
     home.mkdir(parents=True, exist_ok=True)
     tmp = _index_path().with_suffix(".tmp")
-    tmp.write_text(json.dumps({"people": people}, indent=1))
+    tmp.write_text(json.dumps({"people": people}, indent=1), encoding="utf-8")
     tmp.replace(_index_path())
     with _lock:
         _cache["at"] = None

@@ -260,7 +260,7 @@ class Installer:
             running = self._run(  # nosec B603
                 command, stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
-                text=True, errors="replace", bufsize=1,
+                text=True, encoding="utf-8", errors="replace", bufsize=1,
                 **({"env": {**os.environ, **env}} if env else {}),
             )
         except OSError as exc:
