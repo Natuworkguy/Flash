@@ -4109,6 +4109,7 @@ button.flow-node:hover { border-color: color-mix(in srgb, var(--c, var(--accent)
 .sc-wrap[hidden] { display: none; }
 .sc-wrap .tc-scrim { opacity: 1; }
 .sc { position: relative; width: min(380px, calc(100vw - 32px)); display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 40px 36px 32px; border: 1px solid var(--border-strong); border-radius: 22px; background: var(--surface); box-shadow: var(--composer-shadow); animation: pop 0.2s var(--ease); }
+.sc .tc-badge { --t: var(--c); width: 84px; height: 84px; border-radius: 50%; font-size: 34px; }
 .sc-face { padding: 6px; border-radius: 50%; box-shadow: 0 0 0 3px color-mix(in srgb, var(--c) 45%, transparent); }
 .sc-wrap[data-state="calling"] .sc-face { animation: orb-breathe 1.5s ease-in-out infinite; }
 .sc-name { font-size: 18px; margin-top: 6px; }
@@ -4438,9 +4439,10 @@ button.flow-node:hover { border-color: color-mix(in srgb, var(--c, var(--accent)
 .tc-wrap.voice .tc-box, .tc-wrap.voice .tc-chips, .tc-wrap.voice .tc-replying, .tc-wrap.voice .tc-mention { display: none; }
 .tc-compose #voice { box-shadow: none; }
 .sc #voice { box-shadow: none; border: 0; background: transparent; width: 100%; }
-/* In a call, voice mode runs unseen: only its camera (and the preview it opens) shows. */
+/* In a call, voice mode runs unseen: only its camera (and the preview it opens) shows. Its own board button would open
+   the main chat's board: a call has one of its own among its buttons. */
 .sc #voice { justify-content: center; padding: 0; animation: none; }
-.sc #voice .voice-orb, .sc #voice .voice-say, .sc #voice .voice-mute, .sc #voice .voice-end { display: none; }
+.sc #voice .voice-orb, .sc #voice .voice-say, .sc #voice .voice-mute, .sc #voice .voice-board, .sc #voice .voice-end { display: none; }
 .tc-msg.fresh { animation: tc-in 0.42s cubic-bezier(0.22, 1, 0.36, 1) both; }
 /* What came in since the chat was last read: a soft glow round each, fading a few seconds after it opens */
 .tc-log .unread .tc-bubble, .tc-log .unread.tc-event-row .tc-event, .tc-log .tc-event.unread { box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 55%, transparent), 0 0 18px 2px color-mix(in srgb, var(--accent) 32%, transparent); transition: box-shadow 1.6s ease; }
@@ -15200,15 +15202,13 @@ function tcBoardKey(teamId) {
   return tcDmSpark(teamId) ? teamId : "team-" + teamId;
 }
 
-// The chat's board button: a team's board any time; a spark's only while
-// you are on a call with it, as that board is only there then.
+// The chat's board button: for a team's board. On a call the call's own
+// buttons have it, so this one steps aside; and a spark's board is only
+// there on a call with it, so its chat never shows one here.
 function tcBoardButton() {
   const pad = $("#team-chat .tc-board");
   if (!pad || !teamChat.id) return;
-  const dm = !!tcDmSpark(teamChat.id);
-  pad.hidden = dm && !(sparkCall.on && sparkCall.team === teamChat.id);
-  const label = dm ? "Whiteboard for this call" : "Team whiteboard";
-  if (pad.dataset.tip !== label) pad.dataset.tip = pad.ariaLabel = label;
+  pad.hidden = !!tcDmSpark(teamChat.id) || (sparkCall.on && sparkCall.team === teamChat.id);
   pad.setAttribute("aria-pressed", String(boardUp() && board.chat === tcBoardKey(teamChat.id)));
 }
 
