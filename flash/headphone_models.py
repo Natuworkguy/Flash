@@ -14,7 +14,9 @@ APPLE = 0x004C
 
 # What works on a model, by the name Settings gives it, and a word on it.
 WORKS = {
-    "noise": ("Noise control", "Off, Noise Cancellation and Transparency."),
+    "noise": ("Noise control", "Off, Noise Cancellation and Transparency. On "
+                               "an iPhone it needs one shortcut, added "
+                               "once."),
     "adaptive": ("Adaptive", "The noise control mode that follows what is "
                              "around you."),
     "press": ("Press to mute", "In voice mode, a press turns your "
@@ -110,10 +112,12 @@ def listing() -> dict:
         "words": [{"name": name, "about": about}
                   for name, about in WORKS.values()],
         "limits": (
-            "Apple gives apps no way to change these on AirPods, so they "
-            "stay in the headphones' own settings: Conversation Awareness, "
-            "Personalized Volume, Loud Sound Reduction, what a press or a "
-            "swipe does, ear detection, their equalizer, their name and "
-            "Find My. An iPhone also tells apps neither their battery nor "
-            "the noise control mode they are on."),
+            "Apple has no official way for apps to change these on AirPods, "
+            "so they stay in the headphones' own settings: Conversation "
+            "Awareness, Personalized Volume, Loud Sound Reduction, what a "
+            "press or a swipe does, ear detection, their equalizer, their "
+            "name and Find My. An iPhone also tells apps neither their "
+            "battery nor the noise control mode they are on. On a Mac, "
+            "noise control is macOS's own switch, which Apple doesn't "
+            "promise to keep open to apps."),
     }

@@ -3,9 +3,8 @@ knows of (left, right and case where they tell).
 
 headphones.py speaks to headphones by a protocol of their own; these are
 known only through what macOS says of them in System Information, whoever
-made them. macOS lets no app switch their noise control but its own Shortcuts
-app, so Flash goes through a shortcut there (noise_shortcut.py). Which mode
-they are on is told to no app at all.
+made them. Their noise control is the Sound menu's own switch (mac_noise.py),
+there for as long as macOS lets Flash reach it.
 """
 
 from __future__ import annotations
@@ -18,7 +17,7 @@ import time
 from typing import Any, Optional
 
 from . import headphone_models as models
-from . import noise_shortcut
+from . import mac_noise
 from .headphones import HeadphoneError
 
 BY_HAND = ("These headphones have no noise control Flash can switch.")
@@ -123,23 +122,38 @@ def status(mode: Optional[int] = None, again: bool = False) -> dict:
     if not found:
         return {"connected": False, "available": True}
     one = found[0]
-    able = models.noise_modes(one["vendor"], one["product"])
+    if mode is not None:
+        if mode not in [m["id"] for m in modes(one)[0]]:
+            raise HeadphoneError(why_not(one))
+        mac_noise.switch(one["address"], one["name"], mode)
+    able, current = modes(one)
     said: dict[str, Any] = {
         "connected": True, "available": True, "system": True,
-        "name": one["name"] or "Headphones", "current": None,
-        "battery": one["battery"], "address": one["address"], "modes": []}
-    if mode is not None:
-        if not able:
-            raise HeadphoneError(BY_HAND)
-        try:
-            noise_shortcut.switch(mode, one["address"])
-        except noise_shortcut.NoiseError as exc:
-            raise HeadphoneError(str(exc)) from None
-    if able:
-        ready = noise_shortcut.ready()
-        said.update(modes=able if ready else [], setup=not ready,
-                    last=noise_shortcut.last(one["address"]))
+        "name": one["name"] or "Headphones", "current": current,
+        "battery": one["battery"], "address": one["address"], "modes": able}
+    if not able and models.noise_modes(one["vendor"], one["product"]):
+        said["why"] = mac_noise.CLOSED
     return said
+
+
+def modes(one: dict) -> tuple[list[dict], Optional[int]]:
+    """The noise control modes of a connected pair Flash can switch now, and
+    the one it is on: ([], None) without any."""
+
+    listed = models.noise_modes(one["vendor"], one["product"])
+    if one["vendor"] != models.APPLE:
+        return [], None
+    now = mac_noise.read(one["address"], one["name"])
+    if now is None or not (listed or now["modes"]):
+        return [], None
+    # What macOS says they have, over what the list has of the model.
+    return ([{"id": k, "name": v} for k, v in models.NOISE.items()
+             if k in now["modes"]] or listed), now["mode"]
+
+
+def why_not(one: dict) -> str:
+    return (mac_noise.CLOSED
+            if models.noise_modes(one["vendor"], one["product"]) else BY_HAND)
 
 
 def details(found: dict) -> dict:

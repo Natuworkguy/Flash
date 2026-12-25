@@ -9,7 +9,7 @@ from flash import (
     headphones,
     headphones_tool,
     mac_audio,
-    noise_shortcut,
+    mac_noise,
     page_prefs,
 )
 from flash import headphone_models as models
@@ -41,7 +41,10 @@ class Mac:
         put(system, "_look", lambda again=False: {"on": self.on,
                                                   "off": self.off})
         put(headphones, "status", lambda mode=None, again=False: own)
-        put(noise_shortcut, "ready", lambda: True)
+        self.noise = {"mode": 3, "modes": [2, 3, 4, 1]}
+        put(mac_noise, "read", lambda *_: self.noise)
+        put(mac_noise, "switch", lambda address, name, mode:
+            self.noise.update(mode=mode) or "Noise control is on.")
         put(mac_audio, "devices", lambda: self.devices)
         put(mac_audio, "chosen", lambda kind: self.chosen[kind])
         put(mac_audio, "choose",
@@ -75,6 +78,7 @@ def test_everything_macos_allows_is_there(mac):
     found = _controls()
     assert list(found) == ["noise", "volume", "output", "microphone",
                            "place", "news", "mute", "disconnect"]
+    assert found["noise"]["value"] == 3
     assert found["volume"]["value"] == 40
     assert found["output"]["value"] is False
     assert found["microphone"]["value"] == 6
@@ -98,16 +102,14 @@ def test_flash_changes_them_when_asked(mac):
         ask("set", control="volume", value="200")
 
 
-def test_noise_control_is_set_up_with_one_press(mac, monkeypatch):
-    monkeypatch.setattr(noise_shortcut, "ready", lambda: False)
-    made = []
-    monkeypatch.setattr(
-        noise_shortcut, "make", lambda name, address: made.append(
-            (name, address)) or {"opened": True, "why": "", "steps": []})
-    assert _controls()["noise_setup"]["kind"] == "action"
-    said = headphones_tool.run("set", control="noise_setup")
-    assert "Add Shortcut" in said and made == [
-        ("Sam's Buds", BUDS["address"])]
+def test_noise_control_is_switched_by_asking(mac):
+    assert "Transparency" in headphones_tool.run("list")
+    headphones_tool.run("set", control="noise control", value="adaptive")
+    assert mac.noise["mode"] == 4
+    mac.noise = None
+    assert "noise" not in _controls()
+    said = headphones_tool.run("list")
+    assert "isn't letting Flash reach their noise control" in said
 
 
 def test_paired_ones_connect_and_disconnect(mac, monkeypatch):

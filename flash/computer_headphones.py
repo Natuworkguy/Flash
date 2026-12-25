@@ -15,7 +15,7 @@ from typing import Any, Optional
 
 from . import device_headphones as on_devices
 from . import headphone_models as models
-from . import mac_audio, noise_shortcut, page_prefs
+from . import mac_audio, mac_noise, page_prefs
 from . import system_headphones as system
 from .headphones import HeadphoneError
 
@@ -74,15 +74,11 @@ def _own(status: dict, details: dict) -> list[dict]:
 
 
 def _noise(one: dict) -> list[dict]:
-    """Noise control macOS keeps to itself: through its Shortcuts app."""
+    """Noise control macOS has a switch for in its Sound menu."""
 
-    able = models.noise_modes(one["vendor"], one["product"])
-    if not able:
-        return []
-    if not noise_shortcut.ready():
-        return [_action("noise_setup", "Set up noise control")]
-    return [_choice("noise", "Noise control", None,
-                    {m["id"]: m["name"] for m in able})]
+    able, now = system.modes(one)
+    return [_choice("noise", "Noise control", now,
+                    {m["id"]: m["name"] for m in able})] if able else []
 
 
 def _sound(address: str, look: dict) -> list[dict]:
@@ -160,11 +156,9 @@ def _pair(one: dict, look: dict, own: dict, details: dict) -> dict:
         said["model"] = known["name"]
     noise = [] if own else _noise(one)
     notes = [said.get("notes", "")]
-    if noise and noise[0]["id"] == "noise":
-        last = noise_shortcut.last(one["address"])
-        notes.append("macOS tells no app which noise control mode they are "
-                     "on" + (f"; Flash set {models.NOISE[last]} last."
-                             if last else "."))
+    if not own and not noise and models.noise_modes(one["vendor"],
+                                                    one["product"]):
+        notes.append(mac_noise.CLOSED)
     said["notes"] = " ".join(n for n in notes if n)
     said["controls"] = (
         _own(own, details) + noise + _sound(one["address"], look)
@@ -288,9 +282,7 @@ def change(h: dict, control: str, value: Any) -> str:
             return (f"The headphones on this computer are on "
                     f"{names.get(found.get('current'), 'the new mode')} now.")
         if control == "noise":
-            return noise_shortcut.switch(int(value), h["id"])
-        if control == "noise_setup":
-            return set_up_noise(h)
+            return mac_noise.switch(h["id"], h["name"], int(value))
         if control in EQ:
             return _set_eq(control, value)
         if control in ("volume", "output", "microphone"):
@@ -302,19 +294,9 @@ def change(h: dict, control: str, value: Any) -> str:
         if control == "disconnect":
             return link(h["id"], h["name"], False)
         headphones.control(control, value)
-    except (mac_audio.AudioError, noise_shortcut.NoiseError) as exc:
+    except mac_audio.AudioError as exc:
         raise HeadphoneError(str(exc)) from None
     return "Done on the headphones connected to this computer."
-
-
-def set_up_noise(h: dict) -> str:
-    done = noise_shortcut.make(h["name"], h["id"])
-    if done["opened"]:
-        return ("Shortcuts is asking to add “" + noise_shortcut.NAME
-                + "”. Press Add Shortcut there, and noise control works "
-                "from then on.")
-    raise HeadphoneError(done["why"] + " " + " ".join(
-        f"{i}. {s}" for i, s in enumerate(done["steps"], 1)))
 
 
 def link(address: str, name: str, on: bool, wait: float = 6) -> str:

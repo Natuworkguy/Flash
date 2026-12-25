@@ -38,12 +38,12 @@ SCHEMA: dict[str, Any] = {
             "min ago'. Always list first: only what is listed can change, "
             "so never promise a control that isn't there. What the user "
             "asks for here can be changed back, so no yes is needed first. "
-            "Setting noise_setup opens the Shortcuts app with one button "
-            "for the user to press, once; do it when they ask for noise "
-            "control and it isn't set up. Apple gives apps no way to "
-            "change Conversation Awareness, Personalized Volume, Loud "
-            "Sound Reduction, what a press does, ear detection or the name "
-            "of AirPods: say so, and that they are in the system's own "
+            "Noise control on this computer is macOS's own switch, which an "
+            "update of macOS may close to Flash: when it isn't listed, pass "
+            "on what the notes say. Apple has no official way for apps to "
+            "change Conversation Awareness, Personalized Volume, Loud Sound "
+            "Reduction, what a press does, ear detection or the name of "
+            "AirPods: say so, and that they are in the system's own "
             "settings."
         ),
         "parameters": {

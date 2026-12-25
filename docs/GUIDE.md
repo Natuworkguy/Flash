@@ -1390,13 +1390,15 @@ each. You can also ask, in a chat or in voice mode: "switch to my AirPods",
 "turn on transparency", "use the Mac's microphone", "how much battery do my
 earbuds have".
 
-macOS has one official way for an app to switch AirPods noise control: a
-shortcut. **Set up noise control** makes it and opens it in Shortcuts, where
-you press Add Shortcut, once. Some Macs refuse that action; Flash says so
-when it happens, and the switch under Sound in the menu bar still works. No
-app is told which mode is on now, so Flash shows the last one it set. Apple
-gives apps no way to change Conversation Awareness, Personalized Volume, Loud
-Sound Reduction, what a press or swipe does, ear detection or the name.
+Noise control on AirPods and other headphones macOS controls itself is the
+same switch as under Sound in the menu bar, and Flash shows the mode they are
+on. It counts a change only once the headphones are on the new mode. Off may
+need Off Listening Mode turned on for them in System Settings. Apple doesn't
+offer this switch to apps, so an update of macOS may close it; Flash then says
+so and the menu bar still works. On an iPhone it goes through one shortcut,
+which Flash makes in the phone app's Settings, Headphones. Apple has no
+official way for apps to change Conversation Awareness, Personalized Volume,
+Loud Sound Reduction, what a press or swipe does, ear detection or the name.
 
 Ask Flash to **interpret** ("interpret between me and someone who speaks
 French") and it carries a conversation between two people: each says their

@@ -20417,7 +20417,7 @@ function drawHeadphonePill() {
   if (!on) return;
   pill.querySelector(".hp-icon").innerHTML = icon("headphones");
   const now = (found.modes || []).find((m) => m.id === found.current);
-  // Which mode they are on, or, where macOS keeps that to itself, their battery.
+  // Which mode they are on, or, where that can't be told, their battery.
   pill.querySelector(".hp-mode").textContent = now ? now.name : battery.length ? `${Math.min(...battery)}%` : "";
   pill.setAttribute("aria-label", `${found.name || "Headphones"}${now ? `, ${now.name}` : ""}${battery.length ? `, ${Math.min(...battery)}% battery` : ""}: change their mode`);
 }
@@ -20432,11 +20432,9 @@ $("#hp-pill").onclick = () => {
   openMenu($("#hp-pill"), [
     { header: true, html: `<span class="menu-note"><b>${esc(found.name || "Headphones")}</b>${headphoneBattery(found)}</span>` },
     ...(found.modes || []).map((m) => ({ html: `<span class="label">${esc(m.name)}</span>`, mode: m.id, current: m.id === found.current })),
-    ...(found.setup ? [{ html: '<span class="label">Set up noise control</span>', setup: true }] : []),
     { html: `${icon("settings")}<span class="label">Headphone settings</span>`, settings: true, rule: true },
   ], async (row) => {
     if (row.settings) { showSettings("connectors"); return; }
-    if (row.setup) { setUpNoise(found.address); return; }
     if (row.mode === found.current) return;
     try {
       const after = await command("headphones-mode", "", null, { mode: row.mode });
@@ -22507,17 +22505,12 @@ async function drawHeadphones(box, again = false) {
   if (found.connected) card.querySelector("b").textContent = found.name;
   const about = (f) => {
     if (!f?.system) return "Listening mode";
-    if (f.setup) return "Noise control needs one shortcut, added once.";
-    if (!(f.modes || []).length) return f.battery && Object.keys(f.battery).length ? headphoneBattery(f).slice(4) : "Ready";
-    const last = f.modes.find((m) => m.id === f.last);
-    return last ? `Noise control. Flash set ${last.name} last; macOS doesn’t say if you changed it since.` : "Noise control. macOS doesn’t say which mode they are on.";
+    if (f.why) return f.why;
+    if ((f.modes || []).length) return "Noise control";
+    return f.battery && Object.keys(f.battery).length ? headphoneBattery(f).slice(4) : "Ready";
   };
   message.textContent = found.connected ? about(found) :
     found.error || "Connect your headphones to the Mac running Flash. Watching for reconnection…";
-  const setup = el("button", "btn small primary", "Set up noise control");
-  setup.type = "button";
-  setup.hidden = !found.setup;
-  setup.onclick = () => setUpNoise(found.address);
   const select = document.createElement("select");
   select.className = "headphone-mode";
   select.setAttribute("aria-label", "Headphone listening mode");
@@ -22546,8 +22539,7 @@ async function drawHeadphones(box, again = false) {
     }
     select.value = String(mode);
   }
-  const modeOf = (f) => f.system ? f.last : f.current;
-  if (found.connected && found.modes?.length) showMode(modeOf(found));
+  if (found.connected && found.modes?.length) showMode(found.current);
   let loadDetails = null;
   select.onchange = async () => {
     select.disabled = true;
@@ -22556,24 +22548,24 @@ async function drawHeadphones(box, again = false) {
       const requested = Number(select.value);
       const result = await command("headphones-mode", "", null, { mode: requested });
       found = result;
-      showMode(modeOf(result));
+      showMode(result.current);
       if (result.system) message.textContent = about(result);
       if (loadDetails) await loadDetails(true);
-      if (modeOf(result) !== requested) toast("The headphones haven't switched modes yet.");
+      if (result.current !== requested) toast("The headphones haven't switched modes yet.");
     } catch (error) {
       showFailure(error);
       // An acknowledged write followed by a failed read is not proof that
       // the old mode still holds. Let the live reader refresh the actual mode.
       try {
         const actual = await command("headphones");
-        if (actual.connected) { found = actual; showModes(actual.modes); showMode(modeOf(actual)); }
+        if (actual.connected) { found = actual; showModes(actual.modes); showMode(actual.current); }
       } catch (_) { /* live reader will report the failed connection */ }
     } finally {
       if (loadDetails) loadDetails.lock(false);
       else select.disabled = false;
     }
   };
-  actions.append(select, setup, refresh);
+  actions.append(select, refresh);
   const detailPanel = el("div", "headphone-details");
   const everywhere = el("div", "headphone-places");
   box.append(detailPanel, everywhere);
@@ -22584,24 +22576,14 @@ async function drawHeadphones(box, again = false) {
   }, (liveState, snapshot) => {
     state.textContent = liveState === "live" ? "Live" : "Disconnected";
     const basic = snapshot?.basic;
-    if (basic?.system && JSON.stringify(basic.modes) !== select.dataset.modes) { found = basic; showModes(basic.modes); showMode(modeOf(basic)); }
+    if (basic?.system && JSON.stringify(basic.modes) !== select.dataset.modes) { found = basic; showModes(basic.modes); showMode(basic.current); }
     select.hidden = liveState !== "live" || !(basic?.modes || found.modes || []).length;
-    setup.hidden = liveState !== "live" || !(basic || found).setup;
     if (snapshot?.basic?.name) card.querySelector("b").textContent = snapshot.basic.name;
     message.textContent = liveState === "live" ? about(snapshot?.basic || found) :
       snapshot?.error || "Waiting for the headphones to reconnect…";
   }, found.connected);
   if (found.connected) loadDetails(again);
   else loadDetails.startLive();
-}
-
-// The one shortcut noise control goes through on headphones macOS keeps to
-// itself (noise_shortcut.py): made here, and added with a press in Shortcuts.
-async function setUpNoise(address) {
-  try {
-    const done = await command("headphones-set", "", null, { device: "computer", headphones: address || "", control: "noise_setup", value: true });
-    toast(done.said);
-  } catch (error) { showFailure(error); }
 }
 
 // Which headphones and earbuds Flash works with, and what works on each. A
@@ -22628,7 +22610,7 @@ async function showSupportedHeadphones() {
 // Everything else there is to change on headphones, on this computer and on
 // paired devices, drawn from what each says it has. A control the card and
 // its details above already have is left to them.
-const HP_ABOVE = ["mode", "noise", "noise_setup", "bass", "midrange", "treble", "self_voice", "immersive", "wind_block", "multipoint"];
+const HP_ABOVE = ["mode", "noise", "bass", "midrange", "treble", "self_voice", "immersive", "wind_block", "multipoint"];
 const HP_ABOUT = {
   volume: "How loud they are.", output: "Off plays through the computer’s own speakers.",
   microphone: "Many headphones play flat while their own microphone is on. Another one keeps their full sound.",
