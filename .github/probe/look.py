@@ -50,11 +50,19 @@ subprocess.run([str(quiet), "-c",
                 "import subprocess;subprocess.run(['ping','-n','2','127.0.0.1'])"])
 print("watcher saw a plain one:", len(seen), flush=True)
 seen.clear()
-subprocess.Popen([str(quiet), "-m", "flash", "--web", "--port", "7533"],
-                 env={**os.environ, "BROWSER": "true"})
+probe = OUT.resolve() / "popen.log"
+sys.path.insert(0, os.getcwd())
+from flash import launcher  # noqa: E402
+
+launcher._write_entry()
+cmd = launcher.command()
+print("CMD", cmd, flush=True)
+subprocess.Popen(cmd, cwd=str(Path.home()),
+                 env={**os.environ, "PROBE_LOG": str(probe),
+                      "PYTHONPATH": str(Path(__file__).resolve().parent)})
 run = Path.home() / ".flash"
 found = None
-for _ in range(240):
+for _ in range(120):
     time.sleep(0.5)
     for p in run.rglob("running.json"):
         try:
@@ -67,6 +75,7 @@ log = run / "background.log"
 if log.exists():
     print("LOG", log.read_text("utf-8", "replace")[-3000:])
 print("windows while starting:", len(seen), flush=True)
+print("FILES", [str(p) for p in run.rglob("*")][:60])
 url = found["url"]
 from playwright.sync_api import sync_playwright  # noqa: E402
 
@@ -122,4 +131,6 @@ with sync_playwright() as p:
     page.screenshot(path="out/again.png")
     b.close()
 stop.set()
+print("POPENS", probe.read_text("utf-8") if probe.exists() else None)
+print("LOG", log.read_text("utf-8", "replace")[-6000:] if log.exists() else "")
 print("ALL WINDOWS", json.dumps(list(seen.values()), indent=1))
