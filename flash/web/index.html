@@ -1536,6 +1536,16 @@ body.course-open { overflow: hidden; }
 .tool .command .timeout { flex: none; font: 11.5px var(--sans); color: var(--text-3); }
 /* The rule between what ran and what it printed. */
 .tool .command + .body { border-top: 1px dashed var(--border-strong); }
+/* Live local heading: the arrow is a visualization, never a gesture button. */
+.head-preview { margin: 12px 0; }
+.head-preview .what { gap: 8px; }
+.head-preview-dial { width: 104px; height: 104px; flex: none; color: var(--text-3); }
+.head-preview-dial .direction { transform-origin: 52px 52px; color: var(--accent); }
+.head-preview[data-live="false"] .direction { visibility: hidden; }
+.head-preview-values { display: flex; flex-wrap: wrap; gap: 6px 14px; font: 12px var(--mono); color: var(--text-2); }
+.head-preview-values output { color: var(--text); font-variant-numeric: tabular-nums; }
+.head-preview-controls { display: flex; flex-wrap: wrap; gap: 7px; align-items: center; }
+.head-preview-controls [hidden] { display: none; }
 .headphone-details .side { flex-wrap: wrap; gap: 7px; }
 .headphone-eq { display: grid; gap: 8px; min-width: min(240px, 44vw); }
 .headphone-band { display: grid; grid-template-columns: 4.5em minmax(60px, 1fr) 2em; align-items: center; gap: 6px; }
@@ -22640,6 +22650,7 @@ async function drawHeadphones(box, again = false) {
     <p class="settings-sub" style="margin-top:8px">Flash can control <button type="button" class="headphone-supported" style="border:0;padding:0;background:none;color:inherit;font:inherit;cursor:pointer;text-decoration:underline dotted;text-underline-offset:3px">supported headphones and earbuds</button> connected to the computer running Flash, or to a phone with Flash’s app. You can ask it in any chat or by voice, too.</p>`;
   box.querySelector(".headphone-supported").onclick = showSupportedHeadphones;
   const card = box.querySelector(".email-card");
+  drawHeadPreview(box);
   const state = card.querySelector(".state"), message = card.querySelector(".said");
   const actions = card.querySelector(".email-actions");
   const refresh = el("button", "btn small", "Check again");
@@ -22741,6 +22752,77 @@ async function drawHeadphones(box, again = false) {
   }, found.connected);
   if (found.connected) loadDetails(again);
   else loadDetails.startLive();
+}
+
+// Motion belongs to this native window. Nothing here invokes a model, a
+// gesture action, a permission approval, microphone or audio control.
+let nextHeadPreview = 0;
+function drawHeadPreview(box) {
+  if (typeof headApp !== "function" || !headApp()) return;
+  heads.preview?.stop();
+  const id = String(++nextHeadPreview);
+  const panel = el("div", "email-card head-preview", `<svg class="head-preview-dial" viewBox="0 0 104 104" aria-hidden="true">
+    <circle cx="52" cy="52" r="42" fill="none" stroke="currentColor" stroke-opacity=".4" stroke-dasharray="2 4"/>
+    <path d="M52 12v8m0 64v8M12 52h8m64 0h8" stroke="currentColor" stroke-width="1.5"/>
+    <text x="52" y="9" font-size="9" text-anchor="middle" fill="currentColor">FRONT</text>
+    <g class="direction"><circle cx="52" cy="52" r="18" fill="currentColor" opacity=".12"/>
+    <path d="M52 23 63 53 52 47 41 53Z" fill="currentColor"/><circle cx="52" cy="52" r="3" fill="currentColor"/></g>
+    </svg><span class="what"><span class="name-row"><b>Head tracking</b><span class="state head-preview-state"></span></span>
+    <span class="said head-preview-message">Waiting for compatible AirPods…</span>
+    <span class="head-preview-values"><span>Facing <output data-pose="left">—</output></span><span>Pitch <output data-pose="pitch">—</output></span><span>Roll <output data-pose="roll">—</output></span></span>
+    <span class="head-preview-controls"><button type="button" class="btn small head-preview-allow" hidden>Allow motion</button><button type="button" class="btn small head-preview-center" disabled>Recenter</button></span>
+    <span class="said">Display only. Relative to where you first faced; motion stays in this window.</span></span>`);
+  box.append(panel);
+  const state = panel.querySelector(".head-preview-state"), message = panel.querySelector(".head-preview-message");
+  const allow = panel.querySelector(".head-preview-allow"), center = panel.querySelector(".head-preview-center");
+  let active = false, lastPose = 0, status = "waiting", timer = null;
+  const clear = (label, detail, code) => {
+    panel.dataset.live = "false"; status = code; lastPose = 0;
+    state.textContent = label; message.textContent = detail;
+    allow.hidden = code !== "permission"; center.disabled = true;
+    for (const outs of panel.querySelectorAll("[data-pose]")) outs.textContent = "—";
+  };
+  const waiting = () => clear("Waiting", "Wear compatible motion-sensing headphones and connect them to your Mac.", "waiting");
+  const receive = (said) => {
+    if (!active || !panel.isConnected || document.hidden || said.id !== id) return;
+    if (said.what === "preview-state") {
+      if (said.status === "permission") clear("Permission needed", "Allow Motion in macOS to view head direction.", "permission");
+      else if (said.status === "denied") clear("Permission denied", "Allow Flash in macOS Motion & Fitness privacy settings.", "denied");
+      else if (said.status === "unsupported") clear("Unavailable", "Head tracking needs macOS 14 or later and compatible headphones.", "unsupported");
+      else waiting();
+      return;
+    }
+    if (said.what !== "preview-pose" || ![said.left, said.pitch, said.roll].every(Number.isFinite)) return;
+    if (Math.abs(said.left) > 180 || Math.abs(said.pitch) > 180 || Math.abs(said.roll) > 180) return;
+    panel.dataset.live = "true"; status = "live"; lastPose = Date.now();
+    const degrees = (v) => `${Math.round(v)}°`;
+    const facing = Math.abs(said.left) < 3 ? "Forward" : `${degrees(Math.abs(said.left))} ${said.left > 0 ? "left" : "right"}`;
+    panel.querySelector("[data-pose=left]").textContent = facing;
+    panel.querySelector("[data-pose=pitch]").textContent = degrees(said.pitch);
+    panel.querySelector("[data-pose=roll]").textContent = degrees(said.roll);
+    panel.querySelector(".direction").style.transform = `rotate(${-said.left}deg)`;
+    state.textContent = "Live"; message.textContent = "Move your head to see the direction change.";
+    allow.hidden = true; center.disabled = false;
+  };
+  const end = () => {
+    if (active) { active = false; headTell("preview", { id, on: false }); }
+  };
+  const stop = () => {
+    end(); clearInterval(timer);
+    if (heads.preview?.id === id) heads.preview = null;
+  };
+  const tick = () => {
+    if (!panel.isConnected) { stop(); return; }
+    if (document.hidden || !panel.getClientRects().length) { end(); waiting(); return; }
+    if (lastPose && Date.now() - lastPose > 2500) waiting();
+    active = true;
+    headTell("preview", { id, on: true });
+  };
+  allow.onclick = () => { if (active && status === "permission") headTell("preview", { id, on: true, ask: true }); };
+  center.onclick = () => { if (active && status === "live") { waiting(); headTell("preview", { id, on: true, reset: true }); } };
+  heads.preview = { id, receive, stop };
+  waiting(); tick();
+  timer = setInterval(tick, 1000);
 }
 
 // Which headphones and earbuds Flash works with, and what works on each. A
@@ -27957,10 +28039,11 @@ function askSettled(id) {
 // microphone is in use, and, while something is said, which way the head faces (window.swift, HeadLink). A browser is
 // told of the press alone.
 const HEAD_NEWS = 60000;            // work this long is told about when it is done
-const heads = { worn: false, wide: false, facing: 0, out: null, looking: [] };
+const heads = { worn: false, wide: false, facing: 0, out: null, looking: [], preview: null };
 const headApp = () => (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.flashHead) || null;
 function headTell(what, more = {}) { const app = headApp(); if (app) app.postMessage({ do: what, ...more }); }
 window.flashHead = (said) => {
+  if (said.what === "preview-state" || said.what === "preview-pose") { heads.preview?.receive(said); return; }
   if (said.what === "state") { heads.worn = !!said.worn; heads.wide = !!said.wide; for (const done of heads.looking.splice(0)) done(heads.worn); }
   else if (said.what === "facing") { heads.facing = said.left; heads.wide = !!said.wide; headRoom(); }
   else if (said.what === "worn") headWorn(said.on);

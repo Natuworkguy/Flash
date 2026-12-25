@@ -136,3 +136,14 @@ headKeep(); reading.ctx = {}; headKeep(); reading.ctx = null; headKeep();
 voice.on = true; voice.ctx = {}; headKeep(); prefs["head-room"] = "off"; headKeep();
 show(told.map((m) => m.facing));
 """) == [False, True, False, True, False]
+
+
+def test_head_preview_events_do_not_change_audio_or_voice():
+    assert run("""
+const seen = [], actions = [], ctx = {state: "running", suspend: () => { actions.push("suspend"); }};
+heads.preview = {receive: (value) => seen.push(value.what)};
+voice.on = true; voice.ctx = ctx; voice.muted = false;
+window.flashHead({what: "preview-pose", id: "1", left: 25, pitch: 10, roll: -5});
+window.flashHead({what: "preview-state", id: "1", status: "waiting"});
+show([seen, heads.facing, heads.worn, voice.muted, actions, told]);
+""") == [["preview-pose", "preview-state"], 0, False, False, [], []]

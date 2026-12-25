@@ -181,6 +181,9 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
     func windowWillExitFullScreen(_ note: Notification) { full = false; toolbarShown(true); tellPage() }
     func windowDidExitFullScreen(_ note: Notification) { toolbarShown(true); tellPage() }
     func windowDidFailToExitFullScreen(_ window: NSWindow) { full = true; toolbarShown(false); tellPage() }
+    func windowWillClose(_ note: Notification) { head.stopPreview() }
+    func windowDidMiniaturize(_ note: Notification) { head.stopPreview() }
+    func applicationDidHide(_ note: Notification) { head.stopPreview() }
     // The menu bar and the window's buttons come and go together at the top of the screen; the page has the rest.
     func window(_ window: NSWindow, willUseFullScreenPresentationOptions proposed: NSApplication.PresentationOptions)
         -> NSApplication.PresentationOptions {
@@ -253,6 +256,13 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
             pageLook(look); return
         }
         if message.name == "flashHead", message.frameInfo.isMainFrame, shown, let asked = message.body as? [String: Any] {
+            // Orientation preview is local to this app, not a remote Flash server.
+            if asked["do"] as? String == "preview" {
+                guard isFlash(message.frameInfo.securityOrigin) else { return }
+                guard window.isVisible, !window.isMiniaturized, !NSApp.isHidden else {
+                    head.stopPreview(); return
+                }
+            }
             head.take(asked); return
         }
         guard message.name == "flashWindow", message.frameInfo.isMainFrame, !full, let what = message.body as? String else { return }
@@ -588,6 +598,9 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
 
     // the page gone blank (its process ended): load it again
     func webViewWebContentProcessDidTerminate(_ view: WKWebView) { if let base = base { open(base) } }
+    func webView(_ view: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        head.stopPreview()
+    }
     func webView(_ view: WKWebView, didFinish navigation: WKNavigation!) {
         head.stop()             // whatever the last page was waiting for went with it
         tellPage()
@@ -1064,6 +1077,17 @@ final class HeadLink: NSObject {
     private var wide = false
     private var measuredAt = Date.distantPast
     private var presses: NSObjectProtocol?
+    private var roomWatching = false
+    private var roomFollowing = false
+    // Read-only Connectors preview. It shares the sensor, not the room's
+    // facing events, and has a short lease in case its page disappears.
+    private var previewID: String?
+    private var previewing = false
+    private var previewLease: DispatchWorkItem?
+    private var previewReference: NSObject?
+    private var previewYaw = 0.0
+    private var previewBefore = 0.0
+    private var previewAt = Date.distantPast
 
     init(say: @escaping ([String: Any]) -> Void) { self.say = say }
 
@@ -1073,15 +1097,17 @@ final class HeadLink: NSObject {
         case "keep": follow(asked["facing"] as? Bool ?? false)
         case "talk": talk(asked["on"] as? Bool ?? false)
         case "muted": mute(asked["on"] as? Bool ?? false)
+        case "preview": preview(asked)
         default: break
         }
     }
 
-    func stop() { follow(false) }
+    func stop() { stopPreview(); follow(false) }
 
     private func look(ask: Bool) {
         let known = source != nil
         guard start(ask: ask) else { state(); return }
+        roomWatching = true
         // Newly asked, macOS takes a moment to say whether any are in.
         DispatchQueue.main.asyncAfter(deadline: .now() + (known || worn ? 0 : 1)) { [weak self] in self?.state() }
     }
@@ -1108,23 +1134,113 @@ final class HeadLink: NSObject {
     fileprivate func wear(_ on: Bool) {
         guard worn != on else { return }
         worn = on
-        say(["what": "worn", "on": on])
+        if roomWatching { say(["what": "worn", "on": on]) }
+        if !on && previewing {
+            resetPreview()
+            previewStatus("waiting")
+        }
     }
 
     // The way the head faces, in degrees to the left of ahead. Ahead is where it mostly faces: somebody who turns their
     // chair has it follow them in half a minute.
     private func follow(_ on: Bool) {
+        if on && !roomFollowing {
+            facing = 0
+            before = 0
+        }
+        roomFollowing = on
+        if on && start(ask: false) { roomWatching = true }
+        updateMotion()
+    }
+
+    private func preview(_ asked: [String: Any]) {
+        guard let id = asked["id"] as? String, !id.isEmpty, id.count <= 64,
+              let on = asked["on"] as? Bool else { return }
+        guard on else {
+            if previewID == id { stopPreview() }
+            return
+        }
+        if previewID != id {
+            stopPreview()
+            previewID = id
+        }
+        previewLease?.cancel()
+        let expires = DispatchWorkItem { [weak self] in
+            if self?.previewID == id { self?.stopPreview() }
+        }
+        previewLease = expires
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5, execute: expires)
+        if asked["reset"] as? Bool == true { resetPreview() }
+#if compiler(>=5.9)
+        guard #available(macOS 14.0, *) else { previewStatus("unsupported"); return }
+        let allowed = CMHeadphoneMotionManager.authorizationStatus()
+        let ask = asked["ask"] as? Bool == true
+        if allowed == .notDetermined && !ask {
+            if !previewing { previewStatus("permission") }
+            return
+        }
+        guard allowed == .authorized || allowed == .notDetermined && ask else {
+            previewing = false
+            resetPreview()
+            updateMotion()
+            previewStatus("denied"); return
+        }
+        guard start(ask: ask), let manager = source as? CMHeadphoneMotionManager,
+              manager.isDeviceMotionAvailable else {
+            previewing = false
+            resetPreview()
+            updateMotion()
+            previewStatus("waiting")
+            return
+        }
+        previewing = true
+        updateMotion()
+#else
+        previewStatus("unsupported")
+#endif
+    }
+
+    private func previewStatus(_ status: String) {
+        if let id = previewID { say(["what": "preview-state", "id": id, "status": status]) }
+    }
+
+    private func resetPreview() {
+        previewReference = nil
+        previewYaw = 0
+        previewBefore = 0
+        previewAt = .distantPast
+    }
+
+    func stopPreview() {
+        previewLease?.cancel()
+        previewLease = nil
+        previewID = nil
+        previewing = false
+        resetPreview()
+        updateMotion()
+#if compiler(>=5.9)
+        if #available(macOS 14.0, *), !roomWatching && !roomFollowing,
+           let manager = source as? CMHeadphoneMotionManager {
+            manager.stopConnectionStatusUpdates()
+            manager.delegate = nil
+            source = nil
+            worn = false
+        }
+#endif
+    }
+
+    private func updateMotion() {
 #if compiler(>=5.9)
         guard #available(macOS 14.0, *) else { return }
-        if on { _ = start(ask: false) }
+        let on = roomFollowing || previewing
         guard let manager = source as? CMHeadphoneMotionManager, manager.isDeviceMotionActive != on else { return }
         guard on else { manager.stopDeviceMotionUpdates(); return }
-        facing = 0
-        before = 0
-        manager.startDeviceMotionUpdates(to: .main) { [weak self] motion, _ in
-            guard let self, let motion else { return }
+        manager.startDeviceMotionUpdates(to: .main) { [weak self, weak manager] motion, _ in
+            guard let self, let manager, self.source === manager, let motion else { return }
             let up = motion.gravity, turn = motion.rotationRate
             let speed = -(turn.x * up.x + turn.y * up.y + turn.z * up.z) * 180 / Double.pi
+            if self.previewing { self.showPreview(motion, speed: speed) }
+            guard self.roomFollowing else { return }
             let passed = min(0.1, max(0, motion.timestamp - self.before))
             self.before = motion.timestamp
             self.facing = (self.facing + speed * passed) * exp(-passed / 25)
@@ -1139,6 +1255,30 @@ final class HeadLink: NSObject {
         }
 #endif
     }
+
+#if compiler(>=5.9)
+    @available(macOS 14.0, *)
+    private func showPreview(_ motion: CMDeviceMotion, speed: Double) {
+        guard let id = previewID, speed.isFinite else { return }
+        if previewReference == nil {
+            previewReference = motion.attitude.copy() as? CMAttitude
+            previewBefore = motion.timestamp
+        }
+        guard let reference = previewReference as? CMAttitude,
+              let relative = motion.attitude.copy() as? CMAttitude else { return }
+        let passed = min(0.1, max(0, motion.timestamp - previewBefore))
+        previewBefore = motion.timestamp
+        previewYaw = (previewYaw + speed * passed).truncatingRemainder(dividingBy: 360)
+        if previewYaw > 180 { previewYaw -= 360 }
+        if previewYaw < -180 { previewYaw += 360 }
+        guard Date().timeIntervalSince(previewAt) > 0.05 else { return }
+        relative.multiply(byInverseOf: reference)
+        let pitch = relative.pitch * 180 / Double.pi, roll = relative.roll * 180 / Double.pi
+        guard previewYaw.isFinite, pitch.isFinite, roll.isFinite else { return }
+        previewAt = Date()
+        say(["what": "preview-pose", "id": id, "left": previewYaw, "pitch": pitch, "roll": roll])
+    }
+#endif
 
     // Pressing the headphones turns the microphone off and on, as in a call: macOS says so to the app that listens
     // (macOS 14). The page does the muting, wherever the press reached it from.
@@ -1215,10 +1355,14 @@ final class HeadLink: NSObject {
 @available(macOS 14.0, *)
 extension HeadLink: CMHeadphoneMotionManagerDelegate {
     func headphoneMotionManagerDidConnect(_ manager: CMHeadphoneMotionManager) {
-        DispatchQueue.main.async { self.wear(true) }
+        DispatchQueue.main.async {
+            if self.source === manager { self.wear(true) }
+        }
     }
     func headphoneMotionManagerDidDisconnect(_ manager: CMHeadphoneMotionManager) {
-        DispatchQueue.main.async { self.wear(false) }
+        DispatchQueue.main.async {
+            if self.source === manager { self.wear(false) }
+        }
     }
 }
 #endif

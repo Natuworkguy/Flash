@@ -1397,6 +1397,14 @@ each. You can also ask, in a chat or in voice mode: "switch to my AirPods",
 "turn on transparency", "use the Mac's microphone", "how much battery do my
 earbuds have".
 
+In the native Mac app, **Settings → Connectors → Headphones → Head tracking**
+shows the direction of compatible motion-sensing headphones (such as AirPods)
+while that panel is visible. Allow Motion if prompted, face forward and use
+**Recenter** to set a new reference. Facing, pitch and roll are relative
+readings, not a compass heading; motion may drift and is cleared when the
+headphones disconnect. The preview only displays motion locally: no gesture
+actions, microphone, approvals or model calls are connected to it.
+
 Noise control on AirPods and other headphones macOS controls itself is the
 same switch as under Sound in the menu bar, and Flash shows the mode they are
 on. It counts a change only once the headphones are on the new mode. Off may

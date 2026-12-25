@@ -464,7 +464,8 @@ USAGE = {
                                       "your other devices.",
     "NSMotionUsageDescription": "Flash waits while your headphones are out, "
                                 "and keeps voices in their place in the "
-                                "room as you turn your head.",
+                                "room as you turn your head, and shows head "
+                                "direction in Connectors.",
     "NSBluetoothAlwaysUsageDescription": "Flash connects your headphones and "
                                          "changes their listening mode when "
                                          "you ask.",
