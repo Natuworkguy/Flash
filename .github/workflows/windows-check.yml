@@ -1,0 +1,26 @@
+name: Windows check
+on:
+  push:
+    branches: [ windows-check ]
+jobs:
+  look:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    env:
+      NO_COMMAND_CONFIRMATION: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: |
+          pip install -r requirements.txt
+          pip install -e .
+      - run: python .github/probe/look.py
+        env:
+          PYTHONUTF8: '0'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: look
+          path: out
