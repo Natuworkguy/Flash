@@ -2914,7 +2914,7 @@ def _email_connect_provider(address: str, provider: dict) -> None:
     # Each step asks for one thing; a wrong code or mailbox password is
     # asked for again, a few times at most.
     for _ in range(8):
-        with console.status(f"Signing in to {label}..."):
+        with console.status(f"Signing in to {label}... (Ctrl+C cancels)"):
             try:
                 answer = mail.connect_provider(
                     address, password, code=code,
@@ -2923,6 +2923,10 @@ def _email_connect_provider(address: str, provider: dict) -> None:
                 )
             except mail.MailError as exc:
                 warn(f"  Not connected: {exc}")
+                return
+            except KeyboardInterrupt:
+                mail.cancel_sign_in(address)
+                console.print(Text("  Cancelled. Not connected.", style=DIM))
                 return
         restart = False
         if answer.get("done"):
@@ -5232,9 +5236,14 @@ def _press_extension_button(arg: str) -> None:
         warn(EXTENSION_USAGE)
         return
     try:
+        extensions.button(ext, setting_id.strip())
+        console.print(Text("  Ctrl+C cancels.", style=DIM))
         code = extensions.press_here(ext, setting_id.strip())
     except extensions.ExtensionError as exc:
         warn(str(exc))
+        return
+    except KeyboardInterrupt:
+        console.print(Text("  Cancelled.", style=DIM))
         return
     if code:
         warn(f"{ext.name}: {setting_id.strip()} ended with code {code}.")
@@ -5361,9 +5370,16 @@ def _calendar_google() -> None:
     console.print(Text("  Opening Google's sign-in. If it does not open:",
                        style=DIM))
     console.print(Text(f"  {url}", style=ACCENT))
+    console.print(Text("  Waiting for you to finish there. Ctrl+C cancels.",
+                       style=DIM))
     webbrowser.open(url)
     try:
         server.handle_request()
+    except KeyboardInterrupt:
+        calendars.google_cancel()
+        console.print(Text("  Cancelled. /calendar google starts again.",
+                           style=DIM))
+        return
     finally:
         server.server_close()
     if not got.get("code"):

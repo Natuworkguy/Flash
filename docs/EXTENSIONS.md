@@ -381,6 +381,12 @@ as it goes; `/extension press <name> <id>` runs it in the terminal
 instead, where it can ask questions. It is for a step you start
 yourself, such as signing in.
 
+While it runs, Cancel stands beside it (Ctrl+C in the terminal): the
+program and everything it started are ended, what it printed goes, and the
+button can be pressed again. So a sign-in should keep nothing until it is
+finished, and start afresh each time. A mail provider's sign-in is cancelled
+the same way.
+
 A web link the program prints (a sign-in page) shows under the button as
 a box of its own: the whole link as text that can be selected, with
 **Open in browser** and **Copy link**. Print the link before trying to

@@ -50,6 +50,8 @@ const openPhone = () => said.opened.push("phone");
 const showSettings = (tab) => said.opened.push(`settings:${tab}`);
 const openForm = () => said.opened.push("form");
 const savePref = (key, value) => localStorage.setItem("flash-" + key, value);
+const info = {};
+const pref = (key, fallback) => localStorage.getItem("flash-" + key) ?? fallback;
 
 function addNode(parent, tag, attrs) {
   const n = document.createElement(tag);
@@ -238,7 +240,7 @@ def test_the_line_opens_the_popup_with_steps_and_progress():
         "steps": ["Pick a model", "Tell Flash about you",
                   "Connect your email", "Connect your calendar",
                   "Open Flash on your phone", "Point it at your files"],
-        "done": 3, "buttons": ["Not now"],
+        "done": 3, "buttons": ["Skip onboarding", "Not now"],
     }
 
 
@@ -712,6 +714,37 @@ def test_the_copy_key_works_only_in_developer_mode():
     assert page.index(line, alt) > alt  # nosec B101
     # Alt Shift J is nobody else's: no other key in the page uses KeyJ.
     assert page.count('"KeyJ"') == 1  # nosec B101
+
+
+def test_skipping_onboarding_puts_all_of_it_away_until_asked_back():
+    said = run(ANSWERS + """
+      await setupFirstLook();
+      const popup = !box.hidden, buttons = body().textContent;
+      click($("#setup [data-setup-skip]"));
+      const skipped = [box.hidden, note.hidden, tcNote.hidden, store.get("flash-onboarding")];
+      store.delete("flash-setup-hidden");
+      await setupFirstLook();
+      const again = box.hidden;
+      await openSetup();
+      const words = body().textContent;
+      click($("#setup [data-setup-remind]"));
+      console.log(JSON.stringify({ popup, buttons, skipped, again, words,
+        back: [note.hidden, store.get("flash-onboarding")] }));
+    """)
+    assert said["popup"]  # nosec B101
+    assert "Skip onboarding" in said["buttons"]  # nosec B101
+    # Nothing finished, and nothing left on any screen that says so.
+    assert said["skipped"] == [True, True, True, "skipped"]  # nosec B101
+    assert said["again"]  # nosec B101
+    assert "You skipped this" in said["words"]  # nosec B101
+    assert said["back"] == [False, ""]  # nosec B101
+
+
+def test_flash_keeps_that_it_was_skipped_for_every_browser():
+    page = PAGE.read_text(encoding="utf-8")
+    kept = page[page.index("const SHARED_PREFS = ["):]
+    assert '"onboarding"' in kept[:kept.index("];")]  # nosec B101
+    assert page.count('class="setup-skip" data-setup-skip') == 2  # nosec B101
 
 
 # --- where it all hangs in the page ----------------------------------------

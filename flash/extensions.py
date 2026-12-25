@@ -90,6 +90,7 @@ environment. A tool gets its arguments as JSON on stdin and answers
 on stdout; a command gets whatever was typed after it as arguments.
 """
 
+import atexit
 import contextlib
 import hashlib
 import json
@@ -2296,9 +2297,11 @@ def call_tool(extension: Extension, tool: Tool, arguments: dict) -> str:
 # Buttons ----------------------------------------------------------------
 
 # What each pressed button is doing, by (extension, setting id): whether
-# it still runs, what it printed so far, and how it ended.
+# it still runs, what it printed so far, how it ended, and whether the
+# user stopped it. Beside it the program itself, to stop.
 pressed: dict[tuple[str, str], dict[str, Any]] = {}
 _pressed_lock = threading.Lock()
+_programs: dict[tuple[str, str], subprocess.Popen] = {}
 
 
 def button(extension: Extension, setting_id: str) -> Setting:
@@ -2341,6 +2344,7 @@ def press_status(extension: Extension, setting_id: str) -> dict[str, Any]:
         state = pressed.get((extension.name, setting_id))
         state = dict(state) if state else {"running": False, "output": "",
                                            "code": None}
+        state.setdefault("stopped", False)
     state["links"] = links_in(state.get("output", ""))
     return state
 
@@ -2354,18 +2358,23 @@ def press(extension: Extension, setting_id: str) -> dict[str, Any]:
     with _pressed_lock:
         if pressed.get(key, {}).get("running"):
             return dict(pressed[key])
-        pressed[key] = {"running": True, "output": "", "code": None,
-                        "started": time.time()}
+        # This press's own: one stopped and pressed again never writes
+        # over the new one.
+        mine = pressed[key] = {
+            "running": True, "output": "", "code": None, "stopped": False,
+            "started": time.time()}
 
     def add(text: str) -> None:
         with _pressed_lock:
-            kept = pressed[key]["output"] + text
-            pressed[key]["output"] = kept[-BUTTON_OUTPUT:]
+            if not mine["stopped"]:
+                mine["output"] = (mine["output"] + text)[-BUTTON_OUTPUT:]
 
     def finish(code: Optional[int]) -> None:
         with _pressed_lock:
-            pressed[key]["running"] = False
-            pressed[key]["code"] = code
+            mine["running"] = False
+            mine["code"] = code
+            if pressed.get(key) is mine:
+                _programs.pop(key, None)
 
     def run() -> None:
         try:
@@ -2375,12 +2384,21 @@ def press(extension: Extension, setting_id: str) -> dict[str, Any]:
                 stderr=subprocess.STDOUT, text=True, encoding="utf-8",
                 errors="replace", env=environment(extension),
                 cwd=str(extension.path),
+                # Stopped with whatever it started: a sign-in's own
+                # helper, still listening for the browser, say.
+                start_new_session=os.name != "nt",
             )
         except OSError as exc:
             add(f"Could not start it: {exc}\n")
             finish(-1)
             return
-        timer = threading.Timer(setting.timeout, child.kill)
+        with _pressed_lock:
+            stopped = mine["stopped"]
+            if not stopped:
+                _programs[key] = child
+        if stopped:
+            _end_program(child)
+        timer = threading.Timer(setting.timeout, _end_program, (child,))
         timer.daemon = True
         timer.start()
         try:
@@ -2397,6 +2415,45 @@ def press(extension: Extension, setting_id: str) -> dict[str, Any]:
     threading.Thread(target=run, name=f"press-{extension.name}",
                      daemon=True).start()
     return press_status(extension, setting_id)
+
+
+def _end_program(child: subprocess.Popen) -> None:
+    """End CHILD and everything it started."""
+
+    from . import bgtasks
+
+    bgtasks.end_tree(child)
+
+
+def press_stop(extension: Extension, setting_id: str) -> dict[str, Any]:
+    """Stop the button's program, a sign-in given up on, say: it and what
+    it started end, and the button is free to press again. Nothing
+    running is no error."""
+
+    button(extension, setting_id)
+    key = (extension.name, setting_id)
+    with _pressed_lock:
+        state = pressed.get(key)
+        child = _programs.pop(key, None)
+        if state and state["running"]:
+            # What it said (a link that no longer leads anywhere) goes.
+            state.update(running=False, stopped=True, output="")
+    if child is not None:
+        _end_program(child)
+    return press_status(extension, setting_id)
+
+
+def _stop_all_pressed() -> None:
+    """Flash is closing: no button's program is left behind."""
+
+    with _pressed_lock:
+        left = list(_programs.values())
+        _programs.clear()
+    for child in left:
+        _end_program(child)
+
+
+atexit.register(_stop_all_pressed)
 
 
 def press_here(extension: Extension, setting_id: str) -> int:
@@ -2659,45 +2716,56 @@ def find_mail_provider(name: str = "", address: str = ""
     return None
 
 
-def call_mail(extension: Extension, provider: MailProvider,
-              request: dict) -> dict:
+def call_mail(extension: Extension, provider: MailProvider, request: dict,
+              started: Optional[Callable[[subprocess.Popen], None]] = None,
+              ) -> dict:
     """PROVIDER's answer to REQUEST: {"ok": True, ...}, or {"ok": False,
-    "error"} however it went wrong."""
+    "error"} however it went wrong. STARTED is given its program, for
+    whoever may have to stop it."""
 
     return _ask_program(extension, provider.run, provider.label,
-                        provider.timeout, request)
+                        provider.timeout, request, started)
 
 
 def _ask_program(extension: Extension, run: list[str], label: str,
-                 timeout: int, request: dict) -> dict:
+                 timeout: int, request: dict,
+                 started: Optional[Callable[[subprocess.Popen], None]] = None,
+                 ) -> dict:
     """RUN's answer to REQUEST, sent as JSON on its stdin: the last JSON
     line it writes, {"ok": True, ...}, or {"ok": False, "error"} however
     it went wrong."""
 
     try:
-        result = subprocess.run(  # nosec B603
-            argv(extension, run),
-            input=json.dumps(request),
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=timeout,
-            check=False,
-            env=environment(extension),
+        child = subprocess.Popen(  # nosec B603
+            argv(extension, run), stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+            encoding="utf-8", errors="replace", env=environment(extension),
+            # On its own, to be ended with whatever it started.
+            start_new_session=os.name != "nt",
         )
-    except subprocess.TimeoutExpired:
-        return {"ok": False, "error": f"{label} took longer than "
-                f"{timeout} seconds to answer."}
     except OSError as exc:
         return {"ok": False, "error": f"Could not start {label}: {exc}"}
-    lines = [line for line in result.stdout.strip().splitlines() if line]
+    with child:
+        try:
+            if started is not None:
+                started(child)
+            out, err = child.communicate(json.dumps(request),
+                                         timeout=timeout)
+        except subprocess.TimeoutExpired:
+            _end_program(child)
+            return {"ok": False, "error": f"{label} took longer than "
+                    f"{timeout} seconds to answer."}
+        except BaseException:
+            # Ctrl+C while it was waited on, say: it goes too.
+            _end_program(child)
+            raise
+    lines = [line for line in out.strip().splitlines() if line]
     try:
         found = json.loads(lines[-1]) if lines else None
     except ValueError:
         found = None
     if not isinstance(found, dict):
-        said = (result.stderr.strip().splitlines() or [""])[-1]
+        said = (err.strip().splitlines() or [""])[-1]
         return {"ok": False, "error": f"{label} gave no answer"
                 + (f": {said}" if said else ".")}
     if not found.get("ok"):

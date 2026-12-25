@@ -454,7 +454,9 @@ body.empty #dock { flex: 1; display: flex; flex-direction: column; justify-conte
 .setup-step .what b { font-weight: 550; font-size: 14px; } .setup-step .what span { font-size: 12.5px; color: var(--text-3); }
 .setup-step.done .what b { color: var(--text-2); text-decoration: line-through; text-decoration-color: var(--text-3); }
 .setup-step .go { flex: none; color: var(--text-3); } .setup-step .go svg { width: 15px; height: 15px; }
-#setup .dialog-buttons { margin-top: 20px; }
+/* Its ways out stay in view, however long the list above them. */
+#setup .dialog-buttons { position: sticky; bottom: -24px; z-index: 1; flex-wrap: wrap; justify-content: space-between; margin: 20px -24px -24px; padding: 14px 24px 20px; background: var(--surface); border-top: 1px solid var(--border); }
+#setup .dialog-buttons .btn.primary:only-child { margin-left: auto; }
 /* Where models run: Ollama or a llama.cpp server, picked at the top of onboarding. */
 .setup-engine { display: flex; flex-direction: column; gap: 12px; margin: 0 0 18px; padding: 14px 16px; border: 1px solid var(--border); border-radius: 14px; }
 .setup-engine-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
@@ -489,6 +491,9 @@ body.empty #dock { flex: 1; display: flex; flex-direction: column; justify-conte
 .setup-note[hidden] { display: none; }
 .setup-note button { display: inline-flex; align-items: center; gap: 8px; padding: 5px 12px; border-radius: 999px; border: 1px solid transparent; background: none; color: var(--text-3); font: 12.5px var(--sans); cursor: pointer; transition: background 0.12s, color 0.12s, border-color 0.12s; }
 .setup-note button:hover { color: var(--text); background: var(--hover); border-color: var(--border); }
+.setup-note .setup-nag { display: inline-flex; align-items: center; gap: 2px; }
+.setup-note .setup-skip { width: 26px; height: 26px; padding: 0; justify-content: center; }
+.setup-note .setup-skip svg { width: 13px; height: 13px; }
 .setup-note .dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--warn); }
 .setup-left { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px 8px; }
 .setup-left:empty { display: none; }
@@ -1451,6 +1456,7 @@ body.course-open { overflow: hidden; }
 .doctor-list .doctor-summary[hidden] { display: none; }
 /* Settings, Health check, in the Mac app: what macOS lets Flash.app do, and asking for the rest. */
 .ext-button-wrap { display: flex; flex-direction: column; gap: 8px; }
+.ext-button .side { gap: 8px; }
 .ext-advanced { margin-top: 8px; }
 .ext-advanced summary { cursor: pointer; padding: 12px; font-weight: 650; }
 .ext-advanced[open] summary { margin-bottom: 6px; }
@@ -5869,7 +5875,7 @@ html.mac-app:not(.mac-full) #board.side .board-top { padding-left: 20px; }
           </div>
         </form>
         </div>
-        <div id="setup-note" class="setup-note" hidden><button type="button" data-setup-open data-tip="Finish setting up Flash"><span class="dot"></span>Onboarding isn't finished</button></div>
+        <div id="setup-note" class="setup-note" hidden><span class="setup-nag"><button type="button" data-setup-open data-tip="Finish setting up Flash"><span class="dot"></span>Onboarding isn't finished</button><button type="button" class="setup-skip" data-setup-skip data-tip="Skip onboarding" aria-label="Skip onboarding"></button></span></div>
         <div id="suggestions"></div>
         <div id="ext-widgets"></div>
         <div class="fine">
@@ -5925,7 +5931,7 @@ html.mac-app:not(.mac-full) #board.side .board-top { padding-left: 20px; }
 <div id="clock-ring" role="alertdialog" aria-label="Ringing" hidden></div>
 <div id="briefing" role="dialog" aria-modal="true" aria-label="Briefing" hidden><div class="bf-sheet"><div class="bf-top"><span class="bf-name">Briefing</span><span class="bf-count" aria-live="polite"></span><span class="grow"></span><button type="button" class="pill bf-brief" data-tip="Flash reads it to you in a chat, and marks it read">Brief me</button><button type="button" class="icon-btn bf-refresh" aria-label="Refresh" data-tip="Refresh"></button><button type="button" class="icon-btn bf-close" aria-label="Close" data-tip="Close" data-keys="Esc"></button></div><div class="bf-feed" tabindex="-1"></div></div></div>
 <div id="spark-call" class="sc-wrap" hidden><div class="tc-scrim"></div><section class="sc" role="dialog" aria-modal="true" aria-labelledby="sc-name"><button type="button" class="icon-btn sc-mini" aria-label="Minimise" data-tip="Keep the call going in a small bar"></button><span class="sc-face"></span><b id="sc-name" class="sc-name"></b><span class="sc-status" aria-live="polite"></span><p class="sc-caption" aria-live="polite"></p><div class="sc-btns"><button type="button" class="icon-btn sc-mute" aria-pressed="false" aria-label="Mute" data-tip="Mute"></button><button type="button" class="icon-btn sc-hang" aria-label="Hang up" data-tip="Hang up"></button><button type="button" class="icon-btn sc-board" aria-pressed="false" aria-label="Whiteboard" data-tip="Whiteboard"></button><button type="button" class="icon-btn sc-screen" aria-pressed="false" aria-label="Share your screen" data-tip="Share your screen"></button></div><div class="sc-answer" hidden><button type="button" class="icon-btn sc-decline" aria-label="Decline" data-tip="Decline"></button><button type="button" class="icon-btn sc-pick" aria-label="Answer" data-tip="Answer"></button></div><video class="sc-screen-view" muted playsinline hidden></video></section></div>
-<div id="team-chat" class="tc-wrap" hidden><div class="tc-scrim" data-close></div><section class="tc" role="dialog" aria-modal="true" aria-labelledby="tc-name"><header class="tc-head"><span class="tc-badge"><span class="letter"></span></span><span class="tc-who"><b id="tc-name"></b><span class="tc-sub"></span></span><span class="tc-faces"></span><button type="button" class="icon-btn tc-board" aria-label="Team whiteboard" data-tip="Team whiteboard"></button><button type="button" class="icon-btn tc-call" aria-label="Voice call" data-tip="Voice call"></button><button type="button" class="icon-btn tc-full" aria-label="Full screen" data-tip="Full screen"></button><button type="button" class="icon-btn tc-close" data-close aria-label="Close"></button></header><div class="tc-log" aria-live="polite"></div><div class="tc-thread" hidden><div class="tc-thread-head"><button type="button" class="icon-btn tc-thread-back" aria-label="Back to the chat" data-tip="Back to the chat"></button><span class="tc-thread-title"><b>Thread</b><span class="sub"></span></span></div><div class="tc-thread-log" aria-live="polite"></div></div><div class="tc-typing" hidden></div><form class="tc-compose"><div class="tc-chips"></div><div class="tc-replying" hidden><span class="words"><b></b><span></span></span><button type="button" class="icon-btn tc-unreply" aria-label="Cancel the reply" data-tip="Cancel the reply"></button></div><div class="tc-tray" hidden></div><div class="tc-box"><button type="button" class="icon-btn tc-attach" aria-label="Attach files" data-tip="Attach files"></button><textarea rows="1" placeholder="Message the team" aria-label="Message the team"></textarea><button type="submit" class="tc-send" aria-label="Send"></button></div><div class="setup-note" hidden><button type="button" data-setup-open data-tip="Finish setting up Flash"><span class="dot"></span>Onboarding isn't finished</button></div><div class="tc-mention" role="listbox" hidden></div></form></section></div>
+<div id="team-chat" class="tc-wrap" hidden><div class="tc-scrim" data-close></div><section class="tc" role="dialog" aria-modal="true" aria-labelledby="tc-name"><header class="tc-head"><span class="tc-badge"><span class="letter"></span></span><span class="tc-who"><b id="tc-name"></b><span class="tc-sub"></span></span><span class="tc-faces"></span><button type="button" class="icon-btn tc-board" aria-label="Team whiteboard" data-tip="Team whiteboard"></button><button type="button" class="icon-btn tc-call" aria-label="Voice call" data-tip="Voice call"></button><button type="button" class="icon-btn tc-full" aria-label="Full screen" data-tip="Full screen"></button><button type="button" class="icon-btn tc-close" data-close aria-label="Close"></button></header><div class="tc-log" aria-live="polite"></div><div class="tc-thread" hidden><div class="tc-thread-head"><button type="button" class="icon-btn tc-thread-back" aria-label="Back to the chat" data-tip="Back to the chat"></button><span class="tc-thread-title"><b>Thread</b><span class="sub"></span></span></div><div class="tc-thread-log" aria-live="polite"></div></div><div class="tc-typing" hidden></div><form class="tc-compose"><div class="tc-chips"></div><div class="tc-replying" hidden><span class="words"><b></b><span></span></span><button type="button" class="icon-btn tc-unreply" aria-label="Cancel the reply" data-tip="Cancel the reply"></button></div><div class="tc-tray" hidden></div><div class="tc-box"><button type="button" class="icon-btn tc-attach" aria-label="Attach files" data-tip="Attach files"></button><textarea rows="1" placeholder="Message the team" aria-label="Message the team"></textarea><button type="submit" class="tc-send" aria-label="Send"></button></div><div class="setup-note" hidden><span class="setup-nag"><button type="button" data-setup-open data-tip="Finish setting up Flash"><span class="dot"></span>Onboarding isn't finished</button><button type="button" class="setup-skip" data-setup-skip data-tip="Skip onboarding" aria-label="Skip onboarding"></button></span></div><div class="tc-mention" role="listbox" hidden></div></form></section></div>
 
 <script src="/static/katex/katex.min.js" id="katex" async></script>
 <script src="/static/colour.js" defer></script>
@@ -6315,7 +6321,7 @@ function pref(key, fallback) { try { return localStorage.getItem("flash-" + key)
 // Settings the page once kept in each browser. Flash keeps them now, so
 // every page and /settings in the terminal share them; this browser keeps
 // a copy, for the moment before Flash answers.
-const SHARED_PREFS = ["theme", "look", "voice-look", "chess-style", "model-tree", "tree-bare", "hidden-models", "wake", "developer", "music-service", "music-out", "timer-jingle", "music-after", "voice-sounds", "head-room", "head-news"];
+const SHARED_PREFS = ["theme", "look", "voice-look", "chess-style", "model-tree", "tree-bare", "hidden-models", "wake", "developer", "music-service", "music-out", "timer-jingle", "music-after", "voice-sounds", "head-room", "head-news", "onboarding"];
 function savePref(key, value) {
   try { localStorage.setItem("flash-" + key, value); } catch (_) { /* per viewer only */ }
   const kept = info.page_prefs;
@@ -19487,7 +19493,13 @@ function extensionButton(ext, s, beforePress = () => Promise.resolve(true), afte
   const go = el("button", "btn small", "");
   go.type = "button";
   go.textContent = s.button || s.label;
-  row.querySelector(".side").appendChild(go);
+  // While it runs, a way to give it up: a sign-in left waiting in the
+  // browser ends here and now, and the button can be pressed again.
+  const stop = el("button", "btn small ext-button-stop", "Cancel");
+  stop.type = "button";
+  stop.hidden = true;
+  stop.setAttribute("aria-label", `Cancel: ${s.button || s.label}`);
+  row.querySelector(".side").append(go, stop);
   const log = el("pre", "ext-button-log");
   log.hidden = true;
   const links = el("div", "ext-links");
@@ -19497,6 +19509,7 @@ function extensionButton(ext, s, beforePress = () => Promise.resolve(true), afte
   codeCard.hidden = true;
   wrap.append(row, codeCard, links, log);
   let connected = null, shownCode = "";
+  const signsIn = s.id === "login" || s.id.endsWith("_login");
   let shownOutput = null, shownLinks = "";
   const opened = new Set();
   const show = (state) => {
@@ -19533,7 +19546,8 @@ function extensionButton(ext, s, beforePress = () => Promise.resolve(true), afte
       }
     }
     go.disabled = !!state.running;
-    go.textContent = state.running ? "Running\u2026" : (s.button || s.label);
+    go.textContent = state.running ? (signsIn ? "Waiting\u2026" : "Running\u2026") : (s.button || s.label);
+    stop.hidden = !state.running;
     // A press from here that gives a link: open it if nothing else did.
     const first = found[0];
     if (wrap.dataset.pressed && state.running && first && !opened.has(first)) {
@@ -19551,11 +19565,12 @@ function extensionButton(ext, s, beforePress = () => Promise.resolve(true), afte
     catch (error) { go.disabled = false; showFailure(error); return; }
     show(state);
     if (state.running && wrap.isConnected) { setTimeout(follow, 1000); return; }
+    if (state.stopped) { delete wrap.dataset.pressed; return; }
     if (!state.running && state.code !== null && wrap.dataset.pressed) {
       delete wrap.dataset.pressed;
       toast(state.code === 0 ? `${s.button || s.label}: done` : `${s.button || s.label} ended with code ${state.code}`);
       if (state.code === 0) {
-        if (s.id === "login" || s.id.endsWith("_login")) {
+        if (signsIn) {
           connected = el("div", "ext-signin-success", '<span class="seal" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.7" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></svg></span><span>Connected</span>');
           connected.setAttribute("role", "status");
           row.after(connected);
@@ -19566,6 +19581,16 @@ function extensionButton(ext, s, beforePress = () => Promise.resolve(true), afte
         try { info.extension_status = (await command("ext-status", "", null)).status; renderExtStatus(); } catch { /* next time */ }
       }
     }
+  };
+  stop.onclick = async () => {
+    stop.disabled = true;
+    try {
+      delete wrap.dataset.pressed;
+      show(await command("extension-press-stop", ext.name, null, { id: s.id }));
+      toast(signsIn ? "Sign-in cancelled" : `${s.button || s.label} cancelled`);
+      go.focus({ preventScroll: true });
+    } catch (error) { showFailure(error); }
+    stop.disabled = false;
   };
   go.onclick = async () => {
     go.disabled = true;
@@ -20556,6 +20581,7 @@ async function drawDeveloper(body) {
   onboarding.appendChild(devRow("Show onboarding", "Opens the popup now, whatever is done.", "Show", () => openSetup(), "primary"));
   onboarding.appendChild(devRow("Reset onboarding", "It opens by itself again on the next new chat, as on a first run.", "Reset", () => {
     try { localStorage.removeItem(SETUP_HIDDEN); } catch (_) { /* this visit */ }
+    savePref("onboarding", "");
     greet.setupDrawn = false;
     toast("Onboarding opens by itself on the next new chat.");
   }));
@@ -22129,7 +22155,7 @@ function drawEmailForm(host, account, e) {
       <label class="field"><span>SMTP (sending)</span><input name="smtp" class="mono" placeholder="smtp.gmail.com:465"><small>Filled in for Gmail, Outlook, iCloud, Yahoo, AOL, Fastmail and Zoho. Port 465 is SSL; any other uses STARTTLS.</small></label>
     </details>
     <div class="form-error"></div>
-    <div class="buttons">${e.accounts.length ? `<button type="button" class="btn" data-cancel>Cancel</button>` : ""}<button type="submit" class="btn primary">${account ? "Save" : "Connect"}</button></div>
+    <div class="buttons">${e.accounts.length ? `<button type="button" class="btn" data-cancel>Cancel</button>` : ""}<button type="button" class="btn" data-cancel-signin hidden>Cancel sign-in</button><button type="submit" class="btn primary">${account ? "Save" : "Connect"}</button></div>
   </form>`;
   const form = host.querySelector("form");
   const error = form.querySelector(".form-error");
@@ -22150,7 +22176,23 @@ function drawEmailForm(host, account, e) {
     return (e.providers || []).find((p) => p.domains.includes(domain)) || null;
   };
   let signing = null;  // {provider, needs} while a sign-in waits on a step
-  const resetStep = () => { signing = null; step.hidden = true; stepField.hidden = true; form.step.value = ""; form.address.readOnly = !!account; form.password.readOnly = false; };
+  const giveUp = form.querySelector("[data-cancel-signin]"), putBack = form.querySelector("[data-cancel]");
+  let attempt = 0;  // each sign-in's number: an answer to one given up is let go
+  const signingIn = (on) => { giveUp.hidden = !on; if (putBack) putBack.hidden = on; };
+  giveUp.addEventListener("click", () => {
+    attempt++;
+    command("email-signin-cancel", form.address.value.trim(), null).catch(() => { /* an older Flash: this page lets go of it */ });
+    resetStep();
+    form.password.value = "";
+    error.textContent = "";
+    const submit = form.querySelector("[type=submit]");
+    submit.disabled = false;
+    submit.textContent = account ? "Save" : "Connect";
+    hint();
+    toast("Sign-in cancelled");
+    form.password.focus();
+  });
+  const resetStep = () => { signing = null; signingIn(false); step.hidden = true; stepField.hidden = true; form.step.value = ""; form.address.readOnly = !!account; form.password.readOnly = false; };
   // The provider's servers, as placeholders: what is used if left blank.
   const servers = { "gmail.com": ["imap.gmail.com:993", "smtp.gmail.com:465"], "googlemail.com": ["imap.gmail.com:993", "smtp.gmail.com:465"], "outlook.com": ["outlook.office365.com:993", "smtp.office365.com:587"], "hotmail.com": ["outlook.office365.com:993", "smtp.office365.com:587"], "live.com": ["outlook.office365.com:993", "smtp.office365.com:587"], "msn.com": ["outlook.office365.com:993", "smtp.office365.com:587"], "icloud.com": ["imap.mail.me.com:993", "smtp.mail.me.com:587"], "me.com": ["imap.mail.me.com:993", "smtp.mail.me.com:587"], "mac.com": ["imap.mail.me.com:993", "smtp.mail.me.com:587"], "yahoo.com": ["imap.mail.yahoo.com:993", "smtp.mail.yahoo.com:465"], "aol.com": ["imap.aol.com:993", "smtp.aol.com:465"], "fastmail.com": ["imap.fastmail.com:993", "smtp.fastmail.com:465"], "zoho.com": ["imap.zoho.com:993", "smtp.zoho.com:465"] };
   const hint = () => {
@@ -22184,10 +22226,14 @@ function drawEmailForm(host, account, e) {
   const signIn = async (submit) => {
     const provider = signing ? signing.provider : providerFor(form.address.value);
     const needs = signing ? signing.needs : "";
-    const r = await command("email-signin", "", null, {
+    const mine = ++attempt;
+    signingIn(true);
+    let r;
+    try { r = await command("email-signin", "", null, {
       address: form.address.value, password: form.password.value, provider: provider.name, restart: !signing,
       code: needs === "code" ? form.step.value : "", mailbox_password: needs === "mailbox_password" ? form.step.value : "",
-    });
+    }); } catch (err) { if (mine !== attempt) return; throw err; }
+    if (mine !== attempt) return;
     if (r.done) { form.password.value = ""; toast(r.said || r.text); drawEmailAccounts(host, r.email); return; }
     signing = { provider, needs: r.needs };
     form.address.readOnly = true;
@@ -23118,6 +23164,19 @@ async function drawCalendarSettings(box) {
     actions.append(off);
     return;
   }
+  if (r.google_waiting) {
+    google.querySelector(".state").textContent = "Waiting";
+    google.querySelector(".said").textContent = "Finish signing in in the tab that opened.";
+    const stop = el("button", "btn small", "Cancel");
+    stop.type = "button";
+    stop.setAttribute("aria-label", "Cancel the Google sign-in");
+    stop.onclick = async () => {
+      try { await command("calendar-google", "cancel", null); toast("Sign-in cancelled"); drawCalendarSettings(box); }
+      catch (error) { showFailure(error); }
+    };
+    actions.append(stop);
+    return;
+  }
   const connect = el("button", "btn small primary", "Connect");
   connect.type = "button";
   connect.onclick = () => {
@@ -23129,6 +23188,7 @@ async function drawCalendarSettings(box) {
         const said = await command("calendar-google", "", null, data);
         window.open(said.url, "_blank", "noopener");
         toast("Finish signing in in the new tab");
+        drawCalendarSettings(box);
         // It comes back as a "calendar" event; drawn again then.
       });
     f.querySelector("code").textContent = r.redirect;
@@ -29486,6 +29546,9 @@ function showSharedPref(key, value) {
     const next = resolveTheme(themeChoice);
     if (next !== document.documentElement.dataset.theme) wipeTheme(next);
     else tellWindowLook();
+  } else if (key === "onboarding") {
+    drawSetupNotes();
+    if (isOpen($("#setup"))) drawSetup();
   } else if (key === "head-room") {
     headKeep();
   } else if (key === "look") {
@@ -29944,7 +30007,8 @@ function greeting() {
 
 // Onboarding: six things that make Flash useful in five minutes, each ticked off as it is done, each one click from
 // where it is set up. It opens as a popup by itself on the first empty screen of a visit, until it has been put away
-// once. While any of it is left, a line under each message box says so and opens it again, as does /setup.
+// once. While any of it is left, a line under each message box says so and opens it again, as does /setup. Skipped, it
+// is over without being finished: no popup and no line, on any screen of this Flash, until it is asked for again.
 // A step marked for the page closes the team chat first: what it opens is on the page, under the chat.
 const SETUP_STEPS = [
   ["model", "Pick a model", "the brain Flash thinks with", () => openModelMenuSafe(), true],
@@ -29961,6 +30025,7 @@ const SETUP_MODEL_PREFIX = "@llamacpp/";
 const setup = { state: null, at: 0, asking: null, engines: null, engine: "", error: "", busy: false, files: null, running: "", step: "" };
 function openModelMenuSafe() { const b = document.querySelector("#model-btn, .model-btn, [data-model-menu]"); if (b) b.click(); else toast("Pick a model from the menu at the top of a chat."); }
 const setupFinished = (state = setup.state) => !!state && SETUP_STEPS.every(([k]) => state[k]);
+const setupSkipped = () => ((info.page_prefs || {}).onboarding ?? pref("onboarding", "")) === "skipped";
 function setupPutAway() { try { return localStorage.getItem(SETUP_HIDDEN) === "1"; } catch (_) { return false; } }
 
 // What is set up, asked of Flash at most every few seconds unless FORCE, with one question out at a time. The lines
@@ -29983,11 +30048,13 @@ function refreshSetup(force = false) {
 // "Onboarding isn't finished", under the chat's box and the team chat's, while any step is left, with each step left
 // beside it: a click opens the popup at that step.
 function drawSetupNotes() {
-  const left = !!setup.state && !setupFinished();
+  const left = !!setup.state && !setupFinished() && !setupSkipped();
   const steps = left ? SETUP_STEPS.filter(([k]) => !setup.state[k]) : [];
   const html = steps.map(([k, label, sub]) => `<button type="button" class="setup-chip" data-setup-open="${k}" data-tip="${sub}">${label}</button>`).join("");
   for (const note of document.querySelectorAll(".setup-note")) {
     note.hidden = !left;
+    const skip = note.querySelector(".setup-skip");
+    if (skip && !skip.firstChild) skip.innerHTML = icon("x");
     let list = note.querySelector(".setup-left");
     if (!list) {
       list = document.createElement("span");
@@ -30078,13 +30145,14 @@ function drawSetup() {
   const state = setup.state || {};
   const done = SETUP_STEPS.filter(([k]) => state[k]).length;
   const all = done === SETUP_STEPS.length;
+  const skipped = !all && setupSkipped();
   const stepFocused = !!document.activeElement && !!document.activeElement.closest && !!document.activeElement.closest("#setup-body .setup-step.at");
   body.innerHTML = `<div class="setup-head"><h2 id="setup-title">Set up Flash</h2><span class="setup-n">${setup.state ? `${done} of ${SETUP_STEPS.length} done` : "Checking…"}</span><button type="button" class="icon-btn" data-setup-close aria-label="Close" data-tip="Close" data-keys="Esc">${icon("x")}</button></div>
-    <p class="sub">${all ? "All done. Flash has what it needs." : "Six things that make Flash useful in five minutes, each a click away."}</p>
+    <p class="sub">${all ? "All done. Flash has what it needs." : skipped ? "You skipped this, so Flash leaves it alone. Do any of it whenever you like." : "Six things that make Flash useful in five minutes, each a click away. Do some, all or none."}</p>
     <div class="setup-bar" role="progressbar" aria-label="Onboarding" aria-valuemin="0" aria-valuemax="${SETUP_STEPS.length}" aria-valuenow="${done}"><i style="width:${Math.round(100 * done / SETUP_STEPS.length)}%"></i></div>
     ${setupEngineHtml()}
     <div class="setup-steps">${SETUP_STEPS.map(([k, label, sub], i) => `<button type="button" class="setup-step${state[k] ? " done" : ""}${!state[k] && setup.step === k ? " at" : ""}" data-setup="${i}"${state[k] ? ' aria-disabled="true"' : ""}><span class="tick">${state[k] ? icon("check") : ""}</span><span class="what"><b>${label}</b><span>${sub}</span></span><span class="go">${state[k] ? "" : icon("chevRight")}</span></button>`).join("")}</div>
-    <div class="dialog-buttons">${all ? `<button type="button" class="btn primary" data-setup-close>Done</button>` : `<button type="button" class="btn" data-setup-hide>Not now</button>`}</div>`;
+    <div class="dialog-buttons">${all ? `<button type="button" class="btn primary" data-setup-close>Done</button>` : skipped ? `<button type="button" class="btn" data-setup-remind>Remind me again</button><button type="button" class="btn primary" data-setup-close>Close</button>` : `<button type="button" class="btn" data-setup-skip>Skip onboarding</button><button type="button" class="btn" data-setup-hide>Not now</button>`}</div>`;
   for (const [name, was] of Object.entries(kept)) {
     const field = body.querySelector(`[name="${name}"]`);
     if (field) { field.value = was.value; if (was.focused) field.focus(); }
@@ -30116,12 +30184,20 @@ function closeSetup() {
   ($("#team-chat").hidden ? input : $("#team-chat textarea")).focus();
 }
 
+// Left unfinished for good, or taken up again: kept by Flash, so every browser and app on it follows.
+function skipSetup(on) {
+  savePref("onboarding", on ? "skipped" : "");
+  drawSetupNotes();
+  if (on) { closeSetup(); toast("Onboarding skipped. /setup opens it if you change your mind."); }
+  else drawSetup();
+}
+
 // The first empty screen of a visit: the popup opens by itself while any of it is left, until it has been put away,
 // and not over something already open.
 async function setupFirstLook() {
   const away = setupPutAway();
   await refreshSetup(true);
-  if (away || !setup.state || setupFinished()) return;
+  if (away || !setup.state || setupFinished() || setupSkipped()) return;
   if (current || teamChat.id || voice.on || [...document.querySelectorAll(".overlay")].some(isOpen)) return;
   openSetup();
 }
@@ -30193,8 +30269,10 @@ async function setupUseModel(name) {
 document.addEventListener("click", (e) => {
   const opener = e.target.closest("[data-setup-open]");
   if (opener) { openSetup(opener.dataset.setupOpen || ""); return; }
+  if (e.target.closest("[data-setup-skip]")) { skipSetup(true); return; }
   if (!e.target.closest("#setup")) return;
   if (e.target.closest("[data-setup-hide]")) { closeSetup(); toast("Finish it any time from the line under the message box."); return; }
+  if (e.target.closest("[data-setup-remind]")) { skipSetup(false); return; }
   if (e.target.closest("[data-setup-close]")) { closeSetup(); return; }
   const engine = e.target.closest("[data-engine]");
   if (engine) { setup.engine = engine.dataset.engine; setup.error = ""; drawSetup(); return; }
@@ -30225,7 +30303,7 @@ function setupAboutMe(filesFirst = false) {
     <div class="dialog-buttons"><button type="button" class="btn" data-cancel>Cancel</button><button type="submit" class="btn primary">Save</button></div>`, async (data) => {
     await command("setup-about-me", "", null, data);
     // Back to the rest of it, while any is left.
-    refreshSetup(true).then(() => { if (setup.state && !setupFinished()) openSetup(); });
+    refreshSetup(true).then(() => { if (setup.state && !setupFinished() && !setupSkipped()) openSetup(); });
   });
   form.querySelector("[data-cancel]").onclick = closeForm;
   if (filesFirst) form.querySelector('[name="folder"]').focus();

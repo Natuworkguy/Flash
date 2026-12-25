@@ -226,7 +226,7 @@ def stop(task_id: str, told: bool = True) -> str:
     with _lock:
         task.status = STOPPED
         task.delivered = task.delivered or told
-    _end_tree(proc)
+    end_tree(proc)
     try:
         proc.wait(timeout=STOP_GRACE + 2)
     except subprocess.TimeoutExpired:
@@ -254,7 +254,9 @@ def stop_all() -> int:
     return len(tasks)
 
 
-def _end_tree(proc: subprocess.Popen) -> None:
+def end_tree(proc: subprocess.Popen) -> None:
+    """End PROC, the leader of its own group, and all it started."""
+
     try:
         if os.name == "nt":
             subprocess.run(["taskkill", "/F", "/T", "/PID",

@@ -44,7 +44,8 @@ SETTINGS_DRAWN_BY = (
 # sign-in flow that waits on codes typed in the page, and how far an
 # extension's button has got.
 NOT_SETTINGS = {
-    "showcase", "chat-json", "email-signin", "extension-press-status",
+    "showcase", "chat-json", "email-signin", "email-signin-cancel",
+    "extension-press-status",
     "connector-edit", "system-one-reviews",
 }
 
