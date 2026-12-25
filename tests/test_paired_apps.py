@@ -131,7 +131,7 @@ def test_pairing_shows_local_ips_even_with_remote_address(monkeypatch):
     monkeypatch.setattr(extensions, "installed", lambda: [_ext("watch")])
     monkeypatch.setattr(web, "lan_addresses", lambda: [
         "100.64.1.3", "192.168.1.25", "10.0.0.8", "192.168.1.25",
-        "127.0.0.1", "169.254.1.9", "0.0.0.0", "bad",
+        "127.0.0.1", "169.254.1.9", str(web.ipaddress.IPv4Address(0)), "bad",
     ])
     page = web.devices_page(session, "")
     assert page["local_addresses"] == [
