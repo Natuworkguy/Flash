@@ -359,6 +359,21 @@ def google_sign_in_url(client_id: str, client_secret: str,
     }), state
 
 
+def google_waiting() -> bool:
+    """Whether a sign-in Flash started has not come back yet."""
+
+    return bool(_access.get("state"))
+
+
+def google_cancel() -> bool:
+    """Give up on the sign-in being waited for: finished in the browser
+    after all, it is turned away. Whether there was one."""
+
+    waited = google_waiting()
+    _access["state"] = _access["redirect"] = ""
+    return waited
+
+
 def google_finish(code: str, state: str) -> None:
     """Trade the code Google sent back for a refresh token, kept."""
 
@@ -377,8 +392,10 @@ def google_finish(code: str, state: str) -> None:
         raise CalendarError("Google did not sign Flash in: "
                             + str(said.get("error_description")
                                   or said.get("error") or response.text))
+    if state != _access.get("state"):
+        raise CalendarError("That sign-in was cancelled.")
     vault.set_secret(REFRESH, said["refresh_token"])
-    _access.update(token=said.get("access_token", ""),
+    _access.update(token=said.get("access_token", ""), state="", redirect="",
                    until=time.time() + float(said.get("expires_in", 0)) - 60)
 
 
@@ -387,7 +404,7 @@ def google_sign_out() -> None:
 
     for name in (REFRESH, CLIENT_ID, CLIENT_SECRET):
         vault.delete(name)
-    _access.update(token="", until=0.0)
+    _access.update(token="", until=0.0, state="", redirect="")
 
 
 def _google_token() -> str:

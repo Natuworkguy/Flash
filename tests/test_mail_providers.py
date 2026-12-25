@@ -3,6 +3,8 @@ with no IMAP or SMTP, through a program Flash runs for each thing."""
 
 import json
 import textwrap
+import threading
+import time
 from email.message import EmailMessage
 
 import pytest
@@ -285,3 +287,44 @@ def test_compose_from_a_provider_account(provider):
     message = mail.compose("bo@acme.example", "Hi", "Hello there.")
     assert isinstance(message, EmailMessage)
     assert message["From"] == "me@acme.example"
+
+
+SLOW = textwrap.dedent('''
+    import json, sys, time
+    from pathlib import Path
+
+    sys.stdin.read()
+    (Path(__file__).parent / "started").write_text("yes")
+    time.sleep(40)
+    print(json.dumps({"ok": True, "done": True, "text": "Signed in."}))
+''')
+
+
+def test_a_sign_in_can_be_cancelled_while_it_is_going_on(provider):
+    (provider / "provider.py").write_text(SLOW)
+    said = []
+
+    def sign_in():
+        try:
+            said.append(web.command(None, {
+                "name": "email-signin", "address": "Me@acme.example",
+                "password": "the account password", "restart": True}))
+        except ValueError as exc:
+            said.append(str(exc))
+
+    going = threading.Thread(target=sign_in, daemon=True)
+    going.start()
+    end = time.time() + 10
+    while time.time() < end and not (provider / "started").exists():
+        time.sleep(0.05)
+    assert (provider / "started").exists()
+    assert web.command(None, {"name": "email-signin-cancel",
+                              "arg": "me@acme.example"})["cancelled"]
+    going.join(8)
+    # Ended then and there, and nothing connected.
+    assert said == ["The sign-in was cancelled."]
+    assert mail.settings()["accounts"] == []
+    # Nothing left to cancel, and it starts again as if new.
+    assert not mail.cancel_sign_in("me@acme.example")
+    (provider / "provider.py").write_text(PROGRAM)
+    assert connect()["done"]

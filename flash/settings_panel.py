@@ -1854,8 +1854,16 @@ CONNECTORS = Page("connectors", "Connectors", [
                         Field("client_secret", "Client secret",
                               secret=True)),
                 write=lambda p, f: p.run("calendar-google", **f),
-                shown=lambda p: not p.read("calendar").get("google"),
+                shown=lambda p: not p.read("calendar").get("google")
+                and not p.read("calendar").get("google_waiting"),
                 locked=_server_only),
+        Setting("connectors.calendar-google-cancel", "Cancel the Google "
+                "Calendar sign-in", "Flash is waiting for you to finish it "
+                "in the browser.", kind="action",
+                write=lambda p, _v: p.run("calendar-google", "cancel"),
+                shown=lambda p: bool(p.read("calendar")
+                                     .get("google_waiting"))
+                and not p.read("calendar").get("google")),
     ], rows=_feeds),
     Section("Smart home", [
         Setting("connectors.smarthome", "Home Assistant", kind="info",
@@ -2078,6 +2086,8 @@ def _extension_rows(panel: Panel) -> list[Setting]:
             if item.get("hidden"):
                 continue
             rows.append(_extension_setting(name, item, values))
+            if item.get("type") == "button":
+                rows.append(_extension_stop(name, item))
         for tool in ext.get("tool_permissions") or []:
             tool_name = str(tool.get("name"))
             own = str(tool.get("own") or "")
@@ -2100,6 +2110,26 @@ def _extension_rows(panel: Panel) -> list[Setting]:
     return rows
 
 
+def _pressed(panel: Panel, name: str, key: str) -> bool:
+    """Whether the extension NAME's button KEY is still running."""
+
+    return bool(panel.read("extension-press-status", name,
+                           id=key).get("running"))
+
+
+def _extension_stop(name: str, item: dict) -> Setting:
+    """In a button's place while it runs: a sign-in waited on in the
+    browser, say, given up."""
+
+    key = str(item.get("id"))
+    said = str(item.get("button") or item.get("label") or key)
+    return Setting(f"extensions.{_slug(name)}.{_slug(key)}.cancel",
+                   f"Cancel {said}", "It is still running.", kind="action",
+                   write=lambda p, _v: p.run("extension-press-stop", name,
+                                             id=key),
+                   shown=lambda p: _pressed(p, name, key))
+
+
 def _extension_setting(name: str, item: dict, values: dict) -> Setting:
     key = str(item.get("id"))
     kind = str(item.get("type") or "text")
@@ -2112,10 +2142,11 @@ def _extension_setting(name: str, item: dict, values: dict) -> Setting:
         return p.run("extension-setting", name, id=key, value=v)
 
     if kind == "button":
-        return Setting(id, str(item.get("button") or label), about,
-                       kind="action",
+        said = str(item.get("button") or label)
+        return Setting(id, said, about, kind="action",
                        write=lambda p, _v: p.run("extension-press", name,
-                                                 id=key))
+                                                 id=key),
+                       shown=lambda p: not _pressed(p, name, key))
     if kind == "switch":
         return Setting(id, label, about, read=lambda p: bool(current),
                        write=write)

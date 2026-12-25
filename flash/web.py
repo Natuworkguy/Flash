@@ -9940,6 +9940,7 @@ def command(session: Session, body: dict, browser: str = "",
             else []
         return {"feeds": calendars.feeds(),
                 "google": calendars.google_connected(),
+                "google_waiting": calendars.google_waiting(),
                 "apple": calendars.apple_connected(),
                 "apple_available": calendars.apple_available(),
                 "events": [e.summary() for e in found],
@@ -9974,6 +9975,8 @@ def command(session: Session, body: dict, browser: str = "",
         if arg == "off":
             calendars.google_sign_out()
             return {"google": False}
+        if arg == "cancel":
+            return {"cancelled": calendars.google_cancel()}
         if not session.port:
             raise ValueError("This Flash has no web address to sign in at.")
         try:
@@ -11029,7 +11032,8 @@ def command(session: Session, body: dict, browser: str = "",
             session.hub.publish({"type": "status"})
         return {"deny_unattended": deny_unattended()}
 
-    if name in ("extension-press", "extension-press-status"):
+    if name in ("extension-press", "extension-press-status",
+                "extension-press-stop"):
         # One of an extension's buttons (signing in, say): run in the
         # background, its page asking how it is going until it ends.
         ext = extensions.find(arg)
@@ -11039,6 +11043,8 @@ def command(session: Session, body: dict, browser: str = "",
         try:
             if name == "extension-press":
                 return extensions.press(ext, setting)
+            if name == "extension-press-stop":
+                return extensions.press_stop(ext, setting)
             extensions.button(ext, setting)
         except extensions.ExtensionError as exc:
             raise ValueError(str(exc)) from None
@@ -13239,6 +13245,8 @@ def _email_command(name: str, body: dict) -> dict:
                 str(body.get("imap") or ""), str(body.get("smtp") or ""),
             )
             return {"email": mail.settings(), "said": mail.test(address)}
+        if name == "email-signin-cancel":
+            return {"cancelled": mail.cancel_sign_in(address)}
         if name == "email-signin":
             # An address an extension signs in to: its own password,
             # then what the service asks for next. Kept nowhere here.

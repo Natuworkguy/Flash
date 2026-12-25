@@ -57,7 +57,7 @@ from flash import launcher  # noqa: E402
 from flash import extensions  # noqa: E402
 
 there = Path(os.environ["EXT"])
-print("EXT", extensions.install(there, "github@Natuworkguy/flash-chatgpt"))
+ext = extensions.install(there, "github@Natuworkguy/flash-chatgpt")
 launcher._write_entry()
 cmd = launcher.command()
 print("CMD", cmd, flush=True)
@@ -125,46 +125,36 @@ with sync_playwright() as p:
                 continue
             if "test" in s.lower():
                 print("   test button:", repr(s[:80]), w.is_enabled())
-    for how in ("{}", "error", "slow"):
-        def answer(route, how=how):
-            body = route.request.post_data or ""
-            name = json.loads(body).get("name", "") if body else ""
-            if how == "{}":
-                route.fulfill(status=200, content_type="application/json",
-                              body="{}")
-            elif how == "error":
-                route.fulfill(status=400, content_type="application/json",
-                              body='{"error": "no %s"}' % name)
-        if how == "slow":
-            continue
-        for t in TABS:
-            print("== with", how, t, flush=True)
-            page.unroute("**/api/command")
-            page.route("**/api/command", answer)
-            page.goto(f"{base}/settings/{t}")
-            page.wait_for_timeout(1500)
-            page.evaluate("showSettings('%s')" % t)
-            page.wait_for_timeout(1000)
     page.unroute("**/api/command")
     page.goto(base + "/")
     page.wait_for_timeout(2500)
-    page.evaluate("document.getElementById('setup')?.remove()")
+    page.evaluate("document.getElementById('setup').hidden = true")
     print("DOTS", page.evaluate("[...document.querySelectorAll('*')].filter(n => !n.children.length && /ChatGPT plan/.test(n.textContent)).map(n => n.textContent)"))
     page.click("#settings-btn")
     page.wait_for_timeout(2500)
     page.fill(".settings-search input", "test")
     page.wait_for_timeout(4000)
     page.screenshot(path="out/search.png")
-    keys = page.evaluate("Object.keys(info)")
-    print("INFO KEYS", len(keys))
-    for t in TABS:
-        for k in keys:
-            said = page.evaluate("""([t, k]) => { const was = info[k]; delete info[k];
-              try { settingsTab = t; view = 'settings'; drawPage(); return ''; }
-              catch (e) { return e.message + ' ' + (e.stack || '').split('\\n').slice(0, 4).join(' | '); } finally { info[k] = was; } }""", [t, k])
-            if said:
-                print("WITHOUT", k, "in", t, ":", said, flush=True)
+    page.evaluate("settingsTab='general';drawPage()")
     page.wait_for_timeout(2000)
+    n = len(seen)
+    page.click(".doctor-box .btn")
+    page.wait_for_timeout(9000)
+    print("HEALTH", page.locator(".doctor-list").inner_text()[:1500])
+    page.locator(".doctor-box").screenshot(path="out/health.png")
+    page.click(".remote-speech-box [data-test]")
+    page.wait_for_timeout(3000)
+    print("TESTCONN", page.locator(".remote-speech-box").inner_text()[:1200])
+    print("windows from the checks:", len(seen) - n)
+    from flash import settings_panel  # noqa: F401
+    for env in ({**extensions.environment(ext)}, None):
+        if env is None:
+            env = {**extensions.environment(ext)}
+            env.pop("PYTHONIOENCODING")
+        done = subprocess.run(extensions.argv(ext, ext.ui.status.run), env=env,
+                              cwd=str(ext.path), capture_output=True)
+        print("STATUS", done.stdout, done.stderr[-300:],
+              done.stdout.decode("utf-8", "replace"))
     b.close()
 stop.set()
 print("POPENS", probe.read_text("utf-8") if probe.exists() else None)

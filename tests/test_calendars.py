@@ -155,6 +155,21 @@ def test_signing_in_checks_its_state():
         calendars.google_sign_in_url("nope", "", "x")
 
 
+def test_a_sign_in_given_up_is_turned_away_and_starts_again():
+    where = ("id.apps.googleusercontent.com", "s", "http://127.0.0.1:9/cb")
+    calendars.google_cancel()  # one another test left
+    assert not calendars.google_waiting()
+    _, state = calendars.google_sign_in_url(*where)
+    assert calendars.google_waiting()
+    assert calendars.google_cancel()
+    assert not calendars.google_waiting() and not calendars.google_cancel()
+    with pytest.raises(calendars.CalendarError, match="not the one"):
+        calendars.google_finish("code", state)
+    _, again = calendars.google_sign_in_url(*where)
+    assert again != state and calendars.google_waiting()
+    calendars.google_cancel()
+
+
 def test_attendees_come_with_each_event():
     text = ("BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:sync\n"
             "DTSTART:20261103T170000Z\nDTEND:20261103T173000Z\n"

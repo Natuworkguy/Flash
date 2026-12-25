@@ -30,12 +30,13 @@ import os
 import re
 import smtplib
 import ssl
+import threading
 import time
 from email.message import EmailMessage
 from email.utils import getaddresses, make_msgid, parseaddr
 from html.parser import HTMLParser
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional
 from urllib.parse import parse_qsl, quote, urlencode, urlsplit, urlunsplit
 
 from . import extensions
@@ -368,6 +369,33 @@ def provider_for(address: str) -> Optional[dict]:
     return {"name": found[1].name, "label": found[1].label}
 
 
+class SignInCancelled(MailError):
+    """The user gave the sign-in up while it was going on."""
+
+
+# The sign-in going on for each address: its program, once started, and
+# whether it was cancelled meanwhile.
+_signing: dict[str, dict] = {}
+_signing_lock = threading.Lock()
+
+
+def cancel_sign_in(address: str) -> bool:
+    """Give up signing ADDRESS in: a program still at it ends, and an
+    answer already on its way connects nothing. Whether one was going."""
+
+    with _signing_lock:
+        found = _signing.pop(str(address or "").strip().lower(), None)
+        if found is None:
+            return False
+        found["cancelled"] = True
+        child = found.get("child")
+    if child is not None:
+        from . import bgtasks
+
+        bgtasks.end_tree(child)
+    return True
+
+
 def connect_provider(
     address: str, password: str = "", code: str = "",
     mailbox_password: str = "", restart: bool = False, provider: str = "",
@@ -392,12 +420,30 @@ def connect_provider(
             f"No installed extension signs in to {parsed}"
             + (f" with {provider}." if provider else "."))
     extension, chosen = found
-    answer = extensions.call_mail(extension, chosen, {
-        "action": "signin", "address": parsed,
-        "password": str(password or ""), "code": str(code or "").strip(),
-        "mailbox_password": str(mailbox_password or ""),
-        "restart": bool(restart),
-    })
+    mine: dict = {"cancelled": False}
+    with _signing_lock:
+        _signing[parsed.lower()] = mine
+
+    def started(child: Any) -> None:
+        with _signing_lock:
+            mine["child"] = child
+            cancelled = mine["cancelled"]
+        if cancelled:
+            child.kill()
+
+    try:
+        answer = extensions.call_mail(extension, chosen, {
+            "action": "signin", "address": parsed,
+            "password": str(password or ""), "code": str(code or "").strip(),
+            "mailbox_password": str(mailbox_password or ""),
+            "restart": bool(restart),
+        }, started)
+    finally:
+        with _signing_lock:
+            if _signing.get(parsed.lower()) is mine:
+                del _signing[parsed.lower()]
+    if mine["cancelled"]:
+        raise SignInCancelled("The sign-in was cancelled.")
     if not answer.get("ok"):
         raise MailError(str(answer.get("error")))
     out = {

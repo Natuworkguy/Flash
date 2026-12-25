@@ -169,3 +169,24 @@ def test_github_displays_a_copyable_device_code_only_while_waiting():
         other: other.querySelector(".ext-device-code").hidden }));
     """)
     assert said == {"text": "ABCD-1234", "copy": "Copy code", "other": True}
+
+
+def test_a_waiting_sign_in_shows_cancel_and_can_start_again():
+    said = run(f"""
+      pressState = {{ running: true, output: "Open {LINK}", code: null, links: [{json.dumps(LINK)}] }};
+      const wrap = extensionButton({{ name: "ghc" }}, {{ id: "login", label: "Sign in", button: "Log in", help: "" }});
+      document.body.appendChild(wrap);
+      await new Promise((r) => setTimeout(r, 5));
+      const [go, stop] = wrap.querySelectorAll(".side button");
+      const waiting = [stop.hidden, go.disabled, go.textContent, wrap.querySelectorAll(".ext-link").length];
+      pressState = {{ running: false, stopped: true, output: "", code: null, links: [] }};
+      await stop.onclick();
+      console.log(JSON.stringify({{ waiting,
+        asked: said.commands.filter((c) => c.name === "extension-press-stop").length,
+        after: [stop.hidden, go.disabled, go.textContent, wrap.querySelectorAll(".ext-link").length],
+        toasts: said.toasts }}));
+    """)
+    assert said["waiting"] == [False, True, "Waiting\u2026", 1]
+    assert said["asked"] == 1
+    assert said["after"] == [True, False, "Log in", 0]
+    assert "Sign-in cancelled" in json.dumps(said["toasts"])

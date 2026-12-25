@@ -145,6 +145,8 @@ KEYS: dict[str, Callable[[str], str]] = {
     "hidden-models": _models,
     "wake": _one_of("on", ""),
     "developer": _one_of("1", ""),
+    # The first run's steps: left unfinished on purpose, or not.
+    "onboarding": _one_of("skipped", ""),
     "music-service": _music_service,
     "timer-jingle": _timer_jingle,
     "music-out": _music_out,
