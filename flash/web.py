@@ -2363,6 +2363,31 @@ def _device_setup(session: Any, browser: str, arg: str, body: dict) -> dict:
     raise ValueError("device-setup: wifi, offer, status, take or report.")
 
 
+def pairing_local_addresses(session: Any) -> list[str]:
+    """Numeric addresses a nearby device can use, without tunnel URLs.
+
+    Only advertise when the server listens on the network. The existing
+    address list also contains public names, tailnet and virtual routes;
+    those remain available separately.
+    """
+    port = getattr(session, "port", 0)
+    if not getattr(session, "lan", False) or not port:
+        return []
+    found = []
+    for address in lan_addresses():
+        try:
+            ip = ipaddress.IPv4Address(address)
+        except ValueError:
+            continue
+        if (ip.is_loopback or ip.is_link_local or ip.is_unspecified
+                or ip.is_multicast or ip in _TAILNET):
+            continue
+        url = f"http://{ip}:{port}"
+        if url not in found:
+            found.append(url)
+    return found
+
+
 def devices_page(session: Any, browser: str) -> dict:
     """What the Devices page shows (see command "devices")."""
 
@@ -2415,6 +2440,7 @@ def devices_page(session: Any, browser: str) -> dict:
         "apps": apps,
         "other": [b for b in listed if b["id"] not in claimed],
         "addresses": session.addresses(),
+        "local_addresses": pairing_local_addresses(session),
         "lan": bool(getattr(session, "lan", False)),
         "port": getattr(session, "port", 0),
     }
@@ -11165,7 +11191,8 @@ def command(session: Session, body: dict, browser: str = "",
         made = session.pairing.start(arg)
         if session.lan and session.port:
             session.pairing.announce(session.port)
-        return {**made, "addresses": session.addresses()}
+        return {**made, "addresses": session.addresses(),
+                "local_addresses": pairing_local_addresses(session)}
 
     if name == "devices":
         # The Devices page: each extension that brings a device, how to

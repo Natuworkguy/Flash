@@ -2809,8 +2809,11 @@ body.voice-on #music-bar { margin-top: 8px; }
 .dev-code { min-width: 190px; text-align: center; display: flex; flex-direction: column; align-items: center; gap: 8px; }
 .dev-code .digits { font: 600 30px/1 var(--mono, ui-monospace, monospace); letter-spacing: .14em; color: var(--text); padding: 12px 16px; border-radius: 12px; background: var(--bg); border: 1px solid var(--border-strong); }
 .dev-code .left { font-size: 12px; color: var(--text-3); }
-.dev-code .where { font-size: 12px; color: var(--text-3); max-width: 220px; overflow-wrap: anywhere; }
+.dev-code .where { display: flex; flex-direction: column; gap: 10px; font-size: 12px; color: var(--text-3); max-width: 220px; overflow-wrap: anywhere; }
 .dev-code .row { display: flex; gap: 8px; }
+.dev-code .pair-address { display: flex; flex-direction: column; align-items: center; gap: 4px; max-width: 240px; }
+.dev-code .pair-address code { font: 500 13px/1.4 var(--mono, ui-monospace, monospace); color: var(--text); user-select: all; overflow-wrap: anywhere; }
+@media (max-width: 620px) { .dev-code .pair-address { align-items: flex-start; } }
 /* Setting one up over its USB cable: its Wi-Fi and a sign-in, typed here */
 .dev-usb { margin-top: 16px; padding: 16px 16px 4px; border: 1px solid var(--border); border-radius: 12px; background: var(--bg); max-width: 420px; }
 .dev-usb .field { margin-bottom: 14px; }
@@ -14190,6 +14193,39 @@ async function drawDevices(body) {
   }, 1000);
 }
 
+// Keep the LAN IP visible even when a public URL or Tailscale is configured.
+function pairingAddresses(box, said) {
+  const locals = said.local_addresses || [];
+  for (const address of locals) {
+    const line = el("div", "pair-address");
+    line.appendChild(el("span", "", "Local IP (same Wi-Fi or Ethernet)"));
+    const value = el("code", "", "");
+    value.textContent = address;
+    line.appendChild(value);
+    const button = el("button", "btn small", "Copy address");
+    button.type = "button";
+    button.onclick = () => copy(address, "address", button);
+    line.appendChild(button);
+    box.appendChild(line);
+  }
+  if (said.lan && Array.isArray(said.local_addresses) && !locals.length) {
+    box.appendChild(el("span", "", "No local IP detected."));
+  }
+  const other = (said.addresses || []).find((a) => !locals.includes(a) && !/127\.0\.0\.1|localhost|\[::1\]/.test(a));
+  if (other) {
+    const line = el("div", "pair-address");
+    line.appendChild(el("span", "", locals.length ? "Other address" : "Flash address"));
+    const value = el("code", "", "");
+    value.textContent = other;
+    line.appendChild(value);
+    const button = el("button", "btn small", "Copy address");
+    button.type = "button";
+    button.onclick = () => copy(other, "address", button);
+    line.appendChild(button);
+    box.appendChild(line);
+  }
+}
+
 function deviceGroup(g, said) {
   const group = el("div", "dev-group");
   group.dataset.ext = g.extension;
@@ -14225,12 +14261,11 @@ function deviceGroup(g, said) {
   }
   if (acts.childNodes.length) group.querySelector(".how").appendChild(acts);
   const box = group.querySelector(".dev-code");
-  const where = (said.addresses || []).find((a) => !/127\.0\.0\.1|localhost|\[::1\]/.test(a)) || (said.addresses || [])[0] || "";
   if (g.code) {
-    box.innerHTML = `<span class="digits"></span><span class="left"></span><span class="where"></span><span class="row"><button type="button" class="btn small" data-new>New code</button><button type="button" class="btn small" data-stop>Stop</button></span>`;
+    box.innerHTML = `<span class="digits"></span><span class="left"></span><div class="where"></div><span class="row"><button type="button" class="btn small" data-new>New code</button><button type="button" class="btn small" data-stop>Stop</button></span>`;
     box.querySelector(".digits").textContent = g.code.code.replace(/(\d{3})(\d{3})/, "$1 $2");
     box.querySelector(".left").dataset.until = g.code.expires;
-    box.querySelector(".where").textContent = where ? `Flash is at ${where.replace(/^https?:\/\//, "")}` : "";
+    pairingAddresses(box.querySelector(".where"), said);
     box.querySelector("[data-new]").onclick = () => pairCode(g.extension);
     box.querySelector("[data-stop]").onclick = async () => {
       try { await command("device-pair", g.extension, null, { cancel: true }); } catch (error) { showFailure(error); }

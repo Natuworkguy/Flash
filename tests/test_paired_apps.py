@@ -116,3 +116,41 @@ def test_a_devices_extension_lists_its_pages_with_their_addresses(monkeypatch):
         {"id": "moves", "label": "Moves", "icon": "", "route": "/x/bot/moves"},
     ]
     assert web.PAGE_PATHS.match(group["pages"][1]["route"])
+
+
+def test_pairing_shows_local_ips_even_with_remote_address(monkeypatch):
+    from flash import web
+
+    session = _session([])
+    session.lan = True
+    session.port = 8433
+    session.addresses = lambda: [
+        "https://flash.example.com", "http://100.64.1.3:8433",
+        "http://192.168.1.25:8433", "http://10.0.0.8:8433",
+    ]
+    monkeypatch.setattr(extensions, "installed", lambda: [_ext("watch")])
+    monkeypatch.setattr(web, "lan_addresses", lambda: [
+        "100.64.1.3", "192.168.1.25", "10.0.0.8", "192.168.1.25",
+        "127.0.0.1", "169.254.1.9", "0.0.0.0", "bad",
+    ])
+    page = web.devices_page(session, "")
+    assert page["local_addresses"] == [
+        "http://192.168.1.25:8433", "http://10.0.0.8:8433",
+    ]
+    assert page["addresses"] == session.addresses()
+
+
+def test_local_ip_is_not_advertised_when_lan_is_off(monkeypatch):
+    from flash import web
+
+    monkeypatch.setattr(web, "lan_addresses", lambda: ["192.168.1.25"])
+    assert web.pairing_local_addresses(_session([])) == []
+
+
+def test_pairing_without_lan_ip_does_not_offer_loopback(monkeypatch):
+    from flash import web
+
+    session = _session([])
+    session.lan = True
+    monkeypatch.setattr(web, "lan_addresses", lambda: ["127.0.0.1"])
+    assert web.pairing_local_addresses(session) == []
