@@ -1200,6 +1200,11 @@ pre code { display: block; padding: 2px 16px 14px; overflow-x: auto; font-size: 
 .chess-turn { display: flex; flex-direction: column; gap: 2px; }
 .chess-turn b { font-size: 15px; }
 .chess-turn span { font-size: 12px; color: var(--text-3); }
+.chess-mic[aria-pressed="true"] { background: color-mix(in srgb, var(--accent) 20%, transparent); color: var(--accent); }
+.chess-voice-status { font-size: 13px; color: var(--text-2); overflow-wrap: anywhere; }
+.chess-voice-status[hidden] { display: none; }
+.chess-voice-status.wrong { color: var(--del); }
+.chess-voice-status.listening { color: var(--accent); }
 .chess-san { font-family: var(--mono); font-size: 16px; }
 .chess-say:empty { display: none; }
 .chess-say > :first-child { margin-top: 0; }
@@ -6251,6 +6256,7 @@ const VOICE_LONGEST = 120;       // seconds in one turn, at most
 
 // A meeting being recorded, if one is (startMeeting).
 let meeting = null;
+let chessDictation = null; // one explicitly started move recording on this page
 const voice = { on: false, state: "", ctx: null, stream: null, level: 0, turn: null, tap: null, source: null, cut: false, setup: null, analyser: null, team: null, home: null };
 let view = "chat";         // "chat" | "projects" | "project" | "settings" | "skills" | "sparks" | "extensions"
 let viewProject = null;    // the project page shown, or the project a new chat starts in
@@ -11777,6 +11783,7 @@ function markLatest() {
 let drawCtx = {};
 
 function drawChat() {
+  if (chessDictation && (current !== chessDictation.chat || messagesEl.contains(chessDictation.card))) chessCancelDictation();
   leftReading();
   drawForksBtn();
   boardBar();
@@ -11838,6 +11845,7 @@ function drawChat() {
 // Projects pages -----------------------------------------------------------
 
 function drawPage() {
+  if (chessDictation) chessCancelDictation();
   leftReading();
   $("#incognito-btn").hidden = true;
   // A file belongs to its chat: a page that is not a chat has no panel.
@@ -13295,7 +13303,7 @@ function drawGeneral(body) {
   body.appendChild(timesRow);
 
   // The small sounds voice mode makes, and hearing them.
-  const soundsRow = el("button", "setting-row voice-sounds-row", `<span class="what"><b>Voice mode sounds</b><span>A soft note when Flash starts listening, has heard you, or takes in what you say while it works.</span></span><span class="switch" aria-hidden="true"></span>`);
+  const soundsRow = el("button", "setting-row voice-sounds-row", `<span class="what"><b>Voice mode sounds</b><span>A soft note when Flash starts listening, has heard you, or takes in what you say while it works. Also the cues when playing chess.</span></span><span class="switch" aria-hidden="true"></span>`);
   soundsRow.type = "button";
   soundsRow.setAttribute("role", "switch");
   soundsRow.setAttribute("aria-checked", voiceSounds());
@@ -24332,13 +24340,20 @@ function drawVoicePrint(box, vp) {
 // The microphone, as 16 kHz parts with how loud each was. Returns stop.
 async function voiceMic(onPart) {
   const stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } });
-  const ctx = new AudioContext();
-  if (ctx.state === "suspended") await ctx.resume().catch(() => {});
-  const source = ctx.createMediaStreamSource(stream);
-  const tap = ctx.createScriptProcessor(2048, 1, 1);
-  const hush = ctx.createGain();
-  hush.gain.value = 0;
-  source.connect(tap); tap.connect(hush); hush.connect(ctx.destination);
+  let ctx, tap;
+  try {
+    ctx = new AudioContext();
+    if (ctx.state === "suspended") await ctx.resume().catch(() => {});
+    const source = ctx.createMediaStreamSource(stream);
+    tap = ctx.createScriptProcessor(2048, 1, 1);
+    const hush = ctx.createGain();
+    hush.gain.value = 0;
+    source.connect(tap); tap.connect(hush); hush.connect(ctx.destination);
+  } catch (error) {
+    stream.getTracks().forEach((t) => t.stop());
+    ctx?.close().catch(() => {});
+    throw error;
+  }
   let stopped = false;
   tap.onaudioprocess = (e) => {
     if (stopped) return;
@@ -26023,6 +26038,7 @@ function showHeard(text, final = false) {
 async function startVoice(team = null, how = "button") {
   if (voice.on) return;
   if (meeting) { toast("A meeting is being recorded: stop it first, and voice mode can have the microphone"); return; }
+  chessCancelDictation("Dictation cancelled for voice mode.", false);
   stopWake();
   let status;
   try { status = await command("voice-status"); } catch (error) { showFailure(error); return; }
@@ -28817,7 +28833,7 @@ function setWake(on) {
 }
 
 async function startWake(told = false) {
-  if (wake.on || voice.on || meeting || !wakeWanted()) return;
+  if (wake.on || voice.on || meeting || chessDictation || !wakeWanted()) return;
   if (!canRecord) { if (told) toast("Listening needs this page opened on this computer, or over HTTPS"); return; }
   wake.on = true;
   let status;
@@ -29548,6 +29564,7 @@ function pinged(event) {
 // What a live entry does beyond being drawn: a question takes the keys,
 // and a file the agent sends pops out on the right.
 function arrived(entry) {
+  if (entry.type === "chess" && entry.mode === "play") chessAnnounceTurn(entry);
   if (entry.type === "ask") focusAsk();
   // A picture or a sound shows where it is, in the chat; anything else
   // pops out. A reading asked for starts playing as it arrives.
@@ -30995,6 +31012,223 @@ function chessLastMove(st) {
   return uci ? [chessSq(uci.slice(0, 2)), chessSq(uci.slice(2, 4))] : null;
 }
 
+// Spoken chess moves are a small, closed grammar over the position's legal
+// moves. Never send a guess (or the raw transcript) to the conversation.
+function chessSpokenMove(game, spoken) {
+  let words = String(spoken || "").toLowerCase().trim().replace(/[’']/g, "").replace(/[.!?]+$/, "").replace(/[–—]/g, "-").replace(/\s+/g, " ");
+  words = words.replace(/^(?:please\s+)?(?:move\s+)?(?:the\s+|a\s+(?=pawn|knight|night|bishop|rook|queen|king))?/, "").replace(/\s+please$/, "");
+  const ranks = { one: "1", two: "2", three: "3", four: "4", five: "5", six: "6", seven: "7", eight: "8", ate: "8", for: "4", too: "2", to: "2" };
+  const files = { ay: "a", bee: "b", be: "b", see: "c", sea: "c", dee: "d", ee: "e", ef: "f", eff: "f", gee: "g", aitch: "h" };
+  words = words.replace(/\b([a-h]|ay|bee|be|see|sea|dee|ee|ef|eff|gee|aitch)[ -]?(one|two|three|four|five|six|seven|eight|ate|for|too|to|[1-8])\b/g,
+    (whole, file, rank, at, text) => {
+      // "b to d2" is missing a rank; don't mistake that connector for two.
+      if ((rank === "to" || rank === "for") && /^\s+\S/.test(text.slice(at + whole.length)) &&
+          !/^\s+(?:to|takes?|captures?)\b/.test(text.slice(at + whole.length))) return whole;
+      return (files[file] || file) + (ranks[rank] || rank);
+    });
+  const legal = Object.entries(game.legal || {}), board = chessBoard(game.fen);
+  const piece = { pawn: "p", knight: "n", night: "n", bishop: "b", rook: "r", queen: "q", king: "k" };
+  const compact = words.replace(/\s+/g, "").replace(/[+#]$/, "");
+  let got = [];
+  const castle = /^(?:castle|castling)(?:\s+(?:on\s+the\s+)?(king|queen)[ -]?side|\s+(short|long))?$/.exec(words);
+  if (castle) {
+    const side = castle[1] || (castle[2] === "short" ? "king" : castle[2] === "long" ? "queen" : "");
+    got = legal.filter(([, san]) => /^O-O(?:-O)?[+#]?$/.test(san) && (!side || san.replace(/[+#]$/, "") === (side === "king" ? "O-O" : "O-O-O")));
+  } else {
+    // Exact coordinates and standard notation, including promotion and castling.
+    got = legal.filter(([uci, san]) => compact === uci || compact === san.toLowerCase().replace(/[+#]$/, "") ||
+      (/^0-0(?:-0)?$/.test(compact) && compact.replace(/0/g, "o") === san.toLowerCase().replace(/[+#]$/, "")));
+    if (!got.length) {
+      // An explicit piece, optional starting square, capture or destination,
+      // optionally followed by the piece to promote to. A bare square is a pawn move.
+      const m = /^(?:(pawn|knight|night|bishop|rook|queen|king)\s+)?(?:(?:from\s+)?([a-h][1-8])(?:\s+(?:to|takes|take|captures|capture|x)\s+|\s*-\s*|\s+))?(?:(to|takes|take|captures|capture|x)\s+)?([a-h][1-8])(?:\s*(?:=|promot(?:e|es|ing)(?:\s+to)?|to)\s*(queen|rook|bishop|knight|night|[qrbn]))?$/.exec(words);
+      if (m) {
+        const [, kind, from, verb, to, promote] = m;
+        const wanted = kind ? piece[kind] : from ? "" : "p";
+        const promoted = promote ? piece[promote] || promote : "";
+        const taking = /\b(?:takes?|captures?|x)\b/.test(words) || !!(verb && verb !== "to");
+        got = legal.filter(([uci, san]) => uci.slice(2, 4) === to && (!from || uci.startsWith(from)) &&
+          (!wanted || board[chessSq(uci.slice(0, 2))]?.toLowerCase() === wanted) &&
+          (!promoted || uci[4] === promoted) && (!taking || san.includes("x")));
+      }
+    }
+  }
+  if (got.length === 1) return { move: got[0][0], san: got[0][1] };
+  if (got.length > 1) return { error: `More than one move matches (${got.map(([, san]) => san).join(", ")}). Say the starting square or promotion piece as well.` };
+  return { error: "I couldn't match that to a legal move. Try “pawn to e4” or “knight from g1 to f3”." };
+}
+
+// Four short, original earcons. They share the page's unlocked audio
+// context and queue rather than playing over each other. Like the other
+// voice cues they respect Settings → Voice → Voice sounds.
+const CHESS_CUES = {
+  turn: [[587, 0, .09], [880, .10, .17]],
+  heard: [[1047, 0, .085]],
+  moved: [[784, 0, .07], [1175, .075, .11], [1568, .15, .14]],
+  trouble: [[349, 0, .13], [262, .15, .18]],
+};
+let chessCueEnd = 0;
+const chessTurnCues = new Map();
+function chessCue(name) {
+  if (!voiceSounds() || document.hidden || voice.on || meeting) return false;
+  try {
+    const Audio = window.AudioContext || window.webkitAudioContext;
+    if (!Audio) return false;
+    if (!pingCtx || pingCtx.state === "closed") { pingCtx = new Audio(); chessCueEnd = 0; }
+    if (pingCtx.state === "suspended") {
+      if (navigator.userActivation && !navigator.userActivation.hasBeenActive) return false;
+      pingCtx.resume().catch(() => {});
+    }
+    const now = Math.max(pingCtx.currentTime + .015, chessCueEnd);
+    for (const [freq, delay, ring] of CHESS_CUES[name]) {
+      const tone = pingCtx.createOscillator(), gain = pingCtx.createGain(), at = now + delay;
+      tone.type = "sine"; tone.frequency.value = freq;
+      gain.gain.setValueAtTime(.0001, at);
+      gain.gain.exponentialRampToValueAtTime(.11, at + .009);
+      gain.gain.exponentialRampToValueAtTime(.0001, at + ring);
+      tone.connect(gain).connect(pingCtx.destination);
+      tone.start(at); tone.stop(at + ring + .008);
+      chessCueEnd = Math.max(chessCueEnd, at + ring + .04);
+    }
+    return true;
+  } catch (_) { return false; } // All four cues have text or a visible board change as well.
+}
+
+function chessAnnounceTurn(game) {
+  if (game.end || game.turn !== (game.side === "white" ? "w" : "b")) return;
+  const key = `${game.moves.length}:${game.fen}`;
+  if (chessTurnCues.get(game.id) === key) return;
+  if (chessCue("turn")) {
+    chessTurnCues.set(game.id, key);
+    if (chessTurnCues.size > 100) chessTurnCues.delete(chessTurnCues.keys().next().value);
+  }
+}
+
+function chessVoiceStatus(card, text, kind = "") {
+  const box = card.querySelector(".chess-voice-status");
+  box.textContent = text;
+  box.hidden = !text;
+  box.className = `chess-voice-status${kind ? ` ${kind}` : ""}`;
+}
+
+function chessVoiceButton(card) {
+  const s = card._chess, b = card.querySelector(".chess-mic");
+  if (!b || !s.game) return;
+  const active = chessDictation?.card === card;
+  const label = active ? "Cancel move dictation" : "Dictate a chess move";
+  b.disabled = !active && (!canRecord || !s.open || s.moving || !!chessDictation);
+  b.setAttribute("aria-label", label);
+  b.setAttribute("aria-pressed", String(active));
+  b.dataset.tip = !canRecord ? "Microphone requires a secure (HTTPS or local) page" : label;
+  b.innerHTML = icon(active ? "stop" : "mic");
+}
+
+document.addEventListener("visibilitychange", () => { if (document.hidden && chessDictation) chessCancelDictation(); });
+window.addEventListener("pagehide", () => { if (chessDictation) chessCancelDictation("Dictation cancelled.", false); });
+
+function chessVoiceCurrent(rec) {
+  const s = rec.card._chess;
+  return chessDictation === rec && rec.card.isConnected && current === rec.chat && view === "chat" &&
+    s.game.fen === rec.fen && s.game.moves.length === rec.ply && s.open && !s.moving && !voice.on && !meeting && !sparkCall.on && !document.hidden;
+}
+
+function chessVoiceFinish(rec, resumeWake = true) {
+  if (chessDictation !== rec) return;
+  chessDictation = null;
+  clearInterval(rec.watch);
+  clearTimeout(rec.timer);
+  rec.stop?.();
+  rec.resolve?.(null);
+  document.querySelectorAll(".chess.chess-game").forEach(chessVoiceButton);
+  if (resumeWake && wakeWanted()) startWake();
+}
+
+function chessCancelDictation(text = "Dictation cancelled.", resumeWake = true) {
+  const rec = chessDictation;
+  if (!rec) return;
+  chessVoiceStatus(rec.card, text);
+  chessVoiceFinish(rec, resumeWake);
+}
+
+// One utterance from a deliberate mic click. The recording stops after a
+// little silence, on timeout, or on cancellation; none of it is streamed.
+function chessRecord(rec) {
+  return new Promise((resolve, reject) => {
+    let settled = false, parts = [], before = [], loudFor = 0, quiet = 0, total = 0, floor = .004;
+    const finish = (pcm) => {
+      if (settled) return;
+      settled = true; clearTimeout(rec.timer); rec.stop?.(); rec.stop = null; resolve(pcm);
+    };
+    rec.resolve = finish;
+    voiceMic((part, rms) => {
+      if (settled) return;
+      if (!chessVoiceCurrent(rec)) { finish(null); return; }
+      // Let the initial turn ping finish before treating audio as speech.
+      if (pingCtx?.state === "running" && pingCtx.currentTime < chessCueEnd) return;
+      const seconds = part.length / VOICE_RATE;
+      const loud = rms > Math.max(.011, floor * 2.8);
+      if (!parts.length) {
+        if (!loud) floor = floor * .97 + Math.min(rms, .045) * .03;
+        before.push(part); if (before.length > 5) before.shift();
+        loudFor = loud ? loudFor + seconds : 0;
+        if (loudFor < .08) return;
+        parts = before; before = [];
+        total = parts.reduce((n, p) => n + p.length, 0) / VOICE_RATE;
+      } else { parts.push(part); total += seconds; quiet = loud ? 0 : quiet + seconds; }
+      if (quiet < .85 && total < 8) return;
+      const pcm = new Int16Array(parts.reduce((n, p) => n + p.length, 0));
+      let at = 0; for (const p of parts) { pcm.set(p, at); at += p.length; }
+      finish(pcm);
+    }).then((stop) => {
+      if (settled || !chessVoiceCurrent(rec)) { stop(); finish(null); return; }
+      rec.stop = stop;
+      chessVoiceStatus(rec.card, 'Listening… say “pawn to e4”.', "listening");
+      rec.timer = setTimeout(() => finish(null), 12000);
+    }, (error) => { if (!settled) { settled = true; reject(new Error(micRefused(error))); } });
+  });
+}
+
+async function chessDictate(card) {
+  if (chessDictation?.card === card) { chessCancelDictation(); return; }
+  const s = card._chess;
+  if (!s.open || s.moving || chessDictation || !canRecord) return;
+  if (voice.on || meeting || sparkCall.on) { chessVoiceStatus(card, "End voice mode, the call, or the meeting before dictating a move.", "wrong"); chessCue("trouble"); return; }
+  const rec = chessDictation = { card, chat: current, fen: s.game.fen, ply: s.game.moves.length };
+  stopWake();
+  chessAnnounceTurn(s.game);
+  document.querySelectorAll(".chess.chess-game").forEach(chessVoiceButton);
+  chessVoiceStatus(card, "Opening your microphone…", "listening");
+  rec.watch = setInterval(() => { if (!chessVoiceCurrent(rec)) chessCancelDictation(); }, 100);
+  let text = "";
+  try {
+    // The configured speech route (including local/remote fallbacks) is the
+    // same one used by Flash voice mode; a remote server receives audio only.
+    const status = await command("voice-status", "", rec.chat);
+    if (!chessVoiceCurrent(rec)) return;
+    if (status.remote_stt) toast(remoteSpeechWarning({ remote_stt: true }));
+    const pcm = await chessRecord(rec);
+    if (!chessVoiceCurrent(rec)) return;
+    if (!pcm) throw new Error("No move heard. Click the mic and try again.");
+    chessCue("heard");
+    chessVoiceStatus(card, "Heard you. Transcribing your move…", "listening");
+    const heard = await speechApi("/api/voice/hear", { data: base64Of(new Uint8Array(pcm.buffer)), lang: "en" });
+    if (!chessVoiceCurrent(rec)) return;
+    text = String(heard?.text || "").trim();
+    if (!text) throw new Error("No words transcribed. Click the mic and say your move again.");
+    const result = chessSpokenMove(s.game, text);
+    if (!result.move) throw new Error(result.error);
+    chessVoiceStatus(card, `Heard: “${text}”. Playing ${result.san}…`);
+    chessVoiceFinish(rec);
+    if (await chessGameMove(card, result.move)) chessVoiceStatus(card, `Heard: “${text}”. Played ${result.san}.`, "right");
+    else { chessVoiceStatus(card, `Heard: “${text}”. The move could not be played. Try again.`, "wrong"); chessCue("trouble"); }
+  } catch (error) {
+    if (chessVoiceCurrent(rec)) {
+      chessVoiceStatus(card, `${text ? `Heard: “${text}”. ` : ""}${error.message || "Could not hear that move."}`, "wrong");
+      chessCue("trouble");
+    }
+  } finally { chessVoiceFinish(rec); }
+}
+
 function chessCard(entry) {
   const card = el("div", "block chess", `<div class="chess-head"><span class="course-chip">${icon("chess")}<span>Chess</span></span><span class="chess-title"></span><span class="chess-count"></span><button type="button" class="icon-btn chess-flip" data-tip="Turn the board" aria-label="Turn the board">${icon("flipBoard")}</button><button type="button" class="icon-btn course-full" data-tip="Full screen" aria-label="Full screen">${icon("expand")}</button></div><div class="chess-bar"><i></i></div><div class="chess-body"><div class="chess-board" role="img"><div class="chess-squares"></div><div class="chess-pieces"></div><svg class="chess-arrows" viewBox="0 0 8 8" aria-hidden="true"></svg><div class="chess-promote" hidden></div></div><div class="chess-side"><div class="chess-turn"></div><div class="chess-say"></div><ol class="chess-moves" aria-label="Moves so far" hidden></ol><div class="chess-remark" hidden></div><div class="chess-feedback-box"></div><div class="course-buttons chess-buttons"></div></div></div>`);
   card.dataset.chess = entry.id;
@@ -31014,6 +31248,15 @@ function chessCard(entry) {
   if (entry.mode === "play") {
     card.classList.add("chess-game");
     card._chess.game = entry;
+    card._chess.chat = current;
+    const mic = el("button", "icon-btn chess-mic", icon("mic"));
+    mic.type = "button";
+    mic.onclick = () => chessDictate(card);
+    card.querySelector(".chess-head").insertBefore(mic, card.querySelector(".chess-flip"));
+    const status = el("div", "chess-voice-status");
+    status.hidden = true;
+    status.setAttribute("role", "status"); status.setAttribute("aria-live", "polite");
+    card.querySelector(".chess-side").insertBefore(status, card.querySelector(".chess-say"));
     chessGameShow(card, null);
   } else chessShow(card, card._chess.at, false);
   return card;
@@ -31093,6 +31336,8 @@ function chessGameShow(card, played) {
     s.last = lastMove ? [chessSq(lastMove.uci.slice(0, 2)), chessSq(lastMove.uci.slice(2, 4))] : null;
     s.open = !g.end && g.turn === mine;
     chessPlace(card, g.fen);
+    chessVoiceButton(card);
+    if (played && card.isConnected && current === s.chat) chessAnnounceTurn(g);
   };
   if (played && lastMove && s.fen && s.fen !== g.fen) chessAnimate(card, lastMove.uci, g.fen, settle);
   else settle();
@@ -31169,7 +31414,7 @@ function chessGameStatus(card) {
     turn.firstChild.textContent = "Stalemate: a draw";
   } else if (g.turn === mine) {
     turn.firstChild.textContent = "Your move";
-    turn.lastChild.textContent = "Drag a piece, or tap it and then its square.";
+    turn.lastChild.textContent = canRecord ? "Drag a piece, tap its square, or use the mic to say a move." : "Drag a piece, or tap it and then its square.";
   } else if (working || s.waiting || !g.moves.length) {
     turn.firstChild.textContent = "Flash is thinking";
   } else {
@@ -31179,21 +31424,35 @@ function chessGameStatus(card) {
   }
   if (g.end) chessButton(row, "New game", "primary chess-new-game", () => send("Play chess with me again."), "retry");
   chessButton(row, "Ask Flash", "chess-ask", () => send(`In our chess game (game ${g.id}, position ${g.fen}): can you explain the position?`), "chat");
+  chessVoiceButton(card);
 }
 
 // The user's move in a game: checked by the page's server, then sent to Flash.
 async function chessGameMove(card, uci) {
-  const s = card._chess, g = s.game;
+  const s = card._chess, g = s.game, chatId = s.chat;
+  if (!s.open || s.moving || current !== chatId || !card.isConnected || !Object.hasOwn(g.legal, uci)) return false;
+  if (chessDictation) chessCancelDictation();
+  s.moving = true;
   s.open = false;
   s.sel = null;
   chessLit(card);
+  chessVoiceButton(card);
   let game;
-  try { game = await command("chess-play", g.id, current, { move: uci }); }
-  catch (error) { chessPlace(card, g.fen); s.open = true; chessFeedback(card, "wrong", error.message); return; }
+  try { game = await command("chess-play", g.id, chatId, { move: uci, fen: g.fen, ply: g.moves.length }); }
+  catch (error) {
+    s.moving = false;
+    if (s.game === g) { s.open = true; chessPlace(card, g.fen); chessVoiceButton(card); }
+    chessFeedback(card, "wrong", error.message); return false;
+  }
+  s.moving = false;
   s.remark = "";
   s.waiting = true;
-  chessGameChanged(game);
-  chessSendMove(game);
+  if (current === chatId) {
+    chessGameChanged(game);
+    if (card.isConnected) chessGameStatus(card);
+  }
+  chessSendMove(game, chatId);
+  return true;
 }
 
 // The user's last move, for Flash: which game, that it is on the board
@@ -31208,8 +31467,7 @@ function chessMoveMessage(game) {
   return `${head} Your move as ${flashSide}: call play_chess with game ${game.id} and one of these legal moves: ${legal.join(", ")}. The board shows your move, so say nothing after it unless there is something worth saying.`;
 }
 
-async function chessSendMove(game) {
-  const chatId = current;
+async function chessSendMove(game, chatId = current) {
   if (!chatId) return;
   await api("/api/send", { chat: chatId, text: chessMoveMessage(game), chess: game.id, mode: "queue" }).catch((error) => {
     document.querySelectorAll(`.chess[data-chess="${CSS.escape(game.id)}"]`).forEach((card) => { card._chess.waiting = false; chessGameStatus(card); });
@@ -31239,13 +31497,17 @@ function chessTurnOf(chat) {
 }
 
 function chessGameChanged(game) {
+  let changed = false;
   document.querySelectorAll(`.chess[data-chess="${CSS.escape(game.id)}"]`).forEach((card) => {
     const s = card._chess;
     if (!s?.game || game.moves.length <= s.game.moves.length) return;
+    if (chessDictation?.card === card) chessCancelDictation("The position changed. Dictate your next move when it is your turn.");
+    changed = true;
     Object.assign(s.entry, game);
     s.game = game;
     chessGameShow(card, true);
   });
+  if (changed && game.moves[game.moves.length - 1]?.by === "user") chessCue("moved");
 }
 
 // Where square SQ is drawn, in squares from the top left.
@@ -31539,6 +31801,7 @@ function chessPointer(card) {
   board.addEventListener("pointerdown", (e) => {
     const s = card._chess;
     if (!s.open || e.button > 0) return;
+    if (chessDictation?.card === card) chessCancelDictation();
     const sq = squareAt(e);
     if (sq === null) return;
     if (s.sel !== null && s.sel !== sq && movesFrom(s.sel).some((u) => u.slice(2, 4) === chessName(sq))) {
@@ -32893,6 +33156,7 @@ async function startMeeting() {
   if (meeting) return;
   if (!canRecord) { toast("Recording needs this page opened on this computer, or over HTTPS"); return; }
   if (voice.on) { toast("End voice mode first: a meeting needs the microphone to itself"); return; }
+  chessCancelDictation("Dictation cancelled for the meeting.", false);
   let started;
   const here = current && chats.get(current);
   try { started = await api("/api/meeting/start", { project: (here && here.project) || viewProject || "" }); }

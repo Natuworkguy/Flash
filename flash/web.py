@@ -9053,21 +9053,30 @@ def _chess_game_of(chat: Any, asked: Any) -> str:
 
 
 def _chess_play(session: Session, chat: Any, game_id: str, move: str,
-                by: str) -> dict:
+                by: str, expected_fen: Any = None,
+                expected_ply: Any = None) -> dict:
     """A move in chess game GAME_ID in CHAT, by "user" or "flash": kept
-    in the chat's log, and every page showing it brought up to date."""
+    in the chat's log, and every page showing it brought up to date.
+
+    A page may have heard a move while another page changed the board.
+    Check its expected position with the move under the same lock.
+    """
 
     from . import chess
 
-    for n, event in enumerate(chat.log):
-        if isinstance(event, dict) and event.get("type") == "chess" \
-                and event.get("mode") == "play" and event.get("id") == game_id:
-            game = chess.play_move(event, move, by)
-            chat.log[n] = game
-            session.save(chat)
-            session.hub.publish({"type": "chess-changed", "chat": chat.id,
-                                 "game": game})
-            return game
+    with session._lock:  # pylint: disable=protected-access
+        for n, event in enumerate(chat.log):
+            if isinstance(event, dict) and event.get("type") == "chess" \
+                    and event.get("mode") == "play" and event.get("id") == game_id:
+                if (expected_fen is not None and expected_fen != event.get("fen")) or \
+                        (expected_ply is not None and expected_ply != len(event.get("moves") or [])):
+                    raise chess.ChessError("The position changed. Try your move again.")
+                game = chess.play_move(event, move, by)
+                chat.log[n] = game
+                session.save(chat)
+                session.hub.publish({"type": "chess-changed", "chat": chat.id,
+                                     "game": game})
+                return game
     raise ValueError("That chess game is not in this chat.")
 
 
@@ -9288,7 +9297,8 @@ def command(session: Session, body: dict, browser: str = "",
 
         try:
             return _chess_play(session, session.chat(chat_id), arg,
-                               str(body.get("move") or ""), "user")
+                               str(body.get("move") or ""), "user",
+                               body.get("fen"), body.get("ply"))
         except chess.ChessError as exc:
             raise ValueError(str(exc)) from None
 

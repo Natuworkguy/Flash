@@ -174,5 +174,25 @@ class TestAGame:
             web.command(session, {"name": "chess-play", "arg": game["id"],
                                   "chat": chat.id, "move": "e2e4"})
 
+    def test_a_move_from_an_old_position_is_not_played(self):
+        session = web.Session()
+        chat = session.new_chat()
+        with theme.capture_tool_output(web._sink(session, chat)):
+            tools.play_chess(side="white")
+            old = next(e for e in chat.log if e.get("mode") == "play")
+            web.command(session, {"name": "chess-play", "arg": old["id"],
+                                  "chat": chat.id, "move": "e2e4"})
+            tools.play_chess(game=old["id"], move="e5")
+            game = next(e for e in chat.log if e.get("mode") == "play")
+            body = {"name": "chess-play", "arg": game["id"], "chat": chat.id,
+                    "move": "g1f3", "fen": old["fen"], "ply": 0}
+            with pytest.raises(ValueError, match="position changed"):
+                web.command(session, body)
+            assert len(game["moves"]) == 2
+            played = web.command(session, {**body, "fen": game["fen"], "ply": 2})
+            assert played["moves"][-1]["uci"] == "g1f3"
+            with pytest.raises(ValueError, match="position changed"):
+                web.command(session, {**body, "fen": game["fen"], "ply": 2})
+
     def test_in_the_terminal_there_is_no_board(self):
         assert tools.play_chess().startswith("Error:")
