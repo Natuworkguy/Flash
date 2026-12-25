@@ -1622,7 +1622,8 @@ EMAIL = Page("email", "Email", [
                 write=lambda p, f: p.run("email-save", **f)),
     ], rows=_accounts),
     Section("Opening mail", [
-        Setting("email.open-mode", "Open mail", kind="choice",
+        Setting("email.open-mode", "Open mail",
+                "Proton Mail always opens on the web.", kind="choice",
                 choices=[("all", "In one mail app"),
                          ("pick", "Each account in its own app"),
                          ("web", "On the web")],

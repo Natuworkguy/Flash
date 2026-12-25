@@ -193,6 +193,19 @@ def _full(raw: dict) -> dict:
     }
 
 
+PROTON_DOMAINS = frozenset({
+    "proton.me", "protonmail.com", "protonmail.ch", "pm.me",
+})
+PROTON_WEB = "https://mail.proton.me/"
+
+
+def proton_account(account: dict) -> bool:
+    """Proton's own addresses and accounts connected through its extension."""
+    domain = str(account.get("address") or "").rpartition("@")[2].lower()
+    return (str(account.get("provider") or "").strip().lower() == "proton"
+            or domain.strip() in PROTON_DOMAINS)
+
+
 def _shown(raw: dict) -> dict:
     """One account, for the settings to show: never its password."""
 
@@ -204,6 +217,7 @@ def _shown(raw: dict) -> dict:
             "has_password": True,
             "provider": full["provider"],
             "provider_label": found[1].label if found else full["provider"],
+            "web_only": proton_account(full),
             "provider_missing": found is None,
             "imap": "",
             "smtp": "",
@@ -213,6 +227,7 @@ def _shown(raw: dict) -> dict:
         "address": full["address"],
         "has_password": bool(full["password"]),
         "provider": "",
+        "web_only": proton_account(full),
         "imap": f"{full['imap_host']}:{full['imap_port']}",
         "smtp": f"{full['smtp_host']}:{full['smtp_port']}",
         "help": APP_PASSWORD_HELP.get(full["imap_host"], ""),
@@ -574,6 +589,20 @@ def opener(message_id: str, account: Optional[dict] = None,
     if account is None:
         account = _full((_raw_accounts() or [{}])[0])
     found = message_id.strip().strip("<>").strip()
+    if proton_account(account):
+        # Old Proton extensions return no link or web inbox. Do not try
+        # an Apple Mail message: URL for mail that lives only in Proton.
+        given = web_link(given)
+        try:
+            parsed = urlsplit(given)
+            if (parsed.scheme == "https" and parsed.netloc == "mail.proton.me"
+                    and parsed.path not in ("", "/")):
+                return {"link": given, "service": "Proton Mail",
+                        "opens": "message"}
+        except ValueError:
+            pass
+        return {"link": PROTON_WEB, "service": "Proton Mail",
+                "opens": "inbox"}
     if account.get("provider"):
         provider = extensions.find_mail_provider(name=str(account["provider"]))
         label = provider[1].label if provider else str(account["provider"])
@@ -722,6 +751,13 @@ def app_for(address: str, installed: Optional[list] = None) -> dict:
     when it opens on the web: the one picked for it, the one picked for
     every account, or the first installed."""
 
+    # The Proton extension is not an account in Apple Mail or the other
+    # desktop clients. Even an old global desktop preference must not
+    # send a Proton card to a different inbox.
+    account = next((a for a in _raw_accounts()
+                    if _same(a["address"], address)), {"address": address})
+    if proton_account(account):
+        return {}
     installed = desktop_apps() if installed is None else installed
     if not installed:
         return {}

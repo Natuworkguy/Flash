@@ -22055,11 +22055,11 @@ async function drawEmail(body) {
   };
   body.querySelector(".email-body").after(trashRow);
   // Where the briefing's "Open in" button takes an email.
-  trashRow.insertAdjacentHTML("afterend", `<h2 class="settings-section settings-gap">Open mail in</h2><p class="settings-sub">Where an email's Open button in the briefing takes you. A desktop app is used only on the computer Flash runs on; on a phone, mail opens on the web.</p><div class="open-mail look-rows"></div>`);
+  trashRow.insertAdjacentHTML("afterend", `<h2 class="settings-section settings-gap">Open mail in</h2><p class="settings-sub">Where an email's Open button in the briefing takes you. A desktop app is used only on the computer Flash runs on; on a phone, mail opens on the web. Proton Mail always opens in your browser.</p><div class="open-mail look-rows"></div>`);
   drawOpenMail(body.querySelector(".open-mail"), e);
 }
 
-const OPEN_MODES = [["all", "One app for all"], ["pick", "Choose for each"], ["web", "Web"]];
+const OPEN_MODES = [["all", "Default app"], ["pick", "Choose for each"], ["web", "Web"]];
 
 function drawOpenMail(host, e) {
   if (!host.isConnected) return;
@@ -22095,7 +22095,7 @@ function drawOpenMail(host, e) {
   const mode = el("div", "setting-row static", `<span class="what"><b>Open with</b><span></span></span><span class="side"><span class="seg" role="radiogroup" aria-label="Open with"></span></span>`);
   mode.querySelector(".what span").textContent = open.mode === "web"
     ? "Every account opens in your browser."
-    : open.mode === "pick" ? "Each account opens where you pick below." : "Every account opens in the same app.";
+    : open.mode === "pick" ? "Each account opens where you pick below." : "Accounts with a desktop app open in the same app.";
   const seg = mode.querySelector(".seg");
   for (const [id, name] of OPEN_MODES) {
     const b = el("button", open.mode === id ? "on" : "");
@@ -22112,16 +22112,22 @@ function drawOpenMail(host, e) {
   const firstApp = (id) => (apps.some((a) => a.id === id) ? id : apps[0].id);
   if (open.mode === "all") {
     const row = el("div", "setting-row static", `<span class="what"><b>App</b><span>Found on this computer.</span></span><span class="side"></span>`);
-    row.querySelector(".side").appendChild(select("Mail app for every account", firstApp(open.app), appChoices, (id) => save({ app: id })));
+    row.querySelector(".side").appendChild(select("Default desktop mail app", firstApp(open.app), appChoices, (id) => save({ app: id })));
     host.appendChild(row);
   } else if (open.mode === "pick") {
-    const addresses = (e.accounts || []).map((a) => a.address).filter(Boolean);
-    if (!addresses.length) {
+    const accounts = (e.accounts || []).filter((a) => a.address);
+    if (!accounts.length) {
       host.appendChild(el("div", "setting-row static", `<span class="what"><b>No accounts yet</b><span>Connect an account above, then pick where it opens.</span></span>`));
     }
-    for (const address of addresses) {
+    for (const account of accounts) {
+      const address = account.address;
       const row = el("div", "setting-row static", `<span class="what"><b></b></span><span class="side"></span>`);
       row.querySelector("b").textContent = address;
+      if (account.web_only) {
+        row.querySelector(".side").textContent = "Web (Proton Mail)";
+        host.appendChild(row);
+        continue;
+      }
       const picked = open.accounts[address] || firstApp(open.app);
       row.querySelector(".side").appendChild(select(`Open mail to ${address} in`, picked, [...appChoices, ["web", "Web"]], (id) => save({ accounts: { ...open.accounts, [address]: id } })));
       host.appendChild(row);

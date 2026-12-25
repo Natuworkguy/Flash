@@ -149,3 +149,55 @@ def test_a_briefing_email_card_reads_well_and_names_its_app(monkeypatch):
     assert len(card["body"]) > 1000
     assert card["app"] == {"id": "outlook", "name": "Outlook"}
     assert (card["message_id"], card["attachments"]) == ("abc@example.com", 2)
+
+
+@pytest.mark.parametrize("address", [
+    "me@proton.me", "me@protonmail.com", "ME@PROTONMAIL.CH", "me@pm.me",
+])
+def test_proton_opens_on_web_regardless_of_global_desktop_app(address):
+    mail.set_open_settings("all", "mail")
+    assert mail.app_for(address, INSTALLED) == {}
+    assert mail.opener("", {"address": address}) == {
+        "link": mail.PROTON_WEB, "service": "Proton Mail", "opens": "inbox",
+    }
+
+
+def test_custom_domain_proton_account_keeps_web(monkeypatch):
+    address = "me@mydomain.example"
+    account = {"address": address, "provider": "proton"}
+    monkeypatch.setattr(mail, "_raw_accounts", lambda: [account])
+    mail.set_open_settings("pick", "mail", {address: "mail"})
+    assert mail.app_for(address, INSTALLED) == {}
+    assert mail.app_for("other@mydomain.example", INSTALLED)["id"] == "mail"
+    assert mail._shown(account)["web_only"] is True
+    assert mail.opener("", account)["link"] == mail.PROTON_WEB
+    link = "https://mail.proton.me/u/0/inbox/message"
+    assert mail.opener("", account, link) == {
+        "link": link, "service": "Proton Mail", "opens": "message",
+    }
+    assert (mail.opener("", account, "https://unrelated.example/")["link"]
+            == mail.PROTON_WEB)
+
+
+def test_proton_provider_card_uses_web_instead_of_apple_mail(monkeypatch):
+    import time
+
+    from flash import briefing, computer
+
+    account = {"address": "me@proton.me", "provider": "proton"}
+    now = time.time()
+    monkeypatch.setattr(mail, "configured", lambda: True)
+    monkeypatch.setattr(computer, "allowed", lambda kind: False)
+    monkeypatch.setattr(mail, "addresses", lambda: [account["address"]])
+    monkeypatch.setattr(mail, "_raw_accounts", lambda: [account])
+    monkeypatch.setattr(mail, "desktop_apps",
+                        lambda: [{"id": "mail", "name": "Mail"}])
+    monkeypatch.setattr(mail, "_call", lambda *a, **kw: {"messages": [{
+        "uid": "abc", "subject": "Hello", "at": now - 30, "unread": True,
+    }]})
+    monkeypatch.setattr(mail, "inbox", lambda **kw: mail._provider_inbox(
+        account, True, "", 5, "INBOX"))
+    [card] = [c for c in briefing.cards(None, now=now) if c["kind"] == "email"]
+    assert card["app"] == {}
+    assert card["link"] == mail.PROTON_WEB
+    assert card["service"] == "Proton Mail" and card["opens"] == "inbox"
