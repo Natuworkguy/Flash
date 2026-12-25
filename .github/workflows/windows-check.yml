@@ -16,9 +16,11 @@ jobs:
       - run: |
           pip install -r requirements.txt
           pip install -e .
+      - run: git clone --depth 1 https://github.com/Natuworkguy/flash-chatgpt ../ext
       - run: python .github/probe/look.py
         env:
           PYTHONUTF8: '0'
+          EXT: ${{ github.workspace }}/../ext
       - uses: actions/upload-artifact@v4
         if: always()
         with:

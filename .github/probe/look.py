@@ -54,6 +54,10 @@ probe = OUT.resolve() / "popen.log"
 sys.path.insert(0, os.getcwd())
 from flash import launcher  # noqa: E402
 
+from flash import extensions  # noqa: E402
+
+there = Path(os.environ["EXT"])
+print("EXT", extensions.install(there, "github@Natuworkguy/flash-chatgpt"))
 launcher._write_entry()
 cmd = launcher.command()
 print("CMD", cmd, flush=True)
@@ -103,14 +107,14 @@ with sync_playwright() as p:
         if (n.nodeType === 1 && /toast/.test(n.className || '')) console.error('TOAST ' + n.textContent); })
         .observe(document, { childList: true, subtree: true });""")
     page.goto(url)
-    page.wait_for_timeout(8000)
+    page.wait_for_timeout(4000)
     page.screenshot(path="out/start.png")
     base = url.split("?")[0].rstrip("/")
     for t in TABS:
         n = len(seen)
         print("== tab", t, flush=True)
         page.goto(f"{base}/settings/{t}")
-        page.wait_for_timeout(7000)
+        page.wait_for_timeout(3500)
         page.screenshot(path=f"out/{t}.png", full_page=True)
         print("   at", page.url, "windows:", len(seen) - n,
               [v[1] for v in list(seen.values())[n:]], flush=True)
@@ -121,14 +125,44 @@ with sync_playwright() as p:
                 continue
             if "test" in s.lower():
                 print("   test button:", repr(s[:80]), w.is_enabled())
-    # and through the sidebar's own button, as a person does
+    for how in ("{}", "error", "slow"):
+        def answer(route, how=how):
+            body = route.request.post_data or ""
+            name = json.loads(body).get("name", "") if body else ""
+            if how == "{}":
+                route.fulfill(status=200, content_type="application/json",
+                              body="{}")
+            elif how == "error":
+                route.fulfill(status=400, content_type="application/json",
+                              body='{"error": "no %s"}' % name)
+        if how == "slow":
+            continue
+        for t in TABS:
+            print("== with", how, t, flush=True)
+            page.unroute("**/api/command")
+            page.route("**/api/command", answer)
+            page.goto(f"{base}/settings/{t}")
+            page.wait_for_timeout(1500)
+            page.evaluate("showSettings('%s')" % t)
+            page.wait_for_timeout(1000)
+    page.unroute("**/api/command")
     page.goto(base + "/")
+    page.wait_for_timeout(2500)
+    page.click("#settings-btn")
+    page.wait_for_timeout(2500)
+    page.fill(".settings-search input", "test")
     page.wait_for_timeout(4000)
-    print("sidebar:", page.evaluate(
-        "[...document.querySelectorAll('button')].filter(b=>/settings/i.test(b.textContent+b.ariaLabel+(b.dataset.tip||''))).map(b=>b.outerHTML.slice(0,200))"))
-    page.evaluate("showSettings()")
-    page.wait_for_timeout(4000)
-    page.screenshot(path="out/again.png")
+    page.screenshot(path="out/search.png")
+    keys = page.evaluate("Object.keys(info)")
+    print("INFO KEYS", keys)
+    for t in TABS:
+        for k in keys:
+            said = page.evaluate("""([t, k]) => { const was = info[k]; delete info[k];
+              try { settingsTab = t; view = 'settings'; drawPage(); return ''; }
+              catch (e) { return e.message + ' ' + (e.stack || '').split('\\n').slice(0, 4).join(' | '); } finally { info[k] = was; } }""", [t, k])
+            if said:
+                print("WITHOUT", k, "in", t, ":", said, flush=True)
+    page.wait_for_timeout(2000)
     b.close()
 stop.set()
 print("POPENS", probe.read_text("utf-8") if probe.exists() else None)
