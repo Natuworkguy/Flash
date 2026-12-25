@@ -1405,11 +1405,21 @@ body.course-open { overflow: hidden; }
 @media (max-width: 520px) { .debate-how { grid-template-columns: 1fr; } }
 .spark-voice-row { display: flex; gap: 8px; align-items: center; }
 .spark-voice-row select { flex: 1; min-width: 0; }
-.shape-picks { display: flex; gap: 8px; }
+.team-colour-row { display: flex; align-items: center; gap: 14px; }
+.team-colour-row .swatches { flex: 1; min-width: 0; }
+.field .team-colour-row .tc-badge { display: grid; margin: 0; color: var(--on-t, #fff); font: 700 18px/1 var(--sans); }
+/* A spark's look: the face as it stands, and its body, eyes and what it wears to pick from. */
+.look-box { display: flex; gap: 18px; align-items: flex-start; padding: 16px; border: 1px solid var(--border); border-radius: 14px; }
+.look-now { flex: none; display: flex; flex-direction: column; align-items: center; gap: 18px; padding-top: 14px; width: 116px; }
+.look-picks { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 12px; }
+.look-part { display: flex; flex-direction: column; gap: 6px; }
+.look-label { font-size: 12px; color: var(--text-3); }
+@media (max-width: 600px) { .look-box { flex-direction: column; } .look-now { flex-direction: row; width: auto; padding: 6px 6px 0; } }
+.shape-picks { display: flex; flex-wrap: wrap; gap: 8px; }
 .shape-pick { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 12px; border: 1px solid var(--border); background: var(--surface); cursor: pointer; transition: border-color .15s, background .15s; }
 .shape-pick:hover { border-color: var(--border-strong); }
 .shape-pick[aria-checked="true"] { border-color: var(--text); background: var(--hover); }
-.field .shape-pick .spark-av { display: inline-flex; position: relative; margin: 0; font: inherit; color: inherit; }
+.field :is(.shape-pick, .look-face) .spark-av { display: inline-flex; position: relative; margin: 0; font: inherit; color: inherit; }
 .morning-row { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
 .morning-row input[type=time] { width: auto; }
 .check-inline { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text-2); cursor: pointer; }
@@ -3276,35 +3286,37 @@ button.item-row:hover { background: var(--hover); }
   border-radius: 50% 50% 47% 47% / 54% 54% 46% 46%;
   display: inline-flex; align-items: center; justify-content: center;
   animation: spark-float 3.4s ease-in-out infinite; animation-delay: calc(var(--i, 0) * -0.8s); }
-/* Its body: a shape of its own (round, square, diamond or gem), glossy, lit from the top left, on a layer under the
-   face so the shape can turn and squash while the face stays upright. */
-.spark-av > .body { --k: var(--c); position: absolute; inset: 0; z-index: 0; border-radius: inherit; pointer-events: none;
-  background: radial-gradient(120% 110% at 30% 22%, color-mix(in srgb, var(--k) 55%, #fff) 0%, var(--k) 46%, color-mix(in srgb, var(--k) 72%, #000) 100%);
-  box-shadow: inset 0 calc(var(--s) * -0.05) calc(var(--s) * 0.12) color-mix(in srgb, var(--k) 60%, #000), inset 0 calc(var(--s) * 0.04) calc(var(--s) * 0.06) color-mix(in srgb, #fff 45%, transparent); }
-.spark-av > .face { position: relative; z-index: 1; }
-.spark-av[data-shape="square"] { border-radius: 30%; }
-.spark-av[data-shape="diamond"] > .body { border-radius: 26%; transform: rotate(45deg) scale(0.78); animation: spark-diamond 5.5s ease-in-out infinite; animation-delay: calc(var(--i, 0) * -1.1s);
-  background: radial-gradient(120% 110% at 6% 50%, color-mix(in srgb, var(--k) 55%, #fff) 0%, var(--k) 46%, color-mix(in srgb, var(--k) 72%, #000) 100%); }
-.spark-av[data-shape="gem"] > .body { border-radius: 0; clip-path: polygon(50% 0, 96% 26%, 96% 74%, 50% 100%, 4% 74%, 4% 26%); box-shadow: none; animation: spark-gem 4.8s ease-in-out infinite; animation-delay: calc(var(--i, 0) * -0.9s); }
-.spark-av[data-shape="square"] > .body { animation: spark-square 4.2s var(--spring) infinite; animation-delay: calc(var(--i, 0) * -0.7s); }
-/* working, each its own way: the diamond spins a quarter at a time, the square flips, the gem shimmers */
-.spark-av[data-state="working"][data-shape="diamond"] > .body { animation: spark-diamond-work 1.6s var(--spring) infinite; }
-.spark-av[data-state="working"][data-shape="square"] > .body { animation: spark-square-work 1.3s var(--spring) infinite; }
-.spark-av[data-state="working"][data-shape="gem"] > .body { animation: spark-gem-work 1.2s ease-in-out infinite; }
-@keyframes spark-diamond { 0%, 100% { transform: rotate(45deg) scale(0.78); } 50% { transform: rotate(53deg) scale(0.8, 0.76); } }
-@keyframes spark-square { 0%, 70%, 100% { transform: none; } 78% { transform: scale(1.08, 0.9); } 88% { transform: translateY(-6%) scale(0.95, 1.06) rotate(-4deg); } 95% { transform: scale(1.03, 0.97); } }
-@keyframes spark-gem { 0%, 100% { transform: none; filter: brightness(1); } 50% { transform: rotate(-6deg) scale(1.02); filter: brightness(1.12); } }
-@keyframes spark-diamond-work { 0% { transform: rotate(45deg) scale(0.78); } 40%, 100% { transform: rotate(135deg) scale(0.78); } 20% { transform: rotate(95deg) scale(0.84, 0.72); } }
-@keyframes spark-square-work { 0%, 100% { transform: none; } 30% { transform: scale(1.1, 0.88); } 60% { transform: rotate(90deg) scale(0.94, 1.05); } 61% { transform: none; } }
-@keyframes spark-gem-work { 0%, 100% { filter: brightness(1) saturate(1); transform: none; } 50% { filter: brightness(1.3) saturate(1.2); transform: scale(1.05) rotate(4deg); } }
+/* Its body: a small fuzzy creature, drawn once in grey (web/sparks) and dyed the spark's own colour here: the drawing
+   lightens and darkens the colour under it, and cuts it to its outline. On a layer under the face, so it can sway and
+   squash while the face stays upright. */
+.spark-av > .body { --k: var(--c); position: absolute; inset: -8%; z-index: 0; pointer-events: none;
+  background: var(--k) var(--fluff) center / 100% 100% no-repeat; background-blend-mode: hard-light;
+  -webkit-mask: var(--fluff) center / 100% 100% no-repeat; mask: var(--fluff) center / 100% 100% no-repeat; }
+.spark-av > .face { position: relative; z-index: 2; translate: 0 calc(var(--fy, 0) * var(--s)); }
+/* What it wears, if anything, laid over the body where its shape has a head, eyes and a chin. */
+.spark-av > .wear { position: absolute; z-index: 1; left: calc(var(--wx) * 100%); top: calc(var(--wy) * 100%); width: calc(var(--ww) * 100%); height: calc(var(--wh) * 100%); rotate: var(--wr, 0deg);
+  background: var(--worn) center / 100% 100% no-repeat; pointer-events: none; }
+.spark-av > .wear[data-wear="glasses"] { z-index: 3; transition: translate 0.32s cubic-bezier(0.3, 0.7, 0.3, 1); translate: calc(var(--lx, 0) * var(--s) * 0.03) calc(var(--ly, 0) * var(--s) * 0.02); }
+.spark-av.tiny > .wear { display: none; }
+.spark-av:is([data-shape="diamond"], [data-shape="star"], [data-shape="flower"], [data-shape="sprout"]) > .body { transform-origin: 50% 85%; animation: spark-sway 5.5s ease-in-out infinite; animation-delay: calc(var(--i, 0) * -1.1s); }
+.spark-av:is([data-shape="square"], [data-shape="bear"]) > .body { transform-origin: 50% 90%; animation: spark-square 4.2s var(--spring) infinite; animation-delay: calc(var(--i, 0) * -0.7s); }
+.spark-av:is([data-shape="gem"], [data-shape="cloud"], [data-shape="owl"]) > .body { animation: spark-puff 4.8s ease-in-out infinite; animation-delay: calc(var(--i, 0) * -0.9s); }
+.spark-av:is([data-shape="bunny"], [data-shape="cat"], [data-shape="imp"], [data-shape="drop"]) > .body { transform-origin: 50% 90%; animation: spark-perky 5s var(--spring) infinite; animation-delay: calc(var(--i, 0) * -1.3s); }
+/* working: the same, livelier */
+.spark-av[data-state="working"] > .body { animation-duration: 1.4s; }
+.spark-av:is([data-state="paused"], [data-state="unavailable"], [data-state="frozen"]) > .body { animation: none; }
+@keyframes spark-sway { 0%, 100% { transform: rotate(-3deg); } 50% { transform: rotate(4deg) scale(1.01, 0.99); } }
+@keyframes spark-square { 0%, 70%, 100% { transform: none; } 78% { transform: scale(1.06, 0.92); } 88% { transform: translateY(-4%) scale(0.96, 1.05) rotate(-3deg); } 95% { transform: scale(1.03, 0.97); } }
+@keyframes spark-puff { 0%, 100% { transform: none; } 50% { transform: scale(1.035, 1.02); } }
+@keyframes spark-perky { 0%, 76%, 100% { transform: none; } 82% { transform: scale(1.04, 0.94); } 90% { transform: scale(0.97, 1.06); } }
 @media (prefers-reduced-motion: reduce) { .spark-av > .body { animation: none !important; } }
 /* Big eyes set a little low and wide: the younger a face, the lower. */
 .spark-av .face { display: flex; margin-top: calc(var(--s) * -0.01); pointer-events: none; }
-.spark-av .eyes { display: flex; gap: calc(var(--s) * 0.16);
+.spark-av .eyes { display: flex; align-items: center; gap: calc(var(--s) * var(--eg, 0.16));
   /* Where it looks, set by its life below: -1 to 1 each way. A
      translate of its own, so it adds to any darting animation. */
   translate: calc(var(--lx, 0) * var(--s) * 0.09) calc(var(--ly, 0) * var(--s) * 0.07); transition: translate 0.32s cubic-bezier(0.3, 0.7, 0.3, 1); }
-.spark-av .eye { position: relative; width: max(3px, calc(var(--s) * 0.2)); height: max(2.5px, calc(var(--s) * 0.17)); border-radius: 50%; background: var(--ink);
+.spark-av .eye { position: relative; width: max(2.5px, calc(var(--s) * var(--ew, 0.17))); height: max(2.5px, calc(var(--s) * var(--eh, 0.17))); border-radius: 50%; background: radial-gradient(circle at 34% 28%, var(--glint, #fff) 0 13%, transparent 18%), var(--ink);
   transition: height 0.15s, border-radius 0.15s, transform 0.15s; }
 /* A blink when it likes, now and then two. */
 .spark-av.blink .eye { animation: spark-blink-once 0.18s ease-in-out; }
@@ -3343,7 +3355,7 @@ button.item-row:hover { background: var(--hover); }
    straight ahead, and every few seconds a soft ring goes out from it,
    like a pager's signal, with a little perk as it does: standing by. */
 .spark-av[data-state="oncall"] { animation: spark-perk 3.2s ease-in-out infinite; animation-delay: calc(var(--i, 0) * -0.7s); }
-.spark-av[data-state="oncall"] .eye { height: max(3px, calc(var(--s) * 0.2)); }
+.spark-av[data-state="oncall"] .eye { height: max(3px, calc(var(--s) * var(--eh, 0.17) * 1.18)); }
 .spark-av[data-state="oncall"]::after { content: ""; position: absolute; inset: 0; border-radius: inherit; border: max(2px, calc(var(--s) * 0.065)) solid var(--c); opacity: 0; pointer-events: none; animation: spark-beacon 3.2s ease-out infinite; animation-delay: inherit; }
 .spark-av.tiny[data-state="oncall"]::after { display: none; }
 @keyframes spark-perk { 0%, 100% { transform: none; } 6% { transform: translateY(calc(var(--s) * -0.06)) scale(1.04, 0.97); } 12% { transform: none; } }
@@ -3390,6 +3402,15 @@ button.item-row:hover { background: var(--hover); }
 .spark-av:not(.tiny)[data-state="unavailable"] .ping { top: auto; bottom: -1px; }
 /* Its presence badge has the bottom right: the "!"'s news goes left. */
 .spark-av.has-presence:not(.tiny)[data-state="unavailable"] .ping { right: auto; left: -1px; }
+
+/* On fur too dark for dark eyes: a light rim round them, and light lids when they shut. */
+.spark-av.dark-fur { --ink: #fbfaf6; }
+.spark-av.dark-fur .eye { background: radial-gradient(circle at 36% 30%, #fff 0 12%, transparent 17%), radial-gradient(closest-side, #1b1a19 66%, var(--ink) 74%); }
+/* Its kinds of eyes. */
+.spark-av[data-eyes="tall"] { --ew: 0.135; --eh: 0.23; --eg: 0.15; }
+.spark-av[data-eyes="wide"] { --ew: 0.15; --eh: 0.15; --eg: 0.27; }
+.spark-av[data-eyes="big"] { --ew: 0.23; --eh: 0.23; --eg: 0.09; }
+.spark-av[data-eyes="bead"] { --ew: 0.105; --eh: 0.105; --eg: 0.17; }
 
 /* Presence, as a chat app shows people: a badge cut into the corner of
    the face, ringed in whatever is behind it. Online is a dot, idle a moon,
@@ -3507,6 +3528,13 @@ button.item-row:hover { background: var(--hover); }
 #spark-ask .top b { font-weight: 600; }
 #spark-ask .top .sub { color: var(--text-3); font-size: 12.5px; }
 #spark-ask pre { margin: 0; max-height: 120px; }
+/* A team wears any colour the user picks. Letters and marks on it take --on-t, dark or light by how light it is
+   (teamColour); words written in it take --t-ink, the same hue brought to where it reads on the page. */
+.team-block, .tc-wrap { --t-ink: color-mix(in srgb, var(--t) 45%, var(--text)); }
+@supports (color: oklch(from red l c h)) {
+  .team-block, .tc-wrap { --t-ink: oklch(from var(--t) min(l, 0.47) c h); }
+  :root[data-theme="dark"] :is(.team-block, .tc-wrap) { --t-ink: oklch(from var(--t) max(l, 0.78) c h); }
+}
 /* Teams: each an org chart, drawn in as it appears. */
 .team-block { --t: var(--accent); --line: color-mix(in srgb, var(--t) 50%, var(--border-strong)); margin: 0 0 20px; padding: 16px 16px 20px; border-radius: 20px;
   border: 1px solid color-mix(in srgb, var(--t) 24%, var(--border));
@@ -3525,8 +3553,8 @@ button.item-row:hover { background: var(--hover); }
 .team-badge .aura { position: absolute; inset: -12px; border-radius: 50%; filter: blur(9px); opacity: 0.75; pointer-events: none;
   background: conic-gradient(from 0deg, transparent, color-mix(in srgb, var(--t) 80%, transparent) 18%, transparent 38%, color-mix(in srgb, var(--t) 55%, white) 58%, transparent 78%);
   animation: team-orbit 7s linear infinite; }
-.team-badge .letter { position: relative; width: 38px; height: 38px; border-radius: 50%; display: grid; place-items: center; font-weight: 700; font-size: 16px; color: #1b1a19;
-  background: radial-gradient(circle at 32% 28%, color-mix(in srgb, var(--t) 55%, white), var(--t)); box-shadow: 0 4px 16px color-mix(in srgb, var(--t) 40%, transparent); }
+.team-badge .letter { position: relative; width: 38px; height: 38px; border-radius: 50%; display: grid; place-items: center; font-weight: 700; font-size: 16px; color: var(--on-t, #1b1a19);
+  background: radial-gradient(circle at 32% 28%, color-mix(in srgb, var(--t) 70%, white), var(--t) 60%); box-shadow: 0 4px 16px color-mix(in srgb, var(--t) 40%, transparent), inset 0 0 0 1px color-mix(in srgb, var(--text) 14%, transparent); }
 .team-badge .ring { position: absolute; inset: -6px; border-radius: 50%; border: 1.5px dashed color-mix(in srgb, var(--t) 50%, transparent); animation: team-orbit 16s linear infinite reverse; pointer-events: none; }
 /* Its sparks, as moons on the ring. */
 .team-badge .moons { position: absolute; inset: 0; pointer-events: none; }
@@ -3756,7 +3784,7 @@ button.flow-node:hover { border-color: color-mix(in srgb, var(--c, var(--accent)
 /* The team forms and the spark window's team line. */
 .team-line { display: flex; align-items: center; gap: 7px; font-size: 12.5px; color: var(--text-2); margin-top: 4px; }
 .team-line .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--t); box-shadow: 0 0 0 3px color-mix(in srgb, var(--t) 22%, transparent); }
-.swatches { display: flex; flex-wrap: wrap; gap: 9px; }
+.swatches { display: flex; flex-wrap: wrap; gap: 14px; }
 .swatch { width: 28px; height: 28px; border-radius: 50%; background: var(--c); border: 2px solid transparent; box-shadow: inset 0 0 0 2px var(--surface); transition: transform 0.2s var(--spring), border-color 0.15s; }
 .swatch:hover { transform: scale(1.1); }
 .swatch[aria-checked="true"] { border-color: var(--c); transform: scale(1.14); }
@@ -4115,7 +4143,7 @@ button.flow-node:hover { border-color: color-mix(in srgb, var(--c, var(--accent)
 .sc-wrap[hidden] { display: none; }
 .sc-wrap .tc-scrim { opacity: 1; }
 .sc { position: relative; width: min(380px, calc(100vw - 32px)); display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 40px 36px 32px; border: 1px solid var(--border-strong); border-radius: 22px; background: var(--surface); box-shadow: var(--composer-shadow); animation: pop 0.2s var(--ease); }
-.sc .tc-badge { --t: var(--c); width: 84px; height: 84px; border-radius: 50%; font-size: 34px; }
+.sc .tc-badge { width: 84px; height: 84px; border-radius: 50%; font-size: 34px; }
 .sc-face { padding: 6px; border-radius: 50%; box-shadow: 0 0 0 3px color-mix(in srgb, var(--c) 45%, transparent); }
 .sc-wrap[data-state="calling"] .sc-face { animation: orb-breathe 1.5s ease-in-out infinite; }
 .sc-name { font-size: 18px; margin-top: 6px; }
@@ -4175,7 +4203,7 @@ button.flow-node:hover { border-color: color-mix(in srgb, var(--c, var(--accent)
   border-bottom: 1px solid var(--border);
   background: linear-gradient(135deg, color-mix(in srgb, var(--t) 16%, var(--surface)), var(--surface) 70%);
 }
-.tc-badge { width: 40px; height: 40px; border-radius: 13px; flex: none; display: grid; place-items: center; background: var(--t); color: #fff; font: 700 18px/1 var(--sans); box-shadow: 0 6px 16px color-mix(in srgb, var(--t) 40%, transparent); }
+.tc-badge { width: 40px; height: 40px; border-radius: 13px; flex: none; display: grid; place-items: center; background: var(--t); color: var(--on-t, #fff); font: 700 18px/1 var(--sans); box-shadow: 0 6px 16px color-mix(in srgb, var(--t) 40%, transparent), inset 0 0 0 1px color-mix(in srgb, var(--text) 14%, transparent); }
 .tc-who { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .tc-who b { font-size: 16px; font-weight: 600; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tc-sub { font-size: 12.5px; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -4430,7 +4458,7 @@ button.flow-node:hover { border-color: color-mix(in srgb, var(--c, var(--accent)
 .tc-box:focus-within { border-color: color-mix(in srgb, var(--t) 60%, var(--border-strong)); box-shadow: 0 0 0 3px color-mix(in srgb, var(--t) 16%, transparent); }
 .tc-box textarea { flex: 1; min-width: 0; resize: none; border: 0; outline: 0; background: transparent; color: var(--text); font: 14.5px/1.45 var(--sans); padding: 6px 0; max-height: 160px; }
 .tc-box textarea::placeholder { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.tc-send { flex: none; width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; background: var(--t); color: #fff; transition: transform 0.2s var(--spring), opacity 0.15s; }
+.tc-send { flex: none; width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; background: var(--t); color: var(--on-t, #fff); transition: transform 0.2s var(--spring), opacity 0.15s; }
 .tc-send svg { width: 17px; height: 17px; }
 .tc-send:disabled { opacity: 0.35; }
 .tc-send:not(:disabled):hover { transform: scale(1.08); }
@@ -4465,7 +4493,7 @@ button.flow-node:hover { border-color: color-mix(in srgb, var(--c, var(--accent)
 .team-pause-btn { display: inline-flex; align-items: center; gap: 6px; flex: none; padding: 6px 12px 6px 10px; border-radius: 999px; font-size: 13px; font-weight: 500; color: var(--text-2); background: var(--surface); border: 1px solid var(--border); transition: transform 0.2s var(--spring), background 0.15s, border-color 0.15s; }
 .team-pause-btn svg { width: 14px; height: 14px; }
 .team-pause-btn:hover { transform: translateY(-1px); border-color: var(--border-strong); }
-.team-pause-btn.on { color: color-mix(in srgb, var(--t) 70%, var(--text)); border-color: color-mix(in srgb, var(--t) 45%, var(--border)); background: color-mix(in srgb, var(--t) 10%, var(--surface)); }
+.team-pause-btn.on { color: var(--t-ink); border-color: color-mix(in srgb, var(--t) 45%, var(--border)); background: color-mix(in srgb, var(--t) 10%, var(--surface)); }
 .team-pause-btn:disabled { opacity: 0.5; }
 .team-paused-chip { display: inline-flex; align-items: center; gap: 4px; width: fit-content; margin-top: 3px; padding: 1px 8px 1px 6px; border-radius: 999px; font-size: 11.5px; font-weight: 600; color: var(--text-3); background: var(--hover); }
 .team-paused-chip svg { width: 10px; height: 10px; }
@@ -4478,7 +4506,7 @@ button.flow-node:hover { border-color: color-mix(in srgb, var(--c, var(--accent)
 .team-block.paused .team-badge .aura { opacity: 0.2; }
 .team-block.pausing .org-node { animation: all-halt 0.6s var(--ease) both !important; }
 .tc-event.team-news { color: var(--text-3); }
-.team-chat-btn { position: relative; display: inline-flex; align-items: center; gap: 6px; flex: none; padding: 6px 12px 6px 10px; border-radius: 999px; font-size: 13px; font-weight: 500; color: color-mix(in srgb, var(--t) 70%, var(--text)); background: color-mix(in srgb, var(--t) 12%, var(--surface)); border: 1px solid color-mix(in srgb, var(--t) 30%, var(--border)); transition: transform 0.2s var(--spring), background 0.15s; }
+.team-chat-btn { position: relative; display: inline-flex; align-items: center; gap: 6px; flex: none; padding: 6px 12px 6px 10px; border-radius: 999px; font-size: 13px; font-weight: 500; color: var(--t-ink); background: color-mix(in srgb, var(--t) 12%, var(--surface)); border: 1px solid color-mix(in srgb, var(--t) 30%, var(--border)); transition: transform 0.2s var(--spring), background 0.15s; }
 .team-chat-btn svg { width: 15px; height: 15px; }
 .team-chat-btn:hover { transform: translateY(-1px); background: color-mix(in srgb, var(--t) 20%, var(--surface)); }
 .tc-count { position: absolute; top: -3px; right: -3px; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; background: var(--t, var(--accent)); color: #fff; font: 700 10px/16px var(--sans); text-align: center; box-shadow: 0 0 0 2px var(--surface); animation: tc-pop 0.5s var(--spring) both; }
@@ -14451,17 +14479,69 @@ function openMade(f) {
 const ON_CALL_SAID = "No schedule: it works only when it is called on. Run now, a hand-off from another spark, a job Flash gives it, an @mention in a chat or its team's chat, or another spark's report.";
 const EVERY_CHOICES = [[15, "Every 15 minutes"], [30, "Every 30 minutes"], [60, "Every hour"], [120, "Every 2 hours"], [360, "Every 6 hours"], [720, "Every 12 hours"], [1440, "Every day"], [10080, "Every week"]];
 
-// Each spark's shape: the one it was given, else one picked for it by its id, so it keeps it.
-const SPARK_SHAPES = ["round", "diamond", "square", "gem"];
-function sparkShape(spark) {
-  if (SPARK_SHAPES.includes(spark.shape)) return spark.shape;
-  let h = 0; for (const ch of String(spark.id || spark.name || "")) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
-  return SPARK_SHAPES[h % SPARK_SHAPES.length];
+// How a spark looks: a fuzzy body, its eyes, and what it wears. Each is the one it was given, else one picked by its
+// id, so it keeps it (flash/sparks.py picks the same, for the phone).
+const SPARK_SHAPES = ["round", "bunny", "cat", "bear", "owl", "imp", "sprout", "cloud", "drop", "star", "flower", "square", "diamond", "gem"];
+const SPARK_EYES = ["round", "tall", "wide", "big", "bead"];
+const SPARK_WEAR = ["none", "glasses", "headphones", "bow", "beanie", "crown", "daisy"];
+// Where each body has its eyes, the top of its head, its chin, and half its width there, in parts of the drawing.
+const SPARK_BODY = {
+  round: [0.51, 0.09, 0.80, 0.44], square: [0.51, 0.09, 0.80, 0.415], diamond: [0.51, 0.10, 0.75, 0.46], gem: [0.51, 0.08, 0.79, 0.41], star: [0.50, 0.12, 0.72, 0.40],
+  drop: [0.60, 0.19, 0.82, 0.385], cloud: [0.52, 0.11, 0.76, 0.45], flower: [0.50, 0.09, 0.77, 0.40], sprout: [0.58, 0.26, 0.82, 0.385], bunny: [0.62, 0.35, 0.83, 0.37],
+  cat: [0.57, 0.25, 0.79, 0.415], bear: [0.55, 0.22, 0.79, 0.41], imp: [0.57, 0.25, 0.81, 0.405], owl: [0.50, 0.17, 0.76, 0.40],
+};
+function sparkPick(spark, salt, from) {
+  let h = 2166136261;
+  for (const ch of `${salt}:${spark.id || spark.name || ""}`) h = Math.imul(h ^ ch.codePointAt(0), 16777619) >>> 0;
+  return from[(h >>> 8) % from.length];
+}
+const sparkShape = (spark) => (SPARK_SHAPES.includes(spark.shape) ? spark.shape : sparkPick(spark, "shape", SPARK_SHAPES));
+const sparkEyes = (spark) => (SPARK_EYES.includes(spark.eyes) ? spark.eyes : sparkPick(spark, "eyes", SPARK_EYES));
+// Half of those not given anything to wear go without.
+const sparkWear = (spark) => (SPARK_WEAR.includes(spark.wear) ? spark.wear : sparkPick(spark, "wear", [...SPARK_WEAR, "none", "none", "none", "none", "none"]));
+
+// How light a #rrggbb is, 0 to 1, as the eye weighs it: what reads on a colour the user picked goes by it.
+function colourLight(c) {
+  const m = /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(String(c || "").trim());
+  if (!m) return 0.5;
+  const [r, g, b] = m.slice(1).map((x) => { const v = parseInt(x, 16) / 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+// NODE and all in it wear a team's COLOUR: --t, and --on-t for what is written on it.
+function teamColour(node, colour) {
+  node.style.setProperty("--t", colour);
+  node.style.setProperty("--on-t", colourLight(colour) > 0.3 ? "#1b1a19" : "#fff");
+}
+
+// Where a piece is worn on a body, as [left, top, width, height, turn] in parts of the face's own box.
+function sparkWorn(shape, wear) {
+  const [eyes, top, chin, half] = SPARK_BODY[shape];
+  const y = (v) => 0.5 + (v - 0.5) * 1.16;  // the body is drawn a little past its box
+  const w = half * 2 * 1.16, at = (cx, cy, ww, wh, turn = 0) => [cx - ww / 2, cy - wh / 2, ww, wh, turn];
+  if (wear === "glasses") return at(0.5, y(eyes) + 0.005, 0.69, 0.327);
+  if (wear === "headphones") { const over = y(top) - 0.045, h = (y(eyes) - over) / 0.75; return [0.5 - w * 0.54, over, w * 1.08, h, 0]; }
+  if (wear === "bow") return at(0.5, y(chin), 0.34, 0.165);
+  if (wear === "beanie") return [0.5 - 0.3, y(top) - 0.26, 0.6, 0.394, -5];
+  if (wear === "crown") return [0.5 - 0.17, y(top) - 0.155, 0.34, 0.241, -7];
+  return at(0.5 + w * 0.29, y(top) + 0.13, 0.25, 0.245);
 }
 
 function sparkAvatar(spark, size = 36, i = 0) {
+  const shape = sparkShape(spark), wear = sparkWear(spark);
   const av = el("span", "spark-av", `<i class="body"></i><i class="face"><i class="eyes"><i class="eye"></i><i class="eye"></i></i></i>`);
-  av.dataset.shape = sparkShape(spark);
+  av.dataset.shape = shape;
+  av.dataset.eyes = sparkEyes(spark);
+  av.style.setProperty("--fluff", `url("/static/sparks/${shape}${size > 48 ? "" : "-s"}.webp")`);
+  av.style.setProperty("--fy", ((SPARK_BODY[shape][0] - 0.5) * 1.16).toFixed(3));
+  if (colourLight(spark.colour) < 0.045) av.classList.add("dark-fur");
+  if (wear !== "none") {
+    const worn = el("i", "wear");
+    worn.dataset.wear = wear;
+    worn.style.setProperty("--worn", `url("/static/sparks/${wear}.webp")`);
+    sparkWorn(shape, wear).forEach((v, k) => worn.style.setProperty(["--wx", "--wy", "--ww", "--wh", "--wr"][k], k === 4 ? `${v}deg` : v.toFixed(3)));
+    av.appendChild(worn);
+  }
   av.dataset.state = spark.status === "working" ? "working" : spark.waiting ? "waiting" : spark.paused ? "paused"
     : spark.unavailable ? "unavailable" : spark.status === "failed" ? "failed" : frozen(spark) ? "frozen"
     : onCall(spark) ? "oncall" : "idle";
@@ -15272,7 +15352,7 @@ async function tcRefreshTeam() {
   wrap.classList.toggle("dm", !!dm);
   if (dm) { tcDrawDm(wrap, dm); return; }
   const team = teamChat.team;
-  wrap.style.setProperty("--t", team.colour);
+  teamColour(wrap, team.colour);
   wrap.querySelector(".tc-badge .letter").textContent = (team.name.match(/\p{L}|\p{N}/u) || ["?"])[0].toUpperCase();
   wrap.querySelector("#tc-name").textContent = team.name;
   const members = tcMembers();
@@ -15319,7 +15399,7 @@ async function tcRefreshTeam() {
 // The sheet as a DM: the spark's face, name and what it does, no chips
 // to @mention anyone, and every message for it.
 function tcDrawDm(wrap, sp) {
-  wrap.style.setProperty("--t", sp.colour);
+  teamColour(wrap, sp.colour);
   wrap.querySelector(".tc-badge .letter").textContent = (sp.name.match(/\p{L}|\p{N}/u) || ["?"])[0].toUpperCase();
   wrap.querySelector("#tc-name").textContent = sp.name;
   wrap.querySelector(".tc-sub").textContent = `${sp.title || sp.handle} · ${sparkState(sp)}`;
@@ -16882,7 +16962,7 @@ function tcWireComposer() {
 
 function teamBlock(team, byId, again, ti) {
   const block = el("section", "team-block", `<header class="team-head"><button type="button" class="team-badge" data-tip="Rally the team" aria-label="Rally the team"><span class="aura"></span><span class="ring"></span><span class="letter"></span><span class="moons"></span></button><span class="team-title"><b></b><span class="count"></span></span><span class="team-faces"></span><span class="team-actions"></span></header><div class="org"></div>`);
-  block.style.setProperty("--t", team.colour);
+  teamColour(block, team.colour);
   block.style.setProperty("--i", ti);
   if (again) block.classList.add("again");
   const fresh = Date.now() - (freshTeams.get(team.id) || 0) < FRESH_MS;
@@ -17385,7 +17465,7 @@ function flowCard(flow, all, refresh, i = 0) {
     if (step.kind === "spark") {
       // Only its look: its own news belongs on its card, not here.
       const known = byId.get(step.who.id);
-      const who = { id: step.who.id, name: (known || step.who).name, colour: (known || step.who).colour, shape: (known || step.who).shape };
+      const who = { id: step.who.id, name: (known || step.who).name, colour: (known || step.who).colour, shape: (known || step.who).shape, eyes: (known || step.who).eyes, wear: (known || step.who).wear };
       node.style.setProperty("--c", who.colour);
       node.prepend(sparkAvatar({ ...who, status: st && st.state === "working" ? "working" : "" }, 34));
       node.querySelector(".who").textContent = who.name;
@@ -17709,6 +17789,25 @@ async function modelsForm(teamId = "") {
   if (select && firstTicked && firstTicked.model && listed.includes(firstTicked.model)) select.value = firstTicked.model;
 }
 
+// The palette's colours to pick from, and any other at the end, from the colour picker. wireColours(FORM) keeps the one
+// picked in FORM.dataset.colour, tells CHANGED, and answers with a function that picks one.
+const colourSwatches = (cls = "") => `<div class="swatches ${cls}" role="radiogroup" aria-label="Colour">${TEAM_COLOURS.map((c) => `<button type="button" class="swatch" role="radio" data-c="${c}" style="--c:${c}" aria-label="${c}"></button>`).join("")}<label class="swatch custom" data-tip="Any colour"><input type="color" aria-label="Any colour"></label></div>`;
+function wireColours(form, changed = () => {}) {
+  const custom = form.querySelector(".swatch.custom"), any = custom.querySelector("input");
+  const pick = (c) => {
+    form.dataset.colour = c;
+    form.querySelectorAll(".swatch[data-c]").forEach((b) => b.setAttribute("aria-checked", String(b.dataset.c === c)));
+    const own = !!c && !TEAM_COLOURS.includes(c);
+    custom.classList.toggle("on", own);
+    custom.style.setProperty("--c", own ? c : "transparent");
+    if (c) any.value = c;
+    changed(c);
+  };
+  form.querySelectorAll(".swatch[data-c]").forEach((b) => { b.onclick = () => pick(b.dataset.c); });
+  any.addEventListener("input", (e) => pick(e.target.value));
+  return pick;
+}
+
 function teamForm(team = null) {
   const colour = team ? team.colour : TEAM_COLOURS[Math.floor(Math.random() * TEAM_COLOURS.length)];
   const form = openForm(`
@@ -17716,7 +17815,7 @@ function teamForm(team = null) {
     <p class="sub">${team ? "" : "A team keeps sparks together: one or more leads, and the sparks that report to them. Sparks can also stay on no team."}</p>
     ${team ? "" : `<div class="spark-templates team-templates"><span class="sub">Start from:</span></div>`}
     <label class="field"><span>Name</span><input name="teamname" maxlength="32" placeholder="Dev" autocomplete="off" required></label>
-    <div class="field"><span>Colour</span><div class="swatches" role="radiogroup" aria-label="Colour">${TEAM_COLOURS.map((c) => `<button type="button" class="swatch" role="radio" data-c="${c}" style="--c:${c}" aria-label="${c}"></button>`).join("")}</div></div>
+    <div class="field"><span>Colour</span><div class="team-colour-row"><span class="tc-badge team-colour-now" aria-hidden="true"></span>${colourSwatches()}</div></div>
     <label class="field"><span>Project</span><select name="project"><option value="">No project</option>${[...projects].reverse().map((p) => `<option value="${esc(p.id)}"${team && team.project === p.id ? " selected" : ""}>${esc(p.name)}</option>`).join("")}</select><small>${projects.length ? "Every spark on the team works in it, and so does any that joins later." : "Make a project on the Projects page to put a whole team in it."}</small></label>
     <label class="field"><span>Team rules</span><textarea name="rules" rows="3" maxlength="2000" placeholder="Never push, merge, or delete anything. Report what should change."></textarea><small>Every spark on the team keeps to these, on top of its own boundaries: on its shifts, in chats, and in the team chat.${team ? "" : " A template brings its own; what you write here replaces them."}</small></label>
     ${team ? "" : `<details class="team-code"><summary>Add a shared team instead</summary><label class="field"><span>Team code</span><textarea name="code" rows="3" class="mono" placeholder="flash-team:..." spellcheck="false"></textarea><small class="code-said">Paste the code someone shared. You see its sparks before anything is added.</small></label></details>
@@ -17743,18 +17842,22 @@ function teamForm(team = null) {
         made = (await command("team-create", name, null, { colour: chosen })).team;
       }
       if (rules || project) made = (await command("team-update", made.id, null, { ...(rules ? { rules } : {}), ...(project ? { project } : {}) })).team;
+      // One made from a template or a code, and a colour picked for it here.
+      if (from && form.colourPicked) made = (await command("team-update", made.id, null, { colour: chosen })).team;
       freshTeams.set(made.id, Date.now());
       toast(from ? `${made.name} is here, with its sparks` : `Made ${made.name}. Edit a spark to put it on the team.`);
       if (view !== "sparks") showPage("sparks");
     });
   form.querySelector("[data-cancel]").onclick = closeForm;
-  const pick = (c) => {
-    form.dataset.colour = c;
-    form.querySelectorAll(".swatch").forEach((b) => b.setAttribute("aria-checked", b.dataset.c === c));
-  };
-  form.querySelectorAll(".swatch").forEach((b) => { b.onclick = () => pick(b.dataset.c); });
+  // The colour as the team will wear it, its letter readable on any.
+  const badge = form.querySelector(".team-colour-now");
+  const letter = () => { badge.textContent = (form.teamname.value.trim() || "T")[0].toUpperCase(); };
+  const pick = wireColours(form, (c) => { form.colourPicked = true; teamColour(badge, c); });
+  form.teamname.addEventListener("input", letter);
   pick(colour);
-  if (team) { form.teamname.value = team.name; form.rules.value = team.rules || ""; return; }
+  form.colourPicked = false;
+  letter();
+  if (team) { form.teamname.value = team.name; form.rules.value = team.rules || ""; letter(); return; }
   command("team-templates", "", null).then(({ templates }) => {
     const row = form.querySelector(".team-templates");
     if (!row) return;
@@ -18610,8 +18713,8 @@ function sparkForm(spark, inProjectId = "", template = "") {
     ${editing ? "" : `<div class="spark-templates"></div>`}
     <label class="field"><span>Name</span><input name="sparkname" maxlength="24" placeholder="Scout" autocomplete="off"><small>Its handle: <b data-handle>@scout-spark</b></small></label>
     <label class="field"><span>Title <em class="count">optional</em></span><input name="title" maxlength="40" placeholder="Repo watcher" autocomplete="off"><small>Its job, as a teammate's: shown under its name, and it knows it.</small></label>
-    <div class="field"><span>Colour</span><div class="swatches spark-colours" role="radiogroup" aria-label="Colour">${TEAM_COLOURS.map((c) => `<button type="button" class="swatch" role="radio" data-c="${c}" style="--c:${c}" aria-label="${c}"></button>`).join("")}<label class="swatch custom" data-tip="Any colour"><input type="color" aria-label="Any colour"></label></div><small class="colour-said">${editing ? "Its face, its chips and its messages wear it." : "Left alone, it gets the next in the palette."}</small></div>
-    <div class="field"><span>Shape</span><div class="shape-picks" role="radiogroup" aria-label="Shape">${SPARK_SHAPES.map((sh) => `<button type="button" class="shape-pick" role="radio" data-shape="${sh}" aria-label="${sh}" data-tip="${sh[0].toUpperCase() + sh.slice(1)}"></button>`).join("")}</div><small>How it is drawn, and how it moves: a diamond sways, a square hops, a gem glints.</small></div>
+    <div class="field"><span>Colour</span>${colourSwatches("spark-colours")}<small class="colour-said">${editing ? "Its face, its chips and its messages wear it." : "Left alone, it gets the next in the palette."}</small></div>
+    <div class="field look-field"><span>Look</span><div class="look-box"><div class="look-now"><span class="look-face"></span><button type="button" class="btn small" data-shuffle>Surprise me</button></div><div class="look-picks">${[["shape", "Body", SPARK_SHAPES], ["eyes", "Eyes", SPARK_EYES], ["wear", "Wears", SPARK_WEAR]].map(([part, label, choices]) => `<div class="look-part"><span class="look-label">${label}</span><div class="shape-picks" role="radiogroup" aria-label="${label}">${choices.map((c) => `<button type="button" class="shape-pick" role="radio" data-part="${part}" data-pick="${c}" aria-label="${c === "none" ? "nothing" : c}" data-tip="${c === "none" ? "Nothing" : c[0].toUpperCase() + c.slice(1)}"></button>`).join("")}</div></div>`).join("")}</div></div></div>
     ${modelField()}
     <div class="field"><span>Fallbacks <em class="count">optional</em></span><div class="spark-fallbacks"></div><small>When its model fails (down, refused, out of quota), it carries on with these, in order, up to 4. Then the model's own fallbacks.</small></div>
     <div class="field spark-voice-field"><span>Voice on calls <em class="count">optional</em></span><div class="spark-voice-row"><select name="callvoice" aria-label="Voice on calls"><option value="">Picked for it</option></select><button type="button" class="btn small with-icon" data-hear>${icon("play")}<span>Hear it</span></button></div><label class="spark-pitch"><span>Pitch <b class="pitch-n">0</b></span><input type="range" name="pitch" min="-8" max="8" step="1" value="0" aria-label="Pitch, in semitones"></label><small>How it sounds when you call it: any voice downloaded in Settings, Voice, including extensions' voices, and higher or lower.</small></div>
@@ -18636,7 +18739,7 @@ function sparkForm(spark, inProjectId = "", template = "") {
       const more = data.project ? [...form.querySelectorAll(".project-chips .chip-btn.on")].map((b) => b.dataset.id).filter((id) => id !== data.project) : [];
       const fields = { goal: data.goal, every: data.every === "at" ? data.at.trim() : data.every, boundaries: data.boundaries, project: data.project || "", projects: data.project ? [data.project, ...more] : [], watch: data.watch || "", events: [...form.querySelectorAll(".event-checks input:checked")].map((box) => box.value), model: data.model || "", title: data.title || "" };
       if (form.dataset.colour) fields.colour = form.dataset.colour;
-      if (form.dataset.shape) fields.shape = form.dataset.shape;
+      Object.assign(fields, form.sparkLook);
       const name = data.sparkname.trim();
       // Its team, who it reports to and its budget, each only if changed.
       const placement = async (id, was) => {
@@ -18675,31 +18778,23 @@ function sparkForm(spark, inProjectId = "", template = "") {
       if (view !== "sparks") showPage("sparks");
     });
   // Its colour: one of the palette's, or any from the picker at the end.
-  const custom = form.querySelector(".spark-colours .custom");
-  const pickColour = (c) => {
-    form.dataset.colour = c;
-    form.querySelectorAll(".shape-pick .spark-av").forEach((av) => av.style.setProperty("--c", c || (editing && spark.colour) || TEAM_COLOURS[0]));
-    form.querySelectorAll(".spark-colours .swatch[data-c]").forEach((b) => b.setAttribute("aria-checked", String(b.dataset.c === c)));
-    const own = !!c && !TEAM_COLOURS.includes(c);
-    custom.classList.toggle("on", own);
-    custom.style.setProperty("--c", own ? c : "transparent");
-    if (own) custom.querySelector("input").value = c;
+  const pickColour = wireColours(form, () => { if (form.sparkLook) drawLook(); });
+  // Its look: each choice shown as this spark's own face with it on, and the face as it stands beside them.
+  const chosen = { shape: sparkShape, eyes: sparkEyes, wear: sparkWear };
+  const anyOf = (choices) => choices[Math.floor(Math.random() * choices.length)];
+  const surprise = () => ({ shape: anyOf(SPARK_SHAPES), eyes: anyOf(SPARK_EYES), wear: Math.random() < 0.5 ? "none" : anyOf(SPARK_WEAR) });
+  const drawLook = () => {
+    const wears = { id: "pick", name: "", colour: form.dataset.colour || (editing && spark.colour) || TEAM_COLOURS[0], status: "idle", ...form.sparkLook };
+    form.querySelector(".look-face").replaceChildren(sparkAvatar(wears, 84));
+    form.querySelectorAll(".shape-pick").forEach((b) => {
+      b.setAttribute("aria-checked", String(form.sparkLook[b.dataset.part] === b.dataset.pick));
+      b.replaceChildren(sparkAvatar({ ...wears, [b.dataset.part]: b.dataset.pick }, 34));
+    });
   };
-  form.querySelectorAll(".spark-colours .swatch[data-c]").forEach((b) => { b.onclick = () => pickColour(b.dataset.c); });
-  // its shape, each choice shown as a face in its colour
-  const shapeOf = editing ? sparkShape(spark) : SPARK_SHAPES[Math.floor(Math.random() * SPARK_SHAPES.length)];
-  const pickShape = (sh) => {
-    form.dataset.shape = sh;
-    form.querySelectorAll(".shape-pick").forEach((b) => b.setAttribute("aria-checked", String(b.dataset.shape === sh)));
-  };
-  form.querySelectorAll(".shape-pick").forEach((b) => {
-    b.appendChild(sparkAvatar({ id: "pick", name: "", shape: b.dataset.shape, colour: (editing && spark.colour) || TEAM_COLOURS[0], status: "idle" }, 26));
-    b.onclick = () => pickShape(b.dataset.shape);
-  });
-  pickShape(shapeOf);
-  custom.querySelector("input").addEventListener("input", (e) => pickColour(e.target.value));
+  form.sparkLook = editing ? Object.fromEntries(Object.entries(chosen).map(([part, of]) => [part, of(spark)])) : surprise();
+  form.querySelectorAll(".shape-pick").forEach((b) => { b.onclick = () => { form.sparkLook[b.dataset.part] = b.dataset.pick; drawLook(); }; });
+  form.querySelector("[data-shuffle]").onclick = () => { form.sparkLook = surprise(); drawLook(); };
   pickColour(editing ? spark.colour : "");
-  form.querySelectorAll(".shape-pick .spark-av").forEach((av) => av.style.setProperty("--c", form.dataset.colour || (editing && spark.colour) || TEAM_COLOURS[0]));
   // The folder to watch, suggested as you type, as a project's is.
   suggestFolders(form.watch);
   // Its fallbacks: picked from the models, as the model menu's are.
@@ -27041,7 +27136,7 @@ function callParty(team) {
   }
   const t = teamChat.id === team && teamChat.team ? teamChat.team : null;
   if (!t) return null;
-  return { name: t.name, colour: t.colour, group: true, face: () => { const b = el("span", "tc-badge sc-team"); b.style.setProperty("--c", t.colour); b.textContent = (t.name || "?")[0].toUpperCase(); return b; } };
+  return { name: t.name, colour: t.colour, group: true, face: () => { const b = el("span", "tc-badge sc-team"); teamColour(b, t.colour); b.textContent = (t.name || "?")[0].toUpperCase(); return b; } };
 }
 
 function callScreen(party, state, status) {

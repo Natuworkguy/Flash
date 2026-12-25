@@ -3932,6 +3932,12 @@ def _teams_command(rest: str) -> None:
             f"{team.name} puts a spark on it.", style=DIM,
         ))
         return
+    if action in ("colour", "color") and " " in extra:
+        name, _, colour = extra.rpartition(" ")
+        team = sparks.update_team(name.strip(), colour=colour)
+        console.print(Text(team.name, style=f"bold {team.colour}").append(
+            f" wears {team.colour} now.", style=DIM))
+        return
     if action == "remove" and extra:
         team = sparks.remove_team(extra)
         console.print(Text(
@@ -4010,6 +4016,7 @@ def _teams_command(rest: str) -> None:
         warn("Usage: /sparks teams [new|remove|share|pause|resume <name> "
              "| rules <name> [rules|none] | model <name> [model] "
              "| project <name> <project|none> "
+             f"| colour <name> <{'|'.join(sparks.COLOUR_NAMES)}|#rrggbb> "
              "| add <code|template> [running] | templates]")
         return
     found = sparks.teams()

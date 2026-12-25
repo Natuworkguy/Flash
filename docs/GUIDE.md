@@ -1113,6 +1113,13 @@ have looked them over.
   with Maya, with Transfer here; in a terminal, `/call take` (or `/call
   take maya`) takes it over. It carries on where it was, with no hello,
   and the Flash it left lets go without hanging up. In the terminal, `/call <spark>` calls one, by voice or typed.
+- **Looks.** Every spark is a small fuzzy character in its own colour,
+  and keeps the look it was born with. Change it under Look when you edit
+  one: fourteen bodies, five kinds of eyes and six things to wear, or
+  Surprise me.
+- **Team colours.** A team wears any colour you like: pick one of the
+  swatches in the team's form, or the rainbow one for a colour of your own
+  (`/sparks teams colour <team> <green|#rrggbb>` in the terminal).
 - **Team rules.** Lines every spark on a team keeps to, on top of its own
   boundaries, on shifts and in chats alike (the team's edit form, or
   `/sparks teams rules <team> <rules|none>`).

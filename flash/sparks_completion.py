@@ -62,6 +62,7 @@ TEAMS_ACTIONS: list[tuple[str, str, tuple[str, ...]]] = [
     ("rules", "rules every spark on a team keeps to", ("team",)),
     ("model", "everyone on a team onto one model", ("team",)),
     ("project", "a whole team into one project", ("team",)),
+    ("colour", "a team's colour: a name, or any as #rrggbb", ("team",)),
     ("pause", "pause a whole team", ("team",)),
     ("resume", "put a team back on its schedules", ("team",)),
     ("share", "a code for the whole team", ("team",)),

@@ -441,7 +441,7 @@ def summary(flow: dict) -> dict:
     def spark_of(sid):
         s = sparks.find(sid)
         return {"name": s.name, "colour": s.colour,
-                "shape": getattr(s, "shape", ""),
+                "shape": s.shape, "eyes": s.eyes, "wear": s.wear,
                 "id": s.id} if s else {"name": "(gone)", "colour": "#888",
                                        "id": sid}
     steps = [{**s,

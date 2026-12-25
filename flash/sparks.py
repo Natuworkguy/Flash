@@ -548,8 +548,36 @@ TAKE_ON_TOOL = {
 }
 
 
-# The shapes a spark can be drawn as.
-SHAPES = ("round", "diamond", "square", "gem")
+# How a spark can look: its fuzzy body, its eyes, and what it wears. The
+# page (web/index.html) has the same lists, in the same order.
+SHAPES = ("round", "bunny", "cat", "bear", "owl", "imp", "sprout", "cloud",
+          "drop", "star", "flower", "square", "diamond", "gem")
+EYES = ("round", "tall", "wide", "big", "bead")
+WEAR = ("none", "glasses", "headphones", "bow", "beanie", "crown", "daisy")
+LOOKS = {"shape": SHAPES, "eyes": EYES, "wear": WEAR}
+
+
+def _picked(spark_id: str, part: str, choices: tuple) -> str:
+    """One of CHOICES for a spark by its ID, always the same one: the
+    page's sparkPick."""
+
+    found = 2166136261
+    for char in f"{part}:{spark_id}":
+        found = ((found ^ ord(char)) * 16777619) & 0xFFFFFFFF
+    return choices[(found >> 8) % len(choices)]
+
+
+def look_of(spark: "Spark") -> dict[str, str]:
+    """How SPARK is drawn: what it was given, the rest picked by its ID.
+    Half of those given nothing to wear go without."""
+
+    look = {}
+    for part, choices in LOOKS.items():
+        given = getattr(spark, part)
+        look[part] = given if given in choices else _picked(
+            spark.id, part,
+            choices + ("none",) * (5 if part == "wear" else 0))
+    return look
 
 
 class SparkError(ValueError):
@@ -676,9 +704,11 @@ class Spark:
     # MORNING_TASKS (on by default for a lead). The day it last said it.
     morning: str = ""
     morning_tasks: bool = False
-    # The shape it is drawn as: round, diamond, square or gem; "" for one
-    # picked by its id.
+    # How it is drawn: its body, eyes and what it wears (LOOKS above); ""
+    # for one picked by its id, which it then keeps.
     shape: str = ""
+    eyes: str = ""
+    wear: str = ""
     morning_sent: str = ""
     # When the answer being made now was started, or 0; and what it is
     # doing meanwhile.
@@ -761,6 +791,7 @@ class Spark:
         found_team = find_team(self.team) if self.team else None
         data["team_name"] = found_team.name if found_team else ""
         data["team_colour"] = found_team.colour if found_team else ""
+        data["look"] = look_of(self)
         data["team_rules"] = found_team.rules if found_team else ""
         # Its leads' own files only: listing every spark reads each once.
         leads = leads_of(self)
@@ -1243,7 +1274,10 @@ def _team_name(name) -> str:
 
 
 def create_team(name: str, colour: str = "") -> Team:
+    """Make a team, wearing COLOUR (parse_colour) or the palette's next."""
+
     name = _team_name(name)
+    chosen = parse_colour(colour) if str(colour or "").strip() else ""
     with _held():
         found = _read_teams()
         if any(t.name.casefold() == name.casefold() for t in found):
@@ -1252,8 +1286,7 @@ def create_team(name: str, colour: str = "") -> Team:
             raise SparkError(f"There can be at most {MAX_TEAMS} teams.")
         team = Team(
             id=uuid.uuid4().hex[:8], name=name,
-            colour=colour if colour in COLOURS
-            else COLOURS[(len(found) + 2) % len(COLOURS)],
+            colour=chosen or COLOURS[(len(found) + 2) % len(COLOURS)],
         )
         _write_teams([*found, team])
     _changed()
@@ -1261,6 +1294,9 @@ def create_team(name: str, colour: str = "") -> Team:
 
 
 def update_team(key: str, name: str = "", colour: str = "") -> Team:
+    """Give a team a new NAME or COLOUR (parse_colour); "" leaves it."""
+
+    chosen = parse_colour(colour) if str(colour or "").strip() else ""
     with _held():
         found = _read_teams()
         team = next(
@@ -1275,8 +1311,8 @@ def update_team(key: str, name: str = "", colour: str = "") -> Team:
             ):
                 raise SparkError(f"There is already a team called {name}.")
             team.name = name
-        if colour in COLOURS:
-            team.colour = colour
+        if chosen:
+            team.colour = chosen
         _write_teams(found)
     _changed()
     return team
@@ -3298,10 +3334,13 @@ def read_team(data: dict) -> dict:
             if isinstance(i, int) and 0 <= i < len(sparks)
         ][:MAX_LEADS - 1]
         out.append(checked)
-    colour = str(data.get("colour") or "")
+    try:
+        colour = parse_colour(data.get("colour"))
+    except SparkError:
+        colour = ""  # none, or none that can be shown: the palette's next
     return {
         "name": _team_name(data.get("name") or "Team"),
-        "colour": colour if colour in COLOURS else "",
+        "colour": colour,
         "rules": str(data.get("rules") or "").strip()[:TEAM_RULES_CHARS],
         "sparks": out,
     }
@@ -3428,8 +3467,8 @@ def _not_reserved(name: str) -> None:
 
 
 def parse_colour(value) -> str:
-    """VALUE as a spark's colour: one of the palette's by name, or any
-    colour as #rrggbb (or #rgb). SparkError if it is neither."""
+    """VALUE as a spark's or a team's colour: one of the palette's by name,
+    or any colour as #rrggbb (or #rgb). SparkError if it is neither."""
 
     word = str(value or "").strip().lower()
     if word in COLOUR_NAMES:
@@ -3580,12 +3619,14 @@ def update(key: str, **changes) -> Spark:
             spark.title = _title(changes["title"])
         if "colour" in changes:
             spark.colour = parse_colour(changes["colour"])
-        if "shape" in changes:
-            shape = str(changes["shape"] or "").strip().lower()
-            if shape not in ("", *SHAPES):
-                raise SparkError("A spark's shape is one of "
-                                 f"{', '.join(SHAPES)}.")
-            spark.shape = shape
+        for part, choices in LOOKS.items():
+            if part not in changes:
+                continue
+            chosen = str(changes[part] or "").strip().lower()
+            if chosen not in ("", *choices):
+                raise SparkError(f"A spark's {part} is one of "
+                                 f"{', '.join(choices)}.")
+            setattr(spark, part, chosen)
         if "name" in changes:
             name = " ".join(str(changes["name"] or "").split())[:NAME_CHARS]
             if not name:
@@ -3603,7 +3644,7 @@ def update(key: str, **changes) -> Spark:
         for name in ("name", "title", "goal", "boundaries", "every", "at",
                      "project", "more_projects", "watch", "events", "model",
                      "fallbacks", "colour", "morning", "morning_tasks",
-                     "shape")
+                     *LOOKS)
         if before.get(name) != after.get(name)
     }
     if changed:

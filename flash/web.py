@@ -642,6 +642,13 @@ STATIC.update({
     for path in sorted((WEB_DIR / "mermaid").glob("*.js"))
 })
 
+# The sparks' fuzzy bodies, dyed each one's colour by the page, and what
+# they can wear.
+STATIC.update({
+    path.relative_to(WEB_DIR).as_posix(): "image/webp"
+    for path in sorted((WEB_DIR / "sparks").glob("*.webp"))
+})
+
 # The extension store's own catalog and its pictures, for when the one
 # in Flash's repository can't be read (store.py).
 STATIC.update({
@@ -13559,8 +13566,10 @@ def _spark_command(name: str, arg: str, body: dict) -> dict:
                 str(body.get("colour") or ""),
                 body.get("events") or (),
             )
-            if body.get("shape"):
-                spark = sparks.update(spark.id, shape=str(body["shape"]))
+            look = {part: str(body[part]) for part in ("shape", "eyes", "wear")
+                    if body.get(part)}
+            if look:
+                spark = sparks.update(spark.id, **look)
             # Several projects: the first its main one.
             if isinstance(body.get("projects"), list) and \
                     len(body["projects"]) > 1:
@@ -13574,7 +13583,7 @@ def _spark_command(name: str, arg: str, body: dict) -> dict:
                       "title": "title", "colour": "colour",
                       "voice": "voice", "pitch": "pitch",
                       "morning": "morning", "morning_tasks": "morning_tasks",
-                      "shape": "shape"}
+                      "shape": "shape", "eyes": "eyes", "wear": "wear"}
             changes = {
                 field: str(body[key])
                 for key, field in fields.items() if key in body
