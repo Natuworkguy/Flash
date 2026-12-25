@@ -51,7 +51,8 @@ const showSettings = (tab) => said.opened.push(`settings:${tab}`);
 const openForm = () => said.opened.push("form");
 const savePref = (key, value) => localStorage.setItem("flash-" + key, value);
 const info = {};
-const pref = (key, fallback) => localStorage.getItem("flash-" + key) ?? fallback;
+const pref = (key, fallback) =>
+  localStorage.getItem("flash-" + key) ?? fallback;
 
 function addNode(parent, tag, attrs) {
   const n = document.createElement(tag);
@@ -721,7 +722,8 @@ def test_skipping_onboarding_puts_all_of_it_away_until_asked_back():
       await setupFirstLook();
       const popup = !box.hidden, buttons = body().textContent;
       click($("#setup [data-setup-skip]"));
-      const skipped = [box.hidden, note.hidden, tcNote.hidden, store.get("flash-onboarding")];
+      const skipped = [box.hidden, note.hidden, tcNote.hidden,
+        store.get("flash-onboarding")];
       store.delete("flash-setup-hidden");
       await setupFirstLook();
       const again = box.hidden;
