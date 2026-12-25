@@ -71,7 +71,8 @@ def test_every_tab_opens_with_nothing_wrong(browser, link):
     page.goto(link)
     page.wait_for_function("typeof info === 'object' && !!info.model_titles"
                            " || !loading")
-    page.evaluate("document.getElementById('setup')?.remove()")
+    # a new Flash's welcome, over the page
+    page.evaluate("document.getElementById('setup').hidden = true")
     for tab in TABS:
         page.evaluate("""([tab, voices]) => {
           info.voice_print = voices; settingsTab = tab; view = 'settings';
@@ -82,5 +83,11 @@ def test_every_tab_opens_with_nothing_wrong(browser, link):
         assert not wrong, tab
     page.evaluate("settingsTab = 'general'; drawPage()")
     assert page.locator(".vp-buttons button").count() == 1
-    assert page.locator(".jingle-box select").count() == 1
+    page.wait_for_selector(".jingle-box select")
+    # What is further down, the checks among it, is there and can be pressed.
+    page.click(".doctor-box .btn")
+    page.wait_for_selector(".doctor-list li", timeout=60000)
+    page.click(".remote-speech-box [data-test]")
+    page.wait_for_timeout(500)
+    assert not wrong
     page.close()

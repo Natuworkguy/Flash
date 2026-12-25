@@ -444,7 +444,7 @@ python run.py
 - `/clear`: Clear the conversation history.
 - `/undo`: Take back the file changes from the last turn.
 - `/inbox` (or the bell at the top right of every page, with its count): Everything background work left for you, newest first: steps your sparks will not take without a yes, flows stopped at an approval, and the reports filed since you last looked. Approve or deny with one tap (a reason is optional and the spark hears it), open a report or put it away, or clear them all. It is laid out for a phone too, so open Flash on yours (`/web lan` or a tunnel) and answer from anywhere; with the page open in the background, a new ask is a notification.
-- `/setup`: The first-run checklist, again, in a popup: a model, your name and how you like answers, email, calendar, Flash on your phone, and where your files are, each ticked off as it is done and one click from where it is set up. It opens by itself on the first new chat until all six are done or you put it away, and while any are left, "Onboarding isn't finished" shows under the message box (the chat's and the team chat's) and opens it again. At its top you pick where models run: Ollama, or a llama.cpp server (see [Running models with llama.cpp](#running-models-with-llamacpp)). When Ollama doesn't answer, it says "Ollama not detected".
+- `/setup`: The first-run checklist, again, in a popup: a model, your name and how you like answers, email, calendar, Flash on your phone, and where your files are, each ticked off as it is done and one click from where it is set up. It opens by itself on the first new chat until all six are done or you put it away, and while any are left, "Onboarding isn't finished" shows under the message box (the chat's and the team chat's) and opens it again. You don't have to finish it: Skip onboarding, in the popup or the × beside that line, puts all of it away for good on every browser and app of this Flash, and `/setup` still opens it, with Remind me again. At its top you pick where models run: Ollama, or a llama.cpp server (see [Running models with llama.cpp](#running-models-with-llamacpp)). When Ollama doesn't answer, it says "Ollama not detected".
 - `/history`: The time machine: every turn's file changes this session, and going back to before any of them.
 - `/compact`: Summarize the conversation to free up room. It works in the browser too, from the message box or the command palette.
 - `/review`: Review your uncommitted changes for bugs. `/review main`
@@ -1113,6 +1113,13 @@ have looked them over.
   with Maya, with Transfer here; in a terminal, `/call take` (or `/call
   take maya`) takes it over. It carries on where it was, with no hello,
   and the Flash it left lets go without hanging up. In the terminal, `/call <spark>` calls one, by voice or typed.
+- **Looks.** Every spark is a small fuzzy character in its own colour,
+  and keeps the look it was born with. Change it under Look when you edit
+  one: fourteen bodies, five kinds of eyes and six things to wear, or
+  Surprise me.
+- **Team colours.** A team wears any colour you like: pick one of the
+  swatches in the team's form, or the rainbow one for a colour of your own
+  (`/sparks teams colour <team> <green|#rrggbb>` in the terminal).
 - **Team rules.** Lines every spark on a team keeps to, on top of its own
   boundaries, on shifts and in chats alike (the team's edit form, or
   `/sparks teams rules <team> <rules|none>`).
