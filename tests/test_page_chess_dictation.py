@@ -86,47 +86,106 @@ def test_turn_cue_is_not_repeated_on_the_same_position():
 WORLD = """
 let chessDictation = null, current = "chat1", view = "chat", meeting = null, heard = "", stale = false;
 const voice = {on:false}, sparkCall = {on:false}, canRecord = true;
-const pings = [], sent = [], statuses = [];
-const s = {open:true, moving:false};
-const card = {isConnected: true, _chess:s, querySelector: () => ({} )};
+const pings = [], sent = [], statuses = [], captures = [], chessTurnCues = new Map();
+let statusChecks = 0, resumeCount = 0, pending = null, deferred = false;
+const s = {open:true, moving:false, chat:"chat1"};
+const card = {isConnected:true, _chess:s, querySelector: () => ({hidden:true})};
 const document = {hidden:false, querySelectorAll: () => [card]};
 const chessVoiceStatus = (card, text, kind) => statuses.push([text, kind || ""]);
-const chessVoiceButton = () => {}, chessCue = (event) => pings.push(event), chessAnnounceTurn = () => pings.push("turn");
-const stopWake = () => {}, wakeWanted = () => false, toast = () => {}, startWake = () => {};
-const command = async () => ({remote_stt:false});
-const chessRecord = async () => new Int16Array(100);
+const chessVoiceButton = () => {}, chessCue = (event) => {pings.push(event); return true;};
+const stopWake = () => {}, wakeWanted = () => true, toast = () => {}, startWake = () => resumeCount++;
+const command = async () => { statusChecks++; return {remote_stt:false}; };
+const chessRecord = (rec) => new Promise(resolve => { captures.push(rec); rec.resolve = resolve; });
 const base64Of = () => "pcm";
-const speechApi = async (path, body) => { sent.push([path, body]); if (stale) current = "chat2"; return {text:heard}; };
-const chessGameMove = async (card, move) => { pings.push("moved"); sent.push(["move", move]); return true; };
+const speechApi = async (path, body) => { sent.push([path, body]); if (deferred) return new Promise(resolve => {pending = resolve;}); return {text:heard}; };
+let after;
+const chessGameMove = async (card, move) => { pings.push("moved"); sent.push(["move", move]); s.game = after; s.open = false; return true; };
+const setInterval = () => 1, clearInterval = () => {};
+const flush = () => new Promise(r => setImmediate(r));
+const give = async (text) => {heard=text; chessDictation.rec.resolve(new Int16Array(100)); await flush();};
 """
 
+MODE_FUNCTIONS = [
+    "chessBoard", "chessSpokenMove", "chessAnnounceTurn", "chessVoiceModeCurrent",
+    "chessVoiceOwnTurn", "chessVoiceCurrent", "chessVoicePause", "chessCancelDictation",
+    "chessVoiceShow", "chessVoiceTick", "chessVoiceTurn", "chessDictate",
+]
 
-@pytest.mark.parametrize("heard,wanted", [("pawn to e4", "e2e4"), ("pawn to e9", None)])
-def test_mic_sends_only_one_legal_move_and_reports_transcript(heard, wanted):
-    got = run(
-        f"s.game = {json.dumps(chess.new_game('g'))}; heard = {json.dumps(heard)}; (async () => {{ await chessDictate(card); console.log(JSON.stringify({{pings,sent,statuses}})); }})();",
-        ["chessBoard", "chessSpokenMove", "chessVoiceCurrent", "chessVoiceFinish", "chessDictate"], WORLD,
-    )
-    assert got["pings"] == ["turn", "heard", "moved" if wanted else "trouble"]
-    assert got["sent"][0][0] == "/api/voice/hear"
-    assert got["sent"][1:] == ([["move", wanted]] if wanted else [])
-    assert heard in got["statuses"][-1][0]
-    assert got["statuses"][-1][1] == ("right" if wanted else "wrong")
+
+def games():
+    first = chess.new_game("g")
+    moved = chess.play_move(first, "e4", "user")
+    reply = chess.play_move(moved, "e5", "flash")
+    second = chess.play_move(reply, "Nf3", "user")
+    return f"const first={json.dumps(first)}, moved={json.dumps(moved)}, reply={json.dumps(reply)}, second={json.dumps(second)};\n"
+
+
+def test_continuous_dictation_pauses_and_resumes_and_retries():
+    got = run(games() + """
+s.game=first; after=moved;
+(async () => {
+  await chessDictate(card); const mode=chessDictation; await give("pawn to e4");
+  chessVoiceTick(mode); const afterFirst={count:captures.length, mic:!!mode.rec, enabled:chessDictation===mode};
+  s.game=reply; s.open=true; after=second; chessVoiceTick(mode);
+  await give("rook to z9"); const invalid=statuses.at(-1);
+  mode.retryAt=0; chessVoiceTick(mode); await give("knight to f3");
+  const waiting={count:captures.length,mic:!!mode.rec,enabled:chessDictation===mode};
+  await chessDictate(card); chessVoiceTick(mode);
+  console.log(JSON.stringify({pings,sent,afterFirst,invalid,waiting,checks:statusChecks,resumeCount,stopped:!chessDictation}));
+})();
+""", MODE_FUNCTIONS, WORLD)
+    assert got["pings"] == ["turn", "heard", "moved", "turn", "heard", "trouble", "heard", "moved"]
+    assert [x for x in got["sent"] if x[0] == "move"] == [["move", "e2e4"], ["move", "g1f3"]]
+    assert got["afterFirst"] == {"count": 1, "mic": False, "enabled": True}
+    assert got["waiting"] == {"count": 3, "mic": False, "enabled": True}
+    assert "rook to z9" in got["invalid"][0] and got["invalid"][1] == "wrong"
+    assert got["checks"] == 1 and got["resumeCount"] == 1 and got["stopped"]
 
 
 def test_transcript_arriving_after_a_chat_switch_is_ignored():
-    got = run(
-        f"s.game = {json.dumps(chess.new_game('g'))}; heard = 'pawn to e4'; stale = true; (async () => {{ await chessDictate(card); console.log(JSON.stringify({{pings,sent,cleared:!chessDictation}})); }})();",
-        ["chessBoard", "chessSpokenMove", "chessVoiceCurrent", "chessVoiceFinish", "chessDictate"], WORLD,
-    )
+    got = run(games() + """
+s.game=first; after=moved; deferred=true;
+(async () => {
+  await chessDictate(card); const mode=chessDictation; await give("pawn to e4");
+  current="chat2"; chessVoiceTick(mode); pending({text:"pawn to e4"}); await flush();
+  console.log(JSON.stringify({pings,sent,cleared:!chessDictation,cap:captures.length}));
+})();
+""", MODE_FUNCTIONS, WORLD)
     assert got["cleared"] and got["pings"] == ["turn", "heard"]
-    assert len(got["sent"]) == 1
+    assert len(got["sent"]) == 1 and got["cap"] == 1
+
+
+def test_enabled_on_flash_turn_waits_and_stops_at_game_end():
+    got = run(games() + """
+s.game=moved; s.open=false;
+(async () => {
+  await chessDictate(card); const mode=chessDictation; chessVoiceTick(mode);
+  const waiting=captures.length;
+  s.game=reply; s.open=true; chessVoiceTick(mode); const open=captures.length;
+  s.game={...reply,end:"stalemate"}; s.open=false; chessVoiceTick(mode);
+  console.log(JSON.stringify({waiting,open,stopped:!chessDictation,pings,sent}));
+})();
+""", MODE_FUNCTIONS, WORLD)
+    assert got == {"waiting": 0, "open": 1, "stopped": True, "pings": ["turn"], "sent": []}
+
+
+def test_mic_conflict_ends_the_session_and_ignores_late_transcription():
+    got = run(games() + """
+s.game=first; after=moved; deferred=true;
+(async () => {
+  await chessDictate(card); const mode=chessDictation; await give("pawn to e4");
+  voice.on=true; chessVoiceTick(mode); pending({text:"pawn to e4"}); await flush();
+  console.log(JSON.stringify({pings,sent,cleared:!chessDictation,resumeCount}));
+})();
+""", MODE_FUNCTIONS, WORLD)
+    assert got["cleared"] and got["pings"] == ["turn", "heard"]
+    assert len(got["sent"]) == 1 and got["resumeCount"] == 0
 
 
 def test_capture_ends_after_speech_and_releases_the_mic():
     result = run("""
 (async () => {
-  const rec = {card:{}}, clip = chessRecord(rec);
+  const rec = {card:{},mode:{}}, clip = chessRecord(rec);
   await new Promise(r => setImmediate(r));
   for (let i=0;i<5;i++) part(new Int16Array(1600), .001);
   for (let i=0;i<4;i++) part(new Int16Array(1600), .15);
@@ -137,7 +196,7 @@ def test_capture_ends_after_speech_and_releases_the_mic():
 """, ["chessRecord"], """
 const VOICE_RATE = 16000, pingCtx = null;
 let part, stopped = 0;
-const chessVoiceCurrent = () => true, chessVoiceStatus = () => {};
+const chessVoiceCurrent = () => true, chessVoiceShow = () => {};
 const voiceMic = async (f) => { part = f; return () => stopped++; };
 """)
     assert result["stopped"] == 1 and result["len"] >= 16000
@@ -146,7 +205,7 @@ const voiceMic = async (f) => { part = f; return () => stopped++; };
 def test_mic_opening_after_cancellation_releases_the_late_stream():
     result = run("""
 (async () => {
-  const rec = {card:{}}, clip = chessRecord(rec);
+  const rec = {card:{},mode:{}}, clip = chessRecord(rec);
   rec.resolve(null);
   opened(() => stopped++);
   const pcm = await clip;
@@ -155,7 +214,7 @@ def test_mic_opening_after_cancellation_releases_the_late_stream():
 })();
 """, ["chessRecord"], """
 let opened, stopped = 0;
-const chessVoiceCurrent = () => false, chessVoiceStatus = () => {};
+const chessVoiceCurrent = () => false, chessVoiceShow = () => {};
 const voiceMic = () => new Promise(r => opened = r);
 """)
     assert result == {"pcm": None, "stopped": 1}

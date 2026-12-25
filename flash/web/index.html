@@ -6256,7 +6256,7 @@ const VOICE_LONGEST = 120;       // seconds in one turn, at most
 
 // A meeting being recorded, if one is (startMeeting).
 let meeting = null;
-let chessDictation = null; // one explicitly started move recording on this page
+let chessDictation = null; // one explicitly enabled game on this page; its microphone opens only on the player’s turn
 const voice = { on: false, state: "", ctx: null, stream: null, level: 0, turn: null, tap: null, source: null, cut: false, setup: null, analyser: null, team: null, home: null };
 let view = "chat";         // "chat" | "projects" | "project" | "settings" | "skills" | "sparks" | "extensions"
 let viewProject = null;    // the project page shown, or the project a new chat starts in
@@ -11783,7 +11783,13 @@ function markLatest() {
 let drawCtx = {};
 
 function drawChat() {
-  if (chessDictation && (current !== chessDictation.chat || messagesEl.contains(chessDictation.card))) chessCancelDictation();
+  if (chessDictation && (current !== chessDictation.chat || view !== "chat")) chessCancelDictation();
+  else if (chessDictation?.card && messagesEl.contains(chessDictation.card)) {
+    // A redraw in the same chat may recreate this card. Cancel any old
+    // utterance, but keep the user's opt-in for this game.
+    chessVoicePause(chessDictation);
+    chessDictation.card = null;
+  }
   leftReading();
   drawForksBtn();
   boardBar();
@@ -13703,6 +13709,7 @@ async function stopServer(force) {
 
 // Flash's server went away on purpose: say so, in place of a page that can't do anything.
 function serverStopped() {
+  chessCancelDictation("Flash disconnected. Dictation stopped.", false);
   if (document.getElementById("stopped-screen")) return;
   const screen = el("div", "", `<div class="ss-card"><b>Flash has stopped</b><p>Open the Flash app, or run <code>flash --web</code>, to start it again. This page reconnects when it is back.</p></div>`);
   screen.id = "stopped-screen";
@@ -24338,12 +24345,18 @@ function drawVoicePrint(box, vp) {
 }
 
 // The microphone, as 16 kHz parts with how loud each was. Returns stop.
-async function voiceMic(onPart) {
+async function voiceMic(onPart, onLost = null, signal = null) {
   const stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } });
+  if (signal?.aborted) { stream.getTracks().forEach((t) => t.stop()); throw new Error("Recording cancelled."); }
   let ctx, tap;
   try {
     ctx = new AudioContext();
-    if (ctx.state === "suspended") await ctx.resume().catch(() => {});
+    if (ctx.state === "suspended") {
+      const ready = ctx.resume().catch(() => {});
+      // Give the chess caller its stop handle even if a browser suspends
+      // this new audio graph. Its watchdog will report a graph that dies.
+      if (!signal) await ready;
+    }
     const source = ctx.createMediaStreamSource(stream);
     tap = ctx.createScriptProcessor(2048, 1, 1);
     const hush = ctx.createGain();
@@ -24362,13 +24375,21 @@ async function voiceMic(onPart) {
     for (let i = 0; i < raw.length; i++) sum += raw[i] * raw[i];
     onPart(toVoiceRate(raw, ctx.sampleRate), Math.sqrt(sum / raw.length));
   };
-  return () => {
+  const stop = () => {
     if (stopped) return;
     stopped = true;
+    signal?.removeEventListener("abort", stop);
     tap.onaudioprocess = null;
     stream.getTracks().forEach((t) => t.stop());
     ctx.close().catch(() => {});
   };
+  signal?.addEventListener("abort", stop, { once: true });
+  if (signal?.aborted) stop();
+  if (onLost) for (const track of stream.getAudioTracks()) {
+    track.addEventListener("ended", () => { if (!stopped) { stop(); onLost(); } }, { once: true });
+    if (track.readyState === "ended") { stop(); onLost(); }
+  }
+  return stop;
 }
 
 // The training screen: a line to read at a time, a meter that moves with
@@ -27360,6 +27381,7 @@ function startSparkCall(opts = {}) {
   const team = opts.team || teamChat.id;
   const party = team && callParty(team);
   if (!party || sparkCall.on) return;
+  chessCancelDictation("Dictation stopped for the call.", false);
   const incoming = opts.incoming || null;
   stopIncoming();
   const wrap = callScreen(party, "calling", incoming ? "Connecting…" : party.group ? "Starting the call…" : "Calling…");
@@ -29752,6 +29774,8 @@ function connect(missed = false) {
     if (loading) buffered.push(event); else apply(event);
   };
   source.onerror = async () => {
+    if (stream !== source) return;
+    chessCancelDictation("Flash disconnected. Dictation stopped.", false);
     if (restartingServer) return;
     // Refused rather than unreachable: Flash restarted with a new token,
     // or this browser was signed out.
@@ -30716,6 +30740,7 @@ async function send(text, mode = "steer") {
 }
 
 function reconnect() {
+  chessCancelDictation("Flash disconnected. Dictation stopped.", false);
   if (stream) stream.close();
   connect(true);
 }
@@ -31105,65 +31130,97 @@ function chessAnnounceTurn(game) {
 }
 
 function chessVoiceStatus(card, text, kind = "") {
-  const box = card.querySelector(".chess-voice-status");
-  box.textContent = text;
+  const box = card?.querySelector(".chess-voice-status");
+  if (!box) return;
+  const cls = `chess-voice-status${kind ? ` ${kind}` : ""}`;
+  if (box.textContent !== text) box.textContent = text;
   box.hidden = !text;
-  box.className = `chess-voice-status${kind ? ` ${kind}` : ""}`;
+  if (box.className !== cls) box.className = cls;
 }
 
 function chessVoiceButton(card) {
   const s = card._chess, b = card.querySelector(".chess-mic");
   if (!b || !s.game) return;
   const active = chessDictation?.card === card;
-  const label = active ? "Cancel move dictation" : "Dictate a chess move";
-  b.disabled = !active && (!canRecord || !s.open || s.moving || !!chessDictation);
+  const label = active ? "Stop chess dictation" : "Enable chess dictation";
+  b.disabled = !active && (!canRecord || !!s.game.end || !!chessDictation);
   b.setAttribute("aria-label", label);
   b.setAttribute("aria-pressed", String(active));
   b.dataset.tip = !canRecord ? "Microphone requires a secure (HTTPS or local) page" : label;
   b.innerHTML = icon(active ? "stop" : "mic");
 }
 
-document.addEventListener("visibilitychange", () => { if (document.hidden && chessDictation) chessCancelDictation(); });
-window.addEventListener("pagehide", () => { if (chessDictation) chessCancelDictation("Dictation cancelled.", false); });
+document.addEventListener("visibilitychange", () => { if (document.hidden) chessCancelDictation(); });
+window.addEventListener("pagehide", () => chessCancelDictation("Dictation stopped.", false));
+window.addEventListener("offline", () => chessCancelDictation("Flash disconnected. Dictation stopped.", false));
 
-function chessVoiceCurrent(rec) {
-  const s = rec.card._chess;
-  return chessDictation === rec && rec.card.isConnected && current === rec.chat && view === "chat" &&
-    s.game.fen === rec.fen && s.game.moves.length === rec.ply && s.open && !s.moving && !voice.on && !meeting && !sparkCall.on && !document.hidden;
+function chessVoiceModeCurrent(mode) {
+  const s = mode.card?._chess;
+  return chessDictation === mode && mode.card?.isConnected && current === mode.chat && view === "chat" &&
+    s?.game?.id === mode.id && !s.game.end && !document.hidden && !voice.on && !meeting && !sparkCall.on;
 }
 
-function chessVoiceFinish(rec, resumeWake = true) {
-  if (chessDictation !== rec) return;
-  chessDictation = null;
-  clearInterval(rec.watch);
-  clearTimeout(rec.timer);
-  rec.stop?.();
+function chessVoiceOwnTurn(mode) {
+  const s = mode.card?._chess;
+  return chessVoiceModeCurrent(mode) && s.open && !s.moving && !s.dragging &&
+    mode.card.querySelector(".chess-promote").hidden && s.game.turn === (s.game.side === "white" ? "w" : "b");
+}
+
+function chessVoiceCurrent(rec) {
+  const mode = rec.mode;
+  return mode.rec === rec && mode.card === rec.card && chessVoiceOwnTurn(mode) &&
+    rec.card._chess.game.fen === rec.fen && rec.card._chess.game.moves.length === rec.ply;
+}
+
+// Stop only the current recording, not the game's microphone toggle. A
+// pending transcription is ignored, and a pending permission grant is
+// released as soon as it arrives.
+function chessVoicePause(mode) {
+  const rec = mode.rec;
+  if (!rec) return;
+  mode.rec = null;
+  clearInterval(rec.timer);
+  rec.abort?.abort();
   rec.resolve?.(null);
+  rec.stop?.();
+  rec.stop = null;
+}
+
+function chessCancelDictation(text = "Dictation stopped.", resumeWake = true) {
+  const mode = chessDictation;
+  if (!mode) return;
+  chessDictation = null;
+  clearInterval(mode.watch);
+  chessVoicePause(mode);
+  chessVoiceStatus(mode.card, text);
   document.querySelectorAll(".chess.chess-game").forEach(chessVoiceButton);
   if (resumeWake && wakeWanted()) startWake();
 }
 
-function chessCancelDictation(text = "Dictation cancelled.", resumeWake = true) {
-  const rec = chessDictation;
-  if (!rec) return;
-  chessVoiceStatus(rec.card, text);
-  chessVoiceFinish(rec, resumeWake);
+function chessVoiceShow(mode, label, kind = "") {
+  if (chessDictation !== mode) return;
+  const feedback = mode.feedback;
+  chessVoiceStatus(mode.card, [feedback?.text, label].filter(Boolean).join(" "), feedback?.kind === "wrong" ? "wrong" : kind || feedback?.kind || "");
 }
 
-// One utterance from a deliberate mic click. The recording stops after a
-// little silence, on timeout, or on cancellation; none of it is streamed.
+// One utterance, then release the microphone. Silence on the player's
+// turn is not a failure: keep waiting, retaining only a short pre-roll.
+// There is never an open chess microphone while Flash has the move.
 function chessRecord(rec) {
   return new Promise((resolve, reject) => {
-    let settled = false, parts = [], before = [], loudFor = 0, quiet = 0, total = 0, floor = .004;
-    const finish = (pcm) => {
-      if (settled) return;
-      settled = true; clearTimeout(rec.timer); rec.stop?.(); rec.stop = null; resolve(pcm);
+    let settled = false, parts = [], before = [], loudFor = 0, quiet = 0, total = 0, floor = .004, lastFrame = Date.now();
+    const close = () => {
+      settled = true; clearInterval(rec.timer); rec.stop?.(); rec.stop = null;
     };
+    const finish = (pcm) => { if (!settled) { close(); resolve(pcm); } };
+    const lost = (error) => { if (!settled) { close(); reject(new Error(error)); } };
     rec.resolve = finish;
+    rec.abort = new AbortController();
     voiceMic((part, rms) => {
       if (settled) return;
+      lastFrame = Date.now();
       if (!chessVoiceCurrent(rec)) { finish(null); return; }
-      // Let the initial turn ping finish before treating audio as speech.
+      // Let the turn or error cue finish before treating audio as speech.
       if (pingCtx?.state === "running" && pingCtx.currentTime < chessCueEnd) return;
       const seconds = part.length / VOICE_RATE;
       const loud = rms > Math.max(.011, floor * 2.8);
@@ -31179,54 +31236,111 @@ function chessRecord(rec) {
       const pcm = new Int16Array(parts.reduce((n, p) => n + p.length, 0));
       let at = 0; for (const p of parts) { pcm.set(p, at); at += p.length; }
       finish(pcm);
-    }).then((stop) => {
+    }, () => lost("The microphone disconnected."), rec.abort.signal).then((stop) => {
       if (settled || !chessVoiceCurrent(rec)) { stop(); finish(null); return; }
       rec.stop = stop;
-      chessVoiceStatus(rec.card, 'Listening… say “pawn to e4”.', "listening");
-      rec.timer = setTimeout(() => finish(null), 12000);
-    }, (error) => { if (!settled) { settled = true; reject(new Error(micRefused(error))); } });
+      chessVoiceShow(rec.mode, 'Listening… say “pawn to e4”.', "listening");
+      lastFrame = Date.now();
+      // A stopped audio graph is different from a quiet room (which
+      // keeps delivering silent frames). Don't retry a dead microphone.
+      rec.timer = setInterval(() => {
+        if (Date.now() - lastFrame > 12000) lost("The microphone stopped responding.");
+      }, 3000);
+    }, (error) => lost(micRefused(error)));
   });
+}
+
+// Checked at every turn change and while idle, including when the card
+// disappears or another voice feature takes the microphone. Never start
+// two recordings or replay an old transcript for a different position.
+function chessVoiceTick(mode) {
+  if (chessDictation !== mode) return;
+  if (!chessVoiceModeCurrent(mode)) {
+    const text = mode.card?._chess.game.end ? "Game over. Dictation stopped." :
+      voice.on || meeting || sparkCall.on ? "Dictation stopped: another voice session is using the microphone." : "Dictation stopped.";
+    chessCancelDictation(text, !(voice.on || meeting || sparkCall.on));
+    return;
+  }
+  if (mode.checking || mode.playing) return;
+  if (!chessVoiceOwnTurn(mode)) {
+    chessVoicePause(mode);
+    const g = mode.card._chess.game;
+    chessVoiceShow(mode, g.turn === (g.side === "white" ? "w" : "b") ? "Waiting for the board…" : "Waiting for Flash’s move. Microphone off.");
+    return;
+  }
+  if (!mode.rec && Date.now() >= (mode.retryAt || 0)) chessVoiceTurn(mode);
+}
+
+async function chessVoiceTurn(mode) {
+  const card = mode.card, g = card._chess.game;
+  const rec = mode.rec = { mode, card, fen: g.fen, ply: g.moves.length };
+  chessAnnounceTurn(g);
+  chessVoiceShow(mode, "Opening your microphone…", "listening");
+  let text = "";
+  try {
+    const pcm = await chessRecord(rec);
+    if (!chessVoiceCurrent(rec) || !pcm) return;
+    chessCue("heard");
+    mode.feedback = null;
+    chessVoiceShow(mode, "Heard you. Transcribing your move…", "listening");
+    const heard = await speechApi("/api/voice/hear", { data: base64Of(new Uint8Array(pcm.buffer)), lang: "en" });
+    if (!chessVoiceCurrent(rec)) return;
+    text = String(heard?.text || "").trim();
+    const result = text ? chessSpokenMove(g, text) : { error: "No words transcribed." };
+    if (!result.move) {
+      mode.feedback = { text: `${text ? `Heard: “${text}”. ` : ""}${result.error} Try again.`, kind: "wrong" };
+      chessVoiceShow(mode, "");
+      mode.retryAt = Date.now() + 500;
+      chessCue("trouble");
+      return;
+    }
+    mode.feedback = { text: `Heard: “${text}”. Playing ${result.san}…`, kind: "" };
+    chessVoiceShow(mode, "");
+    chessVoicePause(mode);
+    mode.playing = true;
+    let played;
+    try { played = await chessGameMove(card, result.move); }
+    finally { mode.playing = false; }
+    if (chessDictation !== mode) return;
+    if (played) mode.feedback = { text: `Heard: “${text}”. Played ${result.san}.`, kind: "right" };
+    else {
+      // An uncertain network failure may have committed the move. Don't
+      // start another recording on this stale board; leave the toggle off.
+      chessCue("trouble");
+      chessCancelDictation(`Heard: “${text}”. Could not confirm the move. Dictation stopped; check the board.`);
+      return;
+    }
+    chessVoiceTick(mode);
+  } catch (error) {
+    if (chessVoiceCurrent(rec)) {
+      chessCue("trouble");
+      chessCancelDictation(`${text ? `Heard: “${text}”. ` : ""}${error.message || "Could not hear that move."} Dictation stopped.`);
+    }
+  } finally { if (mode.rec === rec) chessVoicePause(mode); }
 }
 
 async function chessDictate(card) {
   if (chessDictation?.card === card) { chessCancelDictation(); return; }
   const s = card._chess;
-  if (!s.open || s.moving || chessDictation || !canRecord) return;
+  if (s.game.end || chessDictation || !canRecord || current !== s.chat) return;
   if (voice.on || meeting || sparkCall.on) { chessVoiceStatus(card, "End voice mode, the call, or the meeting before dictating a move.", "wrong"); chessCue("trouble"); return; }
-  const rec = chessDictation = { card, chat: current, fen: s.game.fen, ply: s.game.moves.length };
+  const mode = chessDictation = { card, id: s.game.id, chat: current, checking: true, playing: false, rec: null };
   stopWake();
   chessAnnounceTurn(s.game);
   document.querySelectorAll(".chess.chess-game").forEach(chessVoiceButton);
-  chessVoiceStatus(card, "Opening your microphone…", "listening");
-  rec.watch = setInterval(() => { if (!chessVoiceCurrent(rec)) chessCancelDictation(); }, 100);
-  let text = "";
+  chessVoiceShow(mode, "Preparing chess dictation…", "listening");
+  mode.watch = setInterval(() => chessVoiceTick(mode), 100);
   try {
-    // The configured speech route (including local/remote fallbacks) is the
-    // same one used by Flash voice mode; a remote server receives audio only.
-    const status = await command("voice-status", "", rec.chat);
-    if (!chessVoiceCurrent(rec)) return;
+    // Check the configured route once, not before every move. The warning
+    // is shown at opt-in rather than repeating every time the mic reopens.
+    const status = await command("voice-status", "", mode.chat);
+    if (!chessVoiceModeCurrent(mode)) return;
     if (status.remote_stt) toast(remoteSpeechWarning({ remote_stt: true }));
-    const pcm = await chessRecord(rec);
-    if (!chessVoiceCurrent(rec)) return;
-    if (!pcm) throw new Error("No move heard. Click the mic and try again.");
-    chessCue("heard");
-    chessVoiceStatus(card, "Heard you. Transcribing your move…", "listening");
-    const heard = await speechApi("/api/voice/hear", { data: base64Of(new Uint8Array(pcm.buffer)), lang: "en" });
-    if (!chessVoiceCurrent(rec)) return;
-    text = String(heard?.text || "").trim();
-    if (!text) throw new Error("No words transcribed. Click the mic and say your move again.");
-    const result = chessSpokenMove(s.game, text);
-    if (!result.move) throw new Error(result.error);
-    chessVoiceStatus(card, `Heard: “${text}”. Playing ${result.san}…`);
-    chessVoiceFinish(rec);
-    if (await chessGameMove(card, result.move)) chessVoiceStatus(card, `Heard: “${text}”. Played ${result.san}.`, "right");
-    else { chessVoiceStatus(card, `Heard: “${text}”. The move could not be played. Try again.`, "wrong"); chessCue("trouble"); }
+    mode.checking = false;
+    chessVoiceTick(mode);
   } catch (error) {
-    if (chessVoiceCurrent(rec)) {
-      chessVoiceStatus(card, `${text ? `Heard: “${text}”. ` : ""}${error.message || "Could not hear that move."}`, "wrong");
-      chessCue("trouble");
-    }
-  } finally { chessVoiceFinish(rec); }
+    if (chessDictation === mode) { chessCue("trouble"); chessCancelDictation(`${error.message} Dictation stopped.`); }
+  }
 }
 
 function chessCard(entry) {
@@ -31257,6 +31371,10 @@ function chessCard(entry) {
     status.hidden = true;
     status.setAttribute("role", "status"); status.setAttribute("aria-live", "polite");
     card.querySelector(".chess-side").insertBefore(status, card.querySelector(".chess-say"));
+    if (chessDictation?.id === entry.id && chessDictation.chat === current && !chessDictation.card?.isConnected) {
+      chessDictation.card = card;
+      chessVoiceShow(chessDictation, "");
+    }
     chessGameShow(card, null);
   } else chessShow(card, card._chess.at, false);
   return card;
@@ -31326,6 +31444,7 @@ function chessGameShow(card, played) {
   s.timers.forEach(clearTimeout);
   s.timers = [];
   s.sel = null;
+  s.dragging = false;
   s.open = false;
   card.querySelector(".chess-promote").hidden = true;
   card.querySelector(".chess-title").textContent = g.title || "Chess with Flash";
@@ -31414,7 +31533,7 @@ function chessGameStatus(card) {
     turn.firstChild.textContent = "Stalemate: a draw";
   } else if (g.turn === mine) {
     turn.firstChild.textContent = "Your move";
-    turn.lastChild.textContent = canRecord ? "Drag a piece, tap its square, or use the mic to say a move." : "Drag a piece, or tap it and then its square.";
+    turn.lastChild.textContent = canRecord ? "Drag a piece, tap its square, or turn on the mic to say your moves." : "Drag a piece, or tap it and then its square.";
   } else if (working || s.waiting || !g.moves.length) {
     turn.firstChild.textContent = "Flash is thinking";
   } else {
@@ -31431,7 +31550,8 @@ function chessGameStatus(card) {
 async function chessGameMove(card, uci) {
   const s = card._chess, g = s.game, chatId = s.chat;
   if (!s.open || s.moving || current !== chatId || !card.isConnected || !Object.hasOwn(g.legal, uci)) return false;
-  if (chessDictation) chessCancelDictation();
+  if (chessDictation?.card === card) chessVoicePause(chessDictation);
+  else if (chessDictation) chessCancelDictation();
   s.moving = true;
   s.open = false;
   s.sel = null;
@@ -31501,11 +31621,12 @@ function chessGameChanged(game) {
   document.querySelectorAll(`.chess[data-chess="${CSS.escape(game.id)}"]`).forEach((card) => {
     const s = card._chess;
     if (!s?.game || game.moves.length <= s.game.moves.length) return;
-    if (chessDictation?.card === card) chessCancelDictation("The position changed. Dictate your next move when it is your turn.");
+    if (chessDictation?.card === card) chessVoicePause(chessDictation);
     changed = true;
     Object.assign(s.entry, game);
     s.game = game;
     chessGameShow(card, true);
+    if (chessDictation?.card === card && game.end) chessCancelDictation("Game over. Dictation stopped.");
   });
   if (changed && game.moves[game.moves.length - 1]?.by === "user") chessCue("moved");
 }
@@ -31801,7 +31922,7 @@ function chessPointer(card) {
   board.addEventListener("pointerdown", (e) => {
     const s = card._chess;
     if (!s.open || e.button > 0) return;
-    if (chessDictation?.card === card) chessCancelDictation();
+    if (chessDictation?.card === card) chessVoicePause(chessDictation);
     const sq = squareAt(e);
     if (sq === null) return;
     if (s.sel !== null && s.sel !== sq && movesFrom(s.sel).some((u) => u.slice(2, 4) === chessName(sq))) {
@@ -31815,6 +31936,7 @@ function chessPointer(card) {
     const node = board.querySelector(`.chess-piece[data-sq="${sq}"]`);
     const box = board.getBoundingClientRect();
     drag = { node, x: e.clientX, y: e.clientY, box, moved: false, id: e.pointerId };
+    s.dragging = true;
     board.setPointerCapture(e.pointerId);
   });
   board.addEventListener("pointermove", (e) => {
@@ -31829,6 +31951,7 @@ function chessPointer(card) {
     if (!drag || e.pointerId !== drag.id) return;
     const was = drag;
     drag = null;
+    card._chess.dragging = false;
     if (!was.moved) return;
     const s = card._chess, to = squareAt(e);
     if (to !== null && to !== s.sel && movesFrom(s.sel).some((u) => u.slice(2, 4) === chessName(to))) chessMoveTo(card, s.sel, to);
@@ -31836,6 +31959,11 @@ function chessPointer(card) {
   };
   board.addEventListener("pointerup", drop);
   board.addEventListener("pointercancel", drop);
+  board.addEventListener("lostpointercapture", (e) => {
+    if (!drag || e.pointerId !== drag.id) return;
+    drag.node.classList.remove("lifted"); chessPut(card, drag.node, +drag.node.dataset.sq);
+    drag = null; card._chess.dragging = false;
+  });
 }
 
 function chessMoveTo(card, from, to) {
