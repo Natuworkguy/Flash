@@ -1398,7 +1398,7 @@ each. You can also ask, in a chat or in voice mode: "switch to my AirPods",
 earbuds have".
 
 In the native Mac app, **Settings → Connectors → Headphones → Head tracking**
-shows a 3D head with earbuds that follows the direction, up/down tilt and
+shows a 3D pointer that follows the direction, up/down tilt and
 side tilt of compatible motion-sensing headphones (such as AirPods), while
 that panel is visible. Allow Motion if prompted, face forward and use
 **Recenter** to set a new reference. Facing, pitch and roll are relative

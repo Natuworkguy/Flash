@@ -1540,11 +1540,12 @@ body.course-open { overflow: hidden; }
 .head-preview { margin: 12px 0; }
 .head-preview .what { gap: 8px; }
 .head-preview-visual { position: relative; flex: none; width: 208px; max-width: 100%; }
-.head-preview-avatar { aspect-ratio: 208 / 168; border-radius: 12px; overflow: hidden; display: grid; place-items: center; background: radial-gradient(ellipse at center, var(--surface) 20%, var(--code-bg) 100%); border: 1px solid var(--border); }
-.head-preview-avatar canvas { width: 100%; height: 100%; display: block; }
-.head-preview-avatar[data-avatar-state="unavailable"] { padding: 10px; text-align: center; }
-.head-preview[data-live="false"] .head-preview-avatar canvas { opacity: .5; }
+.head-preview-pointer { aspect-ratio: 208 / 168; border-radius: 12px; overflow: hidden; display: grid; place-items: center; background: radial-gradient(ellipse at center, var(--surface) 20%, var(--code-bg) 100%); border: 1px solid var(--border); }
+.head-preview-pointer canvas { width: 100%; height: 100%; display: block; }
+.head-preview-pointer[data-pointer-state="unavailable"] { padding: 10px; text-align: center; }
+.head-preview[data-live="false"] .head-preview-pointer canvas { opacity: .5; }
 .head-preview-dial { position: absolute; width: 72px; height: 72px; right: 3px; bottom: 3px; color: var(--text-3); pointer-events: none; }
+.head-preview-visual:has([data-pointer-state="ready"]) .head-preview-dial { visibility: hidden; }
 .head-preview-dial .direction { transform-origin: 52px 52px; color: var(--accent); }
 .head-preview[data-live="false"] .direction { visibility: hidden; }
 .head-preview-values { display: flex; flex-wrap: wrap; gap: 6px 14px; font: 12px var(--mono); color: var(--text-2); }
@@ -22762,12 +22763,11 @@ async function drawHeadphones(box, again = false) {
 // Motion belongs to this native window. Nothing here invokes a model, a
 // gesture action, a permission approval, microphone or audio control.
 let nextHeadPreview = 0;
-// A small local 3D mannequin. It is rendered only when an orientation
-// sample arrives and uses the already bundled three.js, never an external
-// asset, camera, or model. The shoulders remain fixed as the head turns.
-function makeHeadAvatar(host) {
+// A local 3D direction arrow and a fixed neutral reference ring. It
+// renders only on motion updates, using the bundled three.js.
+function makeHeadPointer(host) {
   const size = [208, 168];
-  let disposed = false, renderer = null, scene = null, camera = null, head = null;
+  let disposed = false, renderer = null, scene = null, camera = null, pointer = null;
   let pose = [0, 0, 0], drawn = null;
   const release = () => {
     if (scene) {
@@ -22780,26 +22780,26 @@ function makeHeadAvatar(host) {
       for (const m of materials) m.dispose();
     }
     if (renderer) { renderer.dispose(); renderer.domElement.remove(); }
-    renderer = scene = camera = head = null;
+    renderer = scene = camera = pointer = null;
   };
   const draw = () => {
-    if (disposed || !renderer || !head || !host.isConnected) return;
+    if (disposed || !renderer || !pointer || !host.isConnected) return;
     if (drawn && pose.every((v, i) => v === drawn[i])) return;
     drawn = pose.slice();
     const radians = Math.PI / 180;
-    // Positive facing means left; positive pitch raises the face. Roll is
-    // a rotation in the plane of the face, independently of heading.
-    head.rotation.set(-pose[1] * radians, -pose[0] * radians, pose[2] * radians, "YXZ");
+    // Positive facing means left; positive pitch raises the tip. Roll is
+    // a rotation around the pointer's longitudinal axis.
+    pointer.rotation.set(-pose[1] * radians, -pose[0] * radians, pose[2] * radians, "YXZ");
     renderer.render(scene, camera);
   };
   const unavailable = () => {
     release();
     if (!disposed && host.isConnected) {
-      host.dataset.avatarState = "unavailable";
+      host.dataset.pointerState = "unavailable";
       host.textContent = "3D view unavailable. The direction dial and angles still work.";
     }
   };
-  host.dataset.avatarState = "loading";
+  host.dataset.pointerState = "loading";
   Promise.resolve().then(() => loadThree()).then(() => {
     if (disposed || !host.isConnected) return;
     const T = window.FlashThree?.THREE;
@@ -22810,48 +22810,34 @@ function makeHeadAvatar(host) {
     renderer.setClearColor(0x000000, 0);
     renderer.domElement.addEventListener("webglcontextlost", (event) => { event.preventDefault(); unavailable(); });
     scene = new T.Scene();
-    const aspect = size[0] / size[1], span = 1.47;
+    const aspect = size[0] / size[1], span = 1.25;
     camera = new T.OrthographicCamera(-span * aspect, span * aspect, span, -span, 0.1, 30);
-    camera.position.set(0, .12, 5); camera.lookAt(0, -.18, 0);
-    scene.add(new T.HemisphereLight(0xdbe9ff, 0x55515c, 1.65));
-    const key = new T.DirectionalLight(0xfff3e0, 2.2); key.position.set(-3, 4, 5); scene.add(key);
-    const rim = new T.DirectionalLight(0x83b9ff, 1.8); rim.position.set(2, 2, -4); scene.add(rim);
-    const material = (color, roughness = .82) => new T.MeshStandardMaterial({ color, roughness });
-    const skin = material(0xa7b9c9), dark = material(0x293746), hair = material(0x344252);
-    const white = material(0xf9fcff, .3), pupil = material(0x172430, .38), inner = material(0x75889b);
-    const garment = material(0x384c63), lip = material(0x697d90);
-    const sphere = new T.SphereGeometry(1, 28, 20);
-    const ellipsoid = (group, mat, position, scale, geometry = sphere) => {
-      const mesh = new T.Mesh(geometry, mat); mesh.position.set(...position); mesh.scale.set(...scale); group.add(mesh); return mesh;
-    };
-    // A stationary torso gives a useful visual reference for every tilt.
-    ellipsoid(scene, garment, [0, -1.03, -.03], [1.08, .43, .49]);
-    ellipsoid(scene, skin, [0, -.63, 0], [.28, .45, .28]);
-    head = new T.Group(); head.position.set(0, .17, 0); scene.add(head);
-    ellipsoid(head, skin, [0, .08, 0], [.63, .78, .60]);
-    ellipsoid(head, skin, [0, -.28, .10], [.46, .40, .46]);
-    const cap = new T.SphereGeometry(1, 32, 18, 0, Math.PI * 2, 0, 1.10);
-    ellipsoid(head, hair, [0, .10, -.02], [.65, .80, .62], cap);
-    for (const side of [-1, 1]) {
-      // Separate ears and glossy, unmistakable earbud stems.
-      ellipsoid(head, skin, [side * .60, -.06, -.01], [.15, .24, .13]);
-      ellipsoid(head, inner, [side * .65, -.05, .09], [.08, .15, .05]);
-      ellipsoid(head, white, [side * .65, -.02, .15], [.10, .12, .12]);
-      const stem = ellipsoid(head, white, [side * .67, -.18, .17], [.044, .20, .044]);
-      stem.rotation.z = side * .09;
-      ellipsoid(head, dark, [side * .68, -.02, .25], [.026, .036, .012]);
-      // Slightly recessed cartoon eyes and brows remain readable at a
-      // glance rather than making a false photorealistic likeness.
-      ellipsoid(head, inner, [side * .23, .10, .52], [.15, .10, .065]);
-      ellipsoid(head, white, [side * .23, .10, .565], [.11, .073, .045]);
-      ellipsoid(head, pupil, [side * .23, .10, .602], [.045, .055, .022]);
-      const brow = ellipsoid(head, dark, [side * .23, .245, .537], [.14, .028, .024]);
-      brow.rotation.z = side * -.09;
-    }
-    ellipsoid(head, skin, [0, -.055, .61], [.085, .15, .13]);
-    ellipsoid(head, lip, [0, -.255, .548], [.14, .024, .022]);
+    camera.position.set(2.0, 3.0, 4.8); camera.lookAt(0, -.10, 0);
+    scene.add(new T.HemisphereLight(0xeaf3ff, 0x515362, 1.25));
+    const key = new T.DirectionalLight(0xfff3e0, 2.1); key.position.set(-3, 4, 5); scene.add(key);
+    const rim = new T.DirectionalLight(0x83b9ff, 1.3); rim.position.set(2, 2, -4); scene.add(rim);
+    // The ring is a fixed plane below the pivot. Its front mark stays put
+    // when the arrow moves, so a tilted arrow has a stable reference.
+    const neutral = new T.MeshBasicMaterial({ color: 0x9caab8, transparent: true, opacity: .5, side: T.DoubleSide });
+    const ring = new T.Mesh(new T.RingGeometry(.97, 1, 64), neutral);
+    ring.rotation.x = -Math.PI / 2; ring.position.y = -.42; scene.add(ring);
+    const mark = new T.Mesh(new T.BoxGeometry(.06, .018, .15), neutral);
+    mark.position.set(0, -.41, 1.0); scene.add(mark);
+    const center = new T.Mesh(new T.RingGeometry(.09, .11, 24), neutral);
+    center.rotation.x = -Math.PI / 2; center.position.y = -.42; scene.add(center);
+    // A tapered 3D arrowhead remains recognizable even when pitched
+    // edge-on. Its rectangular shaft and top stripe reveal axial roll.
+    pointer = new T.Group(); scene.add(pointer);
+    const accent = new T.MeshStandardMaterial({ color: 0xe58c62, roughness: .48, metalness: .10 });
+    const shaft = new T.Mesh(new T.BoxGeometry(.19, .15, .82), accent);
+    shaft.position.z = -.27; pointer.add(shaft);
+    const tip = new T.Mesh(new T.ConeGeometry(.31, .70, 4), accent);
+    tip.rotation.x = Math.PI / 2; tip.position.z = .46; pointer.add(tip);
+    const stripe = new T.Mesh(new T.BoxGeometry(.055, .018, .45),
+      new T.MeshStandardMaterial({ color: 0xffe5ce, roughness: .75 }));
+    stripe.position.set(0, .085, -.30); pointer.add(stripe);
     host.replaceChildren(renderer.domElement);
-    host.dataset.avatarState = "ready";
+    host.dataset.pointerState = "ready";
     draw();
   }).catch(unavailable);
   return {
@@ -22863,7 +22849,7 @@ function drawHeadPreview(box) {
   if (typeof headApp !== "function" || !headApp()) return;
   heads.preview?.stop();
   const id = String(++nextHeadPreview);
-  const panel = el("div", "email-card head-preview", `<div class="head-preview-visual"><div class="head-preview-avatar said" role="img" aria-label="3D head orientation">Loading 3D…</div><svg class="head-preview-dial" viewBox="0 0 104 104" aria-hidden="true">
+  const panel = el("div", "email-card head-preview", `<div class="head-preview-visual"><div class="head-preview-pointer said" role="img" aria-label="3D direction pointer">Loading 3D…</div><svg class="head-preview-dial" viewBox="0 0 104 104" aria-hidden="true">
     <circle cx="52" cy="52" r="42" fill="none" stroke="currentColor" stroke-opacity=".4" stroke-dasharray="2 4"/>
     <path d="M52 12v8m0 64v8M12 52h8m64 0h8" stroke="currentColor" stroke-width="1.5"/>
     <text x="52" y="9" font-size="9" text-anchor="middle" fill="currentColor">FRONT</text>
@@ -22875,7 +22861,7 @@ function drawHeadPreview(box) {
     <span class="head-preview-controls"><button type="button" class="btn small head-preview-allow" hidden>Allow motion</button><button type="button" class="btn small head-preview-center" disabled>Recenter</button></span>
     <span class="said">Display only. Relative to where you first faced; motion stays in this window.</span></span>`);
   box.append(panel);
-  const avatar = makeHeadAvatar(panel.querySelector(".head-preview-avatar"));
+  const pointer = makeHeadPointer(panel.querySelector(".head-preview-pointer"));
   const state = panel.querySelector(".head-preview-state"), message = panel.querySelector(".head-preview-message");
   const allow = panel.querySelector(".head-preview-allow"), center = panel.querySelector(".head-preview-center");
   let active = false, lastPose = 0, status = "waiting", timer = null;
@@ -22884,7 +22870,7 @@ function drawHeadPreview(box) {
     state.textContent = label; message.textContent = detail;
     allow.hidden = code !== "permission"; center.disabled = true;
     for (const outs of panel.querySelectorAll("[data-pose]")) outs.textContent = "—";
-    avatar.setPose(0, 0, 0);
+    pointer.setPose(0, 0, 0);
   };
   const waiting = () => clear("Waiting", "Wear compatible motion-sensing headphones and connect them to your Mac.", "waiting");
   const receive = (said) => {
@@ -22905,7 +22891,7 @@ function drawHeadPreview(box) {
     panel.querySelector("[data-pose=pitch]").textContent = degrees(said.pitch);
     panel.querySelector("[data-pose=roll]").textContent = degrees(said.roll);
     panel.querySelector(".direction").style.transform = `rotate(${-said.left}deg)`;
-    avatar.setPose(said.left, said.pitch, said.roll);
+    pointer.setPose(said.left, said.pitch, said.roll);
     state.textContent = "Live"; message.textContent = "Move your head to see the direction change.";
     allow.hidden = true; center.disabled = false;
   };
@@ -22913,7 +22899,7 @@ function drawHeadPreview(box) {
     if (active) { active = false; headTell("preview", { id, on: false }); }
   };
   const stop = () => {
-    end(); clearInterval(timer); avatar.dispose();
+    end(); clearInterval(timer); pointer.dispose();
     if (heads.preview?.id === id) heads.preview = null;
   };
   const tick = () => {

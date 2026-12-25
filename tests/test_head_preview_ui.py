@@ -48,7 +48,9 @@ function loadThree(){return Promise.resolve()}
 """ + link + preview)
         page.evaluate("drawHeadPreview(document.querySelector('#panel'))")
         page.wait_for_function("sent.some(m => m.do === 'preview' && m.on)")
-        page.wait_for_selector('[data-avatar-state="ready"] canvas')
+        page.wait_for_selector('[data-pointer-state="ready"] canvas')
+        assert page.get_by_role("img", name="3D direction pointer").is_visible()
+        assert "makeHeadAvatar" not in preview and "SphereGeometry" not in preview
         id_ = page.evaluate("heads.preview.id")
         page.evaluate("(id)=>flashHead({what:'preview-state',id,status:'permission'})", id_)
         page.get_by_role("button", name="Allow motion").click()
@@ -58,12 +60,12 @@ function loadThree(){return Promise.resolve()}
         assert page.locator("[data-pose=pitch]").inner_text() == "-10°"
         assert page.locator("[data-pose=roll]").inner_text() == "6°"
         assert page.locator(".direction").evaluate("(n)=>n.style.transform") == "rotate(-34deg)"
-        avatar = page.locator(".head-preview-avatar canvas")
-        yaw = avatar.screenshot()
+        pointer = page.locator(".head-preview-pointer canvas")
+        yaw = pointer.screenshot()
         page.evaluate("(id)=>flashHead({what:'preview-pose',id,left:34,pitch:35,roll:6})", id_)
-        pitch = avatar.screenshot()
+        pitch = pointer.screenshot()
         page.evaluate("(id)=>flashHead({what:'preview-pose',id,left:34,pitch:35,roll:-35})", id_)
-        roll = avatar.screenshot()
+        roll = pointer.screenshot()
         assert yaw != pitch and pitch != roll and yaw != roll
         for name, image in (("yaw", yaw), ("pitch", pitch), ("roll", roll)):
             (tmp_path / f"{name}.png").write_bytes(image)
@@ -80,7 +82,7 @@ function loadThree(){return Promise.resolve()}
         assert page.locator("[data-pose=left]").inner_text() == "—"
         page.evaluate("(id)=>flashHead({what:'preview-pose',id,left:10,pitch:0,roll:0})", id_)
         page.wait_for_function("document.querySelector('[data-pose=left]').textContent === '—'", timeout=5000)
-        page.evaluate("document.querySelector('.head-preview-avatar canvas').dispatchEvent(new Event('webglcontextlost',{cancelable:true}))")
+        page.evaluate("document.querySelector('.head-preview-pointer canvas').dispatchEvent(new Event('webglcontextlost',{cancelable:true}))")
         assert page.get_by_text("3D view unavailable.", exact=False).is_visible()
         page.evaluate("(id)=>flashHead({what:'preview-pose',id,left:17,pitch:0,roll:0})", id_)
         assert page.locator("[data-pose=left]").inner_text() == "17° left"
