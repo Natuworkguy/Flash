@@ -1,0 +1,53 @@
+name: Windows check
+on:
+  push:
+    branches: [ dev ]
+    paths:
+      - "**.py"
+      - "flash/web/index.html"
+      - ".github/workflows/windows-check.yml"
+  workflow_dispatch:
+jobs:
+  look:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    env:
+      NO_COMMAND_CONFIRMATION: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: |
+          pip install -r requirements.txt
+          pip install -e .
+      - run: git clone --depth 1 https://github.com/Natuworkguy/flash-chatgpt ../ext
+      - run: |
+          pip install pytest
+          pytest -q tests/test_quiet.py tests/test_encodings.py tests/test_page_settings_open.py tests/test_settings_in_browser.py tests/test_extensions.py tests/test_repair.py tests/test_tools.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: look
+          path: out
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          pip install ruff flake8 bandit
+          ruff check flash tests; flake8 flash tests; bandit -q -r flash tests -ll
+  linux:
+    runs-on: ubuntu-latest
+    env:
+      NO_COMMAND_CONFIRMATION: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: |
+          pip install -r requirements.txt
+          pip install pytest
+          pip install -e ".[voice]"
+          pytest -q

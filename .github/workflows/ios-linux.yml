@@ -1,0 +1,31 @@
+name: Tests on the way
+
+on:
+  push:
+    branches: [ dev ]
+    paths:
+      - "flash/ios*.py"
+      - "flash/ios_hands.swift"
+      - "flash/ios_offline.m"
+      - "flash/xcode.py"
+      - "flash/simhands.py"
+      - "tests/ios/**"
+      - ".github/workflows/ios-linux.yml"
+  workflow_dispatch:
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    env:
+      NO_COMMAND_CONFIRMATION: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+      - run: pip install bandit && bandit -r . -ll
+      - run: |
+          pip install -r requirements.txt
+          pip install pytest
+          pip install -e ".[voice]"
+      - run: pytest -q

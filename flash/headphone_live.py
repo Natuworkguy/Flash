@@ -118,7 +118,7 @@ def _crash(code):
 
     mark = headphones._crash_mark()
     mark.parent.mkdir(parents=True, exist_ok=True)
-    mark.write_text(f"{time.time():.0f} {code}\n")
+    mark.write_text(f"{time.time():.0f} {code}\n", encoding="utf-8")
     return {
         "state": "error",
         "error": "Bluetooth helper crashed. Check again to retry.",
@@ -209,7 +209,7 @@ def snapshot(env):
                     stdin=subprocess.PIPE,
                     stdout=subprocess.PIPE,
                     stderr=subprocess.DEVNULL,
-                    text=True,
+                    text=True, encoding="utf-8", errors="replace",
                     bufsize=1,
                 )
             except OSError as exc:

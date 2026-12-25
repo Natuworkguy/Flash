@@ -9066,11 +9066,17 @@ def _chess_play(session: Session, chat: Any, game_id: str, move: str,
 
     with session._lock:  # pylint: disable=protected-access
         for n, event in enumerate(chat.log):
-            if isinstance(event, dict) and event.get("type") == "chess" \
-                    and event.get("mode") == "play" and event.get("id") == game_id:
-                if (expected_fen is not None and expected_fen != event.get("fen")) or \
-                        (expected_ply is not None and expected_ply != len(event.get("moves") or [])):
-                    raise chess.ChessError("The position changed. Try your move again.")
+            if (isinstance(event, dict)
+                    and event.get("type") == "chess"
+                    and event.get("mode") == "play"
+                    and event.get("id") == game_id):
+                wrong_fen = (expected_fen is not None
+                             and expected_fen != event.get("fen"))
+                wrong_ply = (expected_ply is not None
+                             and expected_ply != len(event.get("moves") or []))
+                if wrong_fen or wrong_ply:
+                    raise chess.ChessError(
+                        "The position changed. Try your move again.")
                 game = chess.play_move(event, move, by)
                 chat.log[n] = game
                 session.save(chat)
@@ -15509,11 +15515,14 @@ def _interfaces() -> tuple[str, dict[str, list[str]]]:
     default, found = "", {}
     try:
         said = subprocess.run(["route", "-n", "get", "default"],
-                              capture_output=True, text=True, timeout=3).stdout
+                              capture_output=True, text=True,
+                              encoding="utf-8", errors="replace",
+                              timeout=3).stdout
         default = next((line.split(":", 1)[1].strip()
                         for line in said.splitlines()
                         if line.strip().startswith("interface:")), "")
         said = subprocess.run(["ifconfig"], capture_output=True, text=True,
+                              encoding="utf-8", errors="replace",
                               timeout=3).stdout
     except (OSError, subprocess.SubprocessError):
         return default, found

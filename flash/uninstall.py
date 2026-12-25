@@ -17,6 +17,8 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Optional
 
+from . import quiet
+
 DATA = Path.home() / ".flash"
 
 
@@ -93,14 +95,13 @@ def _remove_package(say: Callable[[str], None]) -> None:
         line = subprocess.list2cmdline(command)
         subprocess.Popen(  # nosec B603 B607 -- pipx/pip, fixed args
             ["cmd", "/c", f"timeout /t 2 /nobreak >nul & {line}"],
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)
-            | getattr(subprocess, "DETACHED_PROCESS", 0),
-            close_fds=True)
+            close_fds=True, **quiet.apart())
         say("Flash will be removed in a moment, once this window is "
             "done with it.")
         return
     done = subprocess.run(command, capture_output=True,
-                          text=True,  # nosec B603
+                          text=True,
+                          encoding="utf-8", errors="replace",  # nosec B603
                           check=False)
     if done.returncode == 0:
         say("Removed the flash command.")

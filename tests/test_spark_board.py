@@ -5,7 +5,10 @@ import json
 import pytest
 
 from flash import paths, sparks, teamchat, tools, web, whiteboard
-from tests.test_teamchat import model, team  # noqa: F401  pylint: disable=W0611
+from tests.test_teamchat import (  # noqa: F401  pylint: disable=W0611
+    model,
+    team,
+)
 
 
 @pytest.fixture

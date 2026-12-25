@@ -74,7 +74,8 @@ def _build() -> Path:
     target.parent.mkdir(parents=True, exist_ok=True)
     done = subprocess.run(  # nosec B603 -- swiftc on our own source
         [swiftc, "-O", str(SOURCE), "-o", str(target)], capture_output=True,
-        text=True, timeout=BUILD_SECONDS, check=False)
+        text=True,
+        encoding="utf-8", errors="replace", timeout=BUILD_SECONDS, check=False)
     if done.returncode != 0 or not target.exists():
         raise OSError("couldn't build the Now Playing helper: " + (
             done.stderr.strip().splitlines() or ["swiftc failed"])[-1])
@@ -180,7 +181,8 @@ def _run() -> None:
         helper = _build()
         process = subprocess.Popen(  # nosec B603 -- our own helper
             [str(helper)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL, text=True, bufsize=1)
+            stderr=subprocess.DEVNULL, text=True,
+            encoding="utf-8", errors="replace", bufsize=1)
     except (OSError, subprocess.SubprocessError) as exc:
         _failed = str(exc)
         player._note("Now Playing", _failed)  # pylint: disable=W0212

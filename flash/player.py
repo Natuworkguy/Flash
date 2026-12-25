@@ -321,7 +321,7 @@ def app_pids(service: str) -> list[int]:
         return []
     found = subprocess.run(  # nosec B603 -- pgrep, with a fixed name
         [tool, "-f", f"/{app}.app/Contents/"], capture_output=True,
-        text=True, timeout=5, check=False)
+        text=True, encoding="utf-8", errors="replace", timeout=5, check=False)
     return [int(p) for p in found.stdout.split() if p.isdigit()]
 
 

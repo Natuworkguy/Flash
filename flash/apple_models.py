@@ -89,7 +89,8 @@ def build() -> Path:
             done = subprocess.run(  # nosec B603 -- our own source
                 [swiftc, "-O", "-parse-as-library", str(SOURCE), "-o",
                  str(target)],
-                capture_output=True, text=True, timeout=BUILD_SECONDS,
+                capture_output=True, text=True,
+                encoding="utf-8", errors="replace", timeout=BUILD_SECONDS,
                 check=False)
             if done.returncode != 0 or not target.exists():
                 said = (done.stderr.strip().splitlines()

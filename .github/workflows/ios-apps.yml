@@ -21,13 +21,16 @@ on:
 
 jobs:
   prove:
-    name: ${{ matrix.part }}
-    runs-on: xcode-27
+    name: ${{ matrix.part }} (${{ matrix.machine }})
+    runs-on: ${{ matrix.machine }}
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
+        machine: [ xcode-27 ]
         part: [ make, use, check ]
+        include:
+          - { machine: macos-latest, part: use }
     steps:
       - uses: actions/checkout@v4
       - name: Make an app, build it and use it
@@ -35,5 +38,5 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: ios-out-${{ matrix.part }}
+          name: ios-out-${{ matrix.machine }}-${{ matrix.part }}
           path: ios-out

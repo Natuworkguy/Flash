@@ -189,7 +189,8 @@ class TestAGame:
             with pytest.raises(ValueError, match="position changed"):
                 web.command(session, body)
             assert len(game["moves"]) == 2
-            played = web.command(session, {**body, "fen": game["fen"], "ply": 2})
+            played = web.command(
+                session, {**body, "fen": game["fen"], "ply": 2})
             assert played["moves"][-1]["uci"] == "g1f3"
             with pytest.raises(ValueError, match="position changed"):
                 web.command(session, {**body, "fen": game["fen"], "ply": 2})

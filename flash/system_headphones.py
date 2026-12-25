@@ -74,7 +74,8 @@ def _report() -> Any:
     try:
         done = subprocess.run(  # nosec B603 -- macOS's own tool
             ["/usr/sbin/system_profiler", "SPBluetoothDataType", "-json"],
-            capture_output=True, text=True, timeout=20,
+            capture_output=True, text=True,
+            encoding="utf-8", errors="replace", timeout=20,
             stdin=subprocess.DEVNULL, check=False)
         return json.loads(done.stdout)["SPBluetoothDataType"]
     except (OSError, subprocess.SubprocessError, ValueError, KeyError):

@@ -13,6 +13,7 @@ import httpx
 
 from . import (
     installer,
+    quiet,
     remote_speech,
     speechdirect,
     speechworker,
@@ -208,13 +209,10 @@ def _share(network: str, yes: bool, *, foreground: bool) -> None:
         actual = "tailscale" if address in web.tailnet_addresses() else "lan"
     argv = [sys.executable, "-m", "flash", "speech", "serve",
             "--network", actual, "--yes"]
-    flags = ({"creationflags": subprocess.DETACHED_PROCESS |
-              subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt"
-             else {"start_new_session": True})
     was_sharing = bool(speechworker.share_key())
     child = subprocess.Popen(  # nosec B603 -- fixed executable and flags
         argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL, **flags)
+        stderr=subprocess.DEVNULL, **quiet.apart())
     deadline = time.monotonic() + 20
     while time.monotonic() < deadline:
         found = _connection()

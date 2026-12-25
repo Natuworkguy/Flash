@@ -382,6 +382,7 @@ def fetch_llamacpp(asset: str, say: Callable[[str], None]) -> None:
             raise InstallError("The download has no llama-server in it.")
         said = subprocess.run(  # nosec B603 -- what was just unpacked
             [str(server), "--version"], capture_output=True, text=True,
+            encoding="utf-8",
             errors="replace", timeout=60, stdin=subprocess.DEVNULL,
             check=False)
         if said.returncode != 0:
@@ -449,6 +450,7 @@ def version(tool: str, which: Callable[[str], Optional[str]] = shutil.which,
         return None
     try:
         said = run([found, "--version"], capture_output=True, text=True,
+                   encoding="utf-8", errors="replace",
                    timeout=VERSION_SECONDS, stdin=subprocess.DEVNULL)
     except (OSError, subprocess.SubprocessError):
         return ""
@@ -546,7 +548,8 @@ def _ask(command: list[str], run: Callable = subprocess.run,
     """What COMMAND, fixed, prints; None when it fails."""
 
     try:
-        done = run(command, capture_output=True, text=True, errors="replace",
+        done = run(command, capture_output=True, text=True,
+                   encoding="utf-8", errors="replace",
                    timeout=seconds, stdin=subprocess.DEVNULL, check=False)
     except (OSError, subprocess.SubprocessError):
         return None

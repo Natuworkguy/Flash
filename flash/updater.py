@@ -241,7 +241,8 @@ def remote_branches() -> Optional[list[str]]:
         try:
             done = subprocess.run(  # nosec B603 B607
                 ["git", "ls-remote", "--heads", REPO_URL],
-                capture_output=True, text=True, timeout=15, check=False,
+                capture_output=True, text=True,
+                encoding="utf-8", errors="replace", timeout=15, check=False,
                 env=_child_env(),
             )
         except (OSError, subprocess.SubprocessError):
@@ -282,7 +283,8 @@ def remote_commit(branch: str) -> Optional[str]:
     try:
         done = subprocess.run(  # nosec B603 B607
             ["git", "ls-remote", REPO_URL, f"refs/heads/{branch}"],
-            capture_output=True, text=True, timeout=15, check=False,
+            capture_output=True, text=True,
+            encoding="utf-8", errors="replace", timeout=15, check=False,
             env=_child_env(),
         )
     except (OSError, subprocess.SubprocessError):
@@ -745,7 +747,8 @@ def _remake_app(pipx: "list[str] | str",
         pipx = [pipx] if isinstance(pipx, str) else list(pipx)
         done = subprocess.run(  # nosec B603 -- pipx, as pipx_command found it
             [*pipx, "environment", "--value", "PIPX_BIN_DIR"],
-            capture_output=True, text=True, timeout=30, check=False,
+            capture_output=True, text=True,
+            encoding="utf-8", errors="replace", timeout=30, check=False,
             env=_child_env())
         folder = done.stdout.strip() if done.returncode == 0 else ""
         flash = Path(folder or Path.home() / ".local" / "bin") / (
@@ -757,7 +760,8 @@ def _remake_app(pipx: "list[str] | str",
         # Building the app's window can take a few minutes.
         done = subprocess.run(  # nosec B603 -- the Flash just installed
             [str(flash), "--shortcut"],
-            capture_output=True, text=True, timeout=900, check=False,
+            capture_output=True, text=True,
+            encoding="utf-8", errors="replace", timeout=900, check=False,
             env=_child_env())
     except (OSError, subprocess.SubprocessError):
         return False

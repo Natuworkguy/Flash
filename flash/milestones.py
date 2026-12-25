@@ -64,6 +64,7 @@ def _git(folder: str, *args: str) -> str:
     try:
         done = subprocess.run(  # nosec B603 B607
             ["git", "-C", folder, *args], capture_output=True, text=True,
+            encoding="utf-8", errors="replace",
             timeout=20, check=False)
     except (OSError, subprocess.SubprocessError):
         return ""

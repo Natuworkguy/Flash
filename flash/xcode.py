@@ -146,7 +146,9 @@ def device_hub() -> str:
         try:
             dev = subprocess.run(["xcode-select", "-p"],
                                  capture_output=True,  # nosec B603 B607
-                                 text=True, timeout=10,
+                                 text=True,
+                                 encoding="utf-8", errors="replace",
+                                 timeout=10,
                                  check=False).stdout.strip()
         except (OSError, subprocess.SubprocessError):
             dev = ""
@@ -162,7 +164,9 @@ def device_hub() -> str:
     try:
         found = subprocess.run(["mdfind",
                                 "kMDItemFSName == 'DeviceHub.app'"],  # nosec B603 B607
-                               capture_output=True, text=True, timeout=10,
+                               capture_output=True, text=True,
+                               encoding="utf-8", errors="replace",
+                               timeout=10,
                                check=False).stdout
     except (OSError, subprocess.SubprocessError):
         found = ""
@@ -198,6 +202,7 @@ def _plain_run(argv: list[str], seconds: int) -> tuple[str, str, int]:
     proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL,
                             stdout=subprocess.PIPE,  # nosec B603
                             stderr=subprocess.PIPE, text=True,
+                            encoding="utf-8",
                             errors="replace", env=tool_env(),
                             start_new_session=True)
     try:
@@ -219,7 +224,9 @@ def _selected() -> str:
     try:
         done = subprocess.run(["xcode-select", "-p"],
                               capture_output=True,  # nosec B603 B607
-                              text=True, timeout=10, check=False)
+                              text=True,
+                              encoding="utf-8", errors="replace",
+                              timeout=10, check=False)
     except (OSError, subprocess.SubprocessError):
         return ""
     return done.stdout.strip() if done.returncode == 0 else ""
@@ -472,8 +479,8 @@ class Xcode:
         try:
             self.run(["xcrun", "devicectl", "list", "devices", "--json-output",
                       path, "--quiet"], QUICK_SECONDS)
-            return devices(Path(path).read_text() if os.path.exists(path)
-                           else "{}")
+            return devices(Path(path).read_text(encoding="utf-8")
+                           if os.path.exists(path) else "{}")
         except (OSError, ValueError, subprocess.TimeoutExpired):
             return []
         finally:
@@ -860,8 +867,8 @@ class Xcode:
                                         "apps", "--device", where["id"],
                                         "--include-all-apps", "--json-output",
                                         path, "--quiet"], 120)
-            text = (Path(path).read_text() if os.path.exists(path)
-                    and os.path.getsize(path) else out)
+            text = (Path(path).read_text(encoding="utf-8")
+                    if os.path.exists(path) and os.path.getsize(path) else out)
             return installed_listing(text) if code == 0 or text else []
         except (OSError, ValueError):
             return []
@@ -1044,7 +1051,8 @@ class Xcode:
                                          else "") + "."
         found.sort(key=lambda p: p.stat().st_mtime, reverse=True)
         return "\n\n".join(
-            f"{p}\n" + crash_summary(p.read_text(errors="replace"))
+            f"{p}\n" + crash_summary(
+                p.read_text(encoding="utf-8", errors="replace"))
             for p in found[: max(1, newest)]
         )
 

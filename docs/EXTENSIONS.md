@@ -300,6 +300,10 @@ same on every platform and needs no quoting.
   chat, and a button pressed in one, also get `FLASH_CHAT`, that chat's
   id, to keep something of their own per chat (an editor can give each chat
   a window of its own and sends that chat's work to it).
+- What it prints is read as UTF-8, and what it is given is written so. A
+  Python program needs nothing for that: Flash sets `PYTHONIOENCODING`. One in
+  another language should say UTF-8 itself on Windows, where the system's own
+  encoding is another.
 - A tool also gets how its turn was asked for: `FLASH_TURN_FROM` is
   `robot`, `voice`, `typed`, or empty for a turn nobody asked for (a
   spark, a schedule), and a turn asked on a paired device has its id in

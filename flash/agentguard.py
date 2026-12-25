@@ -186,7 +186,7 @@ def _quiet(argv: list[str], seconds: float = 2.0) -> str:
         return subprocess.run(
             argv,
             capture_output=True,
-            text=True,
+            text=True, encoding="utf-8", errors="replace",
             timeout=seconds,  # nosec B603
             check=False,
         ).stdout.strip()
@@ -229,7 +229,8 @@ def window(kind: str, at: Optional[tuple[float, float]] = None) -> dict:
             app = ""
             if pid.isdigit():
                 try:
-                    app = Path(f"/proc/{pid}/comm").read_text().strip()
+                    app = Path(f"/proc/{pid}/comm").read_text(
+                        encoding="utf-8", errors="replace").strip()
                 except OSError:
                     pass
             return {"app": app, "bundle": "", "title": title}

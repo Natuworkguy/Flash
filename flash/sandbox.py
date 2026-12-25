@@ -137,7 +137,8 @@ def docker_missing() -> str:
     try:
         done = subprocess.run(  # nosec B603 B607 -- docker, by name
             ["docker", "info", "--format", "{{.ServerVersion}}"],
-            capture_output=True, text=True, timeout=10,
+            capture_output=True, text=True,
+            encoding="utf-8", errors="replace", timeout=10,
             stdin=subprocess.DEVNULL)
         why = "" if done.returncode == 0 and done.stdout.strip() else (
             "Docker is installed but not running: start Docker, then "

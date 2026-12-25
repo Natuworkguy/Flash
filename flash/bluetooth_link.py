@@ -55,7 +55,8 @@ def _run(*args: str) -> Optional[int]:
     try:
         done = subprocess.run(  # nosec B603 -- this module, checked address
             [sys.executable, "-m", "flash.bluetooth_link", *args],
-            capture_output=True, text=True, env=env, timeout=30,
+            capture_output=True, text=True,
+            encoding="utf-8", errors="replace", env=env, timeout=30,
             stdin=subprocess.DEVNULL, check=False)
         said = json.loads(done.stdout.strip().splitlines()[-1])
     except subprocess.TimeoutExpired as exc:

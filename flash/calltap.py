@@ -82,7 +82,8 @@ def build() -> Path:
             target.parent.mkdir(parents=True, exist_ok=True)
             done = subprocess.run(  # nosec B603 -- swiftc on our own source
                 [swiftc, "-O", str(SOURCE), "-o", str(target)],
-                capture_output=True, text=True, timeout=BUILD_SECONDS,
+                capture_output=True, text=True,
+                encoding="utf-8", errors="replace", timeout=BUILD_SECONDS,
                 check=False)
             if done.returncode != 0 or not target.exists():
                 raise TapError("couldn't build the call listener: "

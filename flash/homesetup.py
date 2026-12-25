@@ -215,7 +215,8 @@ def install_steps(system: Optional[str] = None,
             "this computer), then try again.")
     try:
         said = run([found, "info", "--format", "{{.ServerVersion}}"],
-                   capture_output=True, text=True, timeout=30,
+                   capture_output=True, text=True,
+                   encoding="utf-8", errors="replace", timeout=30,
                    stdin=subprocess.DEVNULL)
     except (OSError, subprocess.SubprocessError) as exc:
         raise SetupError(f"Docker would not answer: {exc}") from None
@@ -238,7 +239,9 @@ def install_steps(system: Optional[str] = None,
     try:
         have = run([found, "ps", "-a", "--filter", f"name=^{CONTAINER}$",
                     "--format", "{{.Names}}"], capture_output=True,
-                   text=True, timeout=30, stdin=subprocess.DEVNULL)
+                   text=True,
+                   encoding="utf-8", errors="replace", timeout=30,
+                   stdin=subprocess.DEVNULL)
         exists = CONTAINER in (have.stdout or "").split()
     except (OSError, subprocess.SubprocessError):
         exists = False
@@ -290,6 +293,7 @@ def install(say: Callable[[str], None] = print,
         try:
             # In a terminal, so what needs a password asks for it there.
             done = run(step, capture_output=True, text=True,
+                       encoding="utf-8", errors="replace",
                        stdin=subprocess.DEVNULL, timeout=UP_SECONDS,
                        env={**os.environ, "FLASH_TERMINAL": "1"})
         except (OSError, subprocess.SubprocessError) as exc:

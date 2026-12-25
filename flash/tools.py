@@ -1,12 +1,14 @@
 """AI Tool System"""
 
 import base64
+import codecs
 import contextlib
 import difflib
 import fnmatch
 import inspect
 import io
 import json
+import locale
 import os
 import platform
 import queue
@@ -895,6 +897,22 @@ def _end_tree(proc: subprocess.Popen) -> None:
             continue
 
 
+# What a command says is UTF-8 nearly everywhere. On Windows a program can
+# still speak the system's own encoding: a byte that is no UTF-8 is read in
+# that, rather than failing the command or leaving a mark.
+OWN_WORDS = "flash-own-words"
+
+
+def _own_words(error: UnicodeError) -> tuple[str, int]:
+    if not isinstance(error, UnicodeDecodeError):
+        raise error
+    return (error.object[error.start:error.end].decode(
+        locale.getpreferredencoding(False), "replace"), error.end)
+
+
+codecs.register_error(OWN_WORDS, _own_words)
+
+
 def _run_owned(args, *, shell: bool, seconds: int,
                env: Optional[dict]) -> tuple[str, str, int, bool]:
     """Run a command as subprocess.run would, in a process group of its
@@ -906,6 +924,7 @@ def _run_owned(args, *, shell: bool, seconds: int,
     proc = subprocess.Popen(  # nosec B602 B603 -- the agent's command
         args, shell=shell, stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        encoding="utf-8", errors=OWN_WORDS,
         env=env, **group,
     )
     owner = getattr(_owner, "name", "")
@@ -6729,7 +6748,7 @@ def _xcode_run(argv: list[str], seconds: int) -> tuple[str, str, int]:
 
     proc = subprocess.Popen(  # nosec B603 -- Apple's tools, fixed argv
         argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE, text=True, errors="replace",
+        stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace",
         env=xcode.tool_env(), **own_group(),
     )
     kept: dict[str, list[str]] = {"out": [], "err": []}

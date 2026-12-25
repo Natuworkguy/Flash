@@ -70,6 +70,7 @@ def _build() -> Path:
         [clang, "-dynamiclib", "-fobjc-arc", "-O2", "-framework",
          "Foundation", "-framework", "AppKit", str(SOURCE), "-o",
          str(target)], capture_output=True, text=True,
+        encoding="utf-8", errors="replace",
         timeout=BUILD_SECONDS, check=False)
     if done.returncode != 0 or not target.exists():
         raise OSError("couldn't build the Now Playing reader: " + (
@@ -81,7 +82,8 @@ def _ask(entry: str, env: Optional[dict] = None) -> Any:
     library = _build()
     done = subprocess.run(  # nosec B603 -- the system's perl, our library
         [PERL, "-e", _RUN, str(library), entry], capture_output=True,
-        text=True, timeout=ASK_SECONDS, check=False,
+        text=True,
+        encoding="utf-8", errors="replace", timeout=ASK_SECONDS, check=False,
         env={**os.environ, **(env or {})}, stdin=subprocess.DEVNULL)
     lines = done.stdout.strip().splitlines()
     if done.returncode != 0 or not lines:

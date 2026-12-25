@@ -645,6 +645,7 @@ def _reader() -> Path:
                 [swiftc, "-O", "-parse-as-library", str(READER_SOURCE),
                  "-o", str(target)],
                 capture_output=True, text=True,
+                encoding="utf-8", errors="replace",
                 timeout=READER_BUILD_SECONDS, check=False)
         except (OSError, subprocess.TimeoutExpired) as exc:
             _reader_off = f"couldn't build the calendar reader: {exc}"
