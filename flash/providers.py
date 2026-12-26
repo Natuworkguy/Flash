@@ -51,7 +51,7 @@ from typing import Any, Optional
 import ollama
 from ollama import ChatResponse, ListResponse, ResponseError, ShowResponse
 
-from . import apple_models, extensions, llamacpp
+from . import apple_models, extensions, llamacpp, onyx3
 
 PREFIX = "@"
 
@@ -92,10 +92,14 @@ def _all() -> list:
     Flash's own, llama.cpp, while its server's address is set. Its
     extension is None."""
 
-    found = list(extensions.providers())
+    found = [(e, f) for e, f in extensions.providers()
+             if f.name != onyx3.NAME]
     if llamacpp.url() and not any(f.name == llamacpp.NAME for _, f in found):
         found.append((None, extensions.Provider(
             llamacpp.NAME, llamacpp.LABEL, [], llamacpp.CHAT_TIMEOUT)))
+    if onyx3.url():
+        found.append((None, extensions.Provider(
+            onyx3.NAME, onyx3.LABEL, [], onyx3.CHAT_TIMEOUT)))
     # Apple's own models, on a Mac that has them (apple_models.py). Never
     # in the way of a chat on another model, whatever goes wrong there.
     try:
@@ -196,6 +200,7 @@ def _lines(extension, provider, request: dict) -> Iterator[dict]:
                             "Choose a built-in model server.", 403)
     if extension is None:
         answers = (apple_models.lines if provider.name == apple_models.NAME
+                   else onyx3.lines if provider.name == onyx3.NAME
                    else llamacpp.lines)
         for found in answers(request, timeout=provider.timeout):
             _check(found, provider)
@@ -371,7 +376,7 @@ def _saved_models() -> dict:
 def _refresh(provider: str) -> list[dict]:
     listed = _ask_models(provider)
     with _models_lock:
-        if not listed:
+        if not listed and provider != onyx3.NAME:
             # A listing that failed (a slow start, a hiccup) never wipes
             # the models it gave before: they stay, and are asked again
             # when they are next due.
@@ -379,7 +384,7 @@ def _refresh(provider: str) -> list[dict]:
                 _saved_models().get(provider) or [])
         _models[provider] = (time.monotonic(), listed)
         _asking.discard(provider)
-    if listed:
+    if listed or provider == onyx3.NAME:
         from . import workspace
 
         with _models_lock:

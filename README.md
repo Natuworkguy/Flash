@@ -260,3 +260,29 @@ Modelfile and the prompt, not the weights underneath:
 builds, together with a pointer to the base model's own terms, so
 `ollama show --license flash-onyx-<version>:12b` prints both. Check the base model's
 license with `ollama show --license gemma4` before publishing a build.
+
+
+### Using Onyx 3 for chat, System One and voice
+
+Start the native HTTP server from [Onyx 3](https://github.com/Natuworkguy/onyx3)
+with the checkpoints you have trained. In Flash, open **Settings → General →
+Onyx 3**, enter its address (default `http://127.0.0.1:8090`) and access key
+if it is on another computer, verify you trust the server, and select its
+available roles. The same model appears in the usual chat and System One
+pickers; native listening and speaking appear under Voice models. System One
+answers still pass Flash's typed checks and its existing approval rules.
+Onyx sends completed utterances for transcription, not streams of idle
+microphone audio. Live words and Hey Flash still use the separate local
+listeners; Remote speech, if enabled, takes precedence.
+
+Use a server you control on an authenticated private network or HTTPS.
+Connecting tests readiness without sending chats, recordings or reply text;
+choosing a role explicitly sends only what is necessary for it. You may also
+set `ONYX3_URL` and `ONYX3_API_KEY` in the Flash environment to connect via
+the CLI. Checkpoints that have not yet been trained are not offered as ready.
+
+The server reports each checkpoint's actual trained context window. A small
+window (for example, 1,024 tokens) may not fit Flash's full system
+instructions and tool catalog even in a new chat. Flash reports an overflow
+instead of silently dropping those instructions. For the main model, train
+a checkpoint with a context large enough for the full Flash request.

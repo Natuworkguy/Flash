@@ -31,7 +31,7 @@ from typing import Optional
 from urllib.error import URLError
 from urllib.request import Request, urlopen
 
-from . import apple_listen, serif, siri, visuals
+from . import apple_listen, onyx3, serif, siri, visuals
 from .paths import MODELS_DIR
 
 
@@ -556,7 +556,8 @@ def extension_choices(kind: str) -> list[Choice]:
     from . import extensions
 
     return [Choice(extensions.speech_name(e, s), 0, s.label)
-            for e, s in extensions.speech_models(kind)]
+            for e, s in extensions.speech_models(kind)
+            if not extensions.speech_name(e, s).startswith(onyx3.PREFIX)]
 
 
 def siri_choices() -> list[Choice]:
@@ -570,7 +571,12 @@ def offered(kind: str) -> tuple[Choice, ...]:
     """Every model of KIND Settings offers: extensions' first, then
     Flash's own, then this Mac's Siri voices."""
 
-    return (*extension_choices(kind),
+    native = onyx3.LISTEN if kind == "listening" else onyx3.SPEAK
+    native_label = ("Onyx 3 native speech recognition" if kind == "listening"
+                    else "Onyx 3 native speech synthesis")
+    choices = (Choice(native, 0, native_label),) if (
+        onyx3.supports_voice(kind) or model_in_use(kind) == native) else ()
+    return (*choices, *extension_choices(kind),
             *(parakeet_choices() if kind == "listening" else ()),
             *KINDS[kind],
             *(siri_choices() if kind == "speaking" else ()),
@@ -596,6 +602,8 @@ def engine_of(name: str) -> str:
     """What runs model NAME: Vosk or Moonshine to listen, Piper or Kokoro
     to speak, or the extension it comes from."""
 
+    if name in (onyx3.LISTEN, onyx3.SPEAK):
+        return onyx3.LABEL
     if is_extension(name):
         return str(name)[1:].split("/", 1)[0]
     if siri.is_siri(name):
@@ -617,6 +625,8 @@ def engine_label(name: str) -> str:
     """What runs model NAME, said for a person: the engine, or "From the
     NAME extension" for one an extension adds."""
 
+    if name in (onyx3.LISTEN, onyx3.SPEAK):
+        return onyx3.LABEL + " server"
     if is_extension(name):
         return f"From the {engine_of(name)} extension"
     # The voices to speak with, ranked: the best, and the second best.
@@ -726,6 +736,8 @@ def parakeet_ready() -> bool:
 
 
 def listening_installed(name: str) -> bool:
+    if name == onyx3.LISTEN:
+        return onyx3.supports_voice("listening")
     if apple_listen.is_apple(name):
         return apple_listen.available()
     if is_extension(name):
@@ -742,6 +754,8 @@ def listening_installed(name: str) -> bool:
 
 
 def voice_installed(name: str) -> bool:
+    if name == onyx3.SPEAK:
+        return onyx3.supports_voice("speaking")
     if is_extension(name):
         return _extension_speech(name, "speaking") is not None
     if siri.is_siri(name):
@@ -787,7 +801,7 @@ def missing_packages() -> list[str]:
     # The voice in use decides which speaks: Piper, Kokoro or Phonon. A
     # Siri voice is the Mac's own: no package.
     speaking = (
-        None if siri.is_siri(piper_voice())
+        None if siri.is_siri(piper_voice()) or piper_voice() == onyx3.SPEAK
         else ("kokoro_onnx", KOKORO_PACKAGE) if is_kokoro(piper_voice())
         else ("ptts", PHONON_PACKAGE) if is_phonon(piper_voice())
         else ("piper", "piper-tts")
@@ -972,6 +986,8 @@ def download_listening(
 
     if listening_installed(name):
         return ""
+    if name == onyx3.LISTEN:
+        return "Onyx 3's listening checkpoint is not ready on its server."
 
     if is_moonshine(name):
         return _download_moonshine(name, on_progress, stop)
@@ -1007,6 +1023,8 @@ def download_voice(
 
     if voice_installed(name):
         return ""
+    if name == onyx3.SPEAK:
+        return "Onyx 3's speaking checkpoint is not ready on its server."
 
     if siri.is_siri(name):
         # Macs download them, in System Settings.
@@ -1196,6 +1214,9 @@ def download_model(
     """Fetch the model NAME of KIND. Returns "" once it is in, CANCELLED
     when called off, or why it could not be had."""
 
+    if name in (onyx3.LISTEN, onyx3.SPEAK):
+        return "" if model_installed(kind, name) else (
+            "Onyx 3's selected speech checkpoint is not ready.")
     if is_extension(name):
         # Its extension runs it: nothing to fetch.
         return "" if model_installed(kind, name) else \
@@ -1205,6 +1226,8 @@ def download_model(
 
 
 def remove_model(kind: str, name: str) -> None:
+    if name in (onyx3.LISTEN, onyx3.SPEAK):
+        raise ValueError("This model belongs to your Onyx 3 server.")
     if is_extension(name):
         raise ValueError(
             f"{name} comes with an extension: remove the extension to take "
@@ -1823,6 +1846,48 @@ class ExtensionHearing:
         self._pcm = bytearray()
 
 
+class OnyxHearing:
+    """Keep a single utterance, sending it only once it is finished.
+
+    Onyx's endpoint is not streaming; local wake/streaming models are
+    unchanged, and abandoned recordings are never uploaded.
+    """
+
+    def __init__(self) -> None:
+        self._pcm = bytearray()
+        self.error = ""
+
+    def feed(self, pcm: bytes) -> str:
+        if len(self._pcm) + len(pcm) <= onyx3.MAX_PCM:
+            self._pcm += pcm
+        else:
+            self.error = "Onyx 3 accepts at most 120 seconds of speech."
+        return ""
+
+    def words(self) -> str:
+        return ""
+
+    def pieces(self) -> list[str]:
+        return []
+
+    def ended(self) -> list[str]:
+        return [self.final()]
+
+    def final(self) -> str:
+        try:
+            if not self._pcm or self.error:
+                return ""
+            return onyx3.transcribe(bytes(self._pcm))
+        except onyx3.OnyxError as exc:
+            self.error = str(exc)
+            return ""
+        finally:
+            self.close()
+
+    def close(self) -> None:
+        self._pcm.clear()
+
+
 def _hearing(live: bool = True):
     """What hears speech with the listening model in use. Returns
     `(hearing, "")`, or `(None, reason)` when it cannot be used."""
@@ -1832,6 +1897,11 @@ def _hearing(live: bool = True):
             return None, ("This Mac's speech recognition needs a Mac with "
                           "Xcode's command line tools.")
         return apple_listen.AppleHearing(), ""
+
+    if vosk_model() == onyx3.LISTEN:
+        if not onyx3.supports_voice("listening"):
+            return None, "Onyx 3's listening checkpoint is not ready."
+        return OnyxHearing(), ""
 
     if is_extension(vosk_model()):
         found = _extension_speech(vosk_model(), "listening")
@@ -2141,7 +2211,9 @@ def listen(
     if streamer is not None:
         streamer.close()
 
-    return hearing.final(), ""
+    text = hearing.final()
+    why = getattr(hearing, "error", "")
+    return ("", why) if why else (text, "")
 
 
 # Said while Flash is talking, the interrupt word cuts the reply off. It
@@ -2254,6 +2326,8 @@ def _load_speaker():
     global _speaker
 
     name = piper_voice()
+    if name == onyx3.SPEAK:
+        return _OnyxVoice(), _OnyxVoice.rate
     if is_extension(name):
         found = _extension_speech(name, "speaking")
         if found is None:
@@ -2516,6 +2590,16 @@ class _PhononVoice:
         return (clipped * 32767).astype("<i2").tobytes()
 
 
+class _OnyxVoice:
+    """Onyx 3 native synthesis, exposed to the normal voice renderer."""
+
+    rate = 22050
+
+    def pcm(self, text: str, pace: float = 1.0) -> bytes:
+        pcm, rate = onyx3.speak_pcm(text)
+        return pcm if rate == self.rate else _resample(pcm, rate, self.rate)
+
+
 class _ExtensionVoice:
     """An extension's voice, speaking as a Piper voice is asked to."""
 
@@ -2580,7 +2664,7 @@ def _said(voice, text: str, settings: dict):
     rest."""
 
     if isinstance(voice, (_KokoroVoice, _PhononVoice, _ExtensionVoice,
-                          _SiriVoice)):
+                          _SiriVoice, _OnyxVoice)):
         yield voice.pcm(text, settings.get("length_scale", 1.0))
         return
 
@@ -3310,6 +3394,8 @@ def _other_speaker(name: str):
         return _PhononVoice(name), PHONON_RATE
     if siri.is_siri(name):
         return _SiriVoice(name), SIRI_RATE
+    if name == onyx3.SPEAK:
+        return _OnyxVoice(), _OnyxVoice.rate
     if is_extension(name):
         found = _extension_speech(name, "speaking")
         if found is None:

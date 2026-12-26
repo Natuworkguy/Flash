@@ -1,0 +1,370 @@
+"""Flash's normal providers, speech paths and settings against Onyx HTTP."""
+
+import io
+import json
+import threading
+import wave
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+import pytest
+
+from flash import access, onyx3, people, providers, systemone, voice, web
+
+MODEL = "@onyx3/onyx3"
+QUESTION = {"safe": {"type": "noul", "instructions": "Is this safe?"}}
+
+
+def _wav():
+    out = io.BytesIO()
+    with wave.open(out, "wb") as wav:
+        wav.setnchannels(1)
+        wav.setsampwidth(2)
+        wav.setframerate(22050)
+        wav.writeframes(b"\x01\x00" * 220)
+    return out.getvalue()
+
+
+class OnyxServer:
+    def __init__(self):
+        self.capabilities = ["completion", "tools", "decision",
+                             "audio_input", "transcription", "speech"]
+        self.sent = []
+        self.verdict = {"answers": {"safe": {"noul": 0.25}}}
+        self.audio = _wav()
+        self.key = "test-connection-key"
+        self.chat_error = ""
+
+    def handler(self):
+        server = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *_):
+                return
+
+            def _send(self, status, body, kind="application/json"):
+                data = body if isinstance(body, bytes) else \
+                    json.dumps(body).encode("utf-8")
+                self.send_response(status)
+                self.send_header("Content-Type", kind)
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+            def _authorized(self):
+                if self.headers.get("Authorization") == \
+                        f"Bearer {server.key}":
+                    return True
+                self._send(401, {"error": "No access"})
+                return False
+
+            def do_GET(self):
+                if not self._authorized():
+                    return
+                server.sent.append((self.path, None))
+                self._send(200, {"data": [{
+                    "id": "onyx3", "capabilities": server.capabilities,
+                    "context": 4096,
+                }]})
+
+            def do_POST(self):
+                if not self._authorized():
+                    return
+                size = int(self.headers.get("Content-Length") or 0)
+                body = self.rfile.read(size)
+                if self.path.endswith("/transcriptions"):
+                    server.sent.append((self.path, body))
+                    self._send(200, {"text": "hello from the ear"})
+                    return
+                body = json.loads(body)
+                server.sent.append((self.path, body))
+                if self.path.endswith("/speech"):
+                    self._send(200, server.audio, "audio/wav")
+                elif self.path.endswith("/systemone"):
+                    self._send(200, server.verdict)
+                elif self.path.endswith("/chat/completions"):
+                    if server.chat_error:
+                        self._send(400, {"error": {
+                            "message": server.chat_error}})
+                        return
+                    msg = {"content": "hello from onyx"}
+                    if body.get("stream"):
+                        reply = {"choices": [{
+                            "delta": msg, "finish_reason": "stop"}]}
+                        stream = ("data: " + json.dumps(reply)
+                                  + "\n\ndata: [DONE]\n\n")
+                        self._send(200, stream.encode(), "text/event-stream")
+                    else:
+                        self._send(200, {"choices": [{
+                            "message": msg, "finish_reason": "stop"}]})
+                else:
+                    self._send(404, {"error": "unknown"})
+
+        return Handler
+
+
+@pytest.fixture
+def onyx(monkeypatch):
+    fake = OnyxServer()
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), fake.handler())
+    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    thread.start()
+    fake.url = f"http://127.0.0.1:{httpd.server_address[1]}"
+    monkeypatch.delenv("ONYX3_URL", raising=False)
+    monkeypatch.delenv("ONYX3_API_KEY", raising=False)
+    monkeypatch.setattr(onyx3, "_catalog", None)
+    providers.forget_models()
+    yield fake
+    providers.forget_models()
+    httpd.shutdown()
+    httpd.server_close()
+
+
+def _connect(fake, session=None):
+    session = session or web.Session()
+    status = web.command(session, {
+        "name": "onyx3", "arg": "connect", "url": fake.url,
+        "key": fake.key, "trusted": True,
+    })
+    assert status["url"] == fake.url
+    return session
+
+
+def test_normal_chat_and_voice_selectors(onyx):
+    session = _connect(onyx)
+    # Readiness sends no chat, audio or text.
+    assert all(path == "/v1/models" for path, _ in onyx.sent)
+    status = web.command(session, {"name": "onyx3"})
+    assert status["has_key"] and onyx.key not in json.dumps(status)
+    assert MODEL in providers.every_model()
+
+    web.command(session, {"name": "model", "arg": MODEL})
+    answer = providers.client("http://localhost:1").chat(
+        model=MODEL, messages=[{"role": "user", "content": "hi"}])
+    assert answer.message.content == "hello from onyx"
+    assert providers.show_payload(MODEL)["model_info"] == {
+        "provider.context_length": 4096}
+    stream = list(providers.client("http://localhost:1").chat(
+        model=MODEL, messages=[{"role": "user", "content": "hi"}],
+        stream=True,
+    ))
+    assert "".join(p.message.content for p in stream) == "hello from onyx"
+    assert stream[-1].done
+
+    for kind, name in (("listening", onyx3.LISTEN),
+                       ("speaking", onyx3.SPEAK)):
+        found = web.command(session, {
+            "name": "voice-model", "kind": kind, "arg": name,
+        })
+        assert any(m["name"] == name and m["current"] and m["installed"]
+                   for m in found[kind])
+
+    # Actual voice entry points, not directly calling the HTTP wrapper.
+    text, why = voice.transcribe(b"\x00\x00" * 160)
+    assert (text, why) == ("hello from the ear", "")
+    sent = next(body for path, body in onyx.sent
+                if path.endswith("/transcriptions"))
+    assert b'filename="voice.wav"' in sent
+    assert b"RIFF" in sent and b"WAVE" in sent
+    wav, why = voice.synthesize("Hello there.")
+    assert not why and wav.startswith(b"RIFF")
+    with wave.open(io.BytesIO(wav), "rb") as decoded:
+        assert decoded.getnframes() > 0
+    speech = next(body for path, body in onyx.sent
+                  if path.endswith("/speech"))
+    assert speech["model"] == "onyx3" and speech["response_format"] == "wav"
+
+
+@pytest.mark.parametrize("role", [people.MEMBER, people.ADMIN])
+def test_restricted_person_cannot_change_or_read_the_server(
+        onyx, role, tmp_path):
+    session = _connect(onyx)
+    people.turn_on("Nathan")
+    invite = people.invite(people.OWNER, role, own_only=True,
+                           hide_paths=True)
+    member = people.join(invite, "Restricted", "correct horse", "10.0.1.2")
+    private = tmp_path / "owner-secret.png"
+    private.write_bytes(b"PRIVATE OWNER SECRET")
+    with people.acting(member):
+        for arg in ("", "check", "disconnect", "connect"):
+            with pytest.raises(ValueError, match="own folder"):
+                web.command(session, {
+                    "name": "onyx3", "arg": arg,
+                    "url": "https://example.invalid",
+                    "key": "not-authorized",
+                    "trusted": True,
+                })
+        assert not access.offers("shell") and not access.offers("fetch")
+        # The owner-configured built-in HTTP model is allowed, but a
+        # member's hidden local path must not be opened and attached.
+        answer = providers.chat(MODEL, [{
+            "role": "user", "content": "What is this?",
+            "images": [str(private)],
+        }])
+        assert answer.message.content == "hello from onyx"
+    assert onyx.sent[-1][0] == "/v1/chat/completions"
+    sent = json.dumps(onyx.sent[-1][1])
+    assert "PRIVATE OWNER SECRET" not in sent
+    assert str(private) not in sent
+    assert onyx3.url() == onyx.url
+
+
+def test_native_audio_chat_passes_audio_parts(onyx):
+    _connect(onyx)
+    parts = [{"type": "text", "text": "What was said?"},
+             {"type": "input_audio",
+              "input_audio": {"data": "YWJj", "format": "wav"}}]
+    providers.chat(MODEL, [{"role": "user", "content": parts}])
+    assert onyx.sent[-1][1]["messages"][0]["content"] == parts
+
+
+def test_system_one_uses_typed_contract_without_ollama(onyx, monkeypatch):
+    _connect(onyx)
+    monkeypatch.setattr(systemone, "_get",
+                        lambda *_: pytest.fail("Ollama must not be used"))
+    assert systemone.choose("unused", MODEL) == MODEL
+    assert systemone.ask("unused", {"tool": "test"}, QUESTION) == {
+        "safe": {"noul": 0.25}}
+    assert onyx.sent[-1] == ("/v1/systemone", {
+        "model": "onyx3", "state": {"tool": "test"},
+        "questions": QUESTION,
+    })
+    # Bad replies never become a permissive result.
+    onyx.verdict = {"answers": {"safe": {"noul": 1.5}}}
+    with pytest.raises(systemone.SystemOneError, match="answer"):
+        systemone.ask("unused", {}, QUESTION)
+
+
+def test_context_overflow_is_actionable_and_not_retried_as_a_fault(onyx):
+    from ollama import ResponseError
+
+    _connect(onyx)
+    onyx.chat_error = "Prompt exceeds the model's 1024 token context"
+    for stream in (False, True):
+        with pytest.raises(ResponseError, match="1,024-token") as error:
+            reply = providers.chat(MODEL, [{"role": "user",
+                                            "content": "hi"}], stream=stream)
+            if stream:
+                list(reply)
+        assert error.value.status_code == 400
+
+
+def test_onyx_is_local_only_for_loopback(onyx, monkeypatch):
+    _connect(onyx)
+    assert web._model_here(MODEL)
+    monkeypatch.setattr(onyx3, "url", lambda: "https://other-server:8090")
+    assert not web._model_here(MODEL)
+
+
+def test_missing_checkpoints_not_offered(onyx):
+    onyx.capabilities = ["completion", "tools"]
+    session = _connect(onyx)
+    assert not onyx3.supports_voice("listening")
+    assert not onyx3.supports_voice("speaking")
+    assert MODEL not in systemone.extension_models()
+    models = web.command(session, {"name": "voice-models"})
+    assert all(not m["name"].startswith(onyx3.PREFIX)
+               for m in models["listening"] + models["speaking"])
+    with pytest.raises(systemone.SystemOneError, match="not ready"):
+        systemone.choose("unused", MODEL)
+
+
+def test_failed_speech_and_abandoned_audio(onyx, monkeypatch):
+    _connect(onyx)
+    monkeypatch.setenv("VOICE_VOSK_MODEL", onyx3.LISTEN)
+    monkeypatch.setenv("VOICE_PIPER_VOICE", onyx3.SPEAK)
+    hearing, why = voice._hearing()
+    assert not why
+    before = len(onyx.sent)
+    hearing.feed(b"\x00\x00" * 160)
+    hearing.close()
+    assert len(onyx.sent) == before
+    onyx.audio = b"this is not a WAV"
+    wav, why = voice.synthesize("Hello there.")
+    assert not wav and "invalid WAV" in why
+
+
+def test_connection_is_explicit_and_key_never_follows_a_changed_server(onyx):
+    with pytest.raises(onyx3.OnyxError, match="trust"):
+        onyx3.connect(onyx.url, onyx.key)
+    assert not onyx.sent
+    with pytest.raises(onyx3.OnyxError, match="access key"):
+        onyx3.connect("https://example.org", trusted=True)
+    _connect(onyx)
+    with pytest.raises(onyx3.OnyxError, match="access key"):
+        onyx3.connect("https://example.org", trusted=True)
+    assert onyx3.url() == onyx.url
+    onyx3.disconnect()
+    assert not onyx3.url() and not onyx3.models()
+
+
+@pytest.mark.parametrize("url", [
+    "file:///tmp/model", "http://user:password@localhost",
+    "https://example.org/?token=abc", "http://localhost:invalid",
+])
+def test_server_urls_cannot_embed_credentials_or_invalid_paths(url):
+    with pytest.raises(onyx3.OnyxError):
+        onyx3.clean_url(url)
+
+
+def test_connect_and_select_in_the_actual_settings_page(onyx):
+    import shutil
+
+    sync_api = pytest.importorskip("playwright.sync_api")
+    flash = web.Server(0)
+    thread = threading.Thread(target=flash.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with sync_api.sync_playwright() as p:
+            browser = None
+            for args in ({"channel": "chrome"}, {"channel": "msedge"},
+                         {"executable_path": shutil.which("chromium")}):
+                if None in args.values():
+                    continue
+                try:
+                    browser = p.chromium.launch(**args)
+                    break
+                except sync_api.Error:
+                    pass
+            if browser is None:
+                pytest.skip("needs Chrome, Edge or Chromium")
+            try:
+                page = browser.new_page()
+                errors = []
+                page.on("pageerror", lambda error: errors.append(str(error)))
+                page.goto(flash.url)
+                page.wait_for_function(
+                    "typeof info === 'object' && !!info.model_titles"
+                    " || !loading")
+                page.evaluate("""
+                    document.getElementById('setup').hidden = true;
+                    settingsTab = 'general'; view = 'settings'; drawPage();
+                """)
+                box = page.locator(".onyx3-box")
+                box.get_by_label("Onyx 3 server address").fill(onyx.url)
+                box.get_by_label("Onyx 3 access key").fill(onyx.key)
+                box.get_by_role("button", name="Connect", exact=True).click()
+                page.get_by_role("alertdialog").get_by_role(
+                    "button", name="Connect", exact=True).click()
+                box.get_by_role("button", name="Connect again").wait_for()
+                field = box.get_by_label("Onyx 3 access key")
+                assert field.input_value() == ""
+                for title in ("Main model", "Listening", "Speaking"):
+                    box.locator(".setting-row", has_text=title).get_by_role(
+                        "button", name="Use", exact=True).click()
+                page.wait_for_function("""
+                    [...document.querySelectorAll(
+                      ".voice-models .vm-row.current")]
+                      .filter(row => row.dataset.key.includes("@onyx3/"))
+                      .length === 2
+                """)
+                # Verify the role settings on the actual host, rather than
+                # assuming a button click saved them.
+                assert voice.vosk_model() == onyx3.LISTEN
+                assert voice.piper_voice() == onyx3.SPEAK
+                assert not errors
+                page.close()
+            finally:
+                browser.close()
+    finally:
+        flash.shutdown()
+        flash.server_close()

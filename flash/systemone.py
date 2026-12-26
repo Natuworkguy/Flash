@@ -36,6 +36,7 @@ from urllib.parse import urlparse
 
 import httpx
 
+from . import onyx3
 from . import systemone_api as api
 from .paths import ENV_PATH
 
@@ -201,8 +202,10 @@ def extension_models() -> list[str]:
 
     from . import extensions  # deferred: extensions is only needed here
 
-    return sorted(extensions.system_one_name(e, m)
-                  for e, m in extensions.system_one_models())
+    installed = (extensions.system_one_name(e, m)
+                 for e, m in extensions.system_one_models())
+    return sorted({*onyx3.names("decision"), *(
+        name for name in installed if not name.startswith(onyx3.PREFIX))})
 
 
 def _served(name: str):
@@ -224,13 +227,20 @@ def _ask_extension(name: str, state: Any,
                    questions: dict[str, api.Question]) -> dict[str, Any]:
     from . import extensions
 
-    extension, served = _served(name)
     try:
-        reply = extensions.ask_system_one(
-            extension, served,
-            {"model": served.name, "state": state, "questions": questions},
-        )
-    except extensions.ExtensionError as exc:
+        if name.startswith(onyx3.PREFIX):
+            if name not in onyx3.names("decision"):
+                raise SystemOneError("Onyx 3's decision checkpoint is "
+                                     "not ready.")
+            reply = onyx3.system_one(name, state, questions)
+        else:
+            extension, served = _served(name)
+            reply = extensions.ask_system_one(
+                extension, served,
+                {"model": served.name, "state": state,
+                 "questions": questions},
+            )
+    except (extensions.ExtensionError, onyx3.OnyxError) as exc:
         raise SystemOneError(str(exc)[:1].upper() + str(exc)[1:]) from None
     if not isinstance(reply, dict) or "answers" not in reply:
         raise SystemOneError(f"{name} answered without answers.")
@@ -393,6 +403,9 @@ def catalog(host: str) -> dict[str, list[str]]:
     extensions' models, if there are any."""
 
     served = {name: [CAPABILITY] for name in extension_models()}
+    for name in onyx3.names("completion"):
+        if name in served:
+            served[name].append("completion")
     try:
         return {**_ollama_catalog(host), **served}
     except SystemOneError:
@@ -467,7 +480,12 @@ def choose(host: str, name: str) -> str:
     name = name.strip()
     if is_extension(name):
         name = name.lower()
-        _served(name)
+        if name.startswith(onyx3.PREFIX):
+            if name not in onyx3.names("decision"):
+                raise SystemOneError("Onyx 3's decision checkpoint is "
+                                     "not ready.")
+        else:
+            _served(name)
         set_model(name)
         set_enabled(True)
         return name

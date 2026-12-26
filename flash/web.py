@@ -97,6 +97,7 @@ from . import (
     meeting,
     memory,
     modelchain,
+    onyx3,
     page_prefs,
     paths,
     people,
@@ -7852,7 +7853,9 @@ def _model_here(model: str) -> bool:
     if not model or model.startswith("auto"):
         return False
     if providers.routed(model):
-        return model.startswith(f"{providers.PREFIX}{llamacpp.NAME}/")
+        if model.startswith(onyx3.PREFIX):
+            return onyx3.is_loopback()
+        return model.startswith(llamacpp.PREFIX)
     try:
         return not is_remote(ai.Config.host, model)
     except Exception:  # noqa: BLE001
@@ -8724,7 +8727,9 @@ def system_one_state(ai, models: bool = False) -> dict:
     # whatever Ollama said, and nothing wrong while one is in use.
     if models and served:
         state["models"] = sorted({*state["models"], *served})
-        state["judge_only"] = sorted({*state["judge_only"], *served})
+        state["judge_only"] = sorted(
+            ({*state["judge_only"], *served})
+            - set(onyx3.names("completion")))
     if systemone.is_extension(state["model"]) or (
             models and served and not state["too_old"]):
         state["problem"] = ""
@@ -11572,6 +11577,26 @@ def command(session: Session, body: dict, browser: str = "",
         session.set_up_voice()
         return {"ready": False}
 
+    if name == "onyx3":
+        if for_extension:
+            raise ValueError("Connect Onyx 3 from your signed-in browser.")
+        if arg == "connect":
+            found = onyx3.connect(
+                str(body.get("url") or onyx3.DEFAULT_URL),
+                str(body.get("key") or ""),
+                trusted=body.get("trusted") is True)
+            providers.forget_models()
+            providers.refresh_models(onyx3.NAME)
+            session.hub.publish({"type": "status"})
+            return found
+        if arg == "disconnect":
+            onyx3.disconnect()
+            providers.forget_models()
+            session.hub.publish({"type": "status"})
+        elif arg not in ("", "check"):
+            raise ValueError("Unknown Onyx 3 setting.")
+        return onyx3.status(refresh=arg == "check")
+
     if name == "voice-models":
         return voice_models(session)
 
@@ -11692,6 +11717,9 @@ def command(session: Session, body: dict, browser: str = "",
         if getattr(voice, installed)(arg):
             ai.set_config_var(VOICE_SETTINGS[kind], arg)
             return voice_models(session)
+        if arg in (onyx3.LISTEN, onyx3.SPEAK):
+            raise ValueError("This Onyx 3 checkpoint is not ready. "
+                             "Check the Onyx 3 server.")
         session.fetch_voice_model(kind, arg)
         return voice_models(session)
 
