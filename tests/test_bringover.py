@@ -458,3 +458,51 @@ def test_the_command_line_brings_over_and_lists(tmp_path, capsys):
     assert workspace.load_chats() == []
     assert ai._bring_over("")
     assert not ai._bring_over(str(folder), "nonsense")
+
+
+def test_browse_lists_export_files_and_folders_for_owner(tmp_path):
+    from flash import people, web
+
+    (tmp_path / "folder").mkdir()
+    (tmp_path / "claude.zip").write_bytes(b"test")
+    (tmp_path / "not-an-export.exe").write_bytes(b"test")
+    session = web.Session(watch=False)
+    result = web.command(session, {"name": "bringover-browse",
+                                   "path": str(tmp_path)})
+    assert [x["name"] for x in result["entries"]] == ["folder", "claude.zip"]
+    people.turn_on("Owner")
+    code = people.invite(people.OWNER, people.ADMIN)
+    person = people.join(code, "Admin", "secure password")
+    with people.acting(person), pytest.raises(ValueError):
+        web.command(session, {"name": "bringover-browse",
+                              "path": str(tmp_path)})
+
+
+def test_large_claude_conversations_array_is_streamed(tmp_path, monkeypatch):
+    monkeypatch.setattr(bringover, "MAX_JSON_BYTES", 80)
+    monkeypatch.setattr(bringover, "JSON_CHUNK", 23)
+    path = tmp_path / "conversations.json"
+    path.write_text(json.dumps([
+        {"uuid": str(i), "name": f"Chat {i}", "chat_messages": [
+            {"sender": "human", "text": "hi", "attachments": 12},
+            {"sender": "assistant", "text": "hello", "files": None}]}
+        for i in range(15)]), encoding="utf-8")
+    found = bringover.read(str(path))
+    assert len(found.chats) == 15
+    assert found.chats[0]["messages"][1]["text"] == "hello"
+
+
+def test_over_budget_claude_import_refuses_before_keep(tmp_path, monkeypatch):
+    from flash import web
+
+    monkeypatch.setattr(bringover, "MAX_KEPT_CHARS", 10)
+    path = tmp_path / "conversations.json"
+    path.write_text(json.dumps([
+        {"uuid": "x", "chat_messages": [
+            {"sender": "human", "text": "large conversation text"}]}]),
+        encoding="utf-8")
+    session = web.Session(watch=False)
+    before = len(session.chats)
+    with pytest.raises(ValueError, match="safely"):
+        web.command(session, {"name": "bringover", "path": str(path)})
+    assert len(session.chats) == before

@@ -120,6 +120,46 @@ def test_an_admin_manages_members_only(team):
     assert not people.known(member)
 
 
+def test_a_password_reset_never_exposes_the_old_or_new_password(team):
+    sam = joined()
+    ada = joined(people.ADMIN, name="Ada")
+    before = people._read()["people"][sam]
+    people.reset_password(ada, sam, "replacement horse")
+    after = people._read()["people"][sam]
+    assert before["salt"] != after["salt"]
+    assert before["hash"] != after["hash"]
+    assert people.credential_version(sam)
+    assert "credential_version" not in people.listing()[1]
+    kept = (workspace.store() / people.FILE).read_text(encoding="utf-8")
+    assert "correct horse" not in kept and "replacement horse" not in kept
+    assert people.sign_in("Sam", "replacement horse", "10.0.0.2") == sam
+    with pytest.raises(people.TeamError):
+        people.sign_in("Sam", "correct horse", "10.0.0.2")
+    with pytest.raises(people.TeamError, match="current password"):
+        people.set_password(sam, "another horse", "correct horse")
+    people.set_password(sam, "another horse", "replacement horse")
+    assert people.sign_in("Sam", "another horse", "10.0.0.2") == sam
+
+
+def test_a_password_reset_has_the_same_hierarchy_as_managing_people(team):
+    sam = joined()
+    ada = joined(people.ADMIN, name="Ada")
+    bo = joined(people.ADMIN, name="Bo")
+    denied = [(sam, ada), (sam, sam), (ada, ada), (ada, bo),
+              (ada, people.OWNER), (people.OWNER, people.OWNER),
+              (people.GUEST, sam)]
+    for by, target in denied:
+        with pytest.raises(people.TeamError):
+            people.reset_password(by, target, "replacement horse")
+    with pytest.raises(people.TeamError):
+        people.reset_password(people.OWNER, "unknown", "replacement horse")
+    with pytest.raises(people.TeamError, match="8"):
+        people.reset_password(ada, sam, "short")
+    assert people.sign_in("Sam", "correct horse", "10.0.0.2") == sam
+    people.reset_password(people.OWNER, bo, "replacement horse")
+    assert people.sign_in("Bo", "replacement horse", "10.0.0.2") == bo
+
+
 def test_a_members_turns_ask_at_least_as_the_owner_allows(team):
     sam = joined()
 
@@ -344,6 +384,135 @@ def test_someone_taken_off_the_team_is_locked_out(server):
     assert as_owner(server, "people-remove", arg=sam)[0] == 200
     assert call(server, "GET", "/api/state",
                 headers={"Cookie": jar})[0] == 403
+
+
+def _account(srv, name, role="member"):
+    code = json.loads(as_owner(srv, "people-invite", arg=role)[1])["code"]
+    status, _ = call(srv, "POST", "/api/join", {
+        "code": code, "name": name, "password": "correct horse"})
+    assert status == 200
+    jar = call.last.getheader("Set-Cookie").split(";")[0]
+    person = next(p["id"] for p in people.listing() if p["name"] == name)
+    return person, jar
+
+
+def test_admin_password_reset_revokes_only_the_targets_sessions(server):
+    as_owner(server, "people-on", arg="Nathan")
+    ada, admin = _account(server, "Ada", "admin")
+    sam, user = _account(server, "Sam")
+    access = server.session.access
+    device = access.sign_in("10.0.0.4", "FlashDevice/1.0 watchOS",
+                            person=sam)
+    old_device_feed = server.session.hub.subscribe(device)
+    token = access.token_for(sam, "bot")
+    # A stale remembered-browser snapshot can't bring back the old keys.
+    restored = web.Access(access.token, dict(access._browsers))
+
+    reset = {"name": "people-password-reset", "arg": sam,
+             "password": "replacement horse"}
+    assert call(server, "POST", "/api/command", reset,
+                {"Cookie": admin})[0] == 200
+    state = call(server, "GET", "/api/state?lite=1",
+                 headers={"Cookie": admin})[1]
+    assert json.loads(state)["me"]["id"] == ada
+    assert call(server, "GET", "/api/state?lite=1",
+                headers={"Cookie": user})[0] == 403
+    assert call(server, "GET", "/api/state?lite=1",
+                headers={"X-Flash-Device": device})[0] == 403
+    assert call(server, "GET", "/api/state?lite=1",
+                headers={"X-Flash-Token": token})[0] == 403
+    assert old_device_feed.get_nowait() is None
+    assert restored.browser(device, "10.0.0.4") is None
+    assert not restored.about(device)
+    assert restored.token_person(token) == ("", "")
+    assert not server.session._allows(device, {"type": "browsers"})
+    assert call(server, "POST", "/api/signin", {
+        "name": "Sam", "password": "correct horse"})[0] == 403
+    assert call(server, "POST", "/api/signin", {
+        "name": "Sam", "password": "replacement horse"})[0] == 200
+    new = call.last.getheader("Set-Cookie").split(";")[0]
+    assert call(server, "GET", "/api/state?lite=1",
+                headers={"Cookie": new})[0] == 200
+    assert access.token_person(access.token_for(sam, "bot")) == (sam, "bot")
+
+
+def test_reset_command_checks_the_authenticated_admin_and_target(server):
+    as_owner(server, "people-on", arg="Nathan")
+    ada, admin = _account(server, "Ada", "admin")
+    bo, _ = _account(server, "Bo", "admin")
+    sam, user = _account(server, "Sam")
+
+    def reset(target, headers, password="replacement horse"):
+        return call(server, "POST", "/api/command", {
+            "name": "people-password-reset", "arg": target,
+            "password": password, "by": people.OWNER}, headers)[0]
+
+    assert reset(sam, {"Cookie": user}) == 400
+    assert reset(bo, {"Cookie": admin}) == 400
+    assert reset(people.OWNER, {"Cookie": admin}) == 400
+    assert reset(ada, {"Cookie": admin}) == 400
+    assert reset(sam, {"Cookie": admin}, "short") == 400
+    token = server.session.access.token_for(ada, "bot")
+    assert reset(sam, {"X-Flash-Token": token}) == 400
+    assert call(server, "GET", "/api/state?lite=1",
+                headers={"Cookie": user})[0] == 200
+    assert reset(bo, {"X-Flash-Token": server.token}) == 200
+
+
+def test_reset_password_from_the_people_settings_in_a_real_browser(server):
+    import shutil
+
+    sync_api = pytest.importorskip("playwright.sync_api")
+    as_owner(server, "people-on", arg="Nathan")
+    _, admin = _account(server, "Ada", "admin")
+    _account(server, "Bo", "admin")
+    _account(server, "Sam")
+    base = f"http://127.0.0.1:{server.server_address[1]}"
+    key, value = admin.split("=", 1)
+    with sync_api.sync_playwright() as playwright:
+        browser = None
+        choices = [{"channel": "chrome"}, {"channel": "msedge"}, {}]
+        chromium = shutil.which("chromium")
+        if chromium:
+            choices.append({"executable_path": chromium})
+        for choice in choices:
+            try:
+                browser = playwright.chromium.launch(**choice)
+                break
+            except sync_api.Error:
+                continue
+        if browser is None:
+            pytest.skip("needs Chrome, Edge or Chromium")
+        try:
+            page = browser.new_page()
+            errors = []
+            page.on("pageerror", lambda error: errors.append(error.message))
+            page.context.add_cookies([
+                {"name": key, "value": value, "url": base}])
+            page.goto(base)
+            page.wait_for_function("typeof info === 'object' && !loading")
+            page.evaluate("""() => {
+                document.getElementById('setup').hidden = true;
+                settingsTab = 'people'; view = 'settings'; drawPage();
+            }""")
+            row = page.locator(".team-list .setting-row").filter(
+                has_text="Sam")
+            row.get_by_role("button", name="Reset password").click()
+            assert page.locator(".team-list .setting-row").filter(
+                has_text="Bo").get_by_role(
+                    "button", name="Reset password").count() == 0
+            form = page.locator(".team-reset-password")
+            fields = form.locator('input[type="password"]')
+            fields.nth(0).fill("replacement horse")
+            fields.nth(1).fill("different horse")
+            assert not form.evaluate("(form) => form.checkValidity()")
+            fields.nth(1).fill("replacement horse")
+            form.get_by_role("button", name="Reset password").click()
+            form.wait_for(state="detached")
+            assert not errors
+            assert people.sign_in("Sam", "replacement horse", "10.0.0.2")
+        finally:
+            browser.close()
 
 
 def test_a_member_cannot_answer_for_the_owner(server):

@@ -97,6 +97,10 @@ def agents_block(folder: Optional[Path] = None) -> str:
     found = agents_file(folder)
     if found is None:
         return ""
+    from . import access
+
+    if access.restricted() and access.check(found):
+        return ""
     try:
         text = found.read_text(encoding="utf-8", errors="replace").strip()
     except OSError:
@@ -105,4 +109,5 @@ def agents_block(folder: Optional[Path] = None) -> str:
         return ""
     if len(text) > MAX_AGENTS_CHARS:
         text = text[:MAX_AGENTS_CHARS] + "\n[the rest of the file is cut]"
-    return AGENTS_PROMPT.format(path=found, text=text)
+    return AGENTS_PROMPT.format(path=access.display_paths(str(found)),
+                                text=access.display_paths(text))

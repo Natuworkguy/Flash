@@ -189,6 +189,11 @@ def _lines(extension, provider, request: dict) -> Iterator[dict]:
     several lines is read whole at the end. Flash's own provider (no
     EXTENSION) answers over HTTP instead."""
 
+    from . import people
+
+    if extension is not None and people.own_folder_only():
+        raise ResponseError("This account is limited to its own folder. "
+                            "Choose a built-in model server.", 403)
     if extension is None:
         answers = (apple_models.lines if provider.name == apple_models.NAME
                    else llamacpp.lines)
@@ -440,7 +445,10 @@ def every_model() -> list[str]:
     waits: a provider asked for the first time is asked in the
     background, and loading() says so meanwhile."""
 
-    found = [f for _, f in _all()]
+    from . import people
+
+    found = [f for ext, f in _all()
+             if ext is None or not people.own_folder_only()]
     lists = {f.name: provider_models(f.name, wait=False) for f in found}
     # One asked for the first time gets a moment to answer (all of them
     # at once), then the list goes without it.
@@ -604,10 +612,20 @@ def chat(
 
     provider, name = split(model)
     extension, found = _find(provider)
+    from . import people
+
+    # Extension providers run arbitrary host programs; Flash's file-tool
+    # checks do not sandbox them. Fail closed for own-folder-only users.
+    if extension is not None and people.own_folder_only():
+        raise ResponseError("This account is limited to its own folder. "
+                            "Choose a built-in model server (Ollama, "
+                            "llama.cpp or Apple), not an extension model.",
+                            403)
     request = {
         "action": "chat",
         "model": name,
-        "messages": _plain([_own(m) for m in messages or []]),
+        "messages": _plain([_own(m) for m in
+                            _own_folder_messages(messages) or []]),
         "stream": bool(stream),
     }
     if tools:
@@ -717,6 +735,41 @@ def _why(exc: BaseException) -> str:
     return (said[0] if said else exc.__class__.__name__)[:200]
 
 
+def _own_folder_messages(messages: Any) -> Any:
+    """Pass only authorized image paths to a model SDK. Ordinary text
+    remains chat history; old attachments are not a new grant."""
+    from . import access, people
+
+    if not people.own_folder_only():
+        return messages
+    clean = []
+    for message in messages or []:
+        if hasattr(message, "model_dump"):
+            message = message.model_dump(exclude_none=True)
+        if isinstance(message, dict) and message.get("images"):
+            images = []
+            for image in message["images"]:
+                value = getattr(image, "value", image)
+                if isinstance(value, bytes):
+                    images.append(value)
+                    continue
+                text = str(value)
+                # Raw base64 is supplied data, not a filesystem path.
+                try:
+                    images.append(base64.b64decode(text, validate=True))
+                    continue
+                except (ValueError, TypeError):
+                    pass
+                path = Path(text).expanduser()
+                if not path.is_absolute():
+                    path = access.own_folder() / path
+                if not access.check(path):
+                    images.append(str(path))
+            message = {**message, "images": images}
+        clean.append(message)
+    return clean
+
+
 class Client:
     """An ollama.Client that also knows the providers' models: a chat
     with one of them goes to its provider, they are listed first, beside
@@ -757,6 +810,8 @@ class Client:
         return taken
 
     def _one(self, model: str, **kwargs):
+        if "messages" in kwargs:
+            kwargs["messages"] = _own_folder_messages(kwargs["messages"])
         if not routed(model):
             return self._inner.chat(model=model, **kwargs)
         return chat(model, **kwargs)

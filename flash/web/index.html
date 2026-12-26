@@ -4027,7 +4027,10 @@ button.flow-node:hover { border-color: color-mix(in srgb, var(--c, var(--accent)
 .bo-agent .what span { font-size: 12.5px; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bo-pick { display: flex; flex-direction: column; gap: 10px; margin-top: 12px; }
 .bo-pick .bo-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-.bo-pick input[name=path] { width: 100%; }
+.bo-browser { border: 1px solid var(--border); border-radius: 10px; padding: 10px; }
+.bo-browser .bo-location { overflow-wrap: anywhere; margin: 8px 0; }
+.bo-entries { display: flex; flex-direction: column; max-height: 240px; overflow-y: auto; gap: 3px; }
+.bo-entries button { text-align: left; white-space: normal; overflow-wrap: anywhere; justify-content: flex-start; }
 .bo-chosen { font-size: 13px; color: var(--text-2); }
 .bo-kinds { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
 .bo-kind { display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-radius: 10px; background: var(--hover); font-size: 13.5px; }
@@ -13878,6 +13881,11 @@ function drawExtensionsPage() {
   const page = el("div", "page", `<div class="page-head"><h1>Extensions</h1></div><div class="tabs" role="tablist"><span class="thumb"></span><button type="button" role="tab" data-tab="installed">Installed</button><button type="button" role="tab" data-tab="store">Store</button></div><div class="tab-body"></div>`);
   messagesEl.appendChild(page);
   const tabs = page.querySelector(".tabs");
+  if (me.team && (me.role === "member" || panelShut("settings"))) {
+    tabs.hidden = true;
+    drawExtensions(page.querySelector(".tab-body"));
+    return;
+  }
   const thumb = tabs.querySelector(".thumb");
   const select = (tab, animate) => {
     extensionsTab = tab;
@@ -19245,6 +19253,19 @@ async function drawExtensions(body) {
   let r;
   try { r = await command("extensions"); } catch (error) { showFailure(error); return; }
   if (!body.isConnected) return;
+  if (r.readonly) {
+    body.innerHTML = "";
+    body.appendChild(el("p", "sub", "Extensions installed on this Flash. The owner manages their settings and decides which tools you can use."));
+    const list = body.appendChild(el("div", "item-list ext-list"));
+    for (const ext of r.extensions || []) {
+      const row = list.appendChild(el("div", "item-row ext-item", '<span class="main"><span class="top"><span class="name"></span><span class="ver"></span></span><span class="desc"></span></span>'));
+      row.querySelector(".name").textContent = ext.name;
+      row.querySelector(".ver").textContent = ext.version ? `v${ext.version}` : "";
+      row.querySelector(".desc").textContent = ext.description;
+    }
+    if (!r.extensions?.length) list.appendChild(el("div", "mem-empty", "No extensions available."));
+    return;
+  }
   body.innerHTML = `<div class="mem-head"><p class="sub">Slash commands, tools, and prompt text from a GitHub repository or a folder. Extensions run programs on this machine as you, so install only ones you trust.</p></div><div class="host"></div>`;
   const add = el("button", "btn primary with-icon", `${icon("download")}<span>Install</span>`);
   add.type = "button";
@@ -21481,6 +21502,8 @@ function drawInvite(body, you, r) {
   body.appendChild(el("h2", "settings-section settings-gap", "Invite someone"));
   body.appendChild(el("p", "settings-sub", `Make an invite, then send them its link or code. It works once, for 7 days, and they pick their own name and password at the link, or at this Flash's /join page with the code. They need to reach this Flash: on your network, or through a tunnel from Settings, Security.`));
   const invite = body.appendChild(el("div", "team-form", `<div class="row"><button class="btn primary" type="button" data-role="member">Make a member invite</button>${you.role === "owner" ? '<button class="btn" type="button" data-role="admin">Make an admin invite</button>' : ""}${r.invites ? `<button class="btn" type="button" data-cancel>Cancel ${r.invites} open invite${r.invites === 1 ? "" : "s"}</button>` : ""}</div>`));
+  const folder = invite.appendChild(el("label", "field", '<span><input type="checkbox" data-own-folder checked> Only their own files folder</span>'));
+  const hide = invite.appendChild(el("label", "field", '<span><input type="checkbox" data-hide-paths checked> Hide full local paths</span>'));
   const shown = invite.appendChild(el("div", "team-link"));
   const show = () => {
     shown.innerHTML = "";
@@ -21506,7 +21529,10 @@ function drawInvite(body, you, r) {
   show();
   for (const b of invite.querySelectorAll("button[data-role]")) b.onclick = async () => {
     try {
-      const got = await command("people-invite", b.dataset.role);
+      const got = await command("people-invite", b.dataset.role, null, {
+        own_only: folder.querySelector("input").checked,
+        hide_paths: hide.querySelector("input").checked
+      });
       const base = (got.addresses || [])[0] || location.origin;
       lastInvite = { link: `${base.replace(/\/$/, "")}${got.path}`, code: got.code, role: b.dataset.role, qr: got.qr || "" };
       // The team changed, so the tab may have been drawn again meanwhile.
@@ -21565,6 +21591,17 @@ function accessRow(name, sub = "") {
 function drawPersonPanels(p, access, redraw) {
   const box = el("div", "access-person");
   const own = access.person[p.id] || {};
+  const files = access.file_access?.[p.id] || {};
+  const fileRow = box.appendChild(accessRow("Local files", "Only their own folder keeps chats and subagents inside it, and disables unrestricted commands, shared Sparks, and extension programs. They can still read, write and edit their own files."));
+  fileRow.appendChild(accessChoices(`File access for ${p.name}`, [["own", "Only their own folder"], ["shared", "Own and shared folders"]], [files.own_only ? "own" : "shared"], async (key) => {
+    await command("people-file-access", p.id, null, { own_only: key === "own" });
+    redraw();
+  }));
+  const privacy = box.appendChild(accessRow("Path privacy", "Hide the Mac account name and personal folder path in Flash's file labels and tool output."));
+  privacy.appendChild(accessChoices(`Path privacy for ${p.name}`, [["hide", "Hide full paths"], ["show", "Show full paths"]], [files.hide_paths ? "hide" : "show"], async (key) => {
+    await command("people-file-access", p.id, null, { hide_paths: key === "hide" });
+    redraw();
+  }));
   for (const panel of access.panels) {
     if (p.role === "member" && !panel.member) continue;
     const line = box.appendChild(el("div", "", `<b></b>`));
@@ -21593,6 +21630,26 @@ function drawAccess(body, access, people, redraw) {
     body.appendChild(el("p", "settings-sub", sub));
     return body.appendChild(el("div", "team-list"));
   };
+
+  const visibility = access.people_visibility || { roles: { admin: true, member: true }, person: {} };
+  const roster = part("People visibility", "Choose who sees the other accounts on this Flash. Hidden accounts see themselves only and cannot manage or invite other people. This does not hide names mentioned in shared chats or projects, or prevent someone with unrestricted access to the host from opening its files. The owner always sees everyone.");
+  for (const role of ["admin", "member"]) {
+    const shown = visibility.roles[role] !== false;
+    const row = roster.appendChild(accessRow(names[role]));
+    row.appendChild(accessChoices(`Other people for ${names[role]}`, [["show", "Show everyone"], ["hide", "Only themselves"]], [shown ? "show" : "hide"], async key => {
+      await command("people-visibility", "", null, { role, on: key === "show" });
+      redraw();
+    }));
+  }
+  for (const p of people.filter(p => p.role !== "owner")) {
+    const row = roster.appendChild(accessRow(p.name, ROLE_NAMES[p.role] || p.role));
+    const own = visibility.person[p.id];
+    const fallback = visibility.roles[p.role] !== false ? "show everyone" : "only themselves";
+    row.appendChild(accessChoices(`Other people for ${p.name}`, [["role", `Like other ${p.role}s (${fallback})`], ["show", "Show everyone"], ["hide", "Only themselves"]], [typeof own === "boolean" ? (own ? "show" : "hide") : "role"], async key => {
+      await command("people-visibility", "", null, { person: p.id, on: key === "role" ? null : key === "show" });
+      redraw();
+    }));
+  }
 
   const panels = part("Panels", "What admins and members can open. A panel that is off is gone from their page, and Flash refuses what it does however they ask. To make an exception for one person, press Panels by their name above.");
   for (const panel of access.panels) {
@@ -21678,7 +21735,7 @@ async function drawPeople(body) {
     };
     return;
   }
-  const admin = you.role !== "member";
+  const admin = you.role !== "member" && !you.own_folder_only;
   body.innerHTML = `<h2 class="settings-section">You</h2><p class="settings-sub">Signed in as <b></b>, ${ROLE_NAMES[you.role].toLowerCase()} of this Flash's team.</p>`;
   body.querySelector(".settings-sub b").textContent = you.name;
   const mine = body.appendChild(el("form", "team-form", `<label class="field"><span>Your name</span><input maxlength="40" required></label><div class="row"><button class="btn">Save name</button></div>`));
@@ -21702,9 +21759,10 @@ async function drawPeople(body) {
     };
   }
 
-  if (admin) drawInvite(body, you, r);
+  if (admin && you.see_people !== false) drawInvite(body, you, r);
   body.appendChild(el("h2", "settings-section settings-gap", "People"));
-  body.appendChild(el("p", "settings-sub", admin ? "Each person signs in at this Flash's address with their own name and password. Taking someone off the team signs them out at once." : "Everyone who shares this Flash."));
+  if (you.see_people === false) body.appendChild(el("p", "settings-sub", "The owner has limited your People view to your own account."));
+  if (you.see_people !== false) body.appendChild(el("p", "settings-sub", admin ? "Each person signs in at this Flash's address with their own name and password. Taking someone off the team signs them out at once." : "Everyone who shares this Flash."));
   const list = body.appendChild(el("div", "team-list"));
   for (const p of r.people || []) {
     const row = list.appendChild(el("div", "setting-row static", `<span class="what"><b></b><span></span></span><span class="side"></span>`));
@@ -21728,6 +21786,34 @@ async function drawPeople(body) {
       open.onclick = () => { accessFor = accessFor === p.id ? "" : p.id; drawPeople(body); };
       if (accessFor === p.id) row.after(drawPersonPanels(p, r.access, () => drawPeople(body)));
     }
+    const reset = side.appendChild(el("button", "btn", "Reset password"));
+    reset.type = "button";
+    reset.onclick = () => {
+      list.querySelector(".team-reset-password")?.remove();
+      const form = el("form", "team-form team-reset-password", `<h3></h3><p class="settings-sub">Set a new password to give to this person privately. All of their signed-in browsers and devices will be signed out. Their chats and settings stay as they are.</p><label class="field"><span>New password</span><input type="password" autocomplete="new-password" minlength="8" maxlength="200" required></label><label class="field"><span>Confirm new password</span><input type="password" autocomplete="new-password" minlength="8" maxlength="200" required></label><div class="row"><button class="btn danger">Reset password</button><button class="btn" type="button">Cancel</button></div>`);
+      form.querySelector("h3").textContent = `Reset ${p.name}'s password`;
+      row.after(form);
+      const [password, again] = form.querySelectorAll("input");
+      const [submit, cancel] = form.querySelectorAll("button");
+      const clear = () => { password.value = again.value = ""; };
+      const match = () => again.setCustomValidity(password.value === again.value ? "" : "The two passwords don't match.");
+      password.oninput = again.oninput = match;
+      cancel.onclick = () => { clear(); form.remove(); reset.focus(); };
+      form.onsubmit = async (e) => {
+        e.preventDefault();
+        match();
+        if (!form.reportValidity()) return;
+        submit.disabled = cancel.disabled = true;
+        try {
+          await command("people-password-reset", p.id, null, { password: password.value });
+          clear(); form.remove();
+          toast("Password reset. Their devices were signed out.");
+          reset.focus();
+        } catch (error) { showFailure(error); }
+        finally { submit.disabled = cancel.disabled = false; }
+      };
+      password.focus();
+    };
     const off = side.appendChild(el("button", "btn danger", "Remove"));
     off.type = "button";
     off.onclick = async () => {
@@ -24131,7 +24217,11 @@ async function bringOver() {
         <div class="bo-pick">
           <div class="bo-row"><button type="button" class="btn small with-icon" data-file>${icon("download")}<span>Choose an export file</span></button><span class="bo-chosen"></span></div>
           <input type="file" accept=".zip,.json,.jsonl,.md,.txt,.toml" hidden>
-          <input name="path" placeholder="Or a file or folder on this computer, like ~/Downloads/export.zip" spellcheck="false" autocomplete="off">
+          <button type="button" class="btn small with-icon" data-browse aria-expanded="false">${icon("folder")}<span>Browse files and folders on this computer</span></button>
+          <div class="bo-browser" hidden>
+            <div class="bo-row"><button type="button" class="btn small" data-up>Up one folder</button><button type="button" class="btn small" data-folder>Choose this folder</button></div>
+            <div class="bo-location sub" aria-live="polite"></div><div class="bo-entries" aria-label="Files and folders"></div>
+          </div>
         </div></div></div>
       <div class="step"><span class="num">2</span><div><div class="step-title">What comes over</div>
         <div class="bo-preview import-preview">Pick where from first.</div></div></div>
@@ -24158,8 +24248,21 @@ async function bringOver() {
   const agents = form.querySelector(".bo-agents");
   const picker = form.querySelector('[type="file"]');
   const chosenName = form.querySelector(".bo-chosen");
-  const typedPath = form.querySelector('[name="path"]');
-  let chosen = null, asked = 0, timer = 0;
+  const browse = form.querySelector("[data-browse]");
+  const browser = form.querySelector(".bo-browser");
+  const location = browser.querySelector(".bo-location");
+  const entries = browser.querySelector(".bo-entries");
+  const up = browser.querySelector("[data-up]");
+  const folder = browser.querySelector("[data-folder]");
+  let chosen = null, asked = 0, browsing = 0;
+  let current = null;
+  const clearChoice = () => {
+    chosen = null;
+    ++asked;
+    submit.disabled = true;
+    preview.textContent = "Pick where from first.";
+    for (const row of agents.querySelectorAll(".bo-agent")) row.classList.remove("on");
+  };
   const kindsLabel = (counts, labels) => Object.entries(counts).filter(([, n]) => n).map(([k, n]) => `${n} ${String(labels[k] || k).toLowerCase()}`).join(", ");
 
   const look = async (source) => {
@@ -24196,25 +24299,56 @@ async function bringOver() {
   picker.onchange = async () => {
     const file = picker.files && picker.files[0];
     if (!file) return;
-    if (file.size > BRING_OVER_MAX) { chosenName.textContent = `${file.name} is over 20 MB: type its path below instead.`; return; }
-    for (const row of agents.querySelectorAll(".bo-agent")) row.classList.remove("on");
-    typedPath.value = "";
+    clearChoice();
+    if (file.size > BRING_OVER_MAX) { chosenName.textContent = `${file.name} is over 20 MB. If it is on this computer, use Browse files and folders instead.`; return; }
+    const mine = asked;
     chosenName.textContent = `Sending ${file.name}…`;
     try {
       const kept = await api("/api/upload", { name: file.name, data: await readBase64(file) });
+      if (mine !== asked) return;
       chosenName.textContent = file.name;
-      look({ file: kept.id });
-    } catch (error) { chosenName.textContent = error.message || String(error); }
+      await look({ file: kept.id });
+    } catch (error) { if (mine === asked) chosenName.textContent = error.message || String(error); }
+    finally { picker.value = ""; }
   };
-  typedPath.addEventListener("input", () => {
-    clearTimeout(timer);
-    for (const row of agents.querySelectorAll(".bo-agent")) row.classList.remove("on");
-    chosenName.textContent = "";
-    const typed = typedPath.value.trim();
-    if (!typed) { chosen = null; submit.disabled = true; preview.textContent = "Pick where from first."; return; }
-    timer = setTimeout(() => look({ path: typed }), 450);
-  });
-  suggestFolders(typedPath);
+  const choose = async (path, name) => {
+    clearChoice();
+    chosenName.textContent = name;
+    browser.hidden = true;
+    browse.setAttribute("aria-expanded", "false");
+    await look({ path });
+  };
+  const listFolder = async (path) => {
+    const mine = ++browsing;
+    location.textContent = "Reading folder…";
+    entries.textContent = "";
+    up.disabled = folder.disabled = true;
+    try {
+      const r = await command("bringover-browse", null, null, { path });
+      if (mine !== browsing || !form.isConnected) return;
+      current = r;
+      location.textContent = shortPath(r.path);
+      up.disabled = !r.parent;
+      folder.disabled = false;
+      up.onclick = () => listFolder(r.parent);
+      folder.onclick = () => choose(r.path, shortPath(r.path));
+      for (const item of r.entries) {
+        const button = entries.appendChild(el("button", "btn small with-icon", `${icon(item.kind === "folder" ? "folder" : "download")}<span></span>`));
+        button.type = "button";
+        button.querySelector("span").textContent = item.name;
+        button.setAttribute("aria-label", `${item.kind === "folder" ? "Open folder" : "Choose file"} ${item.name}`);
+        button.onclick = () => item.kind === "folder" ? listFolder(item.path) : choose(item.path, item.name);
+      }
+      if (!r.entries.length) entries.textContent = "No supported export files or folders here.";
+    } catch (error) {
+      if (mine === browsing) location.textContent = error.message || String(error);
+    }
+  };
+  browse.onclick = async () => {
+    browser.hidden = !browser.hidden;
+    browse.setAttribute("aria-expanded", String(!browser.hidden));
+    if (!browser.hidden) await listFolder(current ? current.path : "");
+  };
 
   let found;
   try { found = await command("bringover-scan"); } catch (_) { return; }
@@ -24226,7 +24360,6 @@ async function bringOver() {
     row.querySelector(".what span").textContent = `${shortPath(agent.path)} · ${kindsLabel(agent.counts, found.labels)}`;
     row.onclick = () => {
       for (const other of agents.querySelectorAll(".bo-agent")) other.classList.toggle("on", other === row);
-      typedPath.value = "";
       chosenName.textContent = "";
       look({ path: agent.path });
     };

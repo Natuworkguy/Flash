@@ -69,10 +69,11 @@ PANELS: tuple[dict, ...] = (
      "on": {"admin": False, "member": False},
      "help": "Sparks work with your files and accounts, and know what "
              "you told them. Whoever has this can ask them."},
-    {"id": "extensions", "label": "Extensions", "member": False,
-     "on": {"admin": True, "member": False},
-     "help": "Install, update, set up and remove extensions. They run "
-             "programs on this computer as you."},
+    {"id": "extensions", "label": "Extensions", "member": True,
+     "on": {"admin": True, "member": True},
+     "help": "Members can see installed extensions, read only. Admins with "
+             "full access can manage them. Extensions run programs on this "
+             "computer as you."},
     {"id": "devices", "label": "Devices", "member": False,
      "on": {"admin": True, "member": False},
      "help": "Pair and remove devices, and say which are shared."},
@@ -153,6 +154,10 @@ def has_panel(panel: str, person: Optional[str] = None) -> bool:
         person = people.current()
     if person in (None, people.OWNER) or not people.enabled():
         return True
+    if people.own_folder_only(person) and panel in (
+            "run", "settings", "sparks", "devices", "briefing", "projects",
+            "skills"):
+        return False
     role = people.role_of(person)
     found = _PANELS.get(panel)
     if found is None or role not in (people.ADMIN, people.MEMBER):
@@ -242,7 +247,7 @@ def may_use(kind: str, name: str, person: Optional[str] = None) -> bool:
         person = people.current()
     if person in (None, people.OWNER) or not people.enabled():
         return True
-    if not people.known(person):
+    if not people.known(person) or people.own_folder_only(person):
         return False
     who = _kept()[kind].get(name)
     return who == EVERYONE or (isinstance(who, list) and person in who)
@@ -396,6 +401,9 @@ class Reach:
         if not self.known:
             return
         self._add(workspace.store().parent, [], False)
+        if people.own_folder_only(person):
+            self._add(own_folder(person), [person], True)
+            return
         for f in folders():
             self._add(Path(str(f.get("path") or "")), f.get("who"),
                       bool(f.get("write")))
@@ -465,6 +473,17 @@ class Reach:
             return _NO
         if not self.known:
             return _NO
+        if people.own_folder_only(self.person):
+            home = _home_of(self.person)
+            # Never inherit another directory by replacing this one.
+            expected = self._store / "people" / self.person / "files"
+            if home.resolve() != expected:
+                return _NO
+            # A hard link placed here to another file is not a private
+            # copy. Refuse file aliases instead of reading through them.
+            with contextlib.suppress(OSError):
+                if real.is_file() and real.stat().st_nlink > 1:
+                    return _NO
         shown = self._shown(real)
         if shown is not None:
             return shown
@@ -684,6 +703,8 @@ def may_open_kept(file_id: str, person: Optional[str] = None) -> bool:
     with contextlib.suppress(OSError):
         if file_id in _ids_path(person).read_text("utf-8").split():
             return True
+    if people.own_folder_only(person):
+        return False
     return bool(shows and shows(file_id, person))
 
 
@@ -730,6 +751,23 @@ FILE_TOOLS: dict[str, tuple[tuple[str, bool], ...]] = {
     # Asks for itself, naming the file and the printer (print_tool).
     "print": (),
 }
+# Tools that do not grant arbitrary host access. File tools still pass
+# through check() for each named path. Shell, connectors, global Sparks,
+# code execution, plugins and arbitrary URL fetching are intentionally out.
+OWN_FOLDER_TOOLS = frozenset((
+    "web_search", "science", "maps", "get_date", "reason", "think_harder",
+    "more_output", "teach_chess", "play_chess", "plan", "check_step",
+    "end_conversation", "title_chat", "agent", "agent_result",
+    "find_document", "remember", "recall", "forget", "update_user_model",
+    "search_chats",
+))
+
+OWN_FOLDER_FILE_TOOLS = frozenset((
+    "read", "write", "edit", "multi_edit", "glob", "grep", "search_files",
+    "view_image", "send_image", "send_pdf", "send_document", "send_audio",
+    "send_midi", "send_3d_model",
+))
+
 # Those that go by the folder they are in when none is named.
 _HERE = frozenset(("glob", "grep", "search_files"))
 # Tools behind a panel, whoever has it.
@@ -741,7 +779,8 @@ PANEL_TOOLS = {
     "request_connector": "settings",
 }
 # A member reads skills; changing them is an admin's.
-_ADMIN_TOOLS = frozenset(("skill_manage", "make_spark"))
+_ADMIN_TOOLS = frozenset(("skill_manage", "make_spark",
+                          "request_extension"))
 
 NOT_THEIRS = ("Error: not done. {name} uses what belongs to the owner of "
               "this Flash, and this turn is for {who}. Don't try another "
@@ -753,6 +792,10 @@ def _tool_refusal(name: str, person: str, voice: Optional[dict]) -> str:
     """Why PERSON can't use the tool NAME at all; "" when they can."""
 
     said = NOT_THEIRS.format(name=name, who=people.name_of(person))
+    if people.own_folder_only(person) and name not in (
+            OWN_FOLDER_TOOLS | OWN_FOLDER_FILE_TOOLS):
+        return ("Error: this account may work only in its own folder. "
+                f"{name} is unavailable because it can use other resources.")
     if name in VISITOR_TOOLS:
         return ""
     if person == people.GUEST or not (person == people.OWNER
@@ -830,6 +873,31 @@ def refuse_tool(name: str, args: Any) -> Optional[str]:
 # --- What the model is told ----------------------------------------------
 
 
+def display_paths(text: str) -> str:
+    """Presentation only: hide the host username and personal root."""
+    person = people.current()
+    if not people.hide_paths(person) or person is None:
+        return text
+    home = str(_home_of(person))
+    return str(text).replace(home, ".").replace(str(Path.home()), "~")
+
+
+def file_arguments(name: str, args: dict) -> dict:
+    """Resolve a restricted agent's relative paths in its own folder
+    even if another chat has changed the process-wide working directory."""
+    person = people.current()
+    if not people.own_folder_only(person) or person is None:
+        return args
+    given = dict(args)
+    for key, _ in FILE_TOOLS.get(name, ()):
+        path = given.get(key)
+        if name in _HERE and not path:
+            path = "."
+        if path and not Path(str(path)).expanduser().is_absolute():
+            given[key] = str(_home_of(person) / str(path))
+    return given
+
+
 def places_note() -> str:
     """Where the files of whoever this thread works for are, for the
     model; "" for the owner on a screen of their own."""
@@ -840,7 +908,10 @@ def places_note() -> str:
     voice = people.by_voice()
     lines = []
     for path, everyone in found.places:
-        lines.append(f"- {path} " + (
+        shown = ("Your files (.)" if people.hide_paths(found.person)
+                 and path == _home_of(found.person)
+                 else display_paths(str(path)))
+        lines.append(f"- {shown} " + (
             "(shared with everyone)" if everyone else
             "(private to them" + (
                 ": they are asked on their own screen before it opens)"

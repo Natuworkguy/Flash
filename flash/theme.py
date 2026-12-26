@@ -511,6 +511,9 @@ def tool_line(label: str) -> None:
 
     global _last_label
 
+    from . import access
+
+    label = access.display_paths(label)
     sink = _sink()
     if sink:
         sink("line", label, "")
@@ -790,7 +793,9 @@ def tool_result(text: str, *, style: str = DIM) -> None:
 
     # A secret's value never reaches the screen or a saved chat.
     if text:
-        text = _scrub(text)
+        from . import access
+
+        text = access.display_paths(_scrub(text))
     sink = _sink()
     if sink:
         sink("result", text or "", style)

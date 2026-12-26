@@ -249,6 +249,47 @@ def name_of(person: Optional[str]) -> str:
     return found.get("name", "") if found else ""
 
 
+def own_folder_only(person: Optional[str] = None) -> bool:
+    """An account may only use its own file area, not the host or shares."""
+    person = current() if person is None else person
+    if not enabled() or person in (None, OWNER, GUEST):
+        return False
+    found = _read()["people"].get(person, {})
+    return bool(found.get("own_folder_only", found.get("role") == MEMBER))
+
+
+def hide_paths(person: Optional[str] = None) -> bool:
+    person = current() if person is None else person
+    if not enabled() or person in (None, OWNER, GUEST):
+        return False
+    found = _read()["people"].get(person, {})
+    return bool(found.get("hide_paths", found.get("role") == MEMBER))
+
+
+def set_file_access(by: Optional[str], person: str, *,
+                    own_only: Optional[bool] = None,
+                    hide: Optional[bool] = None) -> None:
+    if role_of(by) != OWNER:
+        raise TeamError("Only the owner decides a person's file access.")
+    if any(v is not None and not isinstance(v, bool)
+           for v in (own_only, hide)):
+        raise TeamError("Choose whether each file permission is on.")
+    with _lock:
+        data = _read()
+        found = data["people"].get(person)
+        if found is None:
+            raise TeamError("That person isn't on the team.")
+        if own_only is not None:
+            found["own_folder_only"] = bool(own_only)
+            if own_only:
+                data["invites"] = {
+                    k: v for k, v in data["invites"].items()
+                    if v.get("by") != person}
+        if hide is not None:
+            found["hide_paths"] = bool(hide)
+        _write(data)
+
+
 def is_admin(person: Optional[str] = None) -> bool:
     """Whether PERSON (this thread's, by default) may run Flash: the owner
     or an admin. Always so while there is no team."""
@@ -257,11 +298,97 @@ def is_admin(person: Optional[str] = None) -> bool:
         return True
     if person is None:
         person = current()
-    return role_of(person) in (OWNER, ADMIN)
+    return not own_folder_only(person) and role_of(person) in (OWNER, ADMIN)
 
 
 def known(person: str) -> bool:
     return bool(role_of(person))
+
+
+def _can_view_people(data: dict, person: str) -> bool:
+    """Owner always sees everyone; an explicit account choice wins over
+    its role's default. Unknown accounts cannot see the roster."""
+    if person == OWNER:
+        return True
+    found = data["people"].get(person)
+    if found is None:
+        return False
+    choice = found.get("see_people")
+    if isinstance(choice, bool):
+        return choice
+    roles = data.get("people_visibility") or {}
+    return not isinstance(roles, dict) or roles.get(found["role"]) is not False
+
+
+def can_view_people(person: Optional[str] = None) -> bool:
+    """Whether this account may see the other people using Flash."""
+    if person is None:
+        person = current() or OWNER
+    return _can_view_people(_read(), person)
+
+
+def visibility_settings() -> dict:
+    """Owner-facing settings, without account credentials."""
+    data = _read()
+    roles = data.get("people_visibility") or {}
+    if not isinstance(roles, dict):
+        roles = {}
+    return {
+        "roles": {role: roles.get(role) is not False
+                  for role in (ADMIN, MEMBER)},
+        "person": {pid: p["see_people"]
+                   for pid, p in data["people"].items()
+                   if isinstance(p.get("see_people"), bool)},
+    }
+
+
+def set_people_visibility(by: Optional[str], *, on: Optional[bool],
+                          person: str = "", role: str = "") -> None:
+    """Decide who sees the roster. None restores the inherited default."""
+    if by not in (None, OWNER):
+        raise TeamError("Only the owner decides who sees other people.")
+    if bool(person) == bool(role):
+        raise TeamError("Pick one person or one role.")
+    if on is not None and not isinstance(on, bool):
+        raise TeamError("Choose whether other people are visible.")
+    with _lock:
+        data = _read()
+        if person:
+            found = data["people"].get(person)
+            if found is None:
+                raise TeamError("That person isn't on the team.")
+            if on is None:
+                found.pop("see_people", None)
+            else:
+                found["see_people"] = on
+        else:
+            if role not in (ADMIN, MEMBER):
+                raise TeamError("Choose admins or members.")
+            roles = data.get("people_visibility")
+            if not isinstance(roles, dict):
+                roles = {}
+                data["people_visibility"] = roles
+            if on is None:
+                roles.pop(role, None)
+            else:
+                roles[role] = on
+
+        # An admin losing the roster may not use old invites to create
+        # another account and then view the roster from there.
+        data["invites"] = {
+            key: invite for key, invite in data["invites"].items()
+            if _can_view_people(data, invite.get("by") or OWNER)
+        }
+        _write(data)
+
+
+def listing_for_viewer() -> list[dict]:
+    """The roster sent to a page, not an internal account inventory."""
+    person = current() or OWNER
+    shown = listing()
+    if can_view_people(person):
+        return shown
+    return [p for p in shown if p["id"] == person]
 
 
 def listing() -> list[dict]:
@@ -291,6 +418,9 @@ def me(person: Optional[str] = None) -> dict:
         "name": name_of(who),
         "role": role_of(who) or MEMBER,
         "member_mode": data["member_mode"],
+        "see_people": _can_view_people(data, who),
+        "own_folder_only": own_folder_only(who),
+        "hide_paths": hide_paths(who),
     }
 
 
@@ -353,16 +483,52 @@ def set_password(person: str, password: str, old: str = "") -> None:
         _write(data)
 
 
+def credential_version(person: str) -> str:
+    """The generation of PERSON's signed-in devices and extension tokens.
+
+    Empty for older accounts until the first administrative password reset.
+    The owner has no team password and its credentials are not changed.
+    """
+
+    if not person or person == OWNER:
+        return ""
+    with _lock:
+        found = _read()["people"].get(person) or {}
+        return str(found.get("credential_version") or "")
+
+
+def reset_password(by: Optional[str], person: str, password: str) -> None:
+    """Set a new password without knowing the old one, only for somebody
+    BY may manage. The credential generation revokes old signed-in keys.
+    """
+
+    with _lock:
+        data = _read()
+        if not data.get("on"):
+            raise TeamError("Turn on sharing with a team first.")
+        if not may_manage(by, person) or by == person:
+            raise TeamError("You can't reset that person's password.")
+        found = data["people"].get(person)
+        if found is None:
+            raise TeamError("That person isn't on the team.")
+        password = _check_password(password)
+        found["salt"] = secrets.token_hex(16)
+        found["hash"] = _hash(password, found["salt"])
+        found["credential_version"] = secrets.token_hex(16)
+        _write(data)
+
+
 def may_manage(by: Optional[str], person: str) -> bool:
     """Whether BY may change PERSON's role or take them off the team: the
     owner may change anyone but themself; an admin, members only."""
 
-    if person == OWNER:
+    if person == OWNER or own_folder_only(by):
         return False
     role = role_of(by)
     if role == OWNER:
         return True
-    return role == ADMIN and role_of(person) == MEMBER
+    return (role == ADMIN and can_view_people(by)
+            and role_of(person) == MEMBER)
 
 
 def set_role(by: Optional[str], person: str, role: str) -> None:
@@ -425,7 +591,8 @@ def mode_for(person: Optional[str], chat_mode: str, flash_mode: str) -> str:
 # Invites and signing in -------------------------------------------------
 
 
-def invite(by: Optional[str], role: str = MEMBER) -> str:
+def invite(by: Optional[str], role: str = MEMBER, *,
+           own_only: bool = False, hide_paths: bool = False) -> str:
     """A code for one person to join as ROLE, good for INVITE_DAYS."""
 
     if not enabled():
@@ -434,17 +601,20 @@ def invite(by: Optional[str], role: str = MEMBER) -> str:
         raise TeamError("A person joins as an admin or a member.")
     if role == ADMIN and role_of(by) != OWNER:
         raise TeamError("Only the owner invites admins.")
-    if role_of(by) not in (OWNER, ADMIN):
+    if not is_admin(by):
         raise TeamError("Only the owner or an admin invites people.")
     code = secrets.token_urlsafe(18)
     with _lock:
         data = _read()
+        if not _can_view_people(data, by or OWNER):
+            raise TeamError("The owner has hidden other people from you.")
         if len(data["invites"]) >= MAX_INVITES:
             raise TeamError("There are too many invites out. Wait for "
                             "some to be used or run out.")
         data["invites"][_hash(code, "00" * 16)[:40]] = {
             "role": role, "until": time.time() + INVITE_DAYS * 86400,
-            "by": by or OWNER,
+            "by": by or OWNER, "own_folder_only": bool(own_only),
+            "hide_paths": bool(hide_paths),
         }
         _write(data)
     return code
@@ -504,6 +674,10 @@ def join(code: str, name: str, password: str, address: str = "") -> str:
         data["people"][person] = {
             "name": name, "role": found["role"], "salt": salt,
             "hash": _hash(password, salt), "since": time.time(),
+            "own_folder_only": bool(found.get(
+                "own_folder_only", found["role"] == MEMBER)),
+            "hide_paths": bool(found.get("hide_paths",
+                                         found["role"] == MEMBER)),
         }
         _write(data)
     return person

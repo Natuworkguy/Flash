@@ -28,11 +28,12 @@ const toast = (t) => toasts.push(t);
 const showFailure = (e) => toasts.push("failed: " + e.message);
 const confirmPop = async () => yes;
 const suggestFolders = () => {};
+const ROLE_NAMES = {owner: "Owner", admin: "Admin", member: "Member"};
 const PEOPLE = [{ id: "owner", name: "Nathan", role: "owner" },
   { id: "sam", name: "Sam", role: "member" }, { id: "ada", name: "Ada", role: "admin" }];
 const ACCESS = {
   panels: [
-    { id: "extensions", label: "Extensions", help: "Install them.", member: false, on: { admin: true, member: false } },
+    { id: "extensions", label: "Extensions", help: "View them.", member: true, on: { admin: true, member: true } },
     { id: "projects", label: "Projects", help: "Make them.", member: true, on: { admin: true, member: true } }],
   person: { sam: { projects: false } },
   folders: [{ id: "f1", path: "/office", who: "everyone", write: false },
@@ -91,7 +92,7 @@ def test_the_owner_sees_and_changes_who_has_what():
         folder: on(rowOf(body, "/office/acme")),
         voices: !!rowOf(body, "No voices linked yet") }));
     """)
-    assert said["names"] == ["Admins"]  # members can't be given it
+    assert said["names"] == ["Admins", "Members"]  # read-only for members
     assert said["on"] == ["Admins", "Members"]
     assert said["folder"] == ["Sam", "Can change files too"]
     assert said["voices"]
@@ -125,12 +126,13 @@ def test_a_folder_is_added_with_nobody_in_it_yet():
 def test_one_person_can_be_an_exception():
     said = run("""
       const box = drawPersonPanels(PEOPLE[1], ACCESS, () => {});
-      const was = on(box);
-      await press(box, "On");
-      await press(box, "Like other members (on)");
+      const project = box.children.find((r) => r.querySelector("b").textContent === "Projects");
+      const was = on(project);
+      await press(project, "On");
+      await press(project, "Like other members (on)");
       console.log(JSON.stringify({ was, rows: box.children.length, sent }));
     """)
-    assert said["was"] == ["Off"] and said["rows"] == 1
+    assert said["was"] == ["Off"] and said["rows"] == 4
     assert said["sent"] == [
         ["people-panel", "projects", {"person": "sam", "on": True}],
         ["people-panel", "projects", {"person": "sam", "on": None}]]
@@ -154,3 +156,17 @@ def test_a_closed_panel_is_gone_from_the_page():
     """)
     assert said == {"admin": {"gone": ["extensions-btn"], "few": True},
                     "owner": {"gone": [], "few": False}, "alone": []}
+
+
+@needs_node
+def test_private_folder_and_path_privacy_controls():
+    said = run('''
+      const box = drawPersonPanels(PEOPLE[1], ACCESS, () => {});
+      await press(rowOf(box, "Local files"), "Only their own folder");
+      await press(rowOf(box, "Path privacy"), "Hide full paths");
+      console.log(JSON.stringify(sent));
+    ''')
+    assert said == [
+        ["people-file-access", "sam", {"own_only": True}],
+        ["people-file-access", "sam", {"hide_paths": True}],
+    ]

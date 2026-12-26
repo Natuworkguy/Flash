@@ -333,8 +333,12 @@ def _voice_print_info() -> dict:
     try:
         from . import voiceprint
 
+        known = voiceprint.people()
+        if people.enabled() and not people.can_view_people():
+            known = [v for v in known
+                     if v.get("account") == people.current()]
         return {"on": voiceprint.enabled(), "for": voiceprint.used_for(),
-                "people": voiceprint.people(),
+                "people": known,
                 "lines": list(voiceprint.LINES),
                 "wanted": voiceprint.LINES_WANTED}
     except Exception:  # noqa: BLE001
@@ -360,6 +364,9 @@ def _voice_print(body: dict) -> dict:
             raise ValueError("that recording did not arrive whole") from None
 
     action = str(body.get("action") or "")
+    if people.enabled() and not people.can_view_people() and action not in (
+            "list", "check"):
+        raise ValueError("The owner has hidden other people from you.")
     if action in ("teach", "change", "forget"):
         _voice_theirs(body, action)
     if action == "check":
@@ -448,6 +455,12 @@ def _voice_api(path: str, body: dict) -> dict:
                                       "lines")}
 
     what = path.rsplit("/", 1)[-1]
+    if people.enabled() and not people.can_view_people():
+        if what == "people":
+            return {"on": voiceprint.enabled(), "people": [
+                shown(p) for p in voiceprint.people()
+                if p.get("account") == people.current()]}
+        raise ValueError("The owner has hidden other people from you.")
     if what == "people":
         return {"on": voiceprint.enabled(),
                 "people": [shown(p) for p in voiceprint.people()]}
@@ -1373,6 +1386,8 @@ def arg_on(value: Any) -> bool:
 
 
 def visible_projects() -> list["workspace.Project"]:
+    if people.own_folder_only():
+        return []
     return [p for p in workspace.projects()
             if people.can_see(p.owner, p.shared)]
 
@@ -1789,10 +1804,25 @@ class Access:
                 if (not found.get("product") and DEVICE_AGENT in user_agent
                         and DEVICE_AGENT in found.get("agent", "")):
                     found["product"] = device_product(user_agent)
-            return found
+        # Check the credential generation outside Access's lock. A password
+        # reset can also race a remembered-browser write or a new sign-in.
+        return found if self._credentials_current(found) else None
+
+    @staticmethod
+    def _credentials_current(found: Optional[dict]) -> bool:
+        if found is None:
+            return False
+        person = str(found.get("person") or "")
+        return str(found.get("credential_version") or "") == \
+            people.credential_version(person)
 
     def _seal(self, person: str, extension: str) -> str:
-        return hmac.new(self.token.encode(), f"{person}\n{extension}".encode(),
+        message = f"{person}\n{extension}"
+        # Existing extension tokens stay valid until this account is reset.
+        version = people.credential_version(person)
+        if version:
+            message += f"\n{version}"
+        return hmac.new(self.token.encode(), message.encode(),
                         hashlib.sha256).hexdigest()
 
     def by_id(self, browser_id: str) -> dict:
@@ -1842,7 +1872,8 @@ class Access:
         if not key:
             return {}
         with self._lock:
-            return dict(self._browsers.get(_hashed(key)) or {})
+            found = dict(self._browsers.get(_hashed(key)) or {})
+        return found if self._credentials_current(found) else {}
 
     def signed_out(self, key: str) -> bool:
         with self._lock:
@@ -1859,6 +1890,7 @@ class Access:
 
         key = secrets.token_urlsafe(24)
         now = time.time()
+        version = people.credential_version(person)
         with self._lock:
             self._browsers[_hashed(key)] = {
                 "id": secrets.token_hex(4),
@@ -1871,6 +1903,7 @@ class Access:
                 **({"app": True} if app else {}),
                 **({"person": person}
                    if person and person != people.OWNER else {}),
+                **({"credential_version": version} if version else {}),
             }
             while len(self._browsers) > MAX_BROWSERS:
                 stalest = min(
@@ -1983,9 +2016,13 @@ class Access:
         """The signed-in browsers, as the page shows them, newest first;
         those ONLY says yes to, when it is given."""
 
+        person = people.current()
+        own_only = people.enabled() and not people.can_view_people(person)
         with self._lock:
             items = [(k, b) for k, b in self._browsers.items()
-                     if only is None or only(b)]
+                     if (not own_only or
+                         (b.get("person") or people.OWNER) == person)
+                     and (only is None or only(b))]
         mine = _hashed(current) if current else ""
         live = {_hashed(w) for w in watching if w}
         shown = [
@@ -3003,6 +3040,9 @@ class Session:
         if key is None:
             return people.current()
         about = self.access.about(key)
+        # A missing (or just revoked) browser key is not the owner's key.
+        if key and not about:
+            return ""
         if shared_device(about):
             return people.GUEST
         return about.get("person") or people.OWNER
@@ -3013,6 +3053,10 @@ class Session:
         if not people.enabled():
             return True
         person = self.person_of(key)
+        # A stream whose key was revoked must not fall back to the owner
+        # while it is being closed (for example during a password reset).
+        if key and not person:
+            return False
         if "heard_by" in event:
             # What someone said, as they say it: theirs alone.
             return person == event["heard_by"]
@@ -3123,6 +3167,8 @@ class Session:
 
     def new_chat(self, project: str = "", spark: str = "",
                  incognito_chat: bool = False) -> Chat:
+        if project and people.own_folder_only():
+            raise ValueError("This account is limited to its own folder.")
         if project and _project(project) is None:
             raise KeyError(project)
         if spark and incognito_chat:
@@ -3374,7 +3420,7 @@ class Session:
             "projects": [asdict(p) for p in visible_projects()],
             # Who this page is, and the team, on a Flash shared by one.
             "me": {**people.me(), "panels": rules_of_access.panels_for()},
-            "team": people.listing() if people.enabled() else [],
+            "team": people.listing_for_viewer() if people.enabled() else [],
             # The picture behind a new chat, drawn by the page: sent
             # with the whole state only, not with every quick refresh.
             "scene": None if lite else scene_data(ai.Config.background or ""),
@@ -6662,7 +6708,8 @@ def read_until_stopped(stop: threading.Event, client: Any,
                     close()
         box.put(("end", None))
 
-    threading.Thread(target=work, daemon=True, name="flash-model").start()
+    threading.Thread(target=people.bound(work), daemon=True,
+                     name="flash-model").start()
     try:
         while True:
             try:
@@ -7467,6 +7514,8 @@ def outgoing(ai, text: str, files: Optional[list]) -> tuple[str, list]:
     recorded = False
     met = False
     for meta in files or []:
+        if not rules_of_access.may_open_kept(str(meta.get("id", ""))):
+            continue
         info = workspace.upload_info(meta.get("id", ""))
         if info is None:
             continue
@@ -7553,6 +7602,8 @@ def run_turn(
 
     from . import ai  # deferred: ai imports half of Flash
 
+    if people.own_folder_only():
+        found = None
     if resume:
         _resume_turn(session, chat, found)
         return
@@ -7706,7 +7757,7 @@ def _resume_turn(
 
     speaker_id = session.resumable.pop(chat.id, "")
     spark = sparks.find(speaker_id) if speaker_id else None
-    if speaker_id and spark is None:
+    if speaker_id and (spark is None or people.own_folder_only()):
         session.emit(chat, {
             "type": "error",
             "text": "That spark is not here any more, so nobody can answer.",
@@ -7736,7 +7787,8 @@ def _chat_prompt(chat: Chat, found: "Optional[workspace.Project]",
 
     if found is not None:
         prompt = f"{prompt}\n\n{project_prompt(found)}".strip()
-    if chat.worktree and os.path.isdir(chat.worktree):
+    if not people.own_folder_only() and chat.worktree and os.path.isdir(
+            chat.worktree):
         from . import worktrees
 
         prompt = f"{prompt}\n\n{worktrees.describe(chat.worktree)}"
@@ -9276,9 +9328,13 @@ def command(session: Session, body: dict, browser: str = "",
     arg = str(body.get("arg", "") or "").strip()
     chat_id = str(body.get("chat", "") or "")
 
+    if name == "people-password-reset" and for_extension:
+        raise ValueError("Reset passwords from your signed-in browser.")
     if name == "people" or name.startswith("people-") or \
             name == "chat-share":
         return _people_command(session, name, arg, body, chat_id, browser)
+    if people.own_folder_only() and for_extension:
+        raise ValueError("This account is limited to its own folder.")
     if people.enabled() and people.current() not in (None, people.OWNER):
         # The owner runs Flash; everyone else has what they were given.
         for_extension = for_extension if not people.device() else \
@@ -12520,7 +12576,8 @@ def command(session: Session, body: dict, browser: str = "",
         return {"added": added, "skipped": skipped,
                 "entries": memory.list_memory()}
 
-    if name in ("bringover-scan", "bringover-preview", "bringover"):
+    if name in ("bringover-scan", "bringover-browse", "bringover-preview",
+                "bringover"):
         return _bringover_command(session, name, body)
 
     if name in ("memory-add", "memory-edit"):
@@ -12578,12 +12635,47 @@ def _bringover_source(body: dict) -> tuple[str, str]:
     return path, ""
 
 
+def _bringover_browse(path: str = "") -> dict:
+    """Directory listing for the owner's import picker. No file contents."""
+    folder = Path(path).expanduser() if path else Path.home()
+    if not folder.is_dir():
+        raise ValueError("That folder is not available.")
+    folder = folder.resolve()
+    suffixes = {".zip", ".json", ".jsonl", ".md", ".txt", ".toml", ".mdc"}
+    entries = []
+    for item in folder.iterdir():
+        if item.name.startswith("."):
+            continue
+        try:
+            if item.is_dir():
+                kind = "folder"
+            elif item.is_file() and item.suffix.lower() in suffixes:
+                kind = "file"
+            else:
+                continue
+        except OSError:
+            continue
+        entries.append({"name": item.name, "path": str(item), "kind": kind})
+        if len(entries) >= 2000:
+            break
+    entries.sort(key=lambda item: (item["kind"] != "folder",
+                                   item["name"].casefold()))
+    return {"path": str(folder), "parent": str(folder.parent)
+            if folder.parent != folder else "", "entries": entries}
+
+
 def _bringover_command(session: "Session", name: str, body: dict) -> dict:
     """Bringing over what another agent kept (bringover.py): the agent
     folders on this computer, what a source holds, and keeping it."""
 
     from . import bringover  # deferred: only the import dialog needs it
 
+    _owner_of_computer()
+    if name == "bringover-browse":
+        try:
+            return _bringover_browse(str(body.get("path") or ""))
+        except OSError as exc:
+            raise ValueError("Could not open that folder.") from exc
     if name == "bringover-scan":
         return {"agents": bringover.agents_here(),
                 "labels": bringover.LABELS, "kinds": list(bringover.KINDS),
@@ -12597,8 +12689,10 @@ def _bringover_command(session: "Session", name: str, body: dict) -> dict:
             result = bringover.keep(
                 found, [str(k) for k in kinds] if isinstance(kinds, list)
                 else None, owner=_maker())
-    except OSError as exc:
-        raise ValueError(str(exc)) from None
+    except (OSError, ValueError, TypeError, AttributeError, KeyError,
+            OverflowError, RecursionError) as exc:
+        raise ValueError("Could not finish importing this export: "
+                         f"{exc}") from None
     # The chats made are this Flash's now: in its list straight away.
     for saved in result.pop("chats"):
         with session._lock:  # pylint: disable=protected-access
@@ -12682,6 +12776,13 @@ def _person_may(name: str, arg: str, body: dict) -> None:
         raise ValueError("Not from a device everyone uses.")
     if not people.known(people.current() or ""):
         raise ValueError("Sign in first.")
+    if people.own_folder_only() and name not in (
+            MEMBER_COMMANDS | MEMBER_READS):
+        raise ValueError("This account is limited to its own folder.")
+    if people.own_folder_only() and name in (
+            "interpreter", "asset", "compare", "review", "context",
+            "memory-import", "quick-write"):
+        raise ValueError("This account is limited to its own folder.")
     panel = rules_of_access.panel_of(name)
     reads = name in MEMBER_READS and not arg and set(body) <= {
         "name", "arg", "chat", "source"}
@@ -12722,6 +12823,13 @@ def _closed_panel(session: "Session", name: str, arg: str,
         return {"flows": []}
     if name == "skills" and not has("skills"):
         return {"skills": []}
+    if name == "extensions" and not extension and (
+            people.role_of(people.current()) == people.MEMBER
+            or people.own_folder_only()):
+        return {"readonly": True, "problems": [], "extensions": [
+            {"name": e.name, "description": e.description,
+             "version": e.version}
+            for e in extensions.installed()] if has("extensions") else []}
     if name == "extensions" and not has("extensions"):
         # What each adds to the page, without how it is set up; for a
         # device, how its own is.
@@ -12811,7 +12919,7 @@ def _browsers_mine() -> Optional[Callable[[dict], bool]]:
     person = people.current() or people.OWNER
     if person == people.OWNER:
         return None
-    admin = people.is_admin(person)
+    admin = people.is_admin(person) and people.can_view_people(person)
 
     def mine(b: dict) -> bool:
         whose = b.get("person") or people.OWNER
@@ -12835,6 +12943,10 @@ def _people_command(
     me = people.current() or people.OWNER
     if people.enabled() and not people.known(me):
         raise ValueError("Sign in first.")
+    if people.own_folder_only(me) and name not in (
+            "people", "people-password", "people-rename",
+            "people-sign-out", "chat-share"):
+        raise ValueError("This account is limited to its own folder.")
 
     def told() -> dict:
         session.hub.publish({"type": "people"})
@@ -12871,7 +12983,10 @@ def _people_command(
             session.hub.publish({"type": "browsers"})
             return told()
         if name == "people-invite":
-            code = people.invite(me, arg or people.MEMBER)
+            role = arg or people.MEMBER
+            code = people.invite(me, role, own_only=bool(body.get(
+                "own_only", role == people.MEMBER)),
+                hide_paths=bool(body.get("hide_paths", role == people.MEMBER)))
             found = session.addresses()
             # For a phone's camera: the app's own join link, with every
             # address this Flash has, so it works away from home too.
@@ -12881,7 +12996,7 @@ def _people_command(
                     "addresses": found, "app_link": app_link,
                     "qr": qr_svg(app_link)}
         if name == "people-invites-cancel":
-            if not people.is_admin(me):
+            if not people.is_admin(me) or not people.can_view_people(me):
                 raise people.TeamError("Only the owner or an admin can.")
             people.cancel_invites()
             return told()
@@ -12909,10 +13024,31 @@ def _people_command(
             people.set_password(me, str(body.get("password") or ""),
                                 str(body.get("old") or ""))
             return {"ok": True}
+        if name == "people-password-reset":
+            people.reset_password(me, arg, str(body.get("password") or ""))
+            # End browser and paired-device sessions, but not the admin's.
+            gone = session.access.sign_out_person(arg)
+            session.hub.end(set(gone))
+            session.hub.publish({"type": "browsers"})
+            return {"ok": True}
         if name == "people-member-mode":
             if me != people.OWNER:
                 raise people.TeamError("Only the owner sets this.")
             people.set_member_mode(arg)
+            return told()
+        if name == "people-file-access":
+            people.set_file_access(me, arg,
+                                   own_only=body.get("own_only"),
+                                   hide=body.get("hide_paths"))
+            # Stop any current work for the member before its narrowed
+            # permission takes effect for the next tool call.
+            if people.own_folder_only(arg):
+                for chat in list(session.chats.values()):
+                    if turn_person(chat) == arg and chat.busy:
+                        session.halt(chat)
+                for worker in subagents.list_all():
+                    if worker.person == arg:
+                        subagents.stop(worker.id)
             return told()
         if name == "people-panel":
             # A panel opened or closed for a role, or for one person ("on"
@@ -12921,6 +13057,13 @@ def _people_command(
             rules_of_access.set_panel(
                 me, arg, None if on is None else bool(on),
                 str(body.get("role") or ""), str(body.get("person") or ""))
+            return told()
+        if name == "people-visibility":
+            rules_of_access._owner_only(me)
+            people.set_people_visibility(
+                me, on=body.get("on"),
+                person=str(body.get("person") or ""),
+                role=str(body.get("role") or ""))
             return told()
         if name == "people-folder":
             rules_of_access.share_folder(me, arg, body.get("who"),
@@ -12955,16 +13098,22 @@ def people_info_for(session: "Session") -> dict:
     """What Settings, Team shows whoever this thread works for."""
 
     me = people.me()
-    info: dict = {"me": me, "people": people.listing() if me["team"] else []}
-    if me["team"] and people.is_admin():
+    info: dict = {
+        "me": me,
+        "people": people.listing_for_viewer() if me["team"] else [],
+    }
+    if me["team"] and people.is_admin() and people.can_view_people():
         info["invites"] = people.invites()
     if me["team"] and people.current() in (None, people.OWNER):
         info["access"] = _access_info(session)
     elif me["team"]:
         reach = rules_of_access.reach()
-        info["places"] = [{"path": str(path), "everyone": everyone}
-                          for path, everyone in (reach.places if reach
-                                                 else [])]
+        info["places"] = [{
+            "path": ("Your files" if people.hide_paths()
+                     and path == rules_of_access._home_of(me["id"])
+                     else rules_of_access.display_paths(str(path))),
+            "everyone": everyone,
+        } for path, everyone in (reach.places if reach else [])]
     return info
 
 
@@ -12986,7 +13135,12 @@ def _access_info(session: "Session") -> dict:
         } for p in rules_of_access.PANELS],
         # What was set for one person, over what their role has.
         "person": {k: dict(v) for k, v in kept["person"].items()},
+        "people_visibility": people.visibility_settings(),
         "folders": rules_of_access.folders(),
+        "file_access": {p["id"]: {
+            "own_only": people.own_folder_only(p["id"]),
+            "hide_paths": people.hide_paths(p["id"])}
+            for p in people.listing() if p["id"] != people.OWNER},
         "extensions": [
             {"name": e.name, "tools": len(e.tools),
              "who": kept["extensions"].get(e.name) or []}
@@ -13931,8 +14085,10 @@ class Handler(BaseHTTPRequestHandler):
                 people.enabled() and people.known(person)):
             # Someone taken off the team, or a team turned off.
             return False
-        self.server.session.access.browser(
-            key, self._address(), self.headers.get("User-Agent", ""))
+        if self.server.session.access.browser(
+                key, self._address(), self.headers.get("User-Agent", "")
+        ) is None:
+            return False
         self.browser = key
         self.for_extension = ""
         self._acts_for(person, about)
@@ -13958,6 +14114,10 @@ class Handler(BaseHTTPRequestHandler):
 
         if not people.enabled() or people.current() in (None, people.OWNER):
             return True
+        if people.own_folder_only() and path.startswith((
+                "/ext/", "/api/browser/", "/api/device-screen/",
+                "/api/device-file")):
+            return False
         session = self.server.session
         if people.device() or not people.known(people.current() or ""):
             return path in DEVICE_GETS
@@ -14603,19 +14763,24 @@ class Handler(BaseHTTPRequestHandler):
             self._json({"error": "expected JSON"}, HTTPStatus.BAD_REQUEST)
             return
         address = self._address()
+        session = self.server.session
         try:
-            if path == "/api/join":
-                person = people.join(body.get("code"), body.get("name"),
-                                     body.get("password"), address)
-            else:
-                person = people.sign_in(body.get("name"),
-                                        body.get("password"), address)
+            # Verify the password and issue its session under one lock.
+            # A concurrent reset cannot issue a key for an old password
+            # with the newly reset credential generation.
+            with people._lock:
+                if path == "/api/join":
+                    person = people.join(body.get("code"), body.get("name"),
+                                         body.get("password"), address)
+                else:
+                    person = people.sign_in(body.get("name"),
+                                            body.get("password"), address)
+                key = session.access.sign_in(
+                    address, self.headers.get("User-Agent", ""),
+                    person=person)
         except people.TeamError as exc:
             self._json({"error": str(exc)}, HTTPStatus.FORBIDDEN)
             return
-        session = self.server.session
-        key = session.access.sign_in(
-            address, self.headers.get("User-Agent", ""), person=person)
         session.hub.publish({"type": "browsers"})
         if path == "/api/join":
             session.hub.publish({"type": "people"})
@@ -14703,6 +14868,11 @@ class Handler(BaseHTTPRequestHandler):
     def _post(self, path: str, body: dict) -> dict:
         session = self.server.session
 
+        if people.own_folder_only() and path not in (
+                "/api/send", "/api/answer", "/api/command", "/api/upload",
+                "/api/voice/hear", "/api/voice/live", "/api/voice/say",
+                "/api/voice/words", "/api/pronounce"):
+            raise ValueError("This account is limited to its own folder.")
         if people.enabled() and people.current() == people.GUEST \
                 and path not in DEVICE_POSTS:
             raise ValueError("Not from a device everyone uses.")

@@ -113,8 +113,12 @@ def index(folder: Path) -> list[dict]:
     except (OSError, ValueError):
         kept = {}
     files = kept.get("files", {}) if isinstance(kept, dict) else {}
+    from . import access  # deferred: it also uses file search
+
     fresh: dict[str, Any] = {}
-    for path in _files(folder):
+    # Do not read an inaccessible symlink or a nested private file just
+    # to put it in the index and filter it from search results later.
+    for path in access.allowed(_files(folder)):
         rel = str(path.relative_to(folder))
         stamp = path.stat().st_mtime
         held = files.get(rel)

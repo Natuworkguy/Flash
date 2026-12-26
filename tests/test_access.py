@@ -730,9 +730,15 @@ def test_only_the_owner_decides(office):
                 with pytest.raises(ValueError):
                     web.command(session, body)
             assert "access" not in web.people_info_for(session)
+    # The member's extension panel is a read-only installed list, never
+    # a grant to run or install extensions.
+    access.set_panel(people.OWNER, "extensions", True, role=people.MEMBER)
+    with people.acting(office.sam):
+        assert web.command(session, {"name": "extensions"})["readonly"]
+        with pytest.raises(ValueError):
+            web.command(session, {"name": "extension-install", "arg": "x"})
     with pytest.raises(access.AccessError):
-        access.set_panel(people.OWNER, "extensions", True,
-                         role=people.MEMBER)
+        access.set_panel(people.OWNER, "devices", True, role=people.MEMBER)
 
 
 def test_running_commands_is_for_those_the_owner_lets(office, monkeypatch):
@@ -1166,3 +1172,122 @@ def test_with_no_team_nothing_is_asked_or_held_back(tmp_path):
                                  "FlashBot/0.2", "bot")
     assert session.person_of(key) == people.OWNER
     assert not web.shared_device(session.access.about(key))
+
+
+def test_private_folder_policy_overrides_shares_and_host_tools(office):
+    person = office.sam
+    access.set_panel(people.OWNER, "run", True, person=person)
+    access.set_panel(people.OWNER, "sparks", True, person=person)
+    access.share_folder(people.OWNER, str(office.acme), [person], True)
+    people.set_file_access(people.OWNER, person, own_only=True, hide=True)
+    home = access.own_folder(person)
+    (home / "my-note.txt").write_text("my own note", encoding="utf-8")
+    (home / "outside.txt").symlink_to(office.contract)
+    with people.acting(person):
+        assert "my own note" in run("read", path="my-note.txt")
+        assert SECRET not in run("read", path=str(office.contract))
+        assert SECRET not in run("read", path="outside.txt")
+        assert "5 dollars" not in run("read", path=str(office.price))
+        assert not access.offers("shell")
+        assert not access.offers("give_spark")
+        assert not access.offers("fetch")
+        assert not access.has_panel("run")
+        assert "Your files (.)" in access.places_note()
+        assert str(home) not in access.places_note()
+        assert access.display_paths(str(home / "my-note.txt")) == (
+            "./my-note.txt")
+        assert access.Reach(person).look(home / "my-note.txt").read
+        assert not access.Reach(person).look(home / "outside.txt").read
+    with people.acting(people.OWNER):
+        assert SECRET in run("read", path=str(office.contract))
+
+
+def test_private_folder_subagent_and_model_reader_keep_identity(
+        office, monkeypatch):
+    people.set_file_access(people.OWNER, office.sam, own_only=True)
+    home = access.own_folder(office.sam)
+    (home / "my-note.txt").write_text("own note", encoding="utf-8")
+    said, done = [], threading.Event()
+
+    def work(entry):
+        said.extend([run("read", path="my-note.txt"),
+                     run("read", path=str(office.price)),
+                     run("shell", command="pwd")])
+        stopped = threading.Event()
+        said.extend(web.read_until_stopped(
+            stopped, object(), lambda: iter([people.current()])))
+        done.set()
+
+    monkeypatch.setattr(agent, "_run", work)
+    monkeypatch.setattr(agent, "_agents", {})
+    with people.acting(office.sam):
+        agent.start("open only my files")
+    assert done.wait(5)
+    assert "own note" in said[0]
+    assert "5 dollars" not in said[1]
+    assert "own folder" in said[2]
+    assert said[3] == office.sam
+
+
+def test_private_folder_invite_and_http_permissions(server, office):
+    code = people.invite(people.OWNER, people.ADMIN,
+                         own_only=True, hide_paths=True)
+    admin = people.join(code, "Limited", "correct horse", "10.0.1.9")
+    key = signed_in(server, admin)
+    assert people.own_folder_only(admin)
+    assert people.hide_paths(admin)
+    assert not people.is_admin(admin)
+    for command in (
+            {"name": "people-password-reset", "arg": office.sam,
+             "password": "unrelated new password"},
+            {"name": "people-invite", "arg": "member"},
+            {"name": "extension-remove", "arg": "something"},
+            {"name": "project-new", "arg": str(office.clients)},
+            {"name": "git-status"}):
+        assert ask(server, key, "POST", "/api/command", command)[0] == 400
+    status, data = ask(server, key, "POST", "/api/command",
+                       {"name": "people"})
+    assert status == 200
+    assert json.loads(data)["places"] == [
+        {"path": "Your files", "everyone": False}]
+    status, data = ask(server, key, "POST", "/api/command",
+                       {"name": "extensions"})
+    assert status == 200 and json.loads(data)["readonly"]
+    assert "secrets" not in json.loads(data)
+
+
+def test_private_folder_provider_is_not_an_unrestricted_program(
+        office, monkeypatch):
+    from ollama import ResponseError
+
+    from flash import providers
+
+    people.set_file_access(people.OWNER, office.sam, own_only=True)
+    monkeypatch.setattr(providers, "_find", lambda name: (
+        object(), SimpleNamespace(name=name)))
+    called = []
+    monkeypatch.setattr(providers, "_lines", lambda *a: called.append(a))
+    with people.acting(office.sam), pytest.raises(
+            ResponseError, match="own folder"):
+        providers.chat("@external/model", [])
+    assert not called
+
+
+def test_private_file_index_does_not_read_external_link(office, monkeypatch):
+    from flash import filesearch
+
+    people.set_file_access(people.OWNER, office.sam, own_only=True)
+    home = access.own_folder(office.sam)
+    (home / "inside.txt").write_text("my note", encoding="utf-8")
+    (home / "outside.txt").symlink_to(office.contract)
+    read = filesearch._read
+    seen = []
+
+    def record(path):
+        seen.append(path)
+        return read(path)
+
+    monkeypatch.setattr(filesearch, "_read", record)
+    with people.acting(office.sam):
+        assert SECRET not in run("find_document", query="ACME million")
+    assert seen == [home / "inside.txt"]

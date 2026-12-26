@@ -54,6 +54,7 @@ import datetime as dt
 import hashlib
 import html
 import json
+import math
 import os
 import re
 import shutil
@@ -91,6 +92,12 @@ MAX_DEPTH = 7
 MAX_JSON_BYTES = 20 * 1024 * 1024
 # An export's conversations file holds every chat ever had.
 MAX_EXPORT_BYTES = 1024 * 1024 * 1024
+# Parse large conversation arrays one conversation at a time, never a
+# gigabyte JSON document plus its decoded copy in RAM.
+MAX_RECORD_CHARS = 16 * 1024 * 1024
+MAX_KEPT_CHARS = 16 * 1024 * 1024
+MAX_KEPT_MESSAGES = 100_000
+JSON_CHUNK = 64 * 1024
 MAX_JSONL_BYTES = 200 * 1024 * 1024
 MAX_TEXT_BYTES = 2 * 1024 * 1024
 MAX_CHATS = 5000
@@ -162,6 +169,8 @@ class Found:
     # Counting only: saved sessions are counted, one a file, not read.
     quick: bool = False
     sessions: int = 0
+    kept_chars: int = 0
+    kept_messages: int = 0
 
     def source(self, what: str) -> None:
         if what not in self.sources:
@@ -321,7 +330,10 @@ def _walk(root: Path) -> list[tuple[Path, int]]:
             and not Path(here, d).is_symlink()
         )
         for name in sorted(names):
-            files.append((Path(here) / name, depth))
+            file = Path(here) / name
+            if file.is_symlink() or not file.is_file():
+                continue
+            files.append((file, depth))
             if len(files) >= MAX_FILES:
                 return files
     return files
@@ -342,6 +354,8 @@ def _read_folder(root: Path, found: Found, made: list[Path]) -> None:
             _read_file(path, root, found, made, top=depth == 0,
                        repo=(root / ".git").exists())
         except (OSError, UnicodeDecodeError) as exc:
+            if path.name.lower().startswith("conversations"):
+                raise OSError(f"Could not read {path.name}: {exc}") from exc
             found.note(f"Could not read {path.name}: {exc}")
 
 
@@ -350,6 +364,79 @@ def _size(path: Path) -> int:
         return path.stat().st_size
     except OSError:
         return 0
+
+
+def _conversation_array(path: Path, found: Found) -> None:
+    """Stream a top-level conversation array with a bounded record buffer.
+
+    Refuse an oversized record or malformed array before anything is
+    kept, rather than decoding the whole export at once.
+    """
+    decoder = json.JSONDecoder()
+    with path.open(encoding="utf-8-sig") as source:
+        buffer = ""
+        ended = False
+
+        def more() -> None:
+            nonlocal buffer, ended
+            chunk = source.read(JSON_CHUNK)
+            buffer += chunk
+            ended = not chunk
+            if len(buffer) > MAX_RECORD_CHARS + JSON_CHUNK:
+                raise OSError("One conversation is too large to read safely. "
+                              "Import a smaller export.")
+
+        def ready() -> str:
+            nonlocal buffer
+            while True:
+                buffer = buffer.lstrip()
+                if buffer or ended:
+                    return buffer[:1]
+                more()
+
+        if ready() != "[":
+            raise OSError("This large export is not a conversation array. "
+                          "Import a smaller export.")
+        buffer = buffer[1:]
+        first = True
+        while True:
+            mark = ready()
+            if mark == "]":
+                buffer = buffer[1:]
+                if ready():
+                    raise OSError("Unexpected data after the "
+                                  "conversation array.")
+                return
+            if not first:
+                if mark != ",":
+                    raise OSError("The conversation array is incomplete.")
+                buffer = buffer[1:]
+                ready()
+            first = False
+            while True:
+                try:
+                    item, length = decoder.raw_decode(buffer)
+                    # A number could end at a chunk boundary; ensure a
+                    # delimiter has actually arrived.
+                    if length == len(buffer) and not ended:
+                        more()
+                        continue
+                    if length > MAX_RECORD_CHARS:
+                        raise OSError("One conversation is too large "
+                                      "to read safely.")
+                    break
+                except json.JSONDecodeError as exc:
+                    if ended:
+                        raise OSError("The conversation array is not "
+                                      "valid JSON.") from exc
+                    more()
+            buffer = buffer[length:]
+            if isinstance(item, dict):
+                _read_json([item], path.name, found)
+
+
+def _as_list(value: Any) -> list:
+    return value if isinstance(value, list) else []
 
 
 def _read_file(path: Path, root: Path, found: Found, made: list[Path],
@@ -369,8 +456,11 @@ def _read_file(path: Path, root: Path, found: Found, made: list[Path],
         if size > (MAX_EXPORT_BYTES if big else MAX_JSON_BYTES):
             found.note(f"{name} is too large to read.")
             return
+        if big and size > MAX_JSON_BYTES:
+            _conversation_array(path, found)
+            return
         try:
-            data = json.loads(path.read_text(encoding="utf-8"))
+            data = json.loads(path.read_text(encoding="utf-8-sig"))
         except ValueError:
             if alone:
                 _read_text(name, path.read_text(encoding="utf-8"), found)
@@ -601,12 +691,17 @@ def _permissions(allowed: dict, found: Found) -> None:
 
 def _parse_time(value: Any) -> float:
     if isinstance(value, (int, float)):
-        return float(value) / (1000 if value > 1e11 else 1)
+        try:
+            number = float(value) / (1000 if value > 1e11 else 1)
+        except OverflowError:
+            return 0.0
+        return number if math.isfinite(number) else 0.0
     text = str(value or "").strip()
     if not text:
         return 0.0
     try:
-        return float(text)
+        number = float(text)
+        return number if math.isfinite(number) else 0.0
     except ValueError:
         pass
     try:
@@ -631,6 +726,15 @@ def _add_chat(found: Found, title: Any, messages: list[dict], key: str,
         return
     first = next(m["text"] for m in messages if m["role"] == "user")
     made = _parse_time(created) or _parse_time(messages[0].get("at"))
+    amount = sum(len(m["text"]) + sum(
+        len(a.get("text") or "") for a in m.get("attached") or [])
+        for m in messages)
+    found.kept_chars += amount
+    found.kept_messages += len(messages)
+    if (found.kept_chars > MAX_KEPT_CHARS
+            or found.kept_messages > MAX_KEPT_MESSAGES):
+        raise OSError("This export is too big to import safely at once. "
+                      "Import smaller batches of conversations instead.")
     found.chats.append({
         "title": " ".join(str(title or "").split())[:60]
         or " ".join(first.split())[:60] or "Brought over",
@@ -755,7 +859,7 @@ def _list_chat(item: dict, found: Found) -> None:
     messages, with the text of files attached to them."""
 
     messages = []
-    for msg in item.get("chat_messages") or []:
+    for msg in _as_list(item.get("chat_messages")):
         if not isinstance(msg, dict):
             continue
         role = _role(msg.get("sender") or msg.get("role"))
@@ -763,13 +867,13 @@ def _list_chat(item: dict, found: Found) -> None:
             continue
         text = _blocks_text(msg.get("content")) or str(msg.get("text") or "")
         attached = []
-        for kept in msg.get("attachments") or []:
+        for kept in _as_list(msg.get("attachments")):
             if isinstance(kept, dict) and kept.get("extracted_content"):
                 attached.append({
                     "name": str(kept.get("file_name") or "attached file"),
                     "text": str(kept["extracted_content"])[:MAX_MESSAGE_CHARS],
                 })
-        for kept in msg.get("files") or []:
+        for kept in _as_list(msg.get("files")):
             name = kept.get("file_name") if isinstance(kept, dict) else None
             if name and not any(a["name"] == name for a in attached):
                 attached.append({"name": str(name), "text": ""})
@@ -795,7 +899,7 @@ def _export_project(item: dict, found: Found) -> None:
     instructions = str(item.get("prompt_template") or "").strip()
     about = str(item.get("description") or "").strip()
     files = []
-    for doc in item.get("docs") or []:
+    for doc in _as_list(item.get("docs")):
         if isinstance(doc, dict) and doc.get("content"):
             files.append({"name": str(doc.get("filename") or "document.md"),
                           "text": str(doc["content"])})
@@ -813,7 +917,9 @@ def _export_memory(item: dict, found: Found) -> None:
     whole = item.get("conversations_memory")
     if isinstance(whole, str):
         _facts(whole, found)
-    for project, text in (item.get("project_memories") or {}).items():
+    projects = item.get("project_memories")
+    for project, text in (projects if isinstance(projects, dict)
+                          else {}).items():
         if isinstance(text, str):
             from . import memory  # deferred: light, but kept so
 
@@ -1269,7 +1375,11 @@ def agents_here(home: Optional[Path] = None) -> list[dict]:
                 places.append(entry)
     out = []
     for place in places:
-        found = read(str(place), quick=True)
+        try:
+            found = read(str(place), quick=True)
+        except (OSError, ValueError, TypeError, AttributeError,
+                KeyError, RecursionError):
+            continue
         if found.empty():
             continue
         out.append({"path": str(place), "name": place.name.lstrip("."),

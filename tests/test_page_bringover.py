@@ -34,11 +34,16 @@ let submitForm = null, theForm = null;
 function openForm(html, onSubmit) {
   theForm = el("form");
   theForm.innerHTML = html + '<div class="form-error"></div>';
+  theForm.querySelector(".bo-browser").hidden = true;
   submitForm = () => onSubmit({}, theForm);
   return theForm;
 }
 said.answer = (name, arg, body) => {
   if (name === "bringover-scan") return { agents: [{ path: "/home/me/.otheragent", name: "otheragent", counts: { skills: 4, chats: 2, rules: 0 } }], labels: { skills: "Skills", chats: "Chats", rules: "Rules" } };
+  if (name === "bringover-browse") return body.path === "/home/me/Downloads" ? {
+    path: "/home/me/Downloads", parent: "/home/me",
+    entries: [{ kind: "file", name: "export.zip", path: "/home/me/Downloads/export.zip" }],
+  } : { path: "/home/me", parent: "/home", entries: [{ kind: "folder", name: "Downloads", path: "/home/me/Downloads" }] };
   if (name === "bringover-preview") return {
     counts: { memories: 0, chats: 2, skills: 4, rules: 2 },
     kinds: ["memories", "chats", "skills", "rules"],
@@ -102,14 +107,27 @@ def test_agents_found_are_listed_and_one_is_read_then_kept():
     assert said["kept"] is True
 
 
-def test_a_typed_path_is_read():
+def test_browsing_to_export_reads_selected_file():
     said = run("""
       await bringOver();
-      const box = theForm.querySelector('[name="path"]');
-      box.value = "~/Downloads/export.zip";
-      box.on.input();
-      await new Promise((r) => setTimeout(r, 500));
+      const browse = theForm.querySelector("[data-browse]");
+      await browse.onclick();
+      await theForm.querySelector(".bo-entries button").onclick();
+      await theForm.querySelector(".bo-entries button").onclick();
+      console.log(JSON.stringify({ commands: said.commands, typed: !!theForm.querySelector('[name="path"]') }))
+    """)
+    assert not said["typed"]
+    preview = [c for c in said["commands"] if c["name"] == "bringover-preview"]
+    assert preview[-1]["body"] == {"path": "/home/me/Downloads/export.zip"}
+
+
+def test_browsing_can_choose_a_folder():
+    said = run("""
+      await bringOver();
+      await theForm.querySelector("[data-browse]").onclick();
+      await theForm.querySelector(".bo-entries button").onclick();
+      await theForm.querySelector("[data-folder]").onclick();
       console.log(JSON.stringify({ commands: said.commands }))
     """)
     preview = [c for c in said["commands"] if c["name"] == "bringover-preview"]
-    assert preview[-1]["body"] == {"path": "~/Downloads/export.zip"}
+    assert preview[-1]["body"] == {"path": "/home/me/Downloads"}

@@ -348,7 +348,7 @@ SYSTEM_PROMPT = _flash_system_prompt()
 def build_system_prompt(model_prompt: str = "") -> str:
     """Prepend the model's own system prompt to Flash's, when it has one."""
 
-    from . import memory
+    from . import memory, people
 
     model_prompt = model_prompt.strip()
     # On a Flash shared by a team, how the owner likes their answers and who
@@ -357,7 +357,7 @@ def build_system_prompt(model_prompt: str = "") -> str:
     added = "\n\n".join(
         part
         for part in (
-            extensions.system_prompt(),
+            "" if people.own_folder_only() else extensions.system_prompt(),
             "" if theirs else instructions.prompt_block(),
             instructions.agents_block(),
             "" if theirs else memory.folder_block(),
@@ -14330,7 +14330,7 @@ def run_tool(call, stop: Any = None):
     name, args = call
     # Every argument as the user's settings ask for it: no em dashes,
     # no emojis, before anyone reviews or runs it.
-    args = tidy_args(args)
+    args = access.file_arguments(name, tidy_args(args))
 
     # A call missing what it needs is told so first: there is nothing
     # yet for System One to review, or for the user to say yes to.
@@ -14345,7 +14345,7 @@ def run_tool(call, stop: Any = None):
     if refused is not None:
         tool_line(name)
         tool_result("Not theirs to use", style=WARN)
-        return refused
+        return access.display_paths(refused)
 
     stopped = (_guest_stop(name, args) or _out_of_scope(name, args)
                or _review(name, args))
@@ -14463,6 +14463,7 @@ def _from_outside(result: Any, source: str) -> Any:
 
     with contextlib.suppress(Exception):
         result = vault.scrub(result)
+    result = access.display_paths(result)
     return guard.screen(result, source) if source else result
 
 
