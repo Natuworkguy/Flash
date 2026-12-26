@@ -13779,7 +13779,8 @@ class Handler(BaseHTTPRequestHandler):
         # The tunnel's own public name, exactly, while it is on: what a
         # request through it comes in as.
         public = self.server.session.tunnel.host
-        if public and host.lower() in (public, public + ":443"):
+        if public and host.lower() in (
+                (public,) if ":" in public else (public, public + ":443")):
             return True
         # The owner's own tunnel, or a port they forward, once Flash is
         # told its address.
@@ -13813,7 +13814,8 @@ class Handler(BaseHTTPRequestHandler):
 
         public = self.server.session.tunnel.host
         host = self.headers.get("Host", "").lower()
-        through = ((public and host in (public, public + ":443"))
+        through = ((public and host in (
+            (public,) if ":" in public else (public, public + ":443")))
                    or host in own_hosts()
                    or not self._host_allowed(host))
         if through:

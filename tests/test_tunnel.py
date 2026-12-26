@@ -355,3 +355,146 @@ def test_device_addresses_distinguish_managed_tunnel(server):
     assert found["tunnel_address"] in found["addresses"]
     session.tunnel.stop()
     assert not web.command(session, {"name": "addresses"})["tunnel_address"]
+
+
+@pytest.fixture
+def tailscale_cli(monkeypatch, tmp_path):
+    """A fake CLI with Tailscale's actual foreground conflict message.
+    A status query does not invent a Funnel merely from a DNS name."""
+    import json
+
+    config = tmp_path / "config.json"
+    config.write_text("{}", encoding="utf-8")
+    attempts = tmp_path / "attempts.txt"
+    script = tmp_path / "tailscale"
+    script.write_text(
+        f"#!{sys.executable}\n"
+        "import json, sys, time\n"
+        "from pathlib import Path\n"
+        f"config = Path({str(config)!r})\n"
+        f"attempts = Path({str(attempts)!r})\n"
+        "if sys.argv[2:4] == ['status', '--json']:\n"
+        "    print(config.read_text(encoding='utf-8'), flush=True)\n"
+        "    sys.exit(0)\n"
+        "with attempts.open('a', encoding='utf-8') as log:\n"
+        "    log.write(' '.join(sys.argv[1:]) + '\\n')\n"
+        "port = int(sys.argv[2].split('=')[1])\n"
+        "if port == 443:\n"
+        "    print('sending serve config: updating config: foreground "
+        "listener already exists for port 443', flush=True)\n"
+        "    sys.exit(1)\n"
+        "host = f'mac.example.ts.net:{port}'\n"
+        "config.write_text(json.dumps({'Foreground': {'owned': "
+        "{'AllowFunnel': {host: True}, 'Web': {host: {'Handlers': "
+        "{'/': {'Proxy': sys.argv[3]}}}}}}}), encoding='utf-8')\n"
+        "print(f'Available on the internet: https://{host}/', flush=True)\n"
+        "time.sleep(60)\n", encoding="utf-8")
+    script.chmod(0o755)
+    if os.name == "nt":
+        runner = tmp_path / "tailscale.cmd"
+        runner.write_text(f'@"{sys.executable}" "{script}" %*\r\n',
+                          encoding="utf-8")
+        script = runner
+    monkeypatch.setattr(tunnel.shutil, "which", lambda name:
+                        str(script) if name == "tailscale" else None)
+    monkeypatch.setattr(tunnel, "SETTLE_SECONDS", 0)
+    return config, attempts, json
+
+
+def test_funnel_recovers_from_foreground_conflict_through_web_command(
+        server, tailscale_cli, monkeypatch):
+    _, attempts, _ = tailscale_cli
+    tried = []
+    monkeypatch.setattr(web, "reaches", lambda session:
+                        lambda url: tried.append(url) or "")
+    said = web.command(server.session, {"name": "tunnel", "arg": "tailscale"})
+    url = "https://mac.example.ts.net:8443"
+    assert said["tunnel"]["state"] == tunnel.ON
+    assert said["tunnel"]["url"] == url
+    assert tried == [url]
+    assert attempts.read_text(encoding="utf-8").splitlines() == [
+        f"funnel --https=443 http://127.0.0.1:{server.port}",
+        f"funnel --https=8443 http://127.0.0.1:{server.port}"]
+    assert web.command(server.session, {"name": "addresses"}
+                       )["tunnel_address"] == url
+    assert ask(server, "mac.example.ts.net:8443") == 200
+    assert ask(server, "mac.example.ts.net:443") == 421
+    conn = http.client.HTTPConnection("127.0.0.1", server.port, timeout=5)
+    conn.request("GET", "/api/state?lite=1",
+                 headers={"Host": "mac.example.ts.net:8443"})
+    assert conn.getresponse().status in (401, 403)
+    conn.close()
+    process = server.session.tunnel._process
+    web.command(server.session, {"name": "tunnel", "arg": "off"})
+    assert process.poll() is not None
+    assert ask(server, "mac.example.ts.net:8443") == 421
+
+
+def test_funnel_skips_other_listeners_and_does_not_reset_them(
+        tailscale_cli):
+    config, attempts, json = tailscale_cli
+    config.write_text(json.dumps({
+        "TCP": {"443": {"HTTPS": True}},
+        "Foreground": {"unrelated": {"Web": {
+            "mac.example.ts.net:8443": {"Handlers": {"/": {
+                "Proxy": "http://127.0.0.1:8888"}}}}}},
+    }), encoding="utf-8")
+    found = tunnel.Tunnel()
+    try:
+        status = found.start("tailscale", 7433, wait=10)
+        assert status["url"] == "https://mac.example.ts.net:10000"
+        assert attempts.read_text(encoding="utf-8").strip() == (
+            "funnel --https=10000 http://127.0.0.1:7433")
+    finally:
+        found.stop()
+
+
+def test_funnel_all_ports_in_use_does_not_start(tailscale_cli):
+    config, attempts, json = tailscale_cli
+    config.write_text(json.dumps({
+        "TCP": {"443": {}, "8443": {}, "10000": {}},
+    }), encoding="utf-8")
+    found = tunnel.Tunnel()
+    with pytest.raises(tunnel.TunnelError, match="already in use"):
+        found.start("tailscale", 7433, wait=10)
+    assert found.status()["state"] == tunnel.FAILED
+    assert not attempts.exists()
+
+
+def test_funnel_stop_during_status_does_not_open_later(
+        monkeypatch, tailscale_cli):
+    found = tunnel.Tunnel()
+
+    def cancelled(program):
+        found.stop()
+        return {}
+
+    monkeypatch.setattr(tunnel, "_funnel_config", cancelled)
+    with pytest.raises(tunnel.TunnelError, match="stopped"):
+        found.start("tailscale", 7433, wait=10)
+    assert found.status()["state"] == tunnel.OFF
+    assert not tailscale_cli[1].exists()
+
+
+def test_no_serve_config_is_empty_and_not_verified(monkeypatch):
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(tunnel.subprocess, "run", lambda *a, **kw:
+                        SimpleNamespace(returncode=0,
+                                        stdout="No serve config"))
+    assert tunnel._funnel_config("tailscale") == {}
+    assert "not an active public Funnel" in tunnel._funnel_check(
+        "tailscale", "https://mac.example.ts.net")
+
+
+def test_funnel_flag_without_root_proxy_is_not_a_link_to_flash():
+    host = "mac.example.ts.net:443"
+    url = "https://mac.example.ts.net"
+    config = {"AllowFunnel": {host: True}}
+    assert not tunnel.funnel_enabled(config, url, 7433)
+    config["Web"] = {host: {"Handlers": {"/": {
+        "Proxy": "http://127.0.0.1:9999"}}}}
+    assert not tunnel.funnel_enabled(config, url, 7433)
+    config["Web"][host]["Handlers"]["/"]["Proxy"] = "http://127.0.0.1:7433"
+    assert tunnel.funnel_enabled({"Foreground": {"session": config}},
+                                 url, 7433)
