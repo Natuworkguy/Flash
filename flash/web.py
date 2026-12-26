@@ -2363,6 +2363,17 @@ def _device_setup(session: Any, browser: str, arg: str, body: dict) -> dict:
     raise ValueError("device-setup: wifi, offer, status, take or report.")
 
 
+def managed_tunnel_address(session: Any) -> str:
+    """The active Flash-managed internet tunnel, not a tailnet address.
+
+    Separate from addresses (which include private Tailscale DNS and IP
+    routes and owner-supplied HTTPS addresses). Never include credentials.
+    """
+    found = getattr(session, "tunnel", None)
+    host = getattr(found, "host", "")
+    return f"https://{host}" if host and found.verified else ""
+
+
 def pairing_local_addresses(session: Any) -> list[str]:
     """Numeric addresses a nearby device can use, without tunnel URLs.
 
@@ -3318,8 +3329,9 @@ class Session:
         while that is on."""
 
         found = []
-        if self.tunnel.host:
-            found.append(f"https://{self.tunnel.host}")
+        public = managed_tunnel_address(self)
+        if public:
+            found.append(public)
         found += [url for url in own_addresses() if url not in found]
         if self.lan and self.port:
             # On a tailnet, its name and address reach Flash from anywhere
@@ -11192,7 +11204,8 @@ def command(session: Session, body: dict, browser: str = "",
         if session.lan and session.port:
             session.pairing.announce(session.port)
         return {**made, "addresses": session.addresses(),
-                "local_addresses": pairing_local_addresses(session)}
+                "local_addresses": pairing_local_addresses(session),
+                "tunnel_address": managed_tunnel_address(session)}
 
     if name == "devices":
         # The Devices page: each extension that brings a device, how to
@@ -11203,7 +11216,8 @@ def command(session: Session, body: dict, browser: str = "",
     if name == "addresses":
         # Where this Flash can be reached from now: a device away from
         # home learns the public address without typing it.
-        return {"addresses": session.addresses()}
+        return {"addresses": session.addresses(),
+                "tunnel_address": managed_tunnel_address(session)}
 
     if name == "location":
         # A watch with "Let Flash see my location" on tells where it
@@ -15714,7 +15728,7 @@ def tunnel_info(session: "Session") -> dict:
 
     found = session.tunnel
     link = ""
-    if found.state == tunnel.ON:
+    if found.state == tunnel.ON and found.verified:
         link = f"{found.url}/"
         if people.current() in (None, people.OWNER) or not people.enabled():
             # With the token it signs in as the owner: theirs alone.

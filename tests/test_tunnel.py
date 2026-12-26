@@ -318,3 +318,40 @@ def test_a_phone_gets_the_page_token_to_open_flash_in_its_browser(server):
     assert said == {"token": server.session.access.token}  # nosec B101
     assert "browser-link" not in web.MEMBER_COMMANDS  # nosec B101
     assert "browser-link" not in web.MEMBER_READS  # nosec B101
+
+
+def test_funnel_flags_are_not_inferred_from_serve_hostname():
+    host = "mac.example.ts.net:443"
+    url = "https://mac.example.ts.net"
+    private = {"Web": {host: {"Handlers": {"/": {
+        "Proxy": "http://127.0.0.1:7433"}}}}, "AllowFunnel": {host: False}}
+    assert not tunnel.funnel_enabled(private, url)
+    assert not tunnel.funnel_enabled({"AllowFunnel": {
+        "different.example.ts.net:443": True}}, url)
+    assert tunnel.funnel_enabled({"AllowFunnel": {host: True}}, url)
+    assert tunnel.funnel_enabled({"Foreground": {"session": {
+        "AllowFunnel": {host: True}}}}, url)
+    assert not tunnel.funnel_enabled({"AllowFunnel": {host: "true"}}, url)
+
+
+def test_funnel_status_false_does_not_pass_local_probe(monkeypatch):
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(tunnel.subprocess, "run", lambda *a, **kw:
+                        SimpleNamespace(returncode=0, stdout='{"Web": {}}'))
+    assert "private Serve" in tunnel._funnel_check(
+        "tailscale", "https://mac.example.ts.net")
+
+
+def test_device_addresses_distinguish_managed_tunnel(server):
+    session = server.session
+    session.tunnel.state = tunnel.ON
+    session.tunnel.url = "https://mac.example.ts.net"
+    assert not web.command(session, {"name": "addresses"})["tunnel_address"]
+    assert not web.command(session, {"name": "tunnel"})["tunnel"]["link"]
+    session.tunnel.verified = True
+    found = web.command(session, {"name": "addresses"})
+    assert found["tunnel_address"] == "https://mac.example.ts.net"
+    assert found["tunnel_address"] in found["addresses"]
+    session.tunnel.stop()
+    assert not web.command(session, {"name": "addresses"})["tunnel_address"]

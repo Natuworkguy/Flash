@@ -1325,7 +1325,7 @@ class TestPairing:
         monkeypatch.setattr(web.socket, "gethostname", lambda: "studio.lan")
         session = web.Session()
         assert web.command(session, {"name": "addresses"}) == {
-            "addresses": []}
+            "addresses": [], "tunnel_address": ""}
         session.lan, session.port = True, 7433
         found = web.command(session, {"name": "addresses"})["addresses"]
         assert found == ["http://192.0.2.2:7433", "http://studio.local:7433"]

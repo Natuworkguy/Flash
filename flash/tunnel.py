@@ -14,6 +14,7 @@ turned on, and never turned on by itself: it stops when Flash stops.
 """
 
 import atexit
+import json
 import os
 import re
 import shutil
@@ -211,11 +212,53 @@ def services() -> list[dict]:
     ]
 
 
+def funnel_enabled(config: dict, url: str) -> bool:
+    """A Serve listener is not a public Funnel. Tailscale's status JSON
+    has AllowFunnel flags keyed by host:port, including foreground sessions.
+    A false flag, absent endpoint or unrelated Funnel must not count.
+    """
+    try:
+        parsed = urlparse(url)
+        endpoint = f"{parsed.hostname}:{parsed.port or 443}".lower()
+    except ValueError:
+        return False
+    if not isinstance(config, dict):
+        return False
+    flags = config.get("AllowFunnel") or {}
+    if isinstance(flags, dict) and any(
+            str(key).lower() == endpoint and value is True
+            for key, value in flags.items()):
+        return True
+    foreground = config.get("Foreground") or {}
+    return isinstance(foreground, dict) and any(
+        funnel_enabled(child, url) for child in foreground.values())
+
+
+def _funnel_check(program: str, url: str) -> str:
+    """Read the daemon's actual Funnel flag; a local nonce probe alone
+    might go through a private Serve route on this host's tailnet.
+    """
+    try:
+        result = subprocess.run(  # nosec B603 -- fixed Tailscale status command
+            [program, "funnel", "status", "--json"],
+            capture_output=True, text=True, timeout=5, check=False)
+        if result.returncode:
+            return "Tailscale Funnel status could not be checked."
+        config = json.loads(result.stdout)
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return "Tailscale Funnel status could not be checked."
+    if not funnel_enabled(config, url):
+        return ("Tailscale only has a private Serve route, "
+                "not an active public Funnel.")
+    return ""
+
+
 class Tunnel:
     """The one tunnel a web UI has: started, watched, stopped."""
 
     def __init__(self) -> None:
         self.state = OFF
+        self.verified = False
         self.service = ""
         self.url = ""
         self.why = ""
@@ -238,7 +281,9 @@ class Tunnel:
 
     def status(self) -> dict:
         return {
-            "state": self.state, "service": self.service, "url": self.url,
+            "state": (STARTING if self.state == ON and not self.verified
+                      else self.state),
+            "service": self.service, "url": self.url if self.verified else "",
             "why": self.why, "since": self.since,
         }
 
@@ -305,12 +350,20 @@ class Tunnel:
             self.stop()
             self.state, self.why = FAILED, why
             raise TunnelError(why)
-        if check is not None:
-            why = self._reach(check)
+        if check is not None or service.name == "tailscale":
+            def verify(url: str) -> str:
+                if service.name == "tailscale":
+                    why = _funnel_check(program, url)
+                    if why:
+                        return why
+                return check(url) if check is not None else ""
+
+            why = self._reach(verify)
             if why:
                 self.stop()
                 self.state, self.why = FAILED, why
                 raise TunnelError(why)
+        self.verified = True
         return self.status()
 
     def _reach(self, check: Callable[[str], str]) -> str:
@@ -363,6 +416,7 @@ class Tunnel:
         if process is self._process and self.state in (STARTING, ON):
             # It ended by itself: the network, the service, a sign-in.
             self.state = FAILED
+            self.verified = False
             self.why = f"{service.title} stopped." + plain_why(
                 [line for line in self._said if not line.startswith("+")])
             self.url = ""
@@ -372,6 +426,7 @@ class Tunnel:
         with self._lock:
             process, self._process = self._process, None
             self.state, self.url, self.since = OFF, "", 0.0
+            self.verified = False
             self._found.set()
         if process is not None and process.poll() is None:
             process.terminate()
