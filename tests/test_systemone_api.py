@@ -8,7 +8,7 @@ import json
 import httpx
 import pytest
 
-from flash import ai, extensions, systemone, web
+from flash import ai, extensions, providers, systemone, web
 from flash import systemone_api as api
 from flash.extensions import ExtensionError
 from tests.test_extensions import install, make
@@ -274,6 +274,44 @@ class TestAsking:
         assert state["models"] == ["@judges/guard", "@judges/wrong"]
         assert state["judge_only"] == state["models"]
         assert state["problem"] == ""
+
+
+def test_extension_model_can_chat_and_judge_at_the_same_time(
+        tmp_path, monkeypatch):
+    provider = """import json, sys
+request = json.load(sys.stdin)
+if request.get('action') == 'models':
+    print(json.dumps({'models': [
+        {'name': 'guard', 'capabilities': ['completion', 'decision']},
+        {'name': 'wrong', 'capabilities': ['decision']},
+    ]}))
+else:
+    print(json.dumps({'message': {'content': 'chat works'}}))
+"""
+    install(tmp_path, make(tmp_path / "dual", {
+        "name": "judges",
+        "providers": [{"name": "judges", "run": ["python", "./chat.py"]}],
+        "system_one": [
+            {"name": "guard", "run": ["python", "./guard.py"]},
+            {"name": "wrong", "run": ["python", "./guard.py"]},
+        ],
+    }, {"chat.py": provider, "guard.py": GUARD}))
+    providers.forget_models()
+
+    def refuse(url, *_a, **_k):
+        raise httpx.ConnectError("No Ollama here")
+
+    monkeypatch.setattr(systemone, "_get", refuse)
+    monkeypatch.setattr(systemone, "_post", refuse)
+    state = web.system_one_state(ai, models=True)
+    assert state["models"] == ["@judges/guard", "@judges/wrong"]
+    assert state["judge_only"] == ["@judges/wrong"]
+    assert systemone.catalog("localhost")["@judges/guard"] == [
+        "decision", "completion"]
+    assert providers.chat("@judges/guard", [{
+        "role": "user", "content": "Hello"}]).message.content == "chat works"
+    assert systemone.ask("localhost", "x", {"safe": YES_NO},
+                         name="@judges/guard") == {"safe": {"noul": 0.9}}
 
 
 def test_ollama_and_extension_models_are_listed_together(tmp_path,

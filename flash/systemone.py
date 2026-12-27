@@ -208,6 +208,15 @@ def extension_models() -> list[str]:
         name for name in installed if not name.startswith(onyx3.PREFIX))})
 
 
+def chat_capable_models(names: list[str]) -> set[str]:
+    """Model names supplied for System One that also have chat capability."""
+    from . import providers
+
+    native = set(onyx3.names("completion"))
+    other = [name for name in names if not name.startswith(onyx3.PREFIX)]
+    return (native & set(names)) | providers.completion_models(other)
+
+
 def _served(name: str):
     """The extension and model NAME is, or SystemOneError saying it is
     not installed."""
@@ -403,9 +412,8 @@ def catalog(host: str) -> dict[str, list[str]]:
     extensions' models, if there are any."""
 
     served = {name: [CAPABILITY] for name in extension_models()}
-    for name in onyx3.names("completion"):
-        if name in served:
-            served[name].append("completion")
+    for name in chat_capable_models(list(served)):
+        served[name].append("completion")
     try:
         return {**_ollama_catalog(host), **served}
     except SystemOneError:

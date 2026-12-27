@@ -262,18 +262,22 @@ builds, together with a pointer to the base model's own terms, so
 license with `ollama show --license gemma4` before publishing a build.
 
 
-### Using Onyx 3 for chat, System One and voice
+### Using Onyx 3 for chat and System One
 
 Start the native HTTP server from [Onyx 3](https://github.com/Natuworkguy/onyx3)
 with the checkpoints you have trained. In Flash, open **Settings → General →
 Onyx 3**, enter its address (default `http://127.0.0.1:8090`) and access key
 if it is on another computer, verify you trust the server, and select its
-available roles. The same model appears in the usual chat and System One
-pickers; native listening and speaking appear under Voice models. System One
-answers still pass Flash's typed checks and its existing approval rules.
-Onyx sends completed utterances for transcription, not streams of idle
-microphone audio. Live words and Hey Flash still use the separate local
-listeners; Remote speech, if enabled, takes precedence.
+available roles. A checkpoint with both completion and decision support
+can be selected in the usual chat and System One pickers at the same time.
+The roles are independently selected. System One answers still pass Flash's
+typed checks and its existing approval rules.
+
+Native Onyx audio training and server capabilities remain available in the
+Onyx project, but Flash's listening and speaking pickers intentionally do
+not offer Onyx 3 for now. An old Onyx listening or speaking selection uses
+Flash's ordinary local defaults instead; explicit audio input in a chat
+still follows the chosen chat model's supported capabilities.
 
 Use a server you control on an authenticated private network or HTTPS.
 Connecting tests readiness without sending chats, recordings or reply text;

@@ -129,7 +129,9 @@ def _connect(fake, session=None):
     return session
 
 
-def test_normal_chat_and_voice_selectors(onyx):
+def test_normal_chat_and_voice_selectors(onyx, monkeypatch):
+    # Native speech support stays tested for when it is reintroduced.
+    monkeypatch.setattr(onyx3, "VOICE_ROLES_EXPOSED", True)
     session = _connect(onyx)
     # Readiness sends no chat, audio or text.
     assert all(path == "/v1/models" for path, _ in onyx.sent)
@@ -255,7 +257,8 @@ def test_onyx_is_local_only_for_loopback(onyx, monkeypatch):
     assert not web._model_here(MODEL)
 
 
-def test_missing_checkpoints_not_offered(onyx):
+def test_missing_checkpoints_not_offered(onyx, monkeypatch):
+    monkeypatch.setattr(onyx3, "VOICE_ROLES_EXPOSED", True)
     onyx.capabilities = ["completion", "tools"]
     session = _connect(onyx)
     assert not onyx3.supports_voice("listening")
@@ -268,7 +271,36 @@ def test_missing_checkpoints_not_offered(onyx):
         systemone.choose("unused", MODEL)
 
 
+def test_voice_roles_hidden_even_when_ready_and_stale_config_is_safe(
+        onyx, monkeypatch):
+    session = _connect(onyx)
+    monkeypatch.setenv("VOICE_VOSK_MODEL", onyx3.LISTEN)
+    monkeypatch.setenv("VOICE_PIPER_VOICE", onyx3.SPEAK)
+    monkeypatch.setattr(voice, "default_listening",
+                        lambda: voice.DEFAULT_VOSK_MODEL)
+    assert voice.vosk_model() == voice.DEFAULT_VOSK_MODEL
+    assert voice.piper_voice() == voice.DEFAULT_PIPER_VOICE
+    assert not voice.listening_picked()
+    assert MODEL in providers.every_model()
+    assert MODEL in systemone.extension_models()
+    assert not onyx3.status()["voice_roles"]
+    found = web.command(session, {"name": "voice-models"})
+    for kind, name in (("listening", onyx3.LISTEN),
+                       ("speaking", onyx3.SPEAK)):
+        assert all(not m["name"].startswith(onyx3.PREFIX)
+                   for m in found[kind])
+        with pytest.raises(ValueError, match="not a model Flash offers"):
+            web.command(session, {"name": "voice-model", "kind": kind,
+                                  "arg": name})
+    with pytest.raises(onyx3.OnyxError, match="not a Flash speech model"):
+        onyx3.transcribe(b"\0\0" * 160)
+    with pytest.raises(onyx3.OnyxError, match="not a Flash speech model"):
+        onyx3.speak_pcm("No speech sent")
+    assert all(path == "/v1/models" for path, _ in onyx.sent)
+
+
 def test_failed_speech_and_abandoned_audio(onyx, monkeypatch):
+    monkeypatch.setattr(onyx3, "VOICE_ROLES_EXPOSED", True)
     _connect(onyx)
     monkeypatch.setenv("VOICE_VOSK_MODEL", onyx3.LISTEN)
     monkeypatch.setenv("VOICE_PIPER_VOICE", onyx3.SPEAK)
@@ -348,19 +380,22 @@ def test_connect_and_select_in_the_actual_settings_page(onyx):
                 box.get_by_role("button", name="Connect again").wait_for()
                 field = box.get_by_label("Onyx 3 access key")
                 assert field.input_value() == ""
-                for title in ("Main model", "Listening", "Speaking"):
+                for title in ("Main model", "System One"):
                     box.locator(".setting-row", has_text=title).get_by_role(
                         "button", name="Use", exact=True).click()
+                assert box.locator(".setting-row",
+                                   has_text="Listening").count() == 0
+                assert box.locator(".setting-row",
+                                   has_text="Speaking").count() == 0
+                assert page.locator(
+                    ".voice-models .vm-row[data-key*='@onyx3/']").count() == 0
                 page.wait_for_function("""
-                    [...document.querySelectorAll(
-                      ".voice-models .vm-row.current")]
-                      .filter(row => row.dataset.key.includes("@onyx3/"))
-                      .length === 2
+                    [...document.querySelectorAll(".onyx3-box button")]
+                      .filter(b => b.textContent === "Selected").length === 2
                 """)
-                # Verify the role settings on the actual host, rather than
-                # assuming a button click saved them.
-                assert voice.vosk_model() == onyx3.LISTEN
-                assert voice.piper_voice() == onyx3.SPEAK
+                assert systemone.enabled() and systemone.model() == MODEL
+                assert voice.vosk_model() != onyx3.LISTEN
+                assert voice.piper_voice() != onyx3.SPEAK
                 assert not errors
                 page.close()
             finally:

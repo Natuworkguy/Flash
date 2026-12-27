@@ -468,6 +468,37 @@ def every_model() -> list[str]:
                     str(e["name"])) for f in found for e in lists[f.name]]
 
 
+def completion_models(names: list[str]) -> set[str]:
+    """Which named models are actually listed by a chat provider.
+
+    A dual-role extension can declare the same name as a chat model and
+    as a System One model. A decision-only entry (or one absent from the
+    provider catalogue) must not be made a chat model by assumption.
+    """
+    if not names:
+        return set()
+    from . import people
+
+    available = {f.name for ext, f in _all()
+                 if ext is None or not people.own_folder_only()}
+    wanted: dict[str, set[str]] = {}
+    for full in names:
+        if routed(full):
+            provider, _, model = full[1:].partition("/")
+            if provider in available and model:
+                wanted.setdefault(provider, set()).add(model)
+    result = set()
+    for provider, models in wanted.items():
+        for entry in provider_models(provider):
+            name = str(entry.get("name", ""))
+            if name not in models:
+                continue
+            capabilities = entry.get("capabilities") or DEFAULT_CAPABILITIES
+            if isinstance(capabilities, list) and "completion" in capabilities:
+                result.add(name_of(provider, name))
+    return result
+
+
 def notes() -> dict[str, dict]:
     """What the model menu shows beside a provider's model, from what it
     last listed: the system it only runs on ("platform": "macos", tagged

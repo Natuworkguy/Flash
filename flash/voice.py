@@ -170,14 +170,19 @@ def hears() -> Optional[list[str]]:
 def listening_picked() -> bool:
     """Whether a listening model was picked, rather than the default."""
 
-    return bool(_setting("VOICE_VOSK_MODEL", ""))
+    picked = _setting("VOICE_VOSK_MODEL", "")
+    return bool(picked and (onyx3.VOICE_ROLES_EXPOSED or
+                            not picked.startswith(onyx3.PREFIX)))
 
 
 def vosk_model() -> str:
     """Name of the model used for listening: Parakeet, Moonshine or a
     Vosk one."""
 
-    return _setting("VOICE_VOSK_MODEL", default_listening())
+    picked = _setting("VOICE_VOSK_MODEL", default_listening())
+    if not onyx3.VOICE_ROLES_EXPOSED and picked.startswith(onyx3.PREFIX):
+        return default_listening()
+    return picked
 
 
 def is_vosk(name: str) -> bool:
@@ -201,7 +206,10 @@ def wake_model() -> str:
 def piper_voice() -> str:
     """Name of the Piper voice used for speaking."""
 
-    return _setting("VOICE_PIPER_VOICE", DEFAULT_PIPER_VOICE)
+    picked = _setting("VOICE_PIPER_VOICE", DEFAULT_PIPER_VOICE)
+    if not onyx3.VOICE_ROLES_EXPOSED and picked.startswith(onyx3.PREFIX):
+        return DEFAULT_PIPER_VOICE
+    return picked
 
 
 # How a reply read aloud is cut off: by the interrupt word only, or by
@@ -575,7 +583,9 @@ def offered(kind: str) -> tuple[Choice, ...]:
     native_label = ("Onyx 3 native speech recognition" if kind == "listening"
                     else "Onyx 3 native speech synthesis")
     choices = (Choice(native, 0, native_label),) if (
-        onyx3.supports_voice(kind) or model_in_use(kind) == native) else ()
+        onyx3.VOICE_ROLES_EXPOSED and (
+            onyx3.supports_voice(kind) or model_in_use(kind) == native)
+    ) else ()
     return (*choices, *extension_choices(kind),
             *(parakeet_choices() if kind == "listening" else ()),
             *KINDS[kind],
@@ -3395,6 +3405,9 @@ def _other_speaker(name: str):
     if siri.is_siri(name):
         return _SiriVoice(name), SIRI_RATE
     if name == onyx3.SPEAK:
+        if not onyx3.VOICE_ROLES_EXPOSED:
+            raise RuntimeError(
+                "Onyx 3 is not a Flash speech model at present.")
         return _OnyxVoice(), _OnyxVoice.rate
     if is_extension(name):
         found = _extension_speech(name, "speaking")

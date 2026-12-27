@@ -32,6 +32,9 @@ MAX_PCM = 120 * 16000 * 2
 MAX_REPLY = 16 * 1024 * 1024
 MAX_TEXT = 2000
 OWNER = "flash-onyx3"
+# Keep native audio endpoints available to Onyx itself, but do not expose
+# them as Flash microphone/speaker choices until explicitly reintroduced.
+VOICE_ROLES_EXPOSED = False
 CAPABILITIES = {"completion", "tools", "decision", "audio_input",
                 "transcription", "speech"}
 _ID = re.compile(r"[a-z0-9][a-z0-9_.:-]{0,127}")
@@ -239,13 +242,15 @@ def names(capability: str) -> list[str]:
 
 
 def supports_voice(kind: str) -> bool:
-    return bool(names("transcription" if kind == "listening" else "speech"))
+    return VOICE_ROLES_EXPOSED and bool(
+        names("transcription" if kind == "listening" else "speech"))
 
 
 def status(*, refresh=False) -> dict:
     address, key = _connection()
     return {"url": address, "has_key": bool(key),
-            "models": models(refresh=refresh)}
+            "models": models(refresh=refresh),
+            "voice_roles": VOICE_ROLES_EXPOSED}
 
 
 def connect(address: str, key: str = "", *, trusted=False) -> dict:
@@ -322,6 +327,8 @@ def system_one(name: str, state, questions: dict) -> dict:
 
 
 def _voice_model(capability: str) -> str:
+    if not VOICE_ROLES_EXPOSED:
+        raise OnyxError("Onyx 3 is not a Flash speech model at present.")
     found = names(capability)
     if not found:
         raise OnyxError("The Onyx 3 server's selected speech checkpoint "

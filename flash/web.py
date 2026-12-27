@@ -8730,7 +8730,7 @@ def system_one_state(ai, models: bool = False) -> dict:
         state["models"] = sorted({*state["models"], *served})
         state["judge_only"] = sorted(
             ({*state["judge_only"], *served})
-            - set(onyx3.names("completion")))
+            - systemone.chat_capable_models(served))
     if systemone.is_extension(state["model"]) or (
             models and served and not state["too_old"]):
         state["problem"] = ""

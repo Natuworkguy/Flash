@@ -13795,7 +13795,7 @@ function drawGeneral(body) {
 
   body.insertAdjacentHTML("beforeend", `<h2 class="settings-section settings-gap">Remote speech</h2><p class="settings-sub">Use another Flash computer to do the speech processing while your conversations stay here.</p><div class="remote-speech-box"></div>`);
   drawRemoteSpeech(body.querySelector(".remote-speech-box"));
-  body.insertAdjacentHTML("beforeend", `<h2 class="settings-section settings-gap">Onyx 3</h2><p class="settings-sub">Connect your own Onyx 3 server for chat, System One, listening and speaking.</p><div class="onyx3-box"></div>`);
+  body.insertAdjacentHTML("beforeend", `<h2 class="settings-section settings-gap">Onyx 3</h2><p class="settings-sub">Connect your own Onyx 3 server for chat and System One.</p><div class="onyx3-box"></div>`);
   drawOnyx3(body.querySelector(".onyx3-box"));
   body.insertAdjacentHTML("beforeend", `<h2 class="settings-section settings-gap">Voice models</h2><p class="settings-sub">Listening and speaking models for this computer, including your connected Onyx 3 server. They also power speech you share with another Flash.</p><div class="voice-models"></div>`);
   drawVoiceModels(body.querySelector(".voice-models"));
@@ -20548,7 +20548,7 @@ async function drawOnyx3(box = document.querySelector(".onyx3-box")) {
   if (!box.isConnected) return;
   box.textContent = "";
   const card = box.appendChild(el("div", "onyx3-card"));
-  card.appendChild(el("p", "settings-sub", "Use only a server you trust. It receives the chats, recordings, reply text and System One requests you choose to send it. HTTPS protects data in transit, not from the server operator; plain HTTP on a network does not encrypt it."));
+  card.appendChild(el("p", "settings-sub", "Use only a server you trust. It receives the chat and System One requests you choose to send it. HTTPS protects data in transit, not from the server operator; plain HTTP on a network does not encrypt it."));
   const row = card.appendChild(el("div", "setting-row static", `<span class="what"><b>Server address</b><span>Where Onyx 3 is running.</span></span><span class="side"><input type="url" aria-label="Onyx 3 server address" placeholder="http://127.0.0.1:8090" autocomplete="off" spellcheck="false"></span>`));
   const address = row.querySelector("input");
   address.value = r.url || "http://127.0.0.1:8090";
@@ -20590,30 +20590,38 @@ async function drawOnyx3(box = document.querySelector(".onyx3-box")) {
   const caps = [
     ["completion", "Main model", "Chat", (model) => command("model", model)],
     ["decision", "System One", "System One", (model) => command("system-one", "model", null, { model })],
+  ];
+  if (r.voice_roles) caps.push(
     ["transcription", "Listening", "Listening", () => command("voice-model", "@onyx3/listen", null, { kind: "listening" })],
     ["speech", "Speaking", "Speaking", () => command("voice-model", "@onyx3/speak", null, { kind: "speaking" })],
-  ];
+  );
   for (const m of r.models || []) {
     card.appendChild(el("p", "settings-sub", esc(m.name) + (m.context ? " · " + Number(m.context).toLocaleString() + "-token context" : "") + " · roles available on the server:"));
     if (m.context && m.context < 8192 && (m.capabilities || []).includes("completion")) {
-      card.appendChild(el("p", "settings-sub", "This checkpoint has a small context. Flash’s full chat instructions and tools may not fit, even in a new chat. You can still select its trained speech and System One roles."));
+      card.appendChild(el("p", "settings-sub", "This checkpoint has a small context. Flash’s full chat instructions and tools may not fit, even in a new chat. Its trained System One role can still be selected if available."));
     }
     for (const [cap, title, label, action] of caps) {
-      const ready = (m.capabilities || []).includes(cap);
+      const ready = (m.capabilities || []).includes(cap), full = "@onyx3/" + m.name;
+      const selected = cap === "completion" ? info.model === full
+        : cap === "decision" ? info.system_one && info.system_one_model === full : false;
       const item = card.appendChild(el("div", "setting-row static", `<span class="what"><b></b><span></span></span><span class="side"></span>`));
       item.querySelector("b").textContent = title;
-      item.querySelector(".what span").textContent = ready ? "Available" : "Checkpoint not ready";
-      const pick = item.querySelector(".side").appendChild(el("button", "btn small", "Use"));
+      item.querySelector(".what span").textContent = selected ? "Selected for this role" : ready ? "Available" : "Checkpoint not ready";
+      const pick = item.querySelector(".side").appendChild(el("button", "btn small", selected ? "Selected" : "Use"));
       pick.type = "button";
-      pick.disabled = !ready;
+      pick.disabled = !ready || selected;
       pick.onclick = async () => {
         pick.disabled = true;
-        try { await action("@onyx3/" + m.name); toast("Onyx 3 selected for " + label.toLowerCase()); drawVoiceModels(); }
-        catch (error) { showFailure(error); }
-        finally { pick.disabled = !ready; }
+        try {
+          const result = await action(full);
+          if (cap === "completion") info.model = result.model;
+          else if (cap === "decision") { info.system_one = result.on; info.system_one_model = result.model; }
+          renderInfo(); toast("Onyx 3 selected for " + label.toLowerCase());
+          drawOnyx3(box); if (r.voice_roles) drawVoiceModels();
+        } catch (error) { pick.disabled = !ready; showFailure(error); }
       };
     }
-    if ((m.capabilities || []).some(c => c === "transcription" || c === "speech")) {
+    if (r.voice_roles && (m.capabilities || []).some(c => c === "transcription" || c === "speech")) {
       card.appendChild(el("p", "settings-sub", "Onyx 3 hears a finished recording. Live words and Hey Flash stay with their local listeners. If Remote speech above is enabled, that separate worker still takes priority."));
     }
   }
