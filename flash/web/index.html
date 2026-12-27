@@ -8432,6 +8432,67 @@ function inlineImage(entry) {
 const AUDIO_SPEEDS = [1, 1.25, 1.5, 2, 0.75];
 const AUDIO_PRELOAD_BYTES = 15 * 1024 * 1024;
 let audioNow = null;
+// WebKit's default media actions can be unavailable when another action
+// (such as toggle microphone) has been registered. Give Now Playing explicit
+// actions targeting the very same HTMLAudioElement as the card's buttons.
+// Playback events, not a requested action, are the source of truth.
+const audioActions = ["play", "pause", "stop", "seekto", "seekbackward", "seekforward"];
+function audioMediaAction(session, action, handler) {
+  try { session.setActionHandler(action, handler); } catch (_) { /* not supported here */ }
+}
+function audioMediaState(audio) {
+  const session = navigator.mediaSession;
+  if (!session || audioNow !== audio) return;
+  try { session.playbackState = audio.paused || audio.ended ? "paused" : "playing"; } catch (_) {}
+  try {
+    const duration = audio.duration;
+    if (Number.isFinite(duration) && duration > 0 && Number.isFinite(audio.currentTime)) {
+      session.setPositionState({ duration, position: Math.max(0, Math.min(duration, audio.currentTime)), playbackRate: audio.playbackRate });
+    } else session.setPositionState();
+  } catch (_) { /* live audio, or a browser without position state */ }
+}
+function audioMediaClear(audio) {
+  if (audioNow !== audio) return;
+  audioNow = null;
+  const session = navigator.mediaSession;
+  if (session) {
+    for (const action of audioActions) audioMediaAction(session, action, null);
+    try { session.playbackState = "none"; } catch (_) {}
+    try { session.metadata = null; } catch (_) {}
+    try { session.setPositionState(); } catch (_) {}
+  }
+  audio.remove();
+}
+function audioMediaClaim(audio, title) {
+  if (audioNow !== audio) {
+    const old = audioNow;
+    audioNow = audio; // late events from the old card must not change the new session
+    if (old) { old.pause(); old.remove(); }
+  }
+  // Keep the active element in the document even if a chat/card is redrawn.
+  // There is still only one actual player, not a silent proxy for the OS.
+  if (!audio.isConnected) document.body.appendChild(audio);
+  const session = navigator.mediaSession;
+  if (!session) return;
+  try { session.metadata = new MediaMetadata({ title, artist: "Flash" }); } catch (_) {}
+  const act = (run) => (details) => { if (audioNow === audio) run(details); };
+  const seek = (position) => {
+    if (Number.isFinite(audio.duration) && Number.isFinite(position)) {
+      audio.currentTime = Math.max(0, Math.min(audio.duration, position));
+      audioMediaState(audio);
+    }
+  };
+  audioMediaAction(session, "play", act(() => { audio.play().catch(() => audioMediaState(audio)); }));
+  audioMediaAction(session, "pause", act(() => { audio.pause(); audioMediaState(audio); }));
+  audioMediaAction(session, "stop", act(() => { audio.pause(); seek(0); audioMediaClear(audio); }));
+  audioMediaAction(session, "seekto", act((d) => seek(d.seekTime)));
+  audioMediaAction(session, "seekbackward", act((d) => seek(audio.currentTime - (d.seekOffset || 10))));
+  audioMediaAction(session, "seekforward", act((d) => seek(audio.currentTime + (d.seekOffset || 10))));
+  audioMediaState(audio);
+}
+window.addEventListener("pagehide", () => {
+  if (audioNow) { const audio = audioNow; audio.pause(); audioMediaClear(audio); }
+});
 const audioTime = (s) => (isFinite(s) && s > 0 ? `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}` : "0:00");
 function audioPeaks(buffer, count) {
   const data = buffer.getChannelData(0), step = Math.max(1, Math.floor(data.length / count)), peaks = [];
@@ -8459,6 +8520,7 @@ function audioPlayer(entry) {
   const wave = card.querySelector(".audio-wave"), speed = card.querySelector(".audio-speed");
   const audio = new Audio();
   audio.preload = "metadata";
+  audio.hidden = true;
   let peaks = null, loading = null, pace = 0;
   const length = () => (isFinite(audio.duration) ? audio.duration : 0);
   function draw() {
@@ -8502,16 +8564,27 @@ function audioPlayer(entry) {
   };
   card.play = async () => {
     await load();
-    if (audioNow && audioNow !== audio) audioNow.pause();
-    audioNow = audio;
-    await audio.play();
+    audioMediaClaim(audio, entry.name);
+    try { await audio.play(); }
+    catch (error) {
+      if (audio.paused) audioMediaClear(audio);
+      throw error;
+    }
   };
   play.onclick = () => (audio.paused ? card.play().catch(() => {}) : audio.pause());
-  audio.onplay = () => playing(true);
-  audio.onpause = () => playing(false);
-  audio.onended = () => { playing(false); draw(); };
-  audio.ontimeupdate = draw;
-  audio.onloadedmetadata = draw;
+  audio.onplay = () => { playing(true); audioMediaState(audio); };
+  audio.onplaying = () => audioMediaState(audio);
+  audio.onpause = () => { playing(false); audioMediaState(audio); };
+  audio.onended = () => {
+    playing(false); draw();
+    if (audio.ended) audioMediaClear(audio);
+  };
+  audio.onerror = () => { if (audio.error) { playing(false); audioMediaClear(audio); } };
+  audio.ontimeupdate = () => { draw(); audioMediaState(audio); };
+  audio.onloadedmetadata = () => { draw(); audioMediaState(audio); };
+  audio.ondurationchange = () => audioMediaState(audio);
+  audio.onratechange = () => audioMediaState(audio);
+  audio.onseeked = () => audioMediaState(audio);
   speed.onclick = () => {
     pace = (pace + 1) % AUDIO_SPEEDS.length;
     audio.playbackRate = AUDIO_SPEEDS[pace];
