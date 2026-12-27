@@ -429,6 +429,7 @@ class MailProvider:
     run: list[str]
     timeout: int = 120
     web: str = ""
+    bcc: bool = False
 
 
 @dataclass
@@ -1204,6 +1205,7 @@ def _mail(entry: Any, root: Path, index: int) -> MailProvider:
         run=_argv(entry.get("run"), root, where),
         timeout=timeout,
         web=web,
+        bcc=entry.get("bcc") is True,
     )
 
 

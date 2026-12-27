@@ -1926,8 +1926,13 @@ def test(address: str = "") -> str:
 
 
 def _addresses(text: str) -> list[str]:
-    found = [a for _, a in getaddresses([str(text or "")]) if "@" in a]
-    if not found:
+    text = str(text or "")
+    if "\r" in text or "\n" in text:
+        raise MailError("Use commas between email addresses, not new lines.")
+    found = [a for _, a in getaddresses([text])]
+    if not found or any(not a or a.count("@") != 1 or
+                        not all(a.split("@")) or any(c.isspace() for c in a)
+                        or any(ord(c) < 32 for c in a) for a in found):
         raise MailError(f"{text!r} holds no email address to send to.")
     return found
 
@@ -1935,6 +1940,7 @@ def _addresses(text: str) -> list[str]:
 def compose(
     to: str = "", subject: str = "", body: str = "",
     reply_to: Optional[dict] = None, cc: str = "", account: str = "",
+    bcc: str = "", *, require_recipient: bool = False,
 ) -> EmailMessage:
     """The message as it would be sent, from ACCOUNT, or the default one.
     REPLY_TO is the message read() gave for the one being answered: it
@@ -1946,10 +1952,11 @@ def compose(
     message = EmailMessage()
     message["From"] = account["address"]
     if reply_to:
-        to = to or reply_to.get("reply_to") or reply_to.get("from", "")
-        subject = subject or reply_to.get("subject", "")
-        if not subject.lower().startswith("re:"):
-            subject = f"Re: {subject}"
+        if not require_recipient:
+            to = to or reply_to.get("reply_to") or reply_to.get("from", "")
+            subject = subject or reply_to.get("subject", "")
+            if not subject.lower().startswith("re:"):
+                subject = f"Re: {subject}"
         original = reply_to.get("message_id", "")
         if original:
             message["In-Reply-To"] = original
@@ -1957,13 +1964,28 @@ def compose(
                 part for part in (reply_to.get("references", ""), original)
                 if part
             )
-    if not str(to or "").strip():
+    if not any(str(value or "").strip() for value in (to, cc, bcc)):
+        if require_recipient:
+            raise MailError("Add a recipient in To, Cc or Bcc before sending.")
         # Nobody named: the user's own default address, as "email me
         # this" means.
         to = default_address()
-    message["To"] = ", ".join(_addresses(to))
+    if str(to or "").strip():
+        message["To"] = ", ".join(_addresses(to))
     if str(cc or "").strip():
         message["Cc"] = ", ".join(_addresses(cc))
+    if str(bcc or "").strip():
+        _check_bcc(account)
+        blind = _addresses(bcc)
+        visible = {a.casefold() for key in ("To", "Cc")
+                   for _, a in getaddresses([str(message.get(key) or "")])
+                   if a}
+        if any(address.casefold() in visible for address in blind):
+            raise MailError("A Bcc recipient is also in To or Cc. "
+                            "Remove the visible copy to keep them private.")
+        message["Bcc"] = ", ".join(blind)
+    if require_recipient and len(str(subject or "")) > SUBJECT_CHARS:
+        raise MailError(f"Subject must be {SUBJECT_CHARS} characters or less.")
     message["Subject"] = " ".join(str(subject or "").split())[:SUBJECT_CHARS]
     message["Date"] = email.utils.formatdate(localtime=True)
     message["Message-ID"] = make_msgid(
@@ -1972,8 +1994,40 @@ def compose(
     body = str(body or "").strip()
     if not body:
         raise MailError("The email has nothing in it.")
+    if require_recipient and len(body) > SEND_CHARS:
+        raise MailError(f"Message must be {SEND_CHARS} characters or less.")
     message.set_content(body[:SEND_CHARS] + "\n")
     return message
+
+
+def _check_bcc(account: dict) -> None:
+    if account.get("provider"):
+        found = extensions.find_mail_provider(name=account["provider"])
+        if not found or not found[1].bcc:
+            raise MailError(
+                "This email extension has not advertised private Bcc support. "
+                "Update it or choose another From account; nothing was sent.")
+
+
+def composer_accounts() -> dict:
+    """Only the addresses and send capabilities (never credentials)."""
+    accounts = []
+    for raw in _raw_accounts():
+        if not _connected(raw):
+            continue
+        account = _shown(raw)
+        if account.get("provider_missing"):
+            continue
+        found = (extensions.find_mail_provider(name=account["provider"])
+                 if account.get("provider") else None)
+        accounts.append({"address": account["address"],
+                         "label": account.get("provider_label", ""),
+                         "bcc": not account.get("provider") or
+                         bool(found and found[1].bcc)})
+    default = default_address()
+    if default not in {a["address"] for a in accounts}:
+        default = accounts[0]["address"] if accounts else ""
+    return {"accounts": accounts, "default": default}
 
 
 def send(message: EmailMessage) -> str:
@@ -1981,10 +2035,15 @@ def send(message: EmailMessage) -> str:
     from. Who it went to."""
 
     account = _account(str(message["From"] or ""))
+    if message.get("Bcc"):
+        _check_bcc(account)
+    recipients = ", ".join(str(message.get(key) or "")
+                           for key in ("To", "Cc", "Bcc") if message.get(key))
     if account["provider"]:
+        # The provider explicitly declares support for Bcc. It must map
+        # those recipients into its private envelope, not forward the header.
         said = _call(account, "send", raw=message.as_string()).get("text")
-        return str(said or ", ".join(
-            part for part in (message["To"], message.get("Cc", "")) if part))
+        return str(said or recipients)
     port = account["smtp_port"]
     context = ssl.create_default_context()
     try:
@@ -2000,7 +2059,11 @@ def send(message: EmailMessage) -> str:
             server.starttls(context=context)
         with server:
             server.login(account["address"], account["password"])
-            server.send_message(message)
+            refused = server.send_message(message)
+            if refused:
+                raise MailError("Some recipients were refused: " +
+                                ", ".join(refused) + ". Other recipients "
+                                "may have received the email; check Sent.")
     except smtplib.SMTPAuthenticationError:
         raise MailError(
             f"{account['smtp_host']} refused the login. Use an app "
@@ -2010,6 +2073,4 @@ def send(message: EmailMessage) -> str:
         raise MailError(
             f"Sending through {account['smtp_host']} failed: {e}"
         ) from None
-    return ", ".join(
-        part for part in (message["To"], message.get("Cc", "")) if part
-    )
+    return recipients

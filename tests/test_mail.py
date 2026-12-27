@@ -3,6 +3,7 @@
 import imaplib
 import json
 import os
+import smtplib
 import stat
 import sys
 from email.message import EmailMessage
@@ -11,6 +12,8 @@ import pytest
 
 from flash import mail, sparks, tools, web
 from flash.theme import answer_from, set_edited_draft
+
+REAL_SMTP_SEND_MESSAGE = smtplib.SMTP.send_message
 
 
 def _message(sender, subject, text="", html="", attach="", msgid=""):
@@ -835,3 +838,193 @@ def test_an_edit_with_no_one_to_send_to_is_not_sent(server):
         said = tools.send_email("a@example.com", "Hi", "Hello")
 
     assert said.startswith("Not sent") and FakeSMTP.sent == []
+
+
+def test_composer_uses_selected_from_and_bcc(server):
+    import email
+
+    mail.save("other@outlook.com", "abcdefghijklmnop")
+    wires = []
+
+    class WireSMTP(FakeSMTP):
+        # Exercise the standard SMTP envelope and header-removal code,
+        # rather than trusting a mocked send_message to hide Bcc.
+        send_message = REAL_SMTP_SEND_MESSAGE
+
+        def ehlo_or_helo_if_needed(self):
+            pass
+
+        def sendmail(
+            self, from_addr, to_addrs, msg, mail_options=(), rcpt_options=()
+        ):
+            wires.append((from_addr, to_addrs, email.message_from_bytes(msg)))
+            return {}
+
+    from unittest.mock import patch
+
+    with (
+        patch.object(mail.smtplib, "SMTP_SSL", WireSMTP),
+        patch.object(mail.smtplib, "SMTP", WireSMTP),
+    ):
+        session = web.Session()
+        composer = web.command(
+            session, {"name": "email-compose"}, browser="browser"
+        )
+        assert {a["address"] for a in composer["accounts"]} == {
+            "me@gmail.com",
+            "other@outlook.com",
+        }
+        payload = {
+            "name": "email-compose-send",
+            "draft_id": composer["draft_id"],
+            "account": "other@outlook.com",
+            "to": "a@example.com",
+            "cc": "c@example.com",
+            "bcc": "b@example.com",
+            "subject": "Hi",
+            "body": "Hello",
+        }
+        # Another browser cannot send this draft.
+        with pytest.raises(ValueError, match="expired"):
+            web.command(session, payload, browser="other")
+        sent = web.command(session, payload, browser="browser")
+        # A duplicate submission is acknowledged, never sent again.
+        assert web.command(session, payload, browser="browser") == sent
+    assert len(wires) == 1
+    sender, recipients, delivered = wires[0]
+    assert sender == "other@outlook.com"
+    assert set(recipients) == {
+        "a@example.com",
+        "c@example.com",
+        "b@example.com",
+    }
+    assert delivered["Bcc"] is None
+    assert delivered["To"] == "a@example.com"
+    assert delivered["Cc"] == "c@example.com"
+
+
+def test_composer_requires_recipient_and_does_not_accept_extension_command(
+    server,
+):
+    session = web.Session()
+    with pytest.raises(ValueError, match="signed-in browser"):
+        web.command(session, {"name": "email-compose"}, for_extension="fake")
+    draft = web.command(session, {"name": "email-compose"})
+    data = {
+        "name": "email-compose-send",
+        "draft_id": draft["draft_id"],
+        "account": "me@gmail.com",
+        "to": "",
+        "cc": "",
+        "bcc": "",
+        "body": "Hello",
+    }
+    with pytest.raises(ValueError, match="recipient"):
+        web.command(session, data)
+    with pytest.raises(ValueError, match="email address"):
+        web.command(session, dict(data, to="good@example.com, not-an-address"))
+    assert not FakeSMTP.sent
+    # Bcc-only delivery never falls back to emailing oneself.
+    sent = web.command(session, dict(data, bcc="blind@example.com"))
+    assert "blind@example.com" in sent["sent_to"]
+    assert FakeSMTP.sent[0]["To"] is None
+
+
+def test_editing_email_changes_sender_and_bcc(server):
+    mail.save("other@outlook.com", "abcdefghijklmnop")
+
+    def edit(question):
+        set_edited_draft(
+            {
+                "kind": "email",
+                "account": "other@outlook.com",
+                "to": "b@example.com",
+                "cc": "",
+                "bcc": "blind@example.com",
+                "subject": "Edited",
+                "body": "Edited body",
+            }
+        )
+        return "y"
+
+    with answer_from(edit):
+        tools.send_email("a@example.com", "Hi", "Hello")
+    message = FakeSMTP.sent[0]
+    assert message["From"] == "other@outlook.com"
+    assert message["Bcc"] == "blind@example.com"
+    assert message["Subject"] == "Edited"
+
+
+def test_real_web_composer_edits_and_sends_without_model(server):
+    import shutil
+    import threading
+
+    sync_api = pytest.importorskip("playwright.sync_api")
+    chromium = shutil.which("chromium") or shutil.which("google-chrome")
+    mail.save("other@outlook.com", "abcdefghijklmnop")
+    host = web.Server(0)
+    thread = threading.Thread(target=host.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with sync_api.sync_playwright() as p:
+            browser = None
+            choices = [{}, {"channel": "chrome"}, {"channel": "msedge"}]
+            if chromium:
+                choices.append({"executable_path": chromium})
+            for options in choices:
+                try:
+                    browser = p.chromium.launch(
+                        args=["--no-sandbox", "--disable-dev-shm-usage"],
+                        **options,
+                    )
+                    break
+                except sync_api.Error:
+                    pass
+            if browser is None:
+                pytest.skip("needs a working Chromium browser")
+            try:
+                page = browser.new_page(viewport={"width": 390, "height": 844})
+                errors = []
+                page.on("pageerror", lambda error: errors.append(str(error)))
+                page.goto(host.url)
+                page.wait_for_function(
+                    "typeof info === 'object' && !!info.model_titles "
+                    "|| !loading"
+                )
+                page.evaluate(
+                    "document.getElementById('setup').hidden = true; "
+                    "openEmailComposer()"
+                )
+                draft = page.get_by_role("dialog", name="Write email")
+                draft.wait_for()
+                draft.get_by_label("From", exact=True).select_option(
+                    "other@outlook.com"
+                )
+                for name, value in (
+                    ("To", "a@example.com"),
+                    ("Cc", "c@example.com"),
+                    ("Bcc", "b@example.com"),
+                    ("Subject", "Lunch"),
+                    ("Message", "Let's meet on Friday."),
+                ):
+                    draft.get_by_label(name, exact=True).fill(value)
+                draft.get_by_role("button", name="Send", exact=True).click()
+                draft.wait_for(state="hidden")
+                assert len(FakeSMTP.sent) == 1
+                msg = FakeSMTP.sent[0]
+                assert [
+                    str(msg[x]) for x in ("From", "To", "Cc", "Bcc", "Subject")
+                ] == [
+                    "other@outlook.com",
+                    "a@example.com",
+                    "c@example.com",
+                    "b@example.com",
+                    "Lunch",
+                ]
+                assert msg.get_content().strip() == "Let's meet on Friday."
+                assert not errors
+            finally:
+                browser.close()
+    finally:
+        host.shutdown()
+        host.server_close()

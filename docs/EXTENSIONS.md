@@ -954,12 +954,20 @@ email tools, the Inbox spark, the briefing and email events.
 "mail": [{"name": "acme", "label": "Acme Mail",
           "domains": ["acme.example", "acmemail.example"],
           "run": ["python", "./provider.py"], "timeout": 120,
-          "web": "https://mail.acme.example/inbox"}]
+          "web": "https://mail.acme.example/inbox", "bcc": true}]
 ```
 
 `domains` are the addresses it is for (no other extension may claim
 them). `web`, if given, is the service's web inbox (https), which a
-message with no `link` of its own opens in. Flash keeps such an account
+message with no `link` of its own opens in. `bcc` defaults to false; only
+set it to true if the provider handles Bcc with the service's private
+recipient envelope and never exposes the blind recipients to To/Cc.
+For a provider that does not declare support, Flash refuses Bcc instead
+of silently dropping or revealing recipients. The raw RFC message given
+to `send` contains a Bcc header only for an opted-in provider; it must
+parse this header, deliver to those recipients privately, and never
+publish or forward the Bcc header to visible recipients. Providers still
+receive ordinary To/Cc messages as before. Flash keeps such an account
 as its address and the provider's name alone, and runs the program for
 each thing it does, with one JSON object on stdin; the program writes
 one JSON line on stdout, `{"ok": true, ...}`, or `{"ok": false, "error":

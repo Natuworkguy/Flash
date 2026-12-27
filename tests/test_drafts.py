@@ -6,7 +6,8 @@ import pytest
 
 from flash import drafts, theme, tools, web
 
-EMAIL = {"kind": "email", "to": "a@example.com", "cc": "",
+EMAIL = {"kind": "email", "account": "", "bcc": "",
+         "to": "a@example.com", "cc": "",
          "subject": "Hi", "body": "Hello"}
 
 
@@ -18,7 +19,8 @@ def test_a_draft_keeps_only_its_kinds_fields_as_text():
                          "subject": "Hi\nthere", "body": "One\n\nTwo\n",
                          "evil": "x", "cc": None})
 
-    assert kept == {"kind": "email", "to": "a@example.com", "cc": "",
+    assert kept == {"kind": "email", "account": "", "bcc": "",
+                    "to": "a@example.com", "cc": "",
                     "subject": "Hi there", "body": "One\n\nTwo"}
     assert drafts.clean({"kind": "fax", "text": "Hi"}) is None
     assert drafts.clean("To: a@example.com") is None
@@ -189,3 +191,18 @@ def test_a_draft_sent_back_to_a_question_without_one_is_ignored():
     thread.join(5)
 
     assert got == {"answer": "y", "edited": None}
+
+
+def test_older_editors_keep_from_and_blind_recipients():
+    before = dict(
+        EMAIL, account="sender@example.com", bcc="secret@example.com"
+    )
+    older = {
+        key: value
+        for key, value in before.items()
+        if key not in ("account", "bcc")
+    }
+    changed = drafts.changed(before, dict(older, body="A better message"))
+    assert changed["account"] == before["account"]
+    assert changed["bcc"] == before["bcc"]
+    assert drafts.from_text(drafts.as_text(before), before) == before

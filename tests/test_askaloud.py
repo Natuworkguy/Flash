@@ -76,3 +76,18 @@ def test_a_question_comes_with_what_is_said():
     thread.join(5)
     asked = [item for item in sent if item.get("type") == "ask"]
     assert asked[0]["say"] == "Flash asks: Run this command? ls."
+
+
+def test_email_voice_approval_includes_from_and_blind_copy():
+    text = askaloud.said(
+        "Send?",
+        {
+            "kind": "email",
+            "account": "from@example.com",
+            "to": "to@example.com",
+            "bcc": "blind@example.com",
+            "body": "Hi",
+        },
+    )
+    assert "from from@example.com" in text
+    assert "blind copying blind@example.com" in text

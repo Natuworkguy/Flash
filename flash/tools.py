@@ -3033,6 +3033,8 @@ EMAIL_TOOLS: list[dict[str, Any]] = [
                         "type": "string",
                         "description": "Optional: who else it goes to.",
                     },
+                    "bcc": {"type": "string",
+                            "description": "Optional: blind copy recipients."},
                     "account": {
                         "type": "string",
                         "description": (
@@ -3707,14 +3709,14 @@ def confirm_send(
 
 def send_email(
     to: str = "", subject: str = "", body: str = "", reply_to: Any = "",
-    cc: str = "", account: str = "",
+    cc: str = "", account: str = "", bcc: str = "",
 ) -> str:
     """Send an email from ACCOUNT, or reply to one by its uid in ACCOUNT.
     Always asks first."""
 
     account = str(account or "").strip()
     why = unfinished("send_email", {
-        "to": to, "subject": subject, "body": body, "cc": cc,
+        "to": to, "subject": subject, "body": body, "cc": cc, "bcc": bcc,
     })
     if why:
         tool_line(f"SendEmail({to or reply_to})")
@@ -3723,7 +3725,7 @@ def send_email(
     try:
         original = mail.read(str(reply_to), account=account) \
             if str(reply_to or "").strip() else None
-        message = mail.compose(to, subject, body, original, cc, account)
+        message = mail.compose(to, subject, body, original, cc, account, bcc)
     except mail.MailError as exc:
         tool_line(f"SendEmail({to or reply_to})")
         tool_result(str(exc), style=ERROR)
@@ -3731,8 +3733,9 @@ def send_email(
 
     tool_line(f"SendEmail({message['To']})")
     preview = (
-        f"From: {message['From']}\nTo: {message['To']}"
+        f"From: {message['From']}\nTo: {message.get('To') or ''}"
         + (f"\nCc: {message['Cc']}" if message.get("Cc") else "")
+        + (f"\nBcc: {message['Bcc']}" if message.get("Bcc") else "")
         + f"\nSubject: {message['Subject']}\n\n"
         + message.get_content().strip()
     )
@@ -3741,8 +3744,11 @@ def send_email(
     # Asked every time, autonomous mode or not: an email cannot be taken
     # back, and it goes out in the user's name. Only UltraAuto does not.
     draft = {
-        "kind": "email", "to": str(message["To"] or ""),
+        "kind": "email", "account": str(message["From"]),
+        "accounts": mail.composer_accounts()["accounts"],
+        "to": str(message["To"] or ""),
         "cc": str(message.get("Cc") or ""),
+        "bcc": str(message.get("Bcc") or ""),
         "subject": str(message["Subject"] or ""),
         "body": message.get_content().strip(),
     }
@@ -3753,15 +3759,19 @@ def send_email(
 
     if edited:
         # What the user sent is what goes: their words, to whom they said.
-        if not edited["to"].strip():
+        if not any(edited[key].strip() for key in ("to", "cc", "bcc")):
             tool_result("Not sent: the user took out who it goes to",
                         style=WARN)
             return ("Not sent: the user's edit left no one to send it to. "
                     "Ask them who it is for.")
         try:
+            sender = edited["account"] or str(message["From"])
+            same_sender = sender.casefold() == str(message["From"]).casefold()
+            reply = original if same_sender else None
             message = mail.compose(edited["to"], edited["subject"],
-                                   edited["body"], original, edited["cc"],
-                                   account)
+                                   edited["body"], reply, edited["cc"],
+                                   sender, edited["bcc"],
+                                   require_recipient=True)
         except mail.MailError as exc:
             tool_result(f"Not sent: {exc}", style=ERROR)
             return (f"Not sent: the user's edit could not go as written: "
@@ -14218,7 +14228,8 @@ def unfinished(name: str, args: dict) -> str:
         return ""
     to = str(args.get("to") or "").strip()
     try:
-        for field in (to, str(args.get("cc") or "").strip()):
+        for field in (to, str(args.get("cc") or "").strip(),
+                      str(args.get("bcc") or "").strip()):
             if field:
                 mail._addresses(field)
     except mail.MailError as exc:

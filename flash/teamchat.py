@@ -362,6 +362,10 @@ DRAFT_MESSAGE_TOOL = {
                 },
                 "cc": {"type": "string",
                        "description": "An email's copies, if any."},
+                "bcc": {"type": "string",
+                        "description": "An email's blind copies, if any."},
+                "account": {"type": "string", "description":
+                            "Which connected address to send from, if known."},
                 "subject": {"type": "string",
                             "description": "An email's subject."},
                 "body": {
@@ -1492,6 +1496,10 @@ def _drafting(team_id: str, spark: sparks.Spark, sent: list[dict],
             [:DRAFT_TO_CHARS], "body": body, "state": "open",
         }
         if kind == "email":
+            made["account"] = str(args.get("account") or "").strip()[
+                :DRAFT_TO_CHARS]
+            made["bcc"] = " ".join(str(args.get("bcc") or "").split())[
+                :DRAFT_TO_CHARS]
             made["cc"] = " ".join(str(args.get("cc") or "").split())[
                 :DRAFT_TO_CHARS]
             made["subject"] = " ".join(tidy(str(
@@ -1522,6 +1530,8 @@ def _deliver(draft: dict) -> str:
             return mail.send(mail.compose(
                 draft.get("to", ""), draft.get("subject", ""),
                 draft.get("body", ""), None, draft.get("cc", ""),
+                draft.get("account", ""), draft.get("bcc", ""),
+                require_recipient=True,
             ))
         except mail.MailError as exc:
             raise TeamChatError(str(exc)) from None
@@ -1558,7 +1568,9 @@ def send_draft(team_key: str, entry_id: int, changes: Optional[dict] = None,
                             if draft.get("state") == "sent"
                             else "That draft was set aside.")
     final = dict(draft)
-    for key, most in (("to", DRAFT_TO_CHARS), ("cc", DRAFT_TO_CHARS),
+    for key, most in (("account", DRAFT_TO_CHARS), ("to", DRAFT_TO_CHARS),
+                      ("cc", DRAFT_TO_CHARS),
+                      ("bcc", DRAFT_TO_CHARS),
                       ("subject", DRAFT_SUBJECT_CHARS),
                       ("body", DRAFT_BODY_CHARS)):
         if isinstance((changes or {}).get(key), str) and (

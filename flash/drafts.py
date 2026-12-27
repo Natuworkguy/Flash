@@ -26,18 +26,19 @@ from typing import Optional
 
 # What each kind of draft holds, in the order it is shown.
 FIELDS: dict[str, tuple[str, ...]] = {
-    "email": ("to", "cc", "subject", "body"),
+    "email": ("account", "to", "cc", "bcc", "subject", "body"),
     "imessage": ("text",),
 }
 
 # The fields that are one line; the rest keep their line breaks.
-ONE_LINE = ("to", "cc", "subject")
+ONE_LINE = ("account", "to", "cc", "bcc", "subject")
 
 MAX_CHARS = {
-    "to": 2000, "cc": 2000, "subject": 998, "body": 100_000, "text": 20_000,
+    "account": 320, "to": 2000, "cc": 2000, "bcc": 2000,
+    "subject": 998, "body": 100_000, "text": 20_000,
 }
 
-_HEADER = re.compile(r"^\s*(to|cc|subject)\s*:(.*)$", re.IGNORECASE)
+_HEADER = re.compile(r"^\s*(from|to|cc|bcc|subject)\s*:(.*)$", re.IGNORECASE)
 
 
 class DraftError(Exception):
@@ -69,6 +70,11 @@ def changed(before: dict, after: Optional[dict]) -> Optional[dict]:
     """AFTER, when the user changed anything of BEFORE; else None."""
 
     kind = str(before.get("kind") or "")
+    # Older clients do not know From or Bcc. Omitting their fields must
+    # not erase the approved sender or blind recipients.
+    if isinstance(after, dict) and kind == "email":
+        previous = {key: before.get(key, "") for key in ("account", "bcc")}
+        after = {**previous, **after}
     after = clean(after, kind) if after else None
     if after is None:
         return None
@@ -86,8 +92,10 @@ def as_text(draft: dict) -> str:
     if draft.get("kind") == "imessage":
         return str(draft.get("text") or "")
     return (
-        f"To: {draft.get('to') or ''}\n"
+        (f"From: {draft['account']}\n" if draft.get("account") else "")
+        + f"To: {draft.get('to') or ''}\n"
         f"Cc: {draft.get('cc') or ''}\n"
+        f"Bcc: {draft.get('bcc') or ''}\n"
         f"Subject: {draft.get('subject') or ''}\n"
         f"\n{draft.get('body') or ''}"
     )
@@ -110,7 +118,8 @@ def from_text(text: str, before: dict) -> dict:
         match = _HEADER.match(lines[at])
         if not match:
             break
-        fields[match.group(1).lower()] = match.group(2).strip()
+        key = match.group(1).lower()
+        fields["account" if key == "from" else key] = match.group(2).strip()
         at += 1
     if at < len(lines) and not lines[at].strip():
         at += 1
@@ -123,9 +132,12 @@ def described(draft: dict) -> str:
 
     if draft.get("kind") == "imessage":
         return str(draft.get("text") or "")
-    head = f"To: {draft.get('to') or ''}"
+    head = (f"From: {draft['account']}\n" if draft.get("account") else "")
+    head += f"To: {draft.get('to') or ''}"
     if draft.get("cc"):
         head += f"\nCc: {draft['cc']}"
+    if draft.get("bcc"):
+        head += f"\nBcc: {draft['bcc']}"
     return f"{head}\nSubject: {draft.get('subject') or ''}\n\n" + str(
         draft.get("body") or "")
 

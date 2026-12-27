@@ -2955,6 +2955,7 @@ class Session:
             for data in workspace.load_chats()
         }
         self.asks: dict[str, Ask] = {}
+        self.email_composers: dict[str, dict] = {}
         # Whose a file kept for a chat is, asked of the chats.
         rules_of_access.shows = self.shows_file
         # The chats whose turns are running, and the folder each runs in.
@@ -9333,6 +9334,11 @@ def command(session: Session, body: dict, browser: str = "",
     arg = str(body.get("arg", "") or "").strip()
     chat_id = str(body.get("chat", "") or "")
 
+    if name.startswith("email-compose"):
+        if for_extension or people.device() or (people.enabled() and
+                people.current() not in (None, people.OWNER)):
+            raise ValueError("Write email from the owner's signed-in browser.")
+        return _compose_email_command(session, name, body, browser)
     if name == "people-password-reset" and for_extension:
         raise ValueError("Reset passwords from your signed-in browser.")
     if name == "people" or name.startswith("people-") or \
@@ -10703,7 +10709,7 @@ def command(session: Session, body: dict, browser: str = "",
         return _flow_command(name, arg, body)
 
     if name.startswith(("team-", "hire-")):
-        return _team_command(name, arg, body)
+        return _team_command(name, arg, body, for_extension=for_extension)
 
     if name == "spark-rounds":
         # No arg: only what it is, for the box in Settings. "limited"
@@ -13474,6 +13480,77 @@ def _progress_email(ai: Any, body: dict) -> dict:
     }
 
 
+def _compose_email_command(session: Session, name: str, body: dict,
+                           browser: str) -> dict:
+    """A user-operated composer: no model call, one send per browser draft."""
+    from . import mail
+
+    if name == "email-compose-accounts":
+        return mail.composer_accounts()
+    if session is None:
+        raise ValueError("Open the composer in Flash first.")
+    now = time.time()
+    if name == "email-compose":
+        accounts = mail.composer_accounts()
+        if not accounts["accounts"]:
+            raise ValueError("Connect an email in Settings > Email first.")
+        with session._lock:
+            # Memory only; no mail content is stored here. Expired drafts
+            # cannot be sent, and a bounded number of open drafts is kept.
+            for key, value in list(session.email_composers.items()):
+                if value["until"] < now and value["state"] != "sending":
+                    session.email_composers.pop(key, None)
+            if len(session.email_composers) >= 64:
+                raise ValueError("Too many open email drafts. Close one "
+                                 "or try again later.")
+            key = uuid.uuid4().hex
+            session.email_composers[key] = {
+                "browser": browser, "until": now + 3600, "state": "open"}
+        return {**accounts, "draft_id": key}
+    key = str(body.get("draft_id") or "")
+    with session._lock:
+        draft = session.email_composers.get(key)
+        if not draft or draft["browser"] != browser or draft["until"] < now:
+            raise ValueError("This email draft expired. Open a new composer.")
+        if name == "email-compose-cancel":
+            if draft["state"] == "open":
+                session.email_composers.pop(key, None)
+            return {}
+        if name != "email-compose-send":
+            raise ValueError("Unknown email composer action.")
+        if draft["state"] == "sent":
+            return {"sent_to": draft["sent_to"]}
+        if draft["state"] != "open":
+            raise ValueError("This draft already attempted to send. "
+                             "Check Sent before trying again.")
+        fields = drafts.clean(body, "email")
+        if not fields or not fields["account"]:
+            raise ValueError("Choose the From account.")
+        if not fields["body"].strip():
+            raise ValueError("Write a message before sending.")
+        try:
+            msg = mail.compose(fields["to"], fields["subject"], fields["body"],
+                               cc=fields["cc"], account=fields["account"],
+                               bcc=fields["bcc"], require_recipient=True)
+        except mail.MailError as exc:
+            raise ValueError(str(exc)) from None
+        draft["state"] = "sending"
+    try:
+        sent_to = mail.send(msg)
+    except Exception as exc:
+        # A failure/timeout might occur after delivery. Never silently
+        # retry a potentially irreversible send on the same draft.
+        with session._lock:
+            draft["state"] = "uncertain"
+        if isinstance(exc, mail.MailError):
+            raise ValueError(f"{exc} Check Sent before trying again.") \
+                from None
+        raise
+    with session._lock:
+        draft.update(state="sent", sent_to=sent_to)
+    return {"sent_to": sent_to}
+
+
 def _email_command(name: str, body: dict) -> dict:
     """Settings > Email: connect the user's email, test it, disconnect."""
 
@@ -13584,7 +13661,8 @@ def _number(value) -> int:
         return 0
 
 
-def _team_command(name: str, arg: str, body: dict) -> dict:
+def _team_command(name: str, arg: str, body: dict,
+                  for_extension: str = "") -> dict:
     """The Sparks page's teams, their templates, and hires to decide."""
 
     try:
@@ -13707,9 +13785,14 @@ def _team_command(name: str, arg: str, body: dict) -> dict:
         if name == "team-chat-send-draft":
             # A spark's draft, sent as the user left it, or set aside.
             changes = {
-                key: str(body[key]) for key in ("to", "cc", "subject", "body")
+                key: str(body[key]) for key in
+                ("account", "to", "cc", "bcc", "subject", "body")
                 if isinstance(body.get(key), str)
             }
+            if (for_extension or people.device() or (people.enabled() and
+                    people.current() not in (None, people.OWNER))) and (
+                    "account" in changes):
+                raise ValueError("Only the owner can change the From account.")
             return {"entry": teamchat.send_draft(
                 arg, _number(body.get("id")), changes,
                 send=bool(body.get("send", True)),

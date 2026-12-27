@@ -1611,9 +1611,23 @@ body.course-open { overflow: hidden; }
 .ask .ask-draft { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
 .ask .ask-field { display: flex; flex-direction: column; gap: 3px; }
 .ask .ask-field > span { font-size: 12px; font-weight: 600; color: var(--text-2); }
-.ask .ask-field input, .ask .ask-field textarea { width: 100%; box-sizing: border-box; font: 14px/1.5 var(--sans); color: var(--text); background: var(--bg); border: 1px solid var(--border-strong); border-radius: 9px; padding: 7px 10px; outline: 0; resize: vertical; }
-.ask .ask-field input:focus, .ask .ask-field textarea:focus { border-color: var(--accent); }
+.ask .ask-field input, .ask .ask-field textarea, .ask .ask-field select { width: 100%; box-sizing: border-box; font: 14px/1.5 var(--sans); color: var(--text); background: var(--bg); border: 1px solid var(--border-strong); border-radius: 9px; padding: 7px 10px; outline: 0; resize: vertical; }
+.ask .ask-field input:focus, .ask .ask-field textarea:focus, .ask .ask-field select:focus { border-color: var(--accent); }
 .ask.done .ask-draft, .ask.done .ask-to { display: none; }
+/* Standalone email composer shares the draft card's fields and theme. */
+.email-compose-dialog { width: min(640px, calc(100vw - 28px)); max-height: 92dvh; box-sizing: border-box; padding: 0;
+  border: 1px solid var(--border-strong); border-radius: 17px; background: var(--surface); color: var(--text); box-shadow: var(--composer-shadow); }
+.email-compose-dialog::backdrop { background: rgba(0,0,0,.42); }
+.email-compose-dialog form { padding: 18px; display: flex; flex-direction: column; gap: 9px; }
+.email-compose-dialog .email-compose-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 2px; }
+.email-compose-dialog .email-compose-head h2 { font-size: 17px; font-weight: 600; margin: 0; }
+.email-compose-dialog .ask-field { display: grid; grid-template-columns: 66px minmax(0,1fr); gap: 8px; align-items: center; }
+.email-compose-dialog .ask-field.message-field { display: flex; align-items: stretch; }
+.email-compose-dialog textarea { min-height: 190px; }
+.email-compose-dialog .buttons { justify-content: flex-end; margin-top: 4px; }
+.email-compose-dialog .email-compose-note { font-size: 12px; color: var(--text-2); margin: 0; }
+.email-compose-dialog .form-error { color: var(--danger, #d66); font-size: 13px; white-space: pre-wrap; }
+
 .ask .ask-rule { margin-top: 8px; font-size: 12.5px; color: var(--text-2); }
 .btn { padding: 8px 16px; border-radius: 10px; font-size: 14px; font-weight: 500; border: 1px solid var(--border-strong); transition: background 0.12s, transform 0.08s; }
 .btn:hover { background: var(--hover); }
@@ -4308,7 +4322,7 @@ button.flow-node:hover { border-color: color-mix(in srgb, var(--c, var(--accent)
 .tc-draft-head { display: flex; align-items: center; gap: 8px; color: var(--text); }
 .tc-draft-head svg { width: 15px; height: 15px; color: var(--tone); }
 .tc-draft-field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--text-3); }
-.tc-draft-field :is(input, textarea) { width: 100%; box-sizing: border-box; padding: 7px 10px; border-radius: 9px; border: 1px solid var(--border-strong); background: var(--bg); color: var(--text); font: 13px var(--sans); resize: vertical; }
+.tc-draft-field :is(input, textarea, select) { width: 100%; box-sizing: border-box; padding: 7px 10px; border-radius: 9px; border: 1px solid var(--border-strong); background: var(--bg); color: var(--text); font: 13px var(--sans); resize: vertical; }
 .tc-draft-said { display: flex; flex-direction: column; gap: 4px; }
 .tc-draft-said .body { color: var(--text-2); white-space: pre-line; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; }
 .tc-draft[data-state="sent"] { --tone: var(--add); }
@@ -8219,9 +8233,29 @@ function addDiff(card, text) {
 // A message the question asks to send (an email, an iMessage), drawn as a draft: fields the user changes in place
 // before pressing Send. What they send is what goes (flash/drafts.py).
 const DRAFT_FIELDS = {
-  email: [["to", "To"], ["cc", "Cc"], ["subject", "Subject"], ["body", "Message", true]],
+  email: [["account", "From"], ["to", "To"], ["cc", "Cc"], ["bcc", "Bcc"], ["subject", "Subject"], ["body", "Message", true]],
   imessage: [["text", "Message", true]],
 };
+function emailAccountPicker(accounts, selected) {
+  const field = el("select");
+  field.setAttribute("aria-label", "From");
+  for (const account of accounts || []) {
+    if (!account.address) continue;
+    const option = el("option");
+    option.value = account.address;
+    option.textContent = account.address + (account.label ? " · " + account.label : "");
+    option.dataset.bcc = account.bcc === false ? "no" : "yes";
+    field.appendChild(option);
+  }
+  if (selected && ![...field.options].some(o => o.value === selected)) {
+    const option = el("option");
+    option.value = selected;
+    option.textContent = selected + " · unavailable";
+    field.appendChild(option);
+  }
+  field.value = selected || field.options[0]?.value || "";
+  return field;
+}
 function draftFields(card, draft) {
   const box = el("div", "ask-draft");
   box.dataset.kind = draft.kind;
@@ -8229,10 +8263,12 @@ function draftFields(card, draft) {
     const field = el("label", "ask-field");
     const name = el("span");
     name.textContent = label;
-    const input = el(long ? "textarea" : "input");
+    if (key === "account" && !draft.account && !draft.accounts?.length) continue;
+    const input = key === "account" ? emailAccountPicker(draft.accounts, draft.account) : el(long ? "textarea" : "input");
     if (long) input.rows = Math.min(14, Math.max(4, String(draft[key] || "").split("\n").length + 1));
-    else { input.type = "text"; input.spellcheck = false; }
-    input.value = draft[key] || "";
+    else if (key !== "account") { input.type = "text"; input.spellcheck = false; }
+    if (key !== "account") input.value = draft[key] || "";
+    if (draft.kind === "email" && key !== "account") input.maxLength = key === "body" ? 20000 : key === "subject" ? 200 : 2000;
     input.dataset.field = key;
     input.setAttribute("aria-label", label);
     // Typing here is the draft's: y, n and Enter do not answer the card. Ctrl+Enter (Cmd+Enter) sends.
@@ -15949,8 +15985,22 @@ function tcFillDraft(card, entry) {
     wrap.appendChild(box);
     card.appendChild(wrap);
   };
+  if (email && (!me.team || me.role === "owner")) {
+    const wrap = el("label", "tc-draft-field");
+    wrap.appendChild(el("span", "", "From"));
+    const placeholder = emailAccountPicker([], kept.account ?? d.account ?? "");
+    placeholder.dataset.key = "account";
+    wrap.appendChild(placeholder); card.appendChild(wrap);
+    command("email-compose-accounts", "", null).then(r => {
+      if (!placeholder.isConnected) return;
+      const box = emailAccountPicker(r.accounts, kept.account ?? d.account ?? r.default);
+      box.dataset.key = "account";
+      box.onchange = () => { teamChat.draftEdits = teamChat.draftEdits || {}; (teamChat.draftEdits[entry.id] = teamChat.draftEdits[entry.id] || {}).account = box.value; };
+      placeholder.replaceWith(box);
+    }).catch(() => {});
+  }
   field("to", "To");
-  if (email) { field("cc", "Cc"); field("subject", "Subject"); }
+  if (email) { field("cc", "Cc"); field("bcc", "Bcc"); field("subject", "Subject"); }
   field("body", email ? "Message" : "Text", true);
   const fields = () => Object.fromEntries([...card.querySelectorAll("[data-key]")].map((b) => [b.dataset.key, b.value]));
   const done = (r) => { if (teamChat.draftEdits) delete teamChat.draftEdits[entry.id]; if (r && r.entry) { teamChat.byId.set(r.entry.id, r.entry); tcFillCards(r.entry); } };
@@ -22409,6 +22459,74 @@ function segRowMulti(label, about, choices, picked, onChange) {
 
 // Every account, a card each, with its own test, change and disconnect;
 // with none, the form to connect the first.
+async function openEmailComposer() {
+  if (document.querySelector(".email-compose-dialog")) return;
+  const result = await command("email-compose", "", null);
+  if (document.querySelector(".email-compose-dialog")) return;
+  const dialog = el("dialog", "ask email-compose-dialog");
+  dialog.setAttribute("aria-label", "Write email");
+  const form = el("form");
+  form.innerHTML = '<div class="email-compose-head"><h2>New email</h2><button type="button" class="btn" data-close>Close</button></div>';
+  const fields = {};
+  for (const [key, name, long] of DRAFT_FIELDS.email) {
+    const row = el("label", "ask-field" + (long ? " message-field" : ""));
+    row.appendChild(el("span")).textContent = name;
+    const control = key === "account" ? emailAccountPicker(result.accounts, result.default) : el(long ? "textarea" : "input");
+    if (long) { control.rows = 9; control.placeholder = "Write your message…"; control.maxLength = 20000; }
+    else if (key !== "account") {
+      control.type = "text"; control.spellcheck = key === "subject";
+      control.maxLength = key === "subject" ? 200 : 2000;
+      if (["to", "cc", "bcc"].includes(key)) control.placeholder = "name@example.com";
+    }
+    control.setAttribute("aria-label", name);
+    fields[key] = control;
+    row.appendChild(control); form.appendChild(row);
+  }
+  const note = form.appendChild(el("p", "email-compose-note", "Separate multiple recipients with commas. Bcc recipients are hidden from other recipients."));
+  const error = form.appendChild(el("div", "form-error"));
+  error.setAttribute("role", "alert");
+  const actions = form.appendChild(el("div", "buttons"));
+  const cancel = el("button", "btn", "Cancel"); cancel.type = "button";
+  const send = el("button", "btn primary with-icon", '<span>Send</span>'); send.type = "submit";
+  actions.append(cancel, send); dialog.appendChild(form);
+  let sending = false, sent = false;
+  const refresh = () => {
+    const noBcc = fields.account.selectedOptions[0]?.dataset.bcc === "no";
+    note.textContent = noBcc ? "This account’s extension does not yet support private Bcc. Choose another account or update the extension to blind copy." : "Separate multiple recipients with commas. Bcc recipients are hidden from other recipients.";
+    send.disabled = sending || (noBcc && !!fields.bcc.value.trim());
+  };
+  fields.account.onchange = refresh;
+  fields.bcc.oninput = refresh;
+  const close = () => { if (!sending) dialog.close(); };
+  cancel.onclick = close; form.querySelector("[data-close]").onclick = close;
+  dialog.addEventListener("cancel", e => { e.preventDefault(); close(); });
+  dialog.addEventListener("close", () => {
+    if (!sent) command("email-compose-cancel", "", null, { draft_id: result.draft_id }).catch(() => {});
+    dialog.remove();
+  });
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    if (sending || send.disabled) return;
+    const values = Object.fromEntries(Object.entries(fields).map(([k, v]) => [k, v.value]));
+    if (!values.to.trim() && !values.cc.trim() && !values.bcc.trim()) { error.textContent = "Add a recipient first."; fields.to.focus(); return; }
+    if (!values.body.trim()) { error.textContent = "Write a message first."; fields.body.focus(); return; }
+    sending = true; error.textContent = ""; refresh(); cancel.disabled = true;
+    form.querySelector("[data-close]").disabled = true;
+    for (const control of Object.values(fields)) control.disabled = true;
+    send.textContent = "Sending…";
+    try {
+      const answer = await command("email-compose-send", "", null, { draft_id: result.draft_id, ...values });
+      sent = true; sending = false; dialog.close(); toast("Email sent" + (answer.sent_to ? " to " + answer.sent_to : ""));
+    } catch (err) {
+      error.textContent = err.message || "Sending was not confirmed. Check Sent before retrying.";
+      sending = false; cancel.disabled = false; form.querySelector("[data-close]").disabled = false;
+      for (const control of Object.values(fields)) control.disabled = false;
+      send.textContent = "Send"; refresh();
+    }
+  };
+  document.body.appendChild(dialog); dialog.showModal(); refresh(); fields.to.focus();
+}
+
 function drawEmailAccounts(host, e) {
   if (!e.accounts.length) { drawEmailForm(host, null, e); return; }
   host.innerHTML = `<div class="email-list"></div><div class="buttons email-buttons"></div>`;
@@ -22423,6 +22541,11 @@ function drawEmailAccounts(host, e) {
   inbox.dataset.tip = "A spark that sorts your email every 30 minutes, across every account, says what needs you, and drafts replies for you to approve";
   inbox.onclick = () => { showPage("sparks"); sparkForm(null, "", "Inbox"); };
   host.querySelector(".email-buttons").append(add, inbox);
+  if (!me.team || me.role === "owner") {
+    const write = el("button", "btn primary with-icon", `${icon("mail")}<span>Write email</span>`);
+    write.type = "button"; write.onclick = () => openEmailComposer().catch(showFailure);
+    host.querySelector(".email-buttons").prepend(write);
+  }
 }
 
 function emailCard(host, account, e) {
@@ -33437,6 +33560,7 @@ function openPlus() {
   rows.push({ html: `${icon("users")}<span class="label">${contemplating ? "Skip contemplating" : "Contemplate"}</span><span class="desc">${contemplating ? "" : "several takes at once"}</span>`, act: () => setThink(!contemplating, "contemplate") });
   for (const d of extDocks()) rows.push({ html: `${icon(ICON[d.icon] ? d.icon : "puzzle")}<span class="label">${dockOpen === d.key ? `Hide ${esc(d.label)}` : esc(d.label)}</span><span class="desc">${dockOpen === d.key ? "" : "beside the chat"}</span>`, act: () => (dockOpen === d.key ? closeDock() : openDock(d.key)) });
   for (const b of extButtonsAt("composer")) rows.push({ html: `${icon(ICON[b.icon] ? b.icon : "puzzle")}<span class="label">${esc(b.label)}</span><span class="desc">${esc(b.extension || "")}</span>`, act: () => pressExt(b, input.value.trim()) });
+  if (!me.team || me.role === "owner") rows.push({ html: `${icon("mail")}<span class="label">Write email</span><span class="desc">compose and send</span>`, act: openEmailComposer });
   rows.push({ html: `${icon("chat")}<span class="label">Ask on the side</span><span class="desc">/btw, without interrupting</span>`, act: () => { input.value = "/btw " + input.value.replace(/^\/btw\s*/, ""); autosize(); updateSend(); input.focus(); input.setSelectionRange(input.value.length, input.value.length); } });
   rows.push({ html: `${icon("users")}<span class="label">Debate it</span><span class="desc">/debate, two sides argue it out</span>`, act: () => { const q = input.value.replace(/^\/debate\s*/, "").trim(); clearInput(); debateForm(q); } });
   rows.push({ html: `${icon("code")}<span class="label">Review my changes</span><span class="desc">/review, for bugs</span>`, act: () => reviewChat("") });

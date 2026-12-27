@@ -328,3 +328,32 @@ def test_a_sign_in_can_be_cancelled_while_it_is_going_on(provider):
     assert not mail.cancel_sign_in("me@acme.example")
     (provider / "provider.py").write_text(PROGRAM)
     assert connect()["done"]
+
+
+def test_legacy_provider_fails_closed_for_bcc(provider):
+    connect()
+    assert mail.composer_accounts()["accounts"][0]["bcc"] is False
+    with pytest.raises(mail.MailError, match="private Bcc"):
+        mail.compose(
+            "bo@acme.example", "Hi", "Hello", bcc="secret@acme.example"
+        )
+    assert not any(c["action"] == "send" for c in state(provider)["calls"])
+
+
+def test_bcc_capable_provider_receives_private_recipient_header(
+    provider, monkeypatch
+):
+    connect()
+    manifest = provider / extensions.MANIFEST
+    obj = json.loads(manifest.read_text())
+    obj["mail"][0]["bcc"] = True
+    manifest.write_text(json.dumps(obj))
+    ext = extensions.load(provider)
+    monkeypatch.setattr(extensions, "installed", lambda: [ext])
+    assert mail.composer_accounts()["accounts"][0]["bcc"] is True
+    mail.send(
+        mail.compose(
+            "bo@acme.example", "Hi", "Hello", bcc="secret@acme.example"
+        )
+    )
+    assert "Bcc: secret@acme.example" in state(provider)["sent"]

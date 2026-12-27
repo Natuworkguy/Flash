@@ -72,10 +72,14 @@ def said(question: str, draft: Optional[dict] = None) -> str:
     if draft and kind == "email":
         who = _who(str(draft.get("to") or "")) or "them"
         copied = _who(str(draft.get("cc") or ""))
+        blind = _who(str(draft.get("bcc") or ""))
+        sender = _flat(draft.get("account"))
         subject = _flat(draft.get("subject"))
         body = _ended(_cut(_flat(draft.get("body")), MESSAGE_CHARS))
-        return (f"The email to {who}"
+        return ("The email" + (f" from {sender}" if sender else "")
+                + f" to {who}"
                 + (f", copying {copied}," if copied else "")
+                + (f", blind copying {blind}," if blind else "")
                 + (f" about \u201c{subject}\u201d" if subject else "")
                 + " says: "
                 f"\u201c{body}\u201d Send it?")

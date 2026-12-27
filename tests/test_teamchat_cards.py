@@ -293,7 +293,7 @@ def test_a_spark_writes_a_draft_for_the_user_to_send(team):
     assert draft["draft"] == {  # nosec B101
         "kind": "email", "to": "ada@example.com", "body":
         "We launch on Monday.", "subject": "Launch", "cc": "",
-        "state": "open",
+        "account": "", "bcc": "", "state": "open",
     }
     assert "draft email" in draft["text"]  # nosec B101
 
