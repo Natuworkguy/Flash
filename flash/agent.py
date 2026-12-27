@@ -1,6 +1,6 @@
 """Asynchronous sub-agents the main agent can spawn to work in parallel.
 
-Each sub-agent is its own tool-calling loop against the same Ollama model,
+Each sub-agent is its own tool-calling loop against its selected model,
 running on a background thread. The main agent starts one with `agent`,
 keeps working, and later calls `agent_result` to collect (or wait for) its
 answer. Sub-agents only get the tools in tools.SUBAGENT_TOOL_NAMES, minus
@@ -111,6 +111,11 @@ class SubAgent:
         default_factory=threading.Event, repr=False
     )
     read_only: bool = False
+    model: str = ""
+    host: str = ""
+    explicit_model: bool = False
+    computer: str = ""
+    remote: Optional[dict] = field(default=None, repr=False)
     # Whom it works for, on a Flash shared by a team (people.py).
     person: str = ""
 
@@ -215,11 +220,11 @@ def _run(entry: SubAgent) -> None:
     from . import tools as flash_tools  # deferred: avoids a module cycle
 
     try:
-        model = flash_tools.MODEL_NAME
+        model = entry.model or flash_tools.MODEL_NAME
         if not model:
             raise RuntimeError("MODEL is not set")
 
-        host = flash_tools.OLLAMA_HOST or OLLAMA_HOST_DEFAULT
+        host = entry.host or flash_tools.OLLAMA_HOST or OLLAMA_HOST_DEFAULT
         client = providers.client(host)
         allowed = allowed_tool_names(entry.read_only)
         schemas = [
@@ -252,7 +257,8 @@ def _run(entry: SubAgent) -> None:
             from .web import read_until_stopped
 
             def request():
-                return iter([client.chat(
+                chat = client.one if entry.explicit_model else client.chat
+                return iter([chat(
                     model=model, messages=convo,
                     tools=schemas if with_tools else None,
                     options=chat_options(),
@@ -305,21 +311,98 @@ def _run(entry: SubAgent) -> None:
         )
 
 
-def start(task: str, read_only: bool = False) -> str:
+def _run_remote(entry: SubAgent) -> None:
+    """Carry a task to an authenticated Flash and wait for its actual reply."""
+    from . import delegation
+
+    target = entry.remote or {}
+    job = target["job"]
+    missed = 0
+    try:
+        _update(entry, activity=f"Connecting to {entry.computer}")
+        if entry.stop_event.is_set():
+            raise ValueError("Stopped before dispatch.")
+        try:
+            made = delegation.request(
+                target, "delegation-start", job=job, task=entry.task,
+                model=entry.model, project=target.get("project", ""),
+                mode=target.get("mode", ""), read_only=entry.read_only)
+        except Exception as exc:  # noqa: BLE001
+            # A lost response doesn't establish whether the destination
+            # received the task. Check by the same ID, never submit again.
+            try:
+                made = delegation.request(target, "delegation-status", job=job)
+            except Exception:  # noqa: BLE001
+                raise ValueError(
+                    f"Dispatch uncertain on {entry.computer}; "
+                    f"check Computers before retrying. {exc}") from exc
+        _add_step(entry, Step(
+            "Computer", f"{entry.computer} · {entry.model}"
+            f" · chat {made.get('chat', '')}"))
+        _update(entry, activity=f"Working on {entry.computer}")
+        while True:
+            if entry.stop_event.is_set():
+                delegation.request(target, "delegation-stop", job=job)
+                raise ValueError("Stop requested on the destination.")
+            try:
+                status = delegation.request(target, "delegation-status",
+                                            job=job)
+                missed = 0
+            except Exception as exc:
+                missed += 1
+                if missed >= delegation.MAX_MISSED_POLLS:
+                    raise ValueError(
+                        f"Lost contact with {entry.computer}; "
+                        f"its task may still be running. {exc}") from exc
+                _update(entry, activity=f"Reconnecting to {entry.computer}")
+                entry.stop_event.wait(delegation.POLL_SECONDS)
+                continue
+            if status.get("model") != entry.model:
+                raise ValueError("The destination model changed to "
+                                 f"{status.get('model')}.")
+            state = status.get("state")
+            if state in ("done", "error"):
+                _update(entry, status=DONE if state == "done" else FAILED,
+                        result=str(status.get("result") or "No result."),
+                        finished=time.time())
+                return
+            if state != "running":
+                raise ValueError("Unknown task state on the destination.")
+            _update(entry, activity=(
+                f"Needs approval on {entry.computer}" if status.get("approval")
+                else f"Working on {entry.computer}"))
+            entry.stop_event.wait(delegation.POLL_SECONDS)
+    except Exception as exc:  # noqa: BLE001 -- report incomplete/uncertain work
+        _update(entry, status=FAILED,
+                result=f"{entry.computer}: {exc}", finished=time.time())
+
+
+def start(task: str, read_only: bool = False, model: str = "",
+          remote: Optional[dict] = None) -> str:
     """Spawn a sub-agent for TASK on a background thread; return its ID."""
 
-    entry = SubAgent(id=uuid.uuid4().hex[:6], task=task, read_only=read_only)
+    from . import tools as flash_tools  # deferred: avoids a module cycle
+
+    entry = SubAgent(id=uuid.uuid4().hex[:6], task=task, read_only=read_only,
+                     model=model or flash_tools.MODEL_NAME or "",
+                     host=flash_tools.OLLAMA_HOST or OLLAMA_HOST_DEFAULT,
+                     explicit_model=bool(model),
+                     computer=(str(remote.get("name") or "")
+                               if remote else ""),
+                     remote=({**remote, "job": uuid.uuid4().hex}
+                             if remote else None))
     with _lock:
         _agents[entry.id] = entry
-
-    from . import tools as flash_tools  # deferred: avoids a module cycle
 
     # It works in the mode of the chat that started it.
     mode = flash_tools.turn_mode()
 
     def run() -> None:
         with flash_tools.mode_for_turn(mode):
-            _run(entry)
+            if entry.remote:
+                _run_remote(entry)
+            else:
+                _run(entry)
 
     from . import people  # deferred, as tools is
 
@@ -445,6 +528,8 @@ def notices(only: Optional[set] = None) -> tuple[str, list[str]]:
             answer = flash_tools.trim_tool_output(entry.result)
             blocks.append(
                 f"Sub-agent {entry.id} finished. Task: {task(entry)}\n"
+                f"Model: {entry.model or 'default'}; computer: "
+                f"{entry.computer or 'this computer'}\n"
                 f"Its answer:\n{answer}"
             )
         else:
@@ -553,6 +638,7 @@ def render(
             (f"{BULLET} ", ACCENT),
             (f"Agent {entry.id}", "bold"),
             (f"  {entry.task}", DIM),
+            (f"  {entry.model} · {entry.computer or 'This computer'}", DIM),
         ))
 
     rows.append(_status_row(entry))

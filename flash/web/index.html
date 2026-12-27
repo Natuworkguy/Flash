@@ -16472,7 +16472,7 @@ function drawBgPanel() {
   list.textContent = "";
   const b = bgNow;
   const section = (name, rows) => { if (!rows.length) return; list.appendChild(el("h3", "", name)); rows.forEach((r) => list.appendChild(r)); };
-  section("Agents", b.agents.map((a) => bgRow(a.task, `${a.activity} · ${secs(a.seconds)}${a.chat_title ? ` · from ${a.chat_title}` : ""}`, `agent:${a.id}`, a.chat ? () => switchTo(a.chat) : null)));
+  section("Agents", b.agents.map((a) => bgRow(a.task, `${[a.model, a.computer, a.activity, secs(a.seconds)].filter(Boolean).join(" · ")}${a.chat_title ? ` · from ${a.chat_title}` : ""}`, `agent:${a.id}`, a.chat ? () => switchTo(a.chat) : null)));
   section("Jobs", [
     ...b.chats.map((c) => bgRow(c.title || "Chat", c.id === current ? "This chat, working" : "Working", `chat:${c.id}`, c.id === current ? null : () => switchTo(c.id))),
     ...b.sparks.map((sp) => bgRow(sp.name, "On shift", `spark:${sp.id}`, null)),
@@ -30835,7 +30835,7 @@ async function openAgents() {
   for (const a of agents) {
     const state = a.status === "running" ? `running · ${a.seconds}s` : a.status === "done" ? "done" : "failed";
     const detail = a.status === "running" ? (a.steps[a.steps.length - 1] || a.activity) : a.result.split("\n")[0];
-    rows.push({ header: true, html: `<div class="agent-row"><div class="top"><span class="task">${esc(a.task)}</span><span class="state ${a.status}">${esc(state)}</span></div><div class="detail">${esc(detail || "")}</div></div>` });
+    rows.push({ header: true, html: `<div class="agent-row"><div class="top"><span class="task">${esc(a.task)}</span><span class="state ${a.status}">${esc(state)}</span></div><div class="detail">${esc([a.model, a.computer, detail].filter(Boolean).join(" · "))}</div></div>` });
   }
   openMenu(anchor, [{ header: true, html: "Sub-agents" }, ...rows], () => {}, "", true);
 }

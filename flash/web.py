@@ -1250,6 +1250,10 @@ class Chat:
     seen: int = 0
     # The model it talks to; "" for Flash's default (MODEL).
     model: str = ""
+    # A task handed over from a signed-in Flash. Keep its coding scope
+    # and model choice across restarts, without storing connection keys.
+    delegation_id: str = ""
+    delegation_read_only: bool = False
     # Its own permission mode, for this chat only ("ask", "careful",
     # "auto" or "ultra"); "" goes by Flash's.
     mode: str = ""
@@ -1329,6 +1333,9 @@ class Chat:
             "model": self.model,
             "mode": self.mode,
             "worktree": self.worktree,
+            **({"delegation_id": self.delegation_id,
+                "delegation_read_only": self.delegation_read_only}
+               if self.delegation_id else {}),
             **({"owner": self.owner} if self.owner else {}),
             **({"shared": True} if self.shared else {}),
             **({"asked_by": self.asked_by} if self.asked_by else {}),
@@ -1356,6 +1363,8 @@ class Chat:
             seen=int(data.get("seen") or 0),
             model=str(data.get("model") or ""),
             mode=_chat_mode(data.get("mode")),
+            delegation_id=str(data.get("delegation_id") or ""),
+            delegation_read_only=bool(data.get("delegation_read_only")),
             worktree=str(data.get("worktree") or ""),
             owner=str(data.get("owner") or ""),
             shared=bool(data.get("shared")),
@@ -3885,6 +3894,8 @@ class Session:
                 "task": entry.task,
                 "status": entry.status,
                 "activity": entry.activity,
+                "model": entry.model,
+                "computer": entry.computer,
                 "seconds": round(entry.elapsed),
                 "steps": [step.label for step in entry.steps[-3:]],
                 "result": entry.result[:400],
@@ -3904,6 +3915,7 @@ class Session:
         agents = [
             {
                 "id": entry.id, "task": entry.task,
+                "model": entry.model, "computer": entry.computer,
                 "activity": entry.activity,
                 "seconds": round(entry.elapsed),
                 "chat": self.agents.get(entry.id, ""),
@@ -6779,7 +6791,9 @@ def _stream_once(
     options = ai._chat_options()
 
     def start():
-        return client.chat(
+        # A named delegated model is a contract, not a fallback suggestion.
+        ask = client.one if chat.delegation_id else client.chat
+        return ask(
             model=model or ai.Config.model,
             messages=messages,
             tools=tools_arg,
@@ -7627,7 +7641,8 @@ def run_turn(
     # Sparks know what their owner told them: mentioned by someone without
     # them, a name is only a word.
     speakers: list = (sparks.mentioned(text, everyone=True)
-                      if rules_of_access.has_panel("sparks") else []) or [own]
+                      if not chat.delegation_id and
+                      rules_of_access.has_panel("sparks") else []) or [own]
 
     # Each needs a model to answer on: Flash its own, a spark the one it
     # was given, or Flash's.
@@ -7691,7 +7706,7 @@ def run_turn(
     spoken = "\n\n".join(p for p in (sender, places, who, spoken) if p)
     # Past iMessages that bear on it, for the owner alone.
     recalled = ""
-    if _owner_asks(chat):
+    if _owner_asks(chat) and not chat.delegation_id:
         from . import lookback
 
         recalled, read = lookback.context_for(text, chat.id)
@@ -7738,7 +7753,8 @@ def run_turn(
     if task_ids and not stopped:
         bgtasks.mark_delivered(task_ids)
 
-    if flash_spoke and not stopped and not chat.incognito:
+    if (flash_spoke and not stopped and not chat.incognito
+            and not chat.delegation_id):
         learning.after_turn(
             chat.messages, tools_ran,
             host=ai.Config.host, model=ai.Config.model or "",
@@ -7934,7 +7950,10 @@ def _respond(
 
     with capture_tool_output(_sink(session, chat)), \
             answer_from(session.answerer(chat)):
-        ai._fit_and_compact(ai.console, client, chat.messages)
+        if chat.delegation_id:
+            ai._trim_history(chat.messages)
+        else:
+            ai._fit_and_compact(ai.console, client, chat.messages)
         if spark is not None:
             # The chat's project, not the spark's, is added below, and
             # the turn runs in its folder.
@@ -7965,6 +7984,11 @@ def _respond(
 
         def offer() -> list[dict]:
             now = flash_tools.turn_tools()
+            if chat.delegation_id:
+                from . import delegation
+                allowed = (delegation.READ_TOOLS if chat.delegation_read_only
+                           else delegation.BUILD_TOOLS)
+                return [t for t in now if t["function"]["name"] in allowed]
             if kit is not None:
                 now = kit.offer(now)
             now = now + chat_tools(chat) + flash_tools.think_tools(
@@ -8028,6 +8052,9 @@ def _respond(
             guest = _guest_refusal(chat, name) or _not_theirs(name, args)
             if chat.stop.is_set():
                 output = "Stopped by the user before this ran."
+            elif chat.delegation_id and not any(
+                    name == t["function"]["name"] for t in offered):
+                output = "This tool is not allowed in a delegated coding task."
             elif guest:
                 output = guest
             elif name == "reason":
@@ -9334,6 +9361,12 @@ def command(session: Session, body: dict, browser: str = "",
     arg = str(body.get("arg", "") or "").strip()
     chat_id = str(body.get("chat", "") or "")
 
+    if name.startswith("delegation-"):
+        from . import delegation
+        if name in delegation.COMMANDS:
+            return delegation.receive(session, name, body, browser,
+                                      for_extension)
+        raise ValueError("Unknown delegation command.")
     if name.startswith("email-compose"):
         if (for_extension or people.device()
                 or (people.enabled() and

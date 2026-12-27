@@ -130,6 +130,20 @@ it goes:
   them, and reads their network log and console like DevTools.
 - **Splits the work.** Sub-agents take independent pieces in the
   background and report back when they are done.
+- **Hand work to the right model and computer.** In a Flash chat, say
+  “Have Astra review this proposal, then have Neon build it on Mac mini.”
+  Flash discovers the actual connected model names, waits for the review,
+  and shares the explicit build task with the selected computer after
+  confirmation. Models must already be available through Flash on their
+  respective machines. Add and sign in to the other Flash in **Computers**
+  (both machines need this update); choose its existing project for a
+  build. A task runs in a separate chat on the destination, with its own
+  permissions no broader than the sender's, and returns its final answer.
+  The Background panel identifies the model and computer and can stop the
+  job. No automatic copying of local files or credentials, and no silent
+  model substitution. Connection loss is reported rather than rerunning
+  the task on a different machine.
+
 - **Learns.** It saves what worked as skills for next time, remembers
   what you tell it, and keeps a profile of how you work and like replies
   that you can read and edit in Settings, Memory.

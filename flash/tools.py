@@ -3476,7 +3476,22 @@ def _connector_tool(name: str, args: dict) -> Optional[str]:
     return result
 
 
-def agent_tool(task: str, read_only: Any = False) -> str:
+def agent_targets_tool(computer: str = "") -> str:
+    """Discover models and saved computers without exposing their keys."""
+    from . import delegation
+
+    if access.restricted():
+        return "Only the owner can discover delegation computers."
+    try:
+        return json.dumps(delegation.targets(
+            OLLAMA_HOST or subagents.OLLAMA_HOST_DEFAULT, computer),
+            ensure_ascii=False)
+    except (ValueError, OSError) as exc:
+        return f"Error: {exc}"
+
+
+def agent_tool(task: str, read_only: Any = False, model: str = "",
+               computer: str = "", project: str = "") -> str:
     """Start an async sub-agent for TASK; return immediately with its ID."""
 
     task = str(task).strip()
@@ -3487,9 +3502,51 @@ def agent_tool(task: str, read_only: Any = False) -> str:
         tool_result(result, style=ERROR)
         return result
 
-    agent_id = (subagents.start(task, read_only=True)
-                if _truthy(read_only) else subagents.start(task))
+    from . import delegation
+
+    remote = None
+    asked_model = str(model or "").strip()
+    computer = str(computer or "").strip()
+    try:
+        if computer and computer.casefold() not in ("local", "this computer"):
+            if access.restricted():
+                return "Only the owner can send work to another computer."
+            if len(task) > delegation.MAX_TASK:
+                return "Error: the delegated task is too long."
+            remote = delegation.computer(computer)
+            catalog = delegation.request(remote, "delegation-catalog")
+            model = delegation.choose_model(
+                asked_model or MODEL_NAME or "", catalog.get("models") or [])
+            project_id = delegation.choose_project(
+                str(project or "").strip(), catalog.get("projects") or [])
+            if not _user_allows(
+                    f"Send this task to {remote['name']} using {model}"
+                    + (f" in project {project}" if project else "")
+                    + f"? Only the task below is shared.\n\n{task}"):
+                return "Blocked by user."
+            from . import ai
+
+            remote = {**remote, "project": project_id,
+                      "mode": turn_mode() or ai.mode()}
+        elif project:
+            return "Error: use start_chat for a local project."
+        elif asked_model:
+            model = delegation.choose_model(
+                asked_model, delegation.local_models(
+                    OLLAMA_HOST or subagents.OLLAMA_HOST_DEFAULT))
+    except Exception as exc:  # noqa: BLE001 -- unavailable host/provider
+        return f"Error: {exc}"
+    if remote or asked_model:
+        agent_id = subagents.start(task, read_only=_truthy(read_only),
+                                   model=model, remote=remote)
+    else:
+        agent_id = (subagents.start(task, read_only=True)
+                    if _truthy(read_only) else subagents.start(task))
     result = f"Started sub-agent. ID: {agent_id}"
+    if model:
+        result += f" · {model}"
+    if remote:
+        result += f" · {remote['name']}"
     tool_result(result)
     return result
 
@@ -13378,6 +13435,22 @@ tools: list[dict[str, Any]] = [
     {
         "type": "function",
         "function": {
+            "name": "agent_targets",
+            "description": (
+                "List available models and saved Flash computers. With a "
+                "computer name or ID, list that computer's models and "
+                "projects. Use before delegating to a named model or computer "
+                "if you do not know the exact name. No task is sent."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {"computer": {"type": "string"}},
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "agent",
             "description": (
                 "Start a sub-agent on a background thread to do one "
@@ -13392,11 +13465,24 @@ tools: list[dict[str, Any]] = [
                 "sub-agent cannot talk to the user or spawn further "
                 "sub-agents, so give it a self-contained task it can "
                 "finish without asking anything. Set read_only for reviews "
-                "or other inspection that must not change anything."
+                "or other inspection that must not change anything. "
+                "Choose model and computer when the user names them. For "
+                "sequential review then build, wait for the review result "
+                "and include its relevant findings in the build task. Never "
+                "silently replace a requested model/computer."
             ),
             "parameters": {
                 "type": "object",
                 "properties": {
+                    "model": {"type": "string",
+                              "description": "Exact or unique model name "
+                                             "from agent_targets."},
+                    "computer": {"type": "string",
+                                 "description": "Saved computer name/ID; "
+                                                "omit for this computer."},
+                    "project": {"type": "string",
+                                "description": "Existing project on the "
+                                               "destination computer."},
                     "read_only": {
                         "type": "boolean",
                         "description": "Inspect and report without changing "
@@ -14130,6 +14216,7 @@ FUNCTIONS = {
     "meetings": meetings_tool,
     "image": image_tool,
     "agent": agent_tool,
+    "agent_targets": agent_targets_tool,
     "agent_result": agent_result,
     "make_spark": make_spark,
     "ask_spark": ask_spark,
