@@ -9335,8 +9335,9 @@ def command(session: Session, body: dict, browser: str = "",
     chat_id = str(body.get("chat", "") or "")
 
     if name.startswith("email-compose"):
-        if for_extension or people.device() or (people.enabled() and
-                people.current() not in (None, people.OWNER)):
+        if (for_extension or people.device()
+                or (people.enabled() and
+                    people.current() not in (None, people.OWNER))):
             raise ValueError("Write email from the owner's signed-in browser.")
         return _compose_email_command(session, name, body, browser)
     if name == "people-password-reset" and for_extension:
@@ -9356,6 +9357,27 @@ def command(session: Session, body: dict, browser: str = "",
             closed = _closed_panel(session, name, arg, for_extension)
             if closed is not None:
                 return closed
+
+    if name == "chat-link-preview":
+        from . import link_previews
+
+        if for_extension or people.device():
+            raise ValueError("Previews are for the chat page.")
+        chat = session.chat(chat_id)
+        # Never preview an incognito conversation or arbitrary URLs supplied
+        # by another endpoint. Look only at a single completed visible turn.
+        at = body.get("at")
+        if (chat.incognito or type(at) is not int
+                or not 0 <= at < len(chat.log)
+                or len(arg) > link_previews.MAX_URL):
+            return {"preview": {}}
+        entry = chat.log[at]
+        if (entry.get("type") not in ("user", "assistant")
+                or not link_previews.in_message(
+                    arg, str(entry.get("text") or ""))):
+            return {"preview": {}}
+        return {"preview": link_previews.preview(
+            arg, str(people.current() or people.OWNER))}
 
     if name == "new":
         chat = session.new_chat(
@@ -12744,6 +12766,7 @@ def _bringover_command(session: "Session", name: str, body: dict) -> dict:
 # needs to draw.
 MEMBER_COMMANDS = {
     "new", "delete", "rename", "chess-step", "chess-play", "canvas-result",
+    "chat-link-preview",
     "chat-files", "made", "pasted-text", "reuse-file", "fork",
     "fork-switch", "fork-delete", "forks", "rate", "chat-seen", "compare",
     "compare-pick", "compare-keep", "chat-model", "chat-mode",
@@ -13789,9 +13812,10 @@ def _team_command(name: str, arg: str, body: dict,
                 ("account", "to", "cc", "bcc", "subject", "body")
                 if isinstance(body.get(key), str)
             }
-            if (for_extension or people.device() or (people.enabled() and
-                    people.current() not in (None, people.OWNER))) and (
-                    "account" in changes):
+            if ((for_extension or people.device()
+                 or (people.enabled() and
+                     people.current() not in (None, people.OWNER)))
+                    and "account" in changes):
                 raise ValueError("Only the owner can change the From account.")
             return {"entry": teamchat.send_draft(
                 arg, _number(body.get("id")), changes,

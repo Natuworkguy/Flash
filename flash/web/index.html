@@ -519,6 +519,23 @@ body.empty #suggestions { display: flex; flex-wrap: wrap; justify-content: cente
 .suggestion:hover { background: var(--hover); color: var(--text); border-color: var(--border-strong); }
 .suggestion:active { transform: scale(0.98); }
 
+/* Chat links expand to small, dismissible previews. The only image is
+   Flash's bounded, re-encoded thumbnail, not a remote browser request. */
+.link-previews { display: grid; gap: 7px; margin-top: 9px; width: min(100%, 440px); min-width: 0; }
+.link-previews:empty { margin-top: 0; }
+.link-embed { position: relative; display: block; min-width: 0; border: 1px solid var(--border); border-left: 3px solid var(--accent); background: var(--surface); border-radius: 10px; overflow: hidden; }
+.link-embed.loading { height: 1px; margin: 0; border: 0; opacity: 0; }
+.link-embed-main { display: flex; align-items: flex-start; gap: 12px; padding: 11px 32px 11px 12px; color: var(--text); text-decoration: none; }
+.link-embed-main:hover { background: var(--hover); text-decoration: none; }
+.link-embed-main:focus-visible, .link-embed-hide:focus-visible { outline: 2px solid var(--accent); outline-offset: -3px; }
+.link-embed-copy { display: grid; gap: 4px; flex: 1; min-width: 0; }
+.link-embed-site { font-size: 11px; color: var(--text-3); overflow-wrap: anywhere; }
+.link-embed-title { font-size: 14px; font-weight: 650; line-height: 1.35; color: var(--accent); overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.link-embed-desc { font-size: 12.5px; line-height: 1.45; color: var(--text-2); overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+.link-embed-img { display: block; align-self: center; width: min(32%, 112px); max-height: 90px; object-fit: contain; border-radius: 6px; background: var(--bg); }
+.link-embed-hide { position: absolute; right: 4px; top: 3px; width: 27px; height: 27px; border-radius: 6px; color: var(--text-3); font-size: 19px; line-height: 1; }
+.link-embed-hide:hover { background: var(--hover); color: var(--text); }
+
 /* Messages ------------------------------------------------------------- */
 .block { margin: var(--block-gap, 22px) 0 0; }
 .block.focused { box-shadow: -14px 0 0 -11px var(--accent); }
@@ -11291,11 +11308,28 @@ const hasMdLink = (text) => { MD_LINK_RE.lastIndex = 0; const found = MD_LINK_RE
 // Plain text with its links: in the box (TICKS), the words as a link and
 // the brackets and address faint, every character kept so the caret stays
 // true; in a sent message, a link to open.
+function plainLinkBits(text, ticks = false) {
+  const out = document.createDocumentFragment();
+  if (ticks) { out.append(text); return out; }
+  let at = 0;
+  for (const match of text.matchAll(/https?:\/\/[^\s<>"'`]+/gi)) {
+    let url = match[0].replace(/[.,;:!?]+$/, "");
+    while (url.endsWith(")") && (url.match(/\)/g) || []).length > (url.match(/\(/g) || []).length) url = url.slice(0, -1);
+    if (!url) continue;
+    out.append(text.slice(at, match.index));
+    const a = el("a", "user-link");
+    a.href = url; a.textContent = url; a.target = "_blank"; a.rel = "noopener noreferrer";
+    out.append(a);
+    at = match.index + url.length;
+  }
+  out.append(text.slice(at));
+  return out;
+}
 function linkBits(text, ticks = false) {
   const out = document.createDocumentFragment();
   let last = 0;
   for (const found of text.matchAll(MD_LINK_RE)) {
-    out.append(text.slice(last, found.index));
+    out.append(plainLinkBits(text.slice(last, found.index), ticks));
     last = found.index + found[0].length;
     const [, words, href] = found;
     if (ticks) {
@@ -11309,7 +11343,7 @@ function linkBits(text, ticks = false) {
       out.append(a);
     }
   }
-  out.append(text.slice(last));
+  out.append(plainLinkBits(text.slice(last), ticks));
   return out;
 }
 function codeBits(text, ticks = false) {
@@ -11366,6 +11400,118 @@ function chatMessageCard(dir, otherId, title, text, tag = "") {
 }
 // "[From the chat 'Title' (id abc12345), not typed by the user. ...]\n\nthe message": who sent it, and what.
 const HANDOFF_HEAD = /^\[From the chat (['"])(.*?)\1(?: \(id ([0-9a-f]{8})\))?, not typed by the user\.[^\]]*\]\s*/s;
+
+// Only completed, visible chat messages request metadata. Never send the
+// message body; the server checks the URL belongs to the current turn.
+const linkPreviewCache = new Map(), linkPreviewHidden = new Set();
+const linkPreviewQueue = [];
+let linkPreviewRunning = 0;
+const linkPreviewsOn = () => pref("link-previews", "on") !== "off";
+function previewableLink(raw) {
+  try {
+    const u = new URL(raw);
+    if (!["http:", "https:"].includes(u.protocol) || u.username || u.password || u.port || raw.length > 2048) return false;
+    if (!u.hostname.includes(".") || /\.(?:local|localhost|internal|lan|home|arpa|test|invalid|onion|ts\.net)$/i.test(u.hostname) || /\.\d+$/.test(u.hostname)) return false;
+    if (u.search) {
+      if (!/^(?:(?:www\.|m\.)?youtube\.com|youtu\.be)$/i.test(u.hostname)) return false;
+      const params = new URLSearchParams(u.search), seen = new Set();
+      for (const [name] of params) {
+        if (seen.has(name) || !["v", "si", "t", "start", "feature", "pp", "ab_channel"].includes(name)) return false;
+        seen.add(name);
+      }
+      if (seen.size > 8) return false;
+      const video = u.hostname === "youtu.be" ? u.pathname.replace(/^\/|\/$/g, "") : u.pathname === "/watch" ? params.get("v") || "" : u.pathname.startsWith("/shorts/") ? u.pathname.slice(8).replace(/\/$/, "") : "";
+      if (!/^[A-Za-z0-9_-]{11}$/.test(video) || (u.pathname !== "/watch" && seen.has("v"))) return false;
+    }
+    return true;
+  } catch (_) { return false; }
+}
+function previewCachePut(key, value) {
+  linkPreviewCache.delete(key); linkPreviewCache.set(key, value);
+  while (linkPreviewCache.size > 64) linkPreviewCache.delete(linkPreviewCache.keys().next().value);
+}
+function drawLinkPreview(card, data, url, key) {
+  if (!card.isConnected || !linkPreviewsOn() || linkPreviewHidden.has(key) || !data || (!data.title && !data.description)) { card.remove(); return; }
+  card.classList.remove("loading");
+  const link = el("a", "link-embed-main");
+  // Always open the user's original link, not a page-provided canonical URL.
+  link.href = url; link.target = "_blank"; link.rel = "noopener noreferrer";
+  const copy = el("div", "link-embed-copy");
+  const host = new URL(url).hostname;
+  const site = el("span", "link-embed-site");
+  site.textContent = (data.site ? data.site + " · " : "") + host;
+  copy.appendChild(site);
+  const title = el("span", "link-embed-title");
+  title.textContent = data.title || host;
+  copy.appendChild(title);
+  if (data.description) { const desc = el("span", "link-embed-desc"); desc.textContent = data.description; copy.appendChild(desc); }
+  link.appendChild(copy);
+  if (typeof data.image === "string" && data.image.length <= 300000 && /^[A-Za-z0-9+/]+={0,2}$/.test(data.image)) {
+    const pic = el("img", "link-embed-img");
+    pic.alt = ""; pic.loading = "lazy"; pic.src = "data:image/jpeg;base64," + data.image;
+    pic.onerror = () => pic.remove();
+    link.appendChild(pic);
+  }
+  const hide = el("button", "link-embed-hide");
+  hide.type = "button"; hide.textContent = "×"; hide.title = "Hide link preview";
+  hide.setAttribute("aria-label", "Hide link preview");
+  hide.onclick = () => {
+    linkPreviewHidden.add(key);
+    while (linkPreviewHidden.size > 128) linkPreviewHidden.delete(linkPreviewHidden.values().next().value);
+    card.remove();
+  };
+  card.append(link, hide);
+  if (follow) requestAnimationFrame(() => toBottom(false));
+}
+function runLinkPreviewQueue() {
+  while (linkPreviewRunning < 2 && linkPreviewQueue.length) {
+    const job = linkPreviewQueue.shift();
+    if (!job.card.isConnected || !linkPreviewsOn() || job.chat !== current) { job.card.remove(); continue; }
+    linkPreviewRunning++;
+    const cached = linkPreviewCache.get(job.url);
+    const ask = cached ? Promise.resolve(cached) : command("chat-link-preview", job.url, job.chat, { at: job.at }).then(r => {
+      const data = r.preview || {}; previewCachePut(job.url, data); return data;
+    });
+    ask.then(data => drawLinkPreview(job.card, data, job.url, job.key)).catch(() => job.card.remove()).finally(() => {
+      linkPreviewRunning--; runLinkPreviewQueue();
+    });
+  }
+}
+const linkPreviewObserver = typeof IntersectionObserver === "function" ? new IntersectionObserver(entries => {
+  for (const e of entries) {
+    if (!e.target.isConnected) { linkPreviewObserver.unobserve(e.target); continue; }
+    if (!e.isIntersecting) continue;
+    linkPreviewObserver.unobserve(e.target);
+    const job = e.target._linkPreview;
+    if (!job) continue;
+    if (linkPreviewQueue.length >= 24) { e.target.remove(); continue; }
+    linkPreviewQueue.push(job);
+  }
+  runLinkPreviewQueue();
+}, { rootMargin: "40px" }) : null;
+function attachLinkPreviews(block, body, at) {
+  const chat = chats.get(current);
+  if (!body || !chat || chat.incognito || !linkPreviewsOn() || !Number.isInteger(at)) return;
+  const urls = new Set();
+  for (const a of body.querySelectorAll("a[href]")) {
+    if (a.closest("code, pre")) continue;
+    const url = a.getAttribute("href");
+    if (previewableLink(url)) urls.add(url);
+    if (urls.size >= 3) break;
+  }
+  if (!urls.size) return;
+  const cards = el("div", "link-previews");
+  for (const url of urls) {
+    const key = [current, at, url].join("|");
+    if (linkPreviewHidden.has(key)) continue;
+    const card = el("div", "link-embed loading");
+    cards.appendChild(card);
+    card._linkPreview = { card, url, key, at, chat: current };
+    if (linkPreviewObserver) linkPreviewObserver.observe(card);
+    else requestAnimationFrame(() => { if (linkPreviewQueue.length < 24) linkPreviewQueue.push(card._linkPreview); else card.remove(); runLinkPreviewQueue(); });
+  }
+  if (cards.childNodes.length) block.insertBefore(cards, block.querySelector(":scope > .actions"));
+}
 
 function userBlock(entry, at) {
   const { text, steer: steered, files } = entry;
@@ -11657,6 +11803,7 @@ function drawEntry(entry, ctx) {
       if (!entry.steer) ctx.chess = null;
       const block = messagesEl.appendChild(userBlock(entry, ctx.index));
       block.dataset.log = ctx.index;
+      attachLinkPreviews(block, block.querySelector(":scope > .user"), ctx.index);
       ctx.lastReply = null;
       break;
     }
@@ -11666,7 +11813,10 @@ function drawEntry(entry, ctx) {
       messagesEl.appendChild(frag);
       // its own reply, found before it goes in: asking the whole chat each time made a long chat slow to open
       ctx.lastReply = own || [...messagesEl.querySelectorAll("[data-reply]")].pop() || null;
-      if (ctx.lastReply && entry.text && entry.text.trim()) ctx.lastReply.dataset.log = ctx.index;
+      if (ctx.lastReply && entry.text && entry.text.trim()) {
+        ctx.lastReply.dataset.log = ctx.index;
+        if (own) attachLinkPreviews(own, own.querySelector(":scope > .assistant"), ctx.index);
+      }
       break;
     }
     case "thought": {
@@ -11862,6 +12012,7 @@ function drawChat() {
   lastViewed = files.length ? files[files.length - 1] : null;
   document.body.classList.remove("on-page", "page-projects", "page-project", "page-settings", "page-tool");
   const chat = chats.get(current);
+  messagesEl.querySelectorAll(".link-embed.loading").forEach(node => linkPreviewObserver?.unobserve(node));
   messagesEl.textContent = "";
   drawCtx = {};
   focusedIndex = -1;
@@ -12591,6 +12742,14 @@ function drawGeneral(body) {
   });
   markThemeCards();
   drawLookSettings(body);
+  const previews = el("button", "setting-row", '<span class="what"><b>Link previews</b><span>Show cards for public links in chats. Flash fetches page metadata from the website without cookies. Private, query and incognito links stay plain (public YouTube video IDs excepted).</span></span><span class="switch" aria-hidden="true"></span>');
+  previews.type = "button"; previews.setAttribute("role", "switch"); previews.setAttribute("aria-checked", linkPreviewsOn());
+  previews.onclick = () => {
+    const on = !linkPreviewsOn(); savePref("link-previews", on ? "on" : "off");
+    previews.setAttribute("aria-checked", on);
+    if (!on) { linkPreviewQueue.splice(0); document.querySelectorAll(".link-previews").forEach(n => n.remove()); }
+  };
+  body.appendChild(previews);
 
   body.insertAdjacentHTML("beforeend", `<h2 class="settings-section settings-gap">Background</h2><p class="settings-sub">A pixel-art scene behind a new chat, the same ones <code>/background</code> shows in the terminal. Add your own as <code>.scene</code> files in <code>~/.flash/backgrounds</code>.</p><div class="scene-grid" role="radiogroup" aria-label="Background"></div>`);
   drawSceneCards(body.querySelector(".scene-grid"));

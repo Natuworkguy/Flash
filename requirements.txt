@@ -13,6 +13,7 @@ imageio-ffmpeg
 pypdf
 python-docx
 python-pptx
+Pillow
 winotify; platform_system == "Windows"
 segno
 cryptography
