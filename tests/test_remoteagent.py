@@ -302,3 +302,205 @@ def test_real_security_setting_in_chromium(host, monkeypatch):
                 time.sleep(.02)
         finally:
             browser.close()
+
+
+def test_exact_agent1_readonly_ls_without_shell(host, monkeypatch):
+    """Reproduce the user's task: terminal enabled, inspection-only grant."""
+    import json
+
+    _, target, _, folder, config = host
+    config["mode"] = "terminal"
+    servers._change(target["id"], name="Agent1")
+    target["name"] = "Agent1"
+    monkeypatch.setattr(remoteagent.Path, "home", lambda: folder)
+    (folder / "alpha.txt").touch()
+    (folder / ".hidden").touch()
+    seen = []
+    questions = []
+    monkeypatch.setattr(tools, "_user_allows",
+                        lambda text: questions.append(text) or True)
+    task = ("Run ls on Agent1 in its default working directory and report "
+            "exact output and working directory. First inspect operating "
+            "system. Do not change files.")
+
+    class Model:
+        def one(self, **kwargs):
+            seen.append(kwargs)
+            if len(seen) == 1:
+                schemas = {t["function"]["name"] for t in kwargs["tools"]}
+                assert "remote_list_directory" in schemas
+                assert "shell" not in schemas
+                assert "inspection only, NO shell" in kwargs["messages"][0][
+                    "content"]
+                action = SimpleNamespace(function=SimpleNamespace(
+                    name="get_os", arguments={}))
+            elif len(seen) == 2:
+                action = SimpleNamespace(function=SimpleNamespace(
+                    name="remote_list_directory", arguments={}))
+            else:
+                result = json.loads(kwargs["messages"][-1]["content"])
+                assert result["working_directory"] == str(folder.resolve())
+                assert result["entries"] == ["alpha.txt", "log.txt"]
+                assert result["output"] == "alpha.txt\nlog.txt"
+                return SimpleNamespace(message=SimpleNamespace(
+                    content=result["output"], tool_calls=[]))
+            return SimpleNamespace(message=SimpleNamespace(
+                content="", tool_calls=[action]))
+
+    monkeypatch.setattr(providers, "client", lambda *_: Model())
+    with tools.mode_for_turn("ask"):
+        result = tools.agent_tool(task, computer="agent1",
+                                  read_only=True, execution="remote_tools")
+    assert "inspection only (no shell)" in result
+    ident = result.split("ID: ")[1].split()[0]
+    done = agent.follow(ident, timeout=12)
+    assert done.status == agent.DONE, done.result
+    assert done.result == "alpha.txt\nlog.txt"
+    assert questions and "no shell" in questions[0]
+    assert set(p.name for p in folder.iterdir()) == {
+        "alpha.txt", "log.txt", ".hidden"}
+
+
+def test_direct_remote_ls_and_pwd_in_actual_ultraauto(host, monkeypatch):
+    import json
+
+    _, target, project, folder, config = host
+    config["mode"] = "inspect"
+    servers._change(target["id"], name="Agent1")
+    target["name"] = "Agent1"
+    (folder / "notes.txt").touch()
+    (folder / ".hidden").touch()
+    monkeypatch.setattr(tools, "ultra_allowed", lambda: True)
+    monkeypatch.setattr(tools, "_user_allows",
+                        lambda *_: pytest.fail("redundant source approval"))
+    # Real saved-server HTTP path, no model or initial agent hop.
+    with tools.mode_for_turn("ultra"):
+        listed = tools.run_tool(("remote_computer", {
+            "computer": "agent1", "action": "list", "project": project.name}))
+        pwd = tools.run_tool(("remote_computer", {
+            "computer": "Agent1", "action": "cwd", "project": project.name}))
+        blocked = tools.run_tool(("remote_computer", {
+            "computer": "Agent1", "action": "shell", "command": "echo no"}))
+    assert "Computer: Agent1" in listed
+    result = json.loads(listed.split("Result:\n", 1)[1])
+    assert result["working_directory"] == str(folder.resolve())
+    assert result["entries"] == ["log.txt", "notes.txt"]
+    assert result["truncated"] is False
+    assert json.loads(pwd.split("Result:\n", 1)[1])["working_directory"] == (
+        str(folder.resolve()))
+    assert "inspection only, not terminal" in blocked
+    assert all(g.revoked for g in remoteagent._GRANTS.values())
+
+
+def test_local_ls_named_remote_is_not_run_by_mistake(host, monkeypatch):
+    _, target, _, _, _ = host
+    servers._change(target["id"], name="Agent1")
+    monkeypatch.setattr(tools, "_run_owned",
+                        lambda *_a, **_k: pytest.fail("ran local ls"))
+    result = tools.shell_tool("ls Agent1")
+    assert "No local command ran" in result
+    assert "remote_computer" in result
+
+
+def test_direct_exact_shell_uses_terminal_grant(host, monkeypatch):
+    _, target, project, folder, config = host
+    config["mode"] = "terminal"
+    monkeypatch.setattr(tools, "ultra_allowed", lambda: True)
+    monkeypatch.setattr(tools, "_user_allows",
+                        lambda *_: pytest.fail("redundant source approval"))
+    with tools.mode_for_turn("ultra"):
+        result = tools.run_tool(("remote_computer", {
+            "computer": target["name"], "project": project.name,
+            "action": "shell",
+            "command": "python -c \"from pathlib import Path; "
+                       "Path('proof.txt').write_text('remote'); print('ok')\""
+        }))
+    assert "Granted access: terminal" in result
+    assert "Result:\nok" in result
+    assert (folder / "proof.txt").read_text() == "remote"
+    assert all(g.revoked for g in remoteagent._GRANTS.values())
+
+
+def test_ultraauto_still_honors_destination_ask_first(host, monkeypatch):
+    session, target, project, folder, config = host
+    config["mode"] = "terminal"
+    monkeypatch.setattr(ai, "mode", lambda: "ask")
+    monkeypatch.setattr(tools, "ultra_allowed", lambda: True)
+    monkeypatch.setattr(tools, "_user_allows",
+                        lambda *_: pytest.fail("redundant source approval"))
+    result = []
+
+    def run():
+        with tools.mode_for_turn("ultra"):
+            result.append(tools.remote_computer_tool(
+                target["name"], action="shell", project=project.name,
+                command="python -c \"from pathlib import Path; "
+                        "Path('should-not-exist.txt').touch()\""))
+
+    thread = threading.Thread(target=run, daemon=True)
+    thread.start()
+    until = time.monotonic() + 5
+    while not session.asks:
+        assert time.monotonic() < until
+        time.sleep(.01)
+    # Answer the destination's actual browser approval, not the source.
+    ask_id = next(iter(session.asks))
+    status, _, _ = servers._ask(
+        target["address"], "POST", "/api/answer", servers._jar(target["id"]),
+        body={"id": ask_id, "answer": "n"})
+    assert status == 200
+    thread.join(timeout=5)
+    assert result and "blocked by user" in result[0].lower()
+    assert not (folder / "should-not-exist.txt").exists()
+
+
+def test_lower_modes_still_prompt_for_remote_scope(host, monkeypatch):
+    _, target, project, _, config = host
+    config["mode"] = "terminal"
+    questions = []
+    monkeypatch.setattr(tools, "ultra_allowed", lambda: False)
+    monkeypatch.setattr(tools, "_user_allows",
+                        lambda text: questions.append(text) or False)
+    for mode in ("ask", "auto", "ultra"):
+        with tools.mode_for_turn(mode):
+            assert "Blocked by user" in tools.remote_computer_tool(
+                target["name"], action="list", project=project.name)
+    assert len(questions) == 3
+    assert not remoteagent._GRANTS
+
+
+def test_ultraauto_agent_grant_skips_only_its_source_prompt(host, monkeypatch):
+    _, target, project, folder, config = host
+    config["mode"] = "terminal"
+    monkeypatch.setattr(tools, "ultra_allowed", lambda: True)
+    monkeypatch.setattr(tools, "_user_allows",
+                        lambda *_: pytest.fail("extra source approval"))
+    seen = []
+
+    class Model:
+        def one(self, **kwargs):
+            seen.append(kwargs)
+            shell = next((t for t in kwargs["tools"]
+                          if t["function"]["name"] == "shell"), None)
+            if len(seen) == 1:
+                assert shell is not None
+                props = shell["function"]["parameters"]["properties"]
+                assert "background" not in props and "sandbox" not in props
+                assert props["timeout"]["maximum"] == 120
+                tool = SimpleNamespace(function=SimpleNamespace(
+                    name="shell", arguments={"command": "echo target"}))
+                return SimpleNamespace(message=SimpleNamespace(
+                    content="", tool_calls=[tool]))
+            return SimpleNamespace(message=SimpleNamespace(
+                content="Terminal call completed", tool_calls=[]))
+
+    monkeypatch.setattr(providers, "client", lambda *_: Model())
+    with tools.mode_for_turn("ultra"):
+        result = tools.agent_tool("Execute echo target on the Linux server",
+                                  computer=target["name"],
+                                  project=project.name,
+                                  execution="remote_tools")
+    assert "terminal and file tools" in result
+    ident = result.split("ID: ")[1].split()[0]
+    assert agent.follow(ident, timeout=12).status == agent.DONE
+    assert (folder / "log.txt").exists()

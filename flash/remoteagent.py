@@ -11,6 +11,7 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import json
+import os
 import re
 import sys
 import threading
@@ -38,6 +39,7 @@ COMMANDS = {"remote-agent-grant", "remote-agent-call", "remote-agent-poll",
 # background, sandbox overrides, tools from extensions, or credentials.
 READ_TOOLS = {
     "get_os": set(), "get_date": set(), "glob": {"pattern", "path"},
+    "remote_list_directory": {"path", "show_hidden", "cwd_only"},
     "grep": {"pattern", "path", "glob_filter", "case_insensitive"},
     "read": {"path", "offset", "limit"},
 }
@@ -47,6 +49,30 @@ WRITE_TOOLS = {
     "edit": {"path", "old_string", "new_string", "replace_all"},
     "multi_edit": {"path", "edits"},
 }
+DIRECTORY_SCHEMA = {
+    "type": "function",
+    "function": {
+        "name": "remote_list_directory",
+        "description": (
+            "Read the destination's actual working directory and list its "
+            "immediate entries, like non-recursive ls. Works with "
+            "inspection-only access; no shell is run. Use for ls or pwd "
+            "instead of asking for broader terminal permission."),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "path": {"type": "string", "description": "Directory, "
+                         "relative to the granted folder (default .)"},
+                "show_hidden": {"type": "boolean",
+                                "description": "Include dotfiles (ls -A)."},
+                "cwd_only": {"type": "boolean",
+                             "description": "Only the working folder (pwd)."},
+            },
+        },
+    },
+}
+MAX_LIST_ENTRIES = 500
+MAX_LIST_SCAN = 10000
 _ID = re.compile(r"[0-9a-f]{32}")
 _LOCK = threading.RLock()
 
@@ -114,6 +140,10 @@ def file_scope(grant: Grant):
     finally:
         _FILE_SCOPE.root = old_root
         _FILE_SCOPE.grant = before
+
+
+def in_grant() -> bool:
+    return getattr(_FILE_SCOPE, "grant", None) is not None
 
 
 def cancelled() -> bool:
@@ -210,6 +240,10 @@ def _checked_args(grant: Grant, name: str, args: Any) -> dict:
     allowed = READ_TOOLS.get(name)
     if allowed is None and not grant.read_only:
         allowed = WRITE_TOOLS.get(name)
+    if name == "shell" and grant.read_only:
+        raise ValueError("Shell is not granted in inspection-only access. "
+                         "Use remote_list_directory for ls or pwd, or ask "
+                         "for a separate terminal grant.")
     if allowed is None or not isinstance(args, dict) or set(args) - allowed:
         raise ValueError("This tool or argument is not granted.")
     if len(json.dumps(args)) > MAX_ARGS or vault.PLACEHOLDER.search(
@@ -219,8 +253,10 @@ def _checked_args(grant: Grant, name: str, args: Any) -> dict:
     given = dict(args)
     # All filesystem tools stay in the grant's folder, resolving links.
     # A terminal grant is OS-account authority, not a filesystem sandbox.
-    if name in ("glob", "grep", "read", "write", "edit", "multi_edit"):
-        if name not in ("glob", "grep") and "path" not in given:
+    if name in ("glob", "grep", "read", "write", "edit", "multi_edit",
+                "remote_list_directory"):
+        if name not in ("glob", "grep", "remote_list_directory") \
+                and "path" not in given:
             raise ValueError("A file path is required.")
         raw = str(given.get("path", "."))
         path = Path(raw).expanduser()
@@ -232,6 +268,47 @@ def _checked_args(grant: Grant, name: str, args: Any) -> dict:
     if name == "shell":
         given["timeout"] = min(120, tools._shell_timeout(given.get("timeout")))
     return given
+
+
+def _list_directory(grant: Grant, args: dict) -> str:
+    """Actual directory names only, not shell output or a recursive glob."""
+    path = Path(args.get("path") or grant.folder)
+    if not file_ok(path):
+        raise ValueError("Directory is outside the granted folder.")
+    result = {
+        "working_directory": grant.folder,
+        "directory": str(path),
+        "access": "inspection only" if grant.read_only else "terminal",
+        "method": "read-only directory listing (no shell)",
+    }
+    if args.get("cwd_only") is True:
+        result["method"] = "working directory (no shell)"
+        return json.dumps(result, ensure_ascii=False)
+    names = []
+    truncated = False
+    with os.scandir(path) as entries:
+        for index, entry in enumerate(entries):
+            if index % 64 == 0 and cancelled():
+                raise ValueError("Remote permission ended during listing.")
+            if index >= MAX_LIST_SCAN:
+                truncated = True
+                break
+            if (args.get("show_hidden") is True
+                    or not entry.name.startswith(".")):
+                names.append(entry.name)
+    names.sort()
+    if len(names) > MAX_LIST_ENTRIES:
+        names = names[:MAX_LIST_ENTRIES]
+        truncated = True
+    # Keep the returned JSON complete even for very long or unusual names.
+    while True:
+        result.update(entries=names, output="\n".join(names),
+                      truncated=truncated)
+        encoded = json.dumps(result, ensure_ascii=True)
+        if len(encoded) <= MAX_OUTPUT or not names:
+            return encoded
+        names.pop()
+        truncated = True
 
 
 def _run(grant: Grant, call: Call, name: str, args: dict) -> None:
@@ -263,7 +340,10 @@ def _run(grant: Grant, call: Call, name: str, args: dict) -> None:
                     capture_tool_output(audit), file_scope(grant):
                 if cancelled():
                     raise ValueError("Remote permission ended.")
-                result = tools.run_tool((name, args))
+                if name == "remote_list_directory":
+                    result = vault.scrub(_list_directory(grant, args))
+                else:
+                    result = tools.run_tool((name, args))
             call.result = str(result)[:MAX_OUTPUT]
     except Exception as exc:  # noqa: BLE001 -- give the remote agent an error
         call.result = vault.scrub(f"Error: {exc}")[:MAX_OUTPUT]
@@ -293,7 +373,9 @@ def receive(session, name: str, body: dict, browser: str,
                                  "computer. Enable it in Settings, Security.")
             if job in _GRANTS:
                 grant = _current(session, browser, job)
-                return {"chat": grant.chat.id, "read_only": grant.read_only}
+                return {"chat": grant.chat.id, "read_only": grant.read_only,
+                        "directory": grant.folder,
+                        "scope": "inspect" if grant.read_only else "terminal"}
             # Keep recent tombstones so a retry cannot resurrect a closed
             # grant. Discard older expired history to keep memory bounded.
             for key, old in list(_GRANTS.items()):
@@ -333,7 +415,9 @@ def receive(session, name: str, body: dict, browser: str,
             _GRANTS[job] = grant
             threading.Thread(target=_monitor, args=(grant, browser),
                              daemon=True).start()
-            return {"chat": chat.id, "read_only": read_only}
+            return {"chat": chat.id, "read_only": read_only,
+                    "directory": folder,
+                    "scope": "inspect" if read_only else "terminal"}
         if name == "remote-agent-revoke":
             grant = _GRANTS.get(job)
             if (grant and grant.session is session
@@ -364,6 +448,8 @@ def receive(session, name: str, body: dict, browser: str,
         if call is None:
             raise ValueError("No such call on this grant.")
         return {"state": "done" if call.done else "running",
+                "directory": grant.folder,
+                "scope": "inspect" if grant.read_only else "terminal",
                 "result": call.result if call.done else "",
                 "approval": any(a.chat == grant.chat.id
                                 for a in list(session.asks.values()))}

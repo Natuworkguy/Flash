@@ -986,6 +986,36 @@ def task_stop_tool(task_id: str) -> str:
     return said
 
 
+def _remote_ls_hint(command: str) -> str:
+    import shlex
+
+    from . import remoteagent, servers
+
+    if access.restricted() or remoteagent.in_grant():
+        return ""
+    try:
+        words = shlex.split(command)
+    except ValueError:
+        return ""
+    if len(words) != 2 or words[0].lower() not in ("ls", "dir"):
+        return ""
+    if words[1].startswith("-"):
+        return ""
+    try:
+        if Path(words[1]).expanduser().exists():
+            return ""
+    except (OSError, ValueError):
+        return ""
+    found = next((s for s in servers.listing()
+                  if words[1].casefold() in (s["id"].casefold(),
+                                             s["name"].casefold())), None)
+    if not found:
+        return ""
+    return (f"{found['name']} is a saved remote computer, not an existing "
+            "local path. No local command ran. If the user means that "
+            "computer, use remote_computer with action=list instead.")
+
+
 def shell_tool(command: str, timeout=None, is_user=False,
                sandbox: Any = None, background: Any = False,
                description: str = "") -> str:
@@ -995,6 +1025,12 @@ def shell_tool(command: str, timeout=None, is_user=False,
 
     from . import outside
     from . import sandbox as walls
+
+    if not is_user:
+        other = _remote_ls_hint(command)
+        if other:
+            tool_result(other, style=WARN)
+            return other
 
     # The skills installer stops to ask which agents to install for,
     # which nobody can answer here: say it, so it puts them where
@@ -3499,6 +3535,115 @@ def agent_targets_tool(computer: str = "") -> str:
         return f"Error: {exc}"
 
 
+def remote_computer_tool(computer: str, action: str = "list",
+                         project: str = "", path: str = ".",
+                         show_hidden: Any = False, command: str = "",
+                         timeout: Any = None, stop: Any = None) -> str:
+    """Execute one explicit operation on a saved, authenticated computer."""
+    import uuid
+
+    from . import ai, delegation, remoteagent
+
+    if access.restricted():
+        return "Only the owner can use a connected computer."
+    computer = str(computer or "").strip()
+    action = str(action or "").lower().strip()
+    if not computer or computer.casefold() in ("local", "this computer"):
+        return "Choose the exact saved remote computer; no local action ran."
+    if action not in ("list", "cwd", "shell"):
+        return "Choose list, cwd, or shell for the remote computer."
+    read_only = action != "shell"
+    if read_only:
+        if command:
+            return "For a shell command use action=shell explicitly."
+        task = (f"Show the working directory on {computer}." if action == "cwd"
+                else f"List the directory {path!r} on {computer}. No changes.")
+        tool = "remote_list_directory"
+        args = {"path": str(path or "."), "show_hidden": _truthy(show_hidden),
+                "cwd_only": action == "cwd"}
+    else:
+        if not command or len(command) > delegation.MAX_TASK - 200:
+            return "Give one explicit, bounded shell command."
+        task = f"Run this shell command on {computer}: {command}"
+        tool = "shell"
+        args = {"command": command}
+        if timeout is not None:
+            args["timeout"] = timeout
+    tool_line(f"Remote({computer}: {action})")
+    target = None
+    job = uuid.uuid4().hex
+    granted = False
+    try:
+        target = delegation.computer(computer)
+        catalog = delegation.request(target, "delegation-catalog")
+        enabled = catalog.get("remote_agent_access", "off")
+        if enabled not in ("inspect", "terminal"):
+            return f"Remote access is disabled on {target['name']}."
+        if not read_only and enabled != "terminal":
+            return f"{target['name']} allows inspection only, not terminal."
+        project_id = delegation.choose_project(
+            str(project or "").strip(), catalog.get("projects") or [])
+        if not ultra_auto():
+            scope_name = ("one read-only directory inspection" if read_only
+                          else "one shell command as its OS user")
+            if not _user_allows(
+                    f"Allow {scope_name} on {target['name']}?"
+                    + (f" Project: {project}." if project else
+                       " Starting in its home folder.")
+                    + "\n\n" + task):
+                return "Blocked by user. The remote operation did not run."
+        # The source's mode does not override the destination's mode,
+        # standing rules, sandbox or approvals.
+        if stop is not None and stop.is_set():
+            return "Stopped before contacting the destination."
+        granted = True  # even a lost grant response is revoked by ID
+        made = delegation.request(
+            target, "remote-agent-grant", job=job, task=task,
+            project=project_id, read_only=read_only,
+            mode=turn_mode() or ai.mode())
+        if made.get("read_only") is not read_only:
+            return "Remote permission did not match the requested scope."
+        fields = {"job": job, "call": uuid.uuid4().hex}
+        if stop is not None and stop.is_set():
+            return "Stopped before the remote operation ran."
+        try:
+            state = delegation.request(target, "remote-agent-call", tool=tool,
+                                       args=args, **fields)
+        except Exception:  # noqa: BLE001 -- do not repeat a possible command
+            state = delegation.request(target, "remote-agent-poll", **fields)
+        announced = False
+        while state.get("state") == "running":
+            if state.get("approval") and not announced:
+                tool_result(f"Waiting for approval on {target['name']}. "
+                            "Open that computer in Flash servers.")
+                announced = True
+            if stop is not None:
+                if stop.wait(remoteagent.POLL_SECONDS):
+                    return "Stopped. Ending the remote grant."
+            else:
+                time.sleep(remoteagent.POLL_SECONDS)
+            state = delegation.request(target, "remote-agent-poll", **fields)
+        if state.get("state") != "done":
+            return "The remote operation did not confirm a result."
+        result = str(state.get("result") or "(no output)")
+        scope_name = "inspection only" if read_only else "terminal"
+        result = (f"Computer: {target['name']}\n"
+                  f"Working directory: {state.get('directory', '')}\n"
+                  f"Granted access: {scope_name}"
+                  f"\nResult:\n{result}")
+        tool_result(result, style=DIM)
+        return result
+    except Exception as exc:  # noqa: BLE001 -- transport failure is not success
+        return f"Remote operation on {computer} could not be confirmed: {exc}"
+    finally:
+        if target is not None and granted:
+            try:
+                delegation.request(target, "remote-agent-revoke", job=job)
+            except Exception:  # noqa: BLE001 -- destination expires the grant
+                tool_result("Could not confirm remote grant revocation. "
+                            "It will expire on the destination.", style=WARN)
+
+
 def agent_tool(task: str, read_only: Any = False, model: str = "",
                computer: str = "", project: str = "",
                execution: str = "destination") -> str:
@@ -3530,7 +3675,7 @@ def agent_tool(task: str, read_only: Any = False, model: str = "",
             if execution == "remote_tools":
                 read_only = _truthy(read_only)
                 access_mode = catalog.get("remote_agent_access", "off")
-                if access_mode == "off":
+                if access_mode not in ("inspect", "terminal"):
                     return ("Enable Remote agent access on that computer "
                             "in Settings, Security, or its CLI.")
                 if not read_only and access_mode != "terminal":
@@ -3543,7 +3688,8 @@ def agent_tool(task: str, read_only: Any = False, model: str = "",
                     model = MODEL_NAME or ""
                 if not model:
                     return "Choose a model for the source agent."
-                permission = ("read files within the selected folder"
+                permission = ("list directories and read files within "
+                              "the selected folder (no shell)"
                               if read_only else
                               "run shell commands as that OS user and "
                               "read/edit files")
@@ -3564,7 +3710,11 @@ def agent_tool(task: str, read_only: Any = False, model: str = "",
                             + f"? Only the task below is shared.\n\n{task}")
             else:
                 return "Choose destination or remote_tools execution."
-            if not _user_allows(question):
+            # A source UltraAuto owner has already authorized routine
+            # tool use. Only remote_tools on an enabled authenticated
+            # destination can skip this extra source-side question.
+            if not (execution == "remote_tools" and ultra_auto()) \
+                    and not _user_allows(question):
                 return "Blocked by user."
             from . import ai
 
@@ -3592,6 +3742,9 @@ def agent_tool(task: str, read_only: Any = False, model: str = "",
         result += f" · {model}"
     if remote:
         result += f" · {remote['name']}"
+        if execution == "remote_tools":
+            result += (" · inspection only (no shell)" if _truthy(read_only)
+                       else " · terminal and file tools")
     tool_result(result)
     return result
 
@@ -10459,7 +10612,10 @@ tools: list[dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "shell",
-            "description": "Run a shell command.",
+            "description": (
+                "Run a shell command on THIS computer only. For a command "
+                "on a named connected computer, use remote_computer instead; "
+                "do not put its name into a local shell command."),
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -13502,6 +13658,41 @@ tools: list[dict[str, Any]] = [
     {
         "type": "function",
         "function": {
+            "name": "remote_computer",
+            "description": (
+                "Perform one operation on a named saved, authenticated "
+                "Flash computer, even if headless. For 'ls on Agent1' "
+                "or 'list Agent1', set computer=Agent1 and action=list. "
+                "Use cwd for pwd. These require only inspection permission, "
+                "no model or shell on the destination. For an explicitly "
+                "requested shell command set action=shell and command to "
+                "the exact command (requires terminal permission). "
+                "Never use the local shell for another computer."),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "computer": {"type": "string",
+                                 "description": "Saved computer name or ID"},
+                    "action": {"type": "string",
+                               "enum": ["list", "cwd", "shell"]},
+                    "project": {"type": "string",
+                                "description": "Existing destination project"},
+                    "path": {"type": "string",
+                             "description": "Directory to list (default .)"},
+                    "show_hidden": {"type": "boolean",
+                                    "description": "Include dotfiles (ls -A)"},
+                    "command": {"type": "string",
+                                "description": "Exact remote command"},
+                    "timeout": {"type": "integer", "minimum": 1,
+                                "maximum": 120},
+                },
+                "required": ["computer", "action"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "agent_targets",
             "description": (
                 "List available models and saved Flash computers. With a "
@@ -13534,6 +13725,8 @@ tools: list[dict[str, Any]] = [
                 "sub-agents, so give it a self-contained task it can "
                 "finish without asking anything. Set read_only for reviews "
                 "or other inspection that must not change anything. "
+                "For simple named-host ls/pwd or a single shell command "
+                "use remote_computer directly instead of spawning an agent. "
                 "Choose model and computer when the user names them. For "
                 "sequential review then build, wait for the review result "
                 "and include its relevant findings in the build task. Never "
@@ -13553,15 +13746,19 @@ tools: list[dict[str, Any]] = [
                         "enum": ["destination", "remote_tools"],
                         "description": "destination: model runs on target. "
                         "remote_tools: model stays here and gets temporary "
-                        "shell/file access to target (even headless).",
+                        "access to target (even headless). For simple ls/pwd "
+                        "prefer remote_computer; longer work may use agent.",
                     },
                     "project": {"type": "string",
                                 "description": "Existing project on the "
                                                "destination computer."},
                     "read_only": {
                         "type": "boolean",
-                        "description": "Inspect and report without changing "
-                                       "files or external state.",
+                        "description": "Inspect without changes. In remote_"
+                        "tools mode it grants listing and reading only, NO "
+                        "shell. Use remote_list_directory for ls/pwd. An "
+                        "explicit non-listing shell request needs a distinct "
+                        "terminal grant, not a read-only grant.",
                     },
                     "task": {
                         "type": "string",
@@ -14292,6 +14489,7 @@ FUNCTIONS = {
     "image": image_tool,
     "agent": agent_tool,
     "agent_targets": agent_targets_tool,
+    "remote_computer": remote_computer_tool,
     "agent_result": agent_result,
     "make_spark": make_spark,
     "ask_spark": ask_spark,
@@ -14414,7 +14612,7 @@ def unfinished(name: str, args: dict) -> str:
 # one that would otherwise have stopped for the user's yes. Sending
 # email or an iMessage is not among them, since each asks the user every
 # time anyway.
-REVIEWED_TOOL_NAMES = CONFIRMED_TOOL_NAMES + ("make_spark",)
+REVIEWED_TOOL_NAMES = CONFIRMED_TOOL_NAMES + ("make_spark", "remote_computer")
 
 _REVIEW_LABELS = {
     "shell": ("Bash", "command"),
@@ -14443,6 +14641,9 @@ def _review(name: str, args: dict) -> Optional[str]:
     """Have System One look over a call. None means go ahead; otherwise
     what the model is told instead of the call's output."""
 
+    if (name == "remote_computer" and
+            str(args.get("action") or "").strip().lower() != "shell"):
+        return None
     if not _reviewed(name) or not systemone.active():
         return None
 
@@ -14540,7 +14741,8 @@ def run_tool(call, stop: Any = None):
     if remoteagent.cancelled():
         return "Remote agent permission ended before this tool ran."
     try:
-        if name in ("digest", "agent_result") and stop is not None:
+        if name in ("digest", "agent_result", "remote_computer") \
+                and stop is not None:
             return _from_outside(func(**args, stop=stop),
                                  OUTSIDE.get(name, ""))
         return _from_outside(func(**args), OUTSIDE.get(name, ""))
@@ -14618,6 +14820,7 @@ def _guest_home_stop(entity: dict, action: str) -> Optional[str]:
 # Tools whose words come from someone other than the user: marked when
 # they read like orders to an assistant (guard.py).
 OUTSIDE = {
+    "remote_computer": "a connected computer's tool output",
     "fetch": "a web page", "web_search": "search results",
     "science": "research databases", "maps": "map data",
     "digest": "the file or video it read", "table": "the spreadsheet's cells",

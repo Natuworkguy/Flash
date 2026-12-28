@@ -24,6 +24,24 @@ Linux machine with no display, Ollama, or inference model installed.
    approval modes. In Ask first mode, open the destination Flash browser
    page to answer its command approvals. It does not need a local GUI.
 
+## Quick directory and shell commands
+
+You don't need to start another agent to list a computer's files. Say
+“ls on Agent1” or “what's Agent1's working directory?” Flash can directly
+return the destination's directory and sorted entry names without a shell
+or a model on that machine. A read-only agent can do the same with
+`remote_list_directory`; use it for ls and pwd. A truncated listing is
+explicitly marked.
+
+The destination's **Terminal and files** setting is a maximum permission,
+not the scope of every grant. An inspection-only grant never gets a shell.
+If you explicitly want a shell command, say which command and computer,
+and Flash requests a separate terminal grant. When the owner is in actual
+UltraAuto mode on the source, an enabled, authenticated destination does
+not cause another source-side access prompt. The destination's own Ask
+First approvals or stricter standing rules still apply; if it needs an
+answer, open that computer in Flash servers.
+
 ## Stop or revoke access
 
 Stop the agent in the source agent list. Each grant also ends when the
