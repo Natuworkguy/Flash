@@ -462,6 +462,9 @@ def no_spark_keeper(monkeypatch):
     """
 
     monkeypatch.setattr(sparks, "start", lambda: None)
+    from flash import maintenance
+
+    monkeypatch.setattr(maintenance.Keeper, "start", lambda self: False)
     # Nor does a web session an earlier test made hear its sparks change.
     monkeypatch.setattr(sparks, "_listeners", [])
     yield

@@ -157,6 +157,53 @@ def set_dev_builds(on: bool) -> None:
 # Any branch of Flash's repository to follow instead: picked from the
 # ones that exist (Settings, General, Updates, or `/update <branch>`).
 # Unset, updates follow dev or releases as Dev builds says.
+AUTO_SETTING = "FLASH_AUTO_UPDATE"
+
+
+def auto_update() -> bool:
+    """Opt-in, shared with a long-running headless host."""
+    from .notify import _saved
+
+    return _saved(AUTO_SETTING).lower() in _ON
+
+
+def set_auto_update(on: bool) -> None:
+    from . import paths
+    from .envfile import set_env_var
+
+    value = "1" if on else "0"
+    set_env_var(paths.ENV_PATH, AUTO_SETTING, value)
+    os.environ[AUTO_SETTING] = value
+
+
+def auto_update_reason() -> str:
+    """The supported unattended path must be able to exec the new build."""
+    if os.name == "nt":
+        return "Windows updates need the manual installer handoff."
+    if global_venv() is None or not running_globally():
+        return "Automatic updates need Flash's pipx-installed host."
+    return ""
+
+
+def auto_cli(target: str) -> int:
+    if target not in ("status", "on", "off"):
+        print("Use flash auto-update status, on or off.")
+        return 1
+    if target == "on":
+        reason = auto_update_reason()
+        if reason:
+            print(reason)
+            return 1
+        set_auto_update(True)
+    elif target == "off":
+        set_auto_update(False)
+    print("Automatic updates are " + ("on" if auto_update() else "off") + ".")
+    if auto_update():
+        print("The standalone host checks for updates, downloads first, "
+              "and installs only after ongoing work finishes.")
+    return 0
+
+
 BRANCH_SETTING = "FLASH_UPDATE_BRANCH"
 _BRANCH_RE = re.compile(r"[A-Za-z0-9._/-]{1,60}")
 
@@ -772,6 +819,7 @@ def perform_update(
     on_step: Optional[Callable[[str], None]] = None,
     on_output: Optional[Callable[[str], None]] = None,
     branch: Optional[str] = None,
+    before_install: Optional[Callable[[str, str], bool]] = None,
 ) -> tuple[bool, str]:
     """Reinstall the global Flash, the one the `flash` command runs
     everywhere on this computer, from the latest of BRANCH (the update
@@ -870,6 +918,10 @@ def perform_update(
             return False, message
         commit = commit or _cloned_commit(tmp_dir)
         got = label(branch, _cloned_version(tmp_dir), commit)
+        # Automatic updates keep the source downloaded without altering
+        # the running installation; wait for a safe maintenance window.
+        if before_install is not None and not before_install(branch, commit):
+            return False, "Automatic update deferred; no install was started."
 
         # Windows locks every running executable, and reinstalling means
         # deleting two of them: the venv's python, which is this very

@@ -574,6 +574,7 @@ class Watcher:
         self.off = threading.Event()
         self.held = Held()
         self.recording: Optional[Recording] = None
+        self.finishing = False
 
     def start(self) -> None:
         threading.Thread(target=self._watch, daemon=True,
@@ -590,6 +591,13 @@ class Watcher:
         self._drop()
 
     def look(self, kind: str, others: bool) -> None:
+        from . import maintenance
+
+        with maintenance.activity() as admitted:
+            if admitted:
+                self._look(kind, others)
+
+    def _look(self, kind: str, others: bool) -> None:
         do, kind = self.held.look(kind, others, time.monotonic())
         if do == "start":
             self.recording = Recording()
@@ -607,6 +615,7 @@ class Watcher:
             pcm = self.recording.stop()
             self.recording = None
             self.tell({"step": "heard", "kind": kind})
+            self.finishing = True
             threading.Thread(target=self._finish, args=(kind, pcm),
                              daemon=True).start()
 
@@ -616,6 +625,8 @@ class Watcher:
         except Exception as exc:  # noqa: BLE001 -- said to the user
             self.tell({"step": "trouble", "why": str(exc)})
             return
+        finally:
+            self.finishing = False
         self.tell({"step": "done", "kind": kind, **done})
 
     def _drop(self) -> None:
@@ -626,6 +637,11 @@ class Watcher:
 
 _watcher: list[Watcher] = []
 _lock = threading.Lock()
+
+
+def active() -> bool:
+    with _lock:
+        return any(w.recording is not None or w.finishing for w in _watcher)
 
 
 def play(name: str) -> None:

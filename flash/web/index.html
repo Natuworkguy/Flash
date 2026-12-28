@@ -12870,7 +12870,7 @@ async function drawBackups(body) {
       restore.type = "button";
       restore.onclick = async () => {
         const cmd = "flash backup restore --snapshot " + snapshot.id;
-        const help = el("p", "settings-sub"); help.textContent = "Stop Flash (including its background host), move ~/.flash, ~/.flash.env, ~/.flash_memory.md and ~/.flash_memory.md.meta.json aside, then run: " + cmd;
+        const help = el("p", "settings-sub"); help.textContent = "Stop Flash (including its background host), move ~/.flash aside (and any legacy .flash.env or .flash_memory.md* files if not yet migrated), then run: " + cmd;
         r.after(help); restore.disabled = true;
         try { await navigator.clipboard.writeText(cmd); toast("Restore command copied"); }
         catch (_) { /* The full command is still shown. */ }
@@ -21381,6 +21381,23 @@ function renderUpdates(box = document.querySelector(".updates-box")) {
     side.appendChild(b);
   }
   box.appendChild(row);
+
+  // Automatic updates are opt-in and reserve an idle maintenance window.
+  const auto = el("button", "setting-row update-auto-row", `<span class="what"><b>Automatic updates</b><span></span></span><span class="switch" aria-hidden="true"></span>`);
+  auto.type = "button";
+  auto.setAttribute("role", "switch");
+  auto.setAttribute("aria-checked", !!u.automatic);
+  auto.querySelector(".what span").textContent = u.auto_reason ||
+    (u.auto_failed ? "Paused after an install failed. Try again manually, or turn off and on." :
+     "Download updates in the background, then install and restart only when chats, agents, calls and other work are done. Pending schedules stay saved. No new work starts during installation.");
+  auto.disabled = !!u.auto_reason && !u.automatic;
+  auto.onclick = async () => {
+    const on = auto.getAttribute("aria-checked") !== "true";
+    auto.disabled = true;
+    try { info.update = await command("update-auto", on ? "on" : "off"); onUpdate(); }
+    catch (error) { auto.disabled = false; showFailure(error); }
+  };
+  box.appendChild(auto);
 
   // Dev builds: updates follow the dev branch instead of releases.
   const dev = el("button", "setting-row update-dev-row", `<span class="what"><b>Dev builds</b><span>Follow the dev branch, where changes land before a release, instead of releases. Starts on for a Flash installed from dev. Updates install the flash command for the whole computer either way.</span></span><span class="switch" aria-hidden="true"></span>`);

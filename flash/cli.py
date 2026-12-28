@@ -11,7 +11,7 @@ from .version import __version__
 EXTENSION_COMMANDS = ("install", "update", "remove", "list")
 # Commands of their own, not about extensions.
 OTHER_COMMANDS = ("doctor", "completion", "uninstall", "setup", "speech",
-                  "remote-agent", "backup")
+                  "remote-agent", "backup", "auto-update")
 BACKUP_TARGETS = ("list", "now", "on", "off", "restore", "delete")
 REMOTE_AGENT_TARGETS = ("status", "off", "inspect", "terminal")
 SPEECH_TARGETS = (
@@ -56,6 +56,7 @@ COMMANDS_SAID = {
     "speech": "share or connect remote speech processing",
     "remote-agent": "control authenticated remote agent access",
     "backup": "make, list or restore local Flash backups",
+    "auto-update": "automatically install updates when the host is idle",
 }
 # Where an extension to install can come from, offered as it is typed.
 SOURCES = ("github@", "git@", "path@")
@@ -73,6 +74,8 @@ def _targets(prefix: str, parsed_args: Any, **_kwargs: Any) -> list[str]:
         return [s for s in SETUP_TARGETS if s.startswith(prefix)]
     if command == "speech":
         return [s for s in SPEECH_TARGETS if s.startswith(prefix)]
+    if command == "auto-update":
+        return [s for s in ("status", "on", "off") if s.startswith(prefix)]
     if command == "remote-agent":
         return [s for s in REMOTE_AGENT_TARGETS
                 if s.startswith(prefix)]
@@ -152,6 +155,7 @@ def _examples() -> str:
         "Extension sources: github@owner/repo, github@owner/repo#branch,",
         "                   git@URL, path@FOLDER",
         "Backup actions: " + ", ".join(BACKUP_TARGETS),
+        "Automatic update actions: status, on, off",
     ]
     return "\n".join(lines)
 
@@ -557,9 +561,14 @@ def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
     if bool(args.snapshot) != (args.command == "backup" and args.target in
                                ("restore", "delete")):
         parser.error("--snapshot goes with backup restore or backup delete")
+    if args.command == "auto-update" and args.target not in (
+        None, "on", "off", "status"
+    ):
+        parser.error("flash auto-update needs on, off or status")
     if args.target and args.command not in ("install", "update", "remove",
                                             "completion", "setup", "speech",
-                                            "backup", "remote-agent"):
+                                            "backup", "remote-agent",
+                                            "auto-update"):
         parser.error(f"unexpected {args.target!r}")
     if (args.here or args.no_account) and args.command != "setup":
         parser.error("--here and --no-account go with setup home-assistant")

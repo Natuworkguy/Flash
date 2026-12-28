@@ -95,6 +95,7 @@ from . import (
     loaders,
     loop,
     macapp,
+    maintenance,
     meeting,
     memory,
     modelchain,
@@ -2648,6 +2649,9 @@ class Updates:
         # The branches Flash's repository has, as the last look found
         # them, for the branch picker: releases and dev until then.
         self.branches: list[str] = []
+        self.automatic = False
+        self.auto_failed = False
+        self.auto_cleanup: Optional[Callable[[], None]] = None
 
     def snapshot(self) -> dict:
         have = updater.installed()
@@ -2678,6 +2682,11 @@ class Updates:
             "running": (self._running() if self.state == "updated"
                         and self.can_restart else []),
             "when_done": self.when_done,
+            "automatic": updater.auto_update(),
+            "auto_running": self.automatic,
+            "auto_failed": self.auto_failed,
+            "auto_reason": (updater.auto_update_reason() if self.can_restart
+                            else "Requires a standalone Flash host."),
         }
 
     def _branch_list(self, wanted: str) -> list[str]:
@@ -2766,20 +2775,31 @@ class Updates:
             self.message = ""
         self.check_in_background()
 
-    def start(self) -> None:
-        """Install the newest version, on a thread of its own."""
+    def start(self, before_install=None, after_install=None,
+              branch=None) -> None:
+        """Install the newest version, on a thread of its own.
+
+        Unattended installation stages its download, then obtains a
+        maintenance window, unlike the explicitly requested manual path.
+        """
 
         with self.lock:
             if self.state in ("updating", "restarting"):
                 raise ValueError("An update is already running.")
             self.state = "updating"
+            self.checks += 1  # a network check may still be returning
+            self.automatic = before_install is not None
+            self.auto_failed = False
             self.step = "Starting"
             self.message = ""
             self.log = []
         self._publish()
-        threading.Thread(target=self._install, daemon=True).start()
+        threading.Thread(target=self._install,
+                         args=(before_install, after_install, branch),
+                         daemon=True).start()
 
-    def _install(self) -> None:
+    def _install(self, before_install=None, after_install=None,
+                 branch=None) -> None:
         def on_step(label: str) -> None:
             self.step = label
             self._publish()
@@ -2789,10 +2809,19 @@ class Updates:
             del self.log[:-UPDATE_LOG_LINES]
             self._publish()
 
+        reserved = False
+
+        def gate(source: str, commit: str) -> bool:
+            nonlocal reserved
+            on_step("Downloaded; waiting for ongoing work to finish")
+            reserved = before_install(source, commit)
+            return reserved
+
         try:
             ok, message = updater.perform_update(
                 on_step=on_step, on_output=on_output,
-                branch=updater.channel(),
+                branch=branch or updater.channel(),
+                **({"before_install": gate} if before_install else {}),
             )
         except Exception as exc:  # noqa: BLE001 -- shown, never raised
             ok, message = False, f"Update failed: {exc}"
@@ -2808,7 +2837,29 @@ class Updates:
                     self.found = {**self.found, "available": False,
                                   "switching": False}
         self._publish()
-        if ok and self.after is not None:
+        if before_install is not None:
+            if not reserved:
+                # The user disabled it, changed channels, or the download
+                # changed. Never change the installation after that.
+                if message.startswith("Automatic update deferred"):
+                    self.state = "idle"
+            try:
+                if ok and reserved and after_install is not None:
+                    after_install()
+            except Exception as exc:  # noqa: BLE001 -- shown to the user
+                self.state = "failed"
+                self.message = f"Could not restart after the update: {exc}"
+            finally:
+                if reserved:
+                    maintenance.release()
+                if self.auto_cleanup is not None:
+                    self.auto_cleanup()
+                self.automatic = False
+                # A failed install/restart requires human attention. A
+                # failed download can safely be retried next hour.
+                self.auto_failed = reserved and self.state == "failed"
+                self._publish()
+        elif ok and self.after is not None:
             self.after()
 
     def restarting(self) -> None:
@@ -3010,6 +3061,9 @@ class Session:
         # One at a time, so a report is never posted twice.
         self._posting = threading.Lock()
         self._stop_watching = threading.Event()
+        self._auto_updating: Optional[threading.Thread] = None
+        self.spark_keeper: Optional[maintenance.Keeper] = None
+        self._workbench_thread: Optional[threading.Thread] = None
         # Waits being checked now, on threads of their own.
         self._checking: set[str] = set()
         # Waits set before a restart carry on.
@@ -3766,7 +3820,9 @@ class Session:
             wait = 90
             while not self._stop_watching.wait(wait):
                 wait = UPDATE_CHECK_SECONDS
-                _quietly(lambda: update_extensions(self))
+                with maintenance.activity() as admitted:
+                    if admitted:
+                        _quietly(lambda: update_extensions(self))
 
         threading.Thread(target=run, name="extension-updates",
                          daemon=True).start()
@@ -3785,35 +3841,38 @@ class Session:
         running = None
         ticks = 0
         while not self._stop_watching.wait(WATCH_SECONDS):
-            ticks += 1
-            if ticks % SPARK_POST_TICKS == 0:
-                # A report filed by the keeper in another Flash, which
-                # this one hears of by looking.
-                self.post_spark_reports()
-            self.tick_waits()
-            now = subagents.running_count()
-            if now != running:
-                running = now
-                self.hub.publish({"type": "status"})
+            with maintenance.activity() as admitted:
+                if not admitted:
+                    continue
+                ticks += 1
+                if ticks % SPARK_POST_TICKS == 0:
+                    # A report filed by the keeper in another Flash, which
+                    # this one hears of by looking.
+                    self.post_spark_reports()
+                self.tick_waits()
+                now = subagents.running_count()
+                if now != running:
+                    running = now
+                    self.hub.publish({"type": "status"})
 
-            from . import bgtasks
+                from . import bgtasks
 
-            self.tell_handoffs()
-            ended = {t.owner for t in bgtasks.unseen()}
-            for chat_id in set(self.agents.values()) | ended:
-                chat = self.chats.get(chat_id)
-                if chat is None:
-                    continue
-                self._sync_agent_reports(chat)
-                if chat.busy or chat.queued:
-                    continue
-                if not (subagents.unseen(self.owned(chat_id))
-                        or chat_id in ended):
-                    continue
-                if self.wakes.get(chat_id, 0) >= MAX_WAKES_IN_A_ROW:
-                    continue
-                self.wakes[chat_id] = self.wakes.get(chat_id, 0) + 1
-                self.send(chat, ai_wake_note(), wake=True)
+                self.tell_handoffs()
+                ended = {t.owner for t in bgtasks.unseen()}
+                for chat_id in set(self.agents.values()) | ended:
+                    chat = self.chats.get(chat_id)
+                    if chat is None:
+                        continue
+                    self._sync_agent_reports(chat)
+                    if chat.busy or chat.queued:
+                        continue
+                    if not (subagents.unseen(self.owned(chat_id))
+                            or chat_id in ended):
+                        continue
+                    if self.wakes.get(chat_id, 0) >= MAX_WAKES_IN_A_ROW:
+                        continue
+                    self.wakes[chat_id] = self.wakes.get(chat_id, 0) + 1
+                    self.send(chat, ai_wake_note(), wake=True)
 
     # Waits ---------------------------------------------------------
 
@@ -3860,8 +3919,8 @@ class Session:
             **({"said": said[:waits.SAID_CHARS]}
                if ready or not now.events else {}),
         )
-        self._checking.discard(wait.id)
         self.wait_changed(changed)
+        self._checking.discard(wait.id)
 
     def end_wait(
         self, chat: Chat, wait: "waits.Wait", gave_up: bool = False,
@@ -3938,6 +3997,8 @@ class Session:
 
     def close(self) -> None:
         self._stop_watching.set()
+        if self.spark_keeper is not None:
+            self.spark_keeper.close()
         self.always.stop()
         if getattr(self, "home", None) is not None:
             self.home.stop()
@@ -4026,6 +4087,161 @@ class Session:
         if dreams.running():
             out.append("A dream")
         return out
+
+    def auto_update_blockers(self) -> list[str]:
+        """Also cover work whose last reply/recording is not yet durable."""
+        from . import bgtasks, quickwrite, remoteagent, shiftproc
+
+        out = self.running_now()
+        if self.turn_holder or any(c.pending or c.saved_doc
+                                   for c in list(self.chats.values())):
+            out.append("Queued or finishing chat work")
+        if self._checking or self.asks or self.debating or self.canvas_waits:
+            out.append("A pending check or agent interaction")
+        if self.always.talking or self.always.page_has_microphone():
+            out.append("A voice conversation")
+        if quickwrite.active():
+            out.append("Writing by voice")
+        # Inspect the existing recorder's state; do not start or alter it.
+        with self.meetings._lock:
+            if self.meetings._open:
+                out.append("A meeting being recorded")
+        if any(d["state"] in ("open", "sending") and d["until"] > time.time()
+               for d in list(self.email_composers.values())):
+            out.append("An open email draft")
+        if calls._owner:
+            out.append("A call")
+        if self.voice_setup or self.voice_job or self.installer.running:
+            out.append("A model or package installation")
+        if remoteagent.active(self):
+            out.append("Remote agent access")
+        if shiftproc.busy():
+            out.append("Spark shift processes")
+        keeper = sparks.keeper()
+        if keeper and keeper.get("pid") != os.getpid():
+            out.append("A separate Spark keeper (manual update required)")
+        if any(subagents.unseen(self.owned(chat_id)) or bgtasks.unseen(chat_id)
+               for chat_id in list(self.chats)):
+            out.append("An agent or background result awaiting delivery")
+        for child_id, parent_id in self.handoffs.copy().items():
+            child = self.chats.get(child_id)
+            if child and self.chats.get(parent_id) and any(
+                e.get("type") == "assistant" and e.get("text")
+                for e in child.log[self.handoff_seen.get(child_id, 0):]
+            ):
+                out.append("An answer awaiting its parent chat")
+                break
+        if self.resumable:
+            out.append("A failed turn waiting to be retried")
+        return out
+
+    def _wait_to_install(self, branch: str, expected: str,
+                         source: str, commit: str) -> bool:
+        """An uninterrupted source checkout can wait, not a live install."""
+        if (branch != source or not re.fullmatch(r"[0-9a-f]{40}", commit)
+                or (expected and commit != expected)):
+            return False
+        while not self._stop_watching.is_set() and updater.auto_update():
+            if updater.channel() != branch or updater.auto_update_reason():
+                return False
+            keeper = self.spark_keeper
+            if self.auto_update_blockers():
+                if keeper is not None:
+                    keeper.resume()
+                self._stop_watching.wait(UPDATE_WAIT_LOOK)
+                continue
+            if keeper is not None and not keeper.drain():
+                # The existing keeper may have started work since the
+                # previous look. Wait for its normal tick boundary.
+                self._stop_watching.wait(UPDATE_WAIT_LOOK)
+                continue
+            if maintenance.reserve_if_idle(self.auto_update_blockers):
+                # Off may have been selected just before admission closed.
+                if (updater.auto_update() and updater.channel() == branch
+                        and not self._stop_watching.is_set()):
+                    return True
+                maintenance.release()
+                return False
+            if keeper is not None:
+                keeper.resume()
+            self._stop_watching.wait(UPDATE_WAIT_LOOK)
+        return False
+
+    def _restart_automatically(self) -> None:
+        """No POSTs or scheduled jobs can start between install and exec."""
+        if self.restart is None:
+            raise RuntimeError("The standalone host stopped.")
+        self.updates.restarting()
+        time.sleep(RESTART_DELAY)
+        self.restart(installed=True)
+
+    def auto_update_once(self) -> bool:
+        """Check the selected branch; never install while another runs."""
+        if (self.restart is None or not updater.auto_update()
+                or updater.auto_update_reason() or self.updates.auto_failed
+                or self.updates.state not in ("idle", "failed")):
+            return False
+        branch = updater.channel()
+        found = updater.status(branch)
+        if not found["ok"] or not found["available"]:
+            return False
+        if (not updater.auto_update() or updater.channel() != branch
+                or self._stop_watching.is_set()):
+            return False
+        # Use the exact commit for dev/other branches. The release status
+        # is version-based; also resolve its commit before downloading.
+        wanted = found.get("commit") or updater.remote_commit(branch)
+        if not wanted or not re.fullmatch(r"[0-9a-f]{40}", wanted):
+            return False
+        if self.updates.state not in ("idle", "failed"):
+            return False
+        self.updates.start(
+            before_install=lambda source, commit: self._wait_to_install(
+                branch, wanted, source, commit),
+            after_install=self._restart_automatically, branch=branch,
+        )
+        return True
+
+    def keep_tasks_running(self) -> None:
+        """One existing task ticker per host, held during installation."""
+        from . import workbench
+
+        if (self._workbench_thread is not None
+                and self._workbench_thread.is_alive()):
+            return
+
+        def run() -> None:
+            while not self._stop_watching.wait(workbench.TASK_TICK):
+                maintenance.dispatch_due(self)
+
+        self._workbench_thread = threading.Thread(
+            target=run, daemon=True, name="tasks")
+        self._workbench_thread.start()
+
+    def keep_auto_updated(self) -> None:
+        """One worker per standalone host; a CLI toggle is picked up."""
+        if self._auto_updating is not None and self._auto_updating.is_alive():
+            return
+
+        def run() -> None:
+            next_check = 0.0
+            while not self._stop_watching.wait(AUTO_UPDATE_LOOK):
+                if not updater.auto_update():
+                    next_check = 0.0
+                    continue
+                if self.updates.state not in ("idle", "failed"):
+                    continue
+                if time.monotonic() >= next_check:
+                    next_check = time.monotonic() + AUTO_UPDATE_INTERVAL
+                    try:
+                        self.auto_update_once()
+                    except Exception:  # noqa: BLE001 -- retry next check
+                        logging.getLogger(__name__).warning(
+                            "Automatic update check could not finish")
+
+        self._auto_updating = threading.Thread(
+            target=run, name="automatic-update", daemon=True)
+        self._auto_updating.start()
 
     def restart_after_update(self) -> None:
         """Into the version just installed, once this answer is out."""
@@ -10621,6 +10837,23 @@ def command(session: Session, body: dict, browser: str = "",
         session._publish_pending(chat)
         return {"pending": [dict(p) for p in chat.pending]}
 
+    if name == "update-auto":
+        from . import remoteagent
+
+        remoteagent._owner(session, browser, for_extension)
+        if arg not in ("on", "off"):
+            raise ValueError("Choose on or off for automatic updates.")
+        if arg == "on":
+            reason = (updater.auto_update_reason() if session.restart
+                      else "Requires a standalone Flash host.")
+            if reason:
+                raise ValueError(reason)
+        updater.set_auto_update(arg == "on")
+        if arg == "off":
+            session.updates.auto_failed = False
+        session.updates._publish()
+        return session.updates.snapshot()
+
     if name == "update-check":
         session.updates.check()
         return session.updates.snapshot()
@@ -14854,6 +15087,16 @@ class Handler(BaseHTTPRequestHandler):
     _body_read = True
 
     def do_POST(self) -> None:
+        with maintenance.activity() as admitted:
+            if not admitted:
+                self._body_read = False
+                self._json({"error": "Flash is installing an update. "
+                            "Try again after it restarts."},
+                           HTTPStatus.SERVICE_UNAVAILABLE)
+                return
+            self._post_request()
+
+    def _post_request(self) -> None:
         url = urlparse(self.path)
         self._body_read = False
 
@@ -16345,6 +16588,8 @@ def _listen(
 RESTART_DELAY = 0.4
 # How often a restart waiting for work to finish looks again, in seconds.
 UPDATE_WAIT_LOOK = 3.0
+AUTO_UPDATE_LOOK = 5.0
+AUTO_UPDATE_INTERVAL = 3600
 
 
 def _restart(
@@ -16635,11 +16880,20 @@ def _attach(server: "Server", standalone: bool) -> None:
     # A terminal's Flash, or the keeper, talking in a team's chat is news
     # to the page as soon as it is written.
     teamchat.watch()
-    sparks.start()
+    if standalone and os.name != "nt":
+        if session.spark_keeper is None:
+            session.spark_keeper = maintenance.Keeper()
+        session.spark_keeper.start()
+        session.updates.auto_cleanup = session.spark_keeper.resume
+    else:
+        sparks.start()
     # Scheduled tasks run, and notes reach phones that asked for pushes.
     from . import workbench
 
-    workbench.start(session)
+    if standalone and os.name != "nt":
+        session.keep_tasks_running()
+    else:
+        workbench.start(session)
 
     # Another Flash running them, and this one set to take over: done in
     # the background, as it waits for that keeper to go.
@@ -16677,6 +16931,7 @@ def _attach(server: "Server", standalone: bool) -> None:
             session.restart = lambda *why, **how: _restart(
                 server, *why, **how)
             session.updates.can_restart = True
+            session.keep_auto_updated()
     else:
         _background = server
 

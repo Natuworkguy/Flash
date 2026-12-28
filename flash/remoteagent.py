@@ -177,6 +177,13 @@ def set_setting(value: str) -> None:
     revoke_all()
 
 
+def active(session) -> bool:
+    """A live remote credential or its work must survive until release."""
+    with _LOCK:
+        return any(g.session is session and _live(g)
+                   for g in _GRANTS.values())
+
+
 def revoke_all() -> None:
     with _LOCK:
         for grant in list(_GRANTS.values()):

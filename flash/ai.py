@@ -8045,6 +8045,11 @@ def _main() -> None:
     if args.command == "setup":
         sys.exit(0 if _setup_command(args) else 1)
 
+    if args.command == "auto-update":
+        from . import updater
+
+        sys.exit(updater.auto_cli(args.target or "status"))
+
     if args.command == "remote-agent":
         from . import remoteagent
 

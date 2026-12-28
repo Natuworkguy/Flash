@@ -371,9 +371,13 @@ class Listener:
                 continue
             why = self._hear_wake()
             if why == WOKE:
-                if self._prepare is not None:
-                    self._prepare()
-                self._converse()
+                from . import maintenance
+
+                with maintenance.activity() as admitted:
+                    if admitted:
+                        if self._prepare is not None:
+                            self._prepare()
+                        self._converse()
             elif why:
                 self._set(problem=why)
                 self._wait(RETRY_SECONDS)

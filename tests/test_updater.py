@@ -688,3 +688,21 @@ def test_update_fallback_is_specific_to_desktop_github_dns(
     assert not ok and output in message  # nosec B101
     assert len(commands) == 1 + retries  # nosec B101
     assert ("Terminal" in message) == bool(retries)  # nosec B101
+
+
+def test_before_install_can_discard_download_without_touching_pipx(
+        monkeypatch):
+    _fake_posix(monkeypatch)
+    ran = _record_commands(monkeypatch)
+    checked = []
+    monkeypatch.setattr(updater, "_cloned_commit", lambda folder: "a" * 40)
+
+    def not_yet(branch, commit):
+        checked.append((branch, commit))
+        return False
+
+    ok, message = perform_update(branch="dev", before_install=not_yet)
+    assert not ok  # nosec B101
+    assert ran == [["git", "clone"]]  # nosec B101
+    assert checked == [("dev", "a" * 40)]  # nosec B101
+    assert "no install was started" in message  # nosec B101

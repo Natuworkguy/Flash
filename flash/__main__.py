@@ -85,6 +85,11 @@ def main() -> None:
         except ModuleNotFoundError as error:
             _repair(error)
             return
+    if argv[:1] == ["auto-update"]:
+        from . import updater
+
+        args = cli.parse_args(argv)
+        sys.exit(updater.auto_cli(args.target or "status"))
     # Started by Flash.app: its window is Flash's page, and nothing else
     # inherits a browser that opens nothing (sign-in links open).
     from . import macapp

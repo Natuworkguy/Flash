@@ -313,9 +313,13 @@ def start() -> None:
     home = Path.home()
 
     def loop() -> None:
+        from . import maintenance
+
         time.sleep(20)
         while True:
-            run_due(home)
+            with maintenance.activity() as admitted:
+                if admitted:
+                    run_due(home)
             time.sleep(POLL)
 
     threading.Thread(target=loop, daemon=True, name="flash-backup").start()
