@@ -40,7 +40,7 @@ def _clean(value, limit: int) -> str:
         text = (
             text[: limit // 2]
             + "\n\n[Result shortened for display.]\n\n"
-            + text[-limit // 2 :]
+            + text[-limit // 2:]
         )
     return text
 

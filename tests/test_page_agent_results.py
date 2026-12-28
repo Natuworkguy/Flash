@@ -14,7 +14,7 @@ def test_completed_agent_pill_and_literal_report():
     here = Path(__file__).parent
     page = (here.parent / "flash/web/index.html").read_text(encoding="utf-8")
     prod = page[
-        page.index("function renderAgents() {") : page.index(
+        page.index("function renderAgents() {"):page.index(
             "// A model's own name"
         )
     ]

@@ -77,9 +77,10 @@ PANELS: tuple[dict, ...] = (
     {"id": "devices", "label": "Devices", "member": False,
      "on": {"admin": True, "member": False},
      "help": "Pair and remove devices, and say which are shared."},
-    {"id": "briefing", "label": "Briefing and inbox", "member": False,
+    {"id": "briefing", "label": "Briefing and inbox reports", "member": False,
      "on": {"admin": False, "member": False},
-     "help": "What your mail, calendar and sparks left for you."},
+     "help": "What your mail, calendar and sparks left for you. Their "
+             "own task inbox stays available."},
     {"id": "settings", "label": "Settings", "member": False,
      "on": {"admin": True, "member": False},
      "help": "Everything in Settings but People: models, voices, "

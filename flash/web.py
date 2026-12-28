@@ -9638,6 +9638,18 @@ def command(session: Session, body: dict, browser: str = "",
     arg = str(body.get("arg", "") or "").strip()
     chat_id = str(body.get("chat", "") or "")
 
+    if name in ("task-inbox", "task-inbox-action"):
+        from . import taskinbox
+
+        person = people.current()
+        if (not browser or for_extension or people.device() or
+                (people.enabled() and not people.known(person or "")) or
+                (not people.enabled() and person not in (None, people.OWNER))):
+            raise ValueError("Open the task inbox from your signed-in "
+                             "browser.")
+        if name == "task-inbox":
+            return taskinbox.listing(session)
+        return taskinbox.action(session, arg, str(body.get("action") or ""))
     if name.startswith("remote-agent-"):
         from . import remoteagent
         if name == "remote-agent-setting":

@@ -721,6 +721,25 @@ body.empty #suggestions { display: flex; flex-wrap: wrap; justify-content: cente
 .say-heard:empty { display: none; }
 /* the inbox */
 .inbox-list { display: flex; flex-direction: column; gap: 10px; }
+/* Task inbox: all work in one place, with compact controls that wrap on a phone. */
+.task-inbox-tabs { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 20px; }
+.task-inbox-tabs .btn[aria-pressed="true"] { background: var(--text); color: var(--bg); border-color: var(--text); }
+.task-inbox-filters { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 12px 0 18px; }
+.task-inbox-filters input, .task-inbox-filters select { min-width: 0; border: 1px solid var(--border); color: var(--text); background: var(--surface); border-radius: 9px; font: inherit; font-size: 13px; padding: 8px 10px; }
+.task-inbox-filters input { flex: 1 1 150px; }
+.task-inbox-count { color: var(--text-3); font-size: 13px; margin-bottom: 10px; }
+.task-inbox-card { min-width: 0; border: 1px solid var(--border); border-radius: 14px; padding: 14px; background: var(--surface); }
+.task-inbox-card.attention { border-color: color-mix(in srgb, var(--warn) 40%, var(--border)); }
+.task-inbox-head { display: flex; gap: 10px; align-items: start; justify-content: space-between; }
+.task-inbox-head b { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; font-weight: 600; }
+.task-inbox-state { color: var(--text-2); font-size: 12px; border: 1px solid var(--border); border-radius: 7px; padding: 3px 7px; flex: none; }
+.task-inbox-state.running, .task-inbox-state.queued { color: var(--accent); }
+.task-inbox-meta { color: var(--text-2); font-size: 12px; overflow-wrap: anywhere; margin-top: 6px; }
+.task-inbox-result { margin-top: 12px; color: var(--text-2); font-size: 13px; }
+.task-inbox-result summary { cursor: pointer; }
+.task-inbox-result pre { white-space: pre-wrap; overflow-wrap: anywhere; overflow: auto; max-height: 320px; background: var(--hover); color: var(--text); border-radius: 8px; padding: 10px; margin: 8px 0; font: inherit; user-select: text; }
+.task-inbox-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+@media (max-width: 520px) { .task-inbox-filters select { flex: 1 1 130px; } .task-inbox-head { flex-wrap: wrap; } }
 /* the bell at the top right of every page */
 #inbox-btn { margin-left: auto; position: relative; flex: none; }
 #status-pills ~ #inbox-btn { margin-left: 6px; }
@@ -5883,7 +5902,7 @@ html.mac-app:not(.mac-full) #board.side .board-top { padding-left: 20px; }
       <span id="ext-docks"></span>
       <span id="status-pills"><button type="button" id="hp-pill" class="status-pill" hidden aria-haspopup="menu" data-tip="Headphones on this computer: change their mode" aria-label="Headphones: change their mode"><span class="hp-icon"></span><span class="hp-mode"></span></button><button type="button" id="tunnel-pill" class="status-pill" hidden data-tip="Flash is on the internet through a tunnel" aria-label="Flash is on the internet through a tunnel"><span class="wake-dot"><i></i></span><span class="wake-label"><span>Tunnel</span></span></button><span id="wake-pill" class="status-pill" role="status" hidden data-tip="Listening for “Hey Flash”" aria-label="Listening for “Hey Flash”"><span class="wake-dot"><i></i></span><span class="wake-label"><span>Voice</span></span></span></span>
       <button type="button" class="icon-btn" id="incognito-btn" aria-pressed="false" hidden data-tip="Incognito: not saved, and nothing is remembered" data-keys="Alt Shift N" aria-label="Incognito"></button>
-      <button type="button" class="icon-btn" id="inbox-btn" data-tip="Inbox: what your sparks, flows and extensions left for you" aria-label="Inbox"></button>
+      <button type="button" class="icon-btn" id="inbox-btn" data-tip="Inbox: agents, tasks, approvals and reports" aria-label="Inbox"></button>
     </header>
 
     <section id="ext-panel" hidden aria-label="Extension"><header><span class="ext-panel-name"></span><button type="button" class="icon-btn ext-panel-close" aria-label="Close" data-tip="Close"></button></header><iframe title="Extension"></iframe></section>
@@ -14213,7 +14232,7 @@ function builtinTag(from) {
 
 // Skills and Extensions: pages of their own, opened from the sidebar.
 function showPage(name) {
-  if (panelShut(name === "inbox" ? "briefing" : name)) { toast("The owner of this Flash hasn't given you that"); return; }
+  if (name !== "inbox" && panelShut(name)) { toast("The owner of this Flash hasn't given you that"); return; }
   closeExtPanel();
   view = name;
   viewProject = null;
@@ -14771,7 +14790,7 @@ function inboxItem(it, i = 0) {
     <div class="inbox-text assistant">${markdown(it.text)}</div>
     <div class="inbox-row"><button type="button" class="btn small" data-inbox-seen>Done</button>${open}</div></div>`;
 }
-const drawInboxPage = () => toolPage("Inbox", async (body) => {
+async function drawInboxNotifications(body) {
   body.appendChild(el("p", "page-sub", "What your sparks, flows and extensions left for you while you were away. Anything that needs your yes is at the top."));
   const clear = body.appendChild(el("button", "btn small inbox-clear", "Clear the reports"));
   clear.type = "button";
@@ -14810,12 +14829,193 @@ const drawInboxPage = () => toolPage("Inbox", async (body) => {
       }
     } catch (error) { showFailure(error); }
   };
+}
+
+const TASK_STATES = {
+  running: "Running", queued: "Queued", waiting: "Waiting",
+  scheduled: "Scheduled", paused: "Paused", ready: "Ready",
+  done: "Completed", failed: "Failed", stopped: "Stopped",
+  cancelled: "Cancelled", gave_up: "Gave up", unknown: "Result not recorded",
+};
+const TASK_KINDS = {
+  agent: "Agent", chat: "Chat", background: "Background command",
+  schedule: "Scheduled task", wait: "Wait", spark: "Spark", flow: "Flow",
+};
+function taskGroup(row) {
+  if (["failed", "unknown", "gave_up"].includes(row.status) ||
+      (row.status === "waiting" && ["spark", "flow"].includes(row.kind))) return "attention";
+  if (["running", "queued", "waiting"].includes(row.status)) return "running";
+  if (["scheduled", "paused", "ready"].includes(row.status)) return "scheduled";
+  return "finished";
+}
+function matchTask(row, group, kind, query) {
+  if (group !== "all" && taskGroup(row) !== group) return false;
+  if (kind !== "all" && row.kind !== kind) return false;
+  const text = [row.title, row.chat_title, row.model, row.computer, row.source, row.activity, TASK_KINDS[row.kind]].filter(Boolean).join(" ").toLowerCase();
+  return query.trim().toLowerCase().split(/\s+/).every(word => text.includes(word));
+}
+function taskInboxCard(row, action, opened) {
+  const card = el("article", "task-inbox-card" + (taskGroup(row) === "attention" ? " attention" : ""));
+  card.dataset.task = row.key;
+  const head = card.appendChild(el("div", "task-inbox-head"));
+  head.appendChild(agentText("b", "", row.title || "Task"));
+  head.appendChild(agentText("span", "task-inbox-state " + (row.status === "running" || row.status === "queued" ? row.status : ""), TASK_STATES[row.status] || row.status));
+  const meta = [TASK_KINDS[row.kind] || row.kind, row.model, row.chat_title && "Chat: " + row.chat_title];
+  if (row.source && row.computer && row.source !== row.computer) {
+    meta.push(row.source + " → " + row.computer);
+    if (row.execution === "remote_tools") meta.push("Model at source; tools on target");
+    else if (row.execution === "destination") meta.push("Agent runs on target");
+  } else if (row.computer) meta.push(row.computer);
+  card.appendChild(agentText("div", "task-inbox-meta", meta.filter(Boolean).join(" · ")));
+  const activity = [row.activity, ...(row.steps || []), row.seconds > 0 ? secs(row.seconds) : "", row.schedule];
+  if (row.next) activity.push("Next: " + new Date(row.next * 1000).toLocaleString());
+  if (row.last) activity.push("Last started: " + new Date(row.last * 1000).toLocaleString());
+  if (row.at && !row.last) activity.push(new Date(row.at * 1000).toLocaleString());
+  if (activity.some(Boolean)) card.appendChild(agentText("div", "task-inbox-meta", activity.filter(Boolean).join(" · ")));
+  if (row.result) {
+    const details = card.appendChild(el("details", "task-inbox-result"));
+    details.open = opened.has(row.key);
+    details.appendChild(agentText("summary", "", "Result"));
+    details.appendChild(agentText("pre", "", row.result));
+    if (row.shortened) details.appendChild(agentText("p", "task-inbox-meta", "Preview; open the chat for the full agent report."));
+    details.ontoggle = () => details.open ? opened.add(row.key) : opened.delete(row.key);
+  }
+  const buttons = card.appendChild(el("div", "task-inbox-actions"));
+  if (row.chat) {
+    const go = buttons.appendChild(el("button", "btn small", "Open chat"));
+    go.type = "button";
+    go.onclick = () => {
+      if (chats.has(row.chat)) switchTo(row.chat);
+      else location.href = "/c/" + encodeURIComponent(row.chat);
+    };
+  } else if (row.kind === "spark") {
+    const go = buttons.appendChild(el("button", "btn small", "Open spark"));
+    go.type = "button"; go.onclick = () => openSparkSafe(row.id);
+  }
+  if (row.action) {
+    const name = row.action === "pause" ? "Pause schedule" : row.action === "resume" ? "Resume schedule" : row.kind === "wait" ? "Cancel wait" : "Stop";
+    const b = buttons.appendChild(el("button", "btn small", name));
+    b.type = "button";
+    b.onclick = async () => {
+      const note = row.action === "pause" ? "Prevents future runs. Work already running is not stopped." : row.action === "resume" ? "Future scheduled runs will be enabled." : row.kind === "flow" ? "Stops the flow. A spark already on a shift may still need to be stopped." : "Requests a stop. Actions already completed are not undone.";
+      if (!await confirmPop(b, { title: name + "?", text: note, yes: name, danger: row.action !== "resume" })) return;
+      b.disabled = true;
+      try { await action(row, b); }
+      catch (error) { showFailure(error); b.disabled = false; }
+    };
+  }
+  if (!buttons.children.length) buttons.remove();
+  return card;
+}
+
+function drawTaskInbox(body) {
+  body.appendChild(el("p", "page-sub", "See local and remote agents, scheduled work, running commands and their actual results."));
+  const chips = body.appendChild(el("div", "made-chips"));
+  const filters = body.appendChild(el("div", "task-inbox-filters"));
+  const search = filters.appendChild(el("input", ""));
+  search.type = "search"; search.placeholder = "Search tasks, models or computers"; search.setAttribute("aria-label", "Search tasks");
+  const kind = filters.appendChild(el("select", ""));
+  kind.setAttribute("aria-label", "Task type");
+  for (const [value, title] of [["all", "All task types"], ...Object.entries(TASK_KINDS)]) {
+    const option = el("option", "", title); option.value = value; kind.appendChild(option);
+  }
+  const refresh = filters.appendChild(el("button", "btn small", "Refresh"));
+  refresh.type = "button";
+  const count = body.appendChild(el("div", "task-inbox-count"));
+  count.setAttribute("role", "status");
+  const list = body.appendChild(el("div", "inbox-list"));
+  let state = { tasks: [], total: 0, active: 0 }, group = "all", request = 0, loaded = false, acting = false;
+  const opened = new Set();
+  const groups = [["all", "All"], ["running", "Active"], ["scheduled", "Scheduled"], ["attention", "Needs attention"], ["finished", "Finished"]];
+  const chipButtons = new Map();
+  for (const [id] of groups) {
+    const chip = el("button", "chip", "");
+    chip.type = "button";
+    chip.onclick = () => { group = id; draw(); };
+    chips.appendChild(chip);
+    chipButtons.set(id, chip);
+  }
+  const draw = () => {
+    const chosen = state.tasks.filter(row => matchTask(row, group, kind.value || "all", search.value));
+    for (const [id, label] of groups) {
+      const n = state.tasks.filter(row => matchTask(row, id, kind.value || "all", search.value)).length;
+      const chip = chipButtons.get(id);
+      chip.textContent = label + " " + n;
+      chip.setAttribute("aria-pressed", String(group === id));
+    }
+    const taskTab = $("#inbox-tasks-tab");
+    if (taskTab && loaded) taskTab.textContent = state.active ? `Tasks (${state.active} active)` : "Tasks";
+    count.textContent = loaded ? `${chosen.length} shown · ${state.active} active` + (state.total > state.tasks.length ? ` · latest ${state.tasks.length} of ${state.total} tasks` : "") : "Loading tasks…";
+    list.textContent = "";
+    if (loaded && !chosen.length) list.appendChild(el("p", "page-empty", state.tasks.length ? "No tasks match these filters." : "No tasks yet. Start an agent, schedule a task or let Flash work in the background."));
+    for (const row of chosen) list.appendChild(taskInboxCard(row, async (one, button) => {
+      acting = true;
+      ++request;
+      try {
+        const result = await command("task-inbox-action", one.key, null, { action: one.action });
+        if (!body.isConnected) return;
+        state = result; loaded = true; draw();
+        toast(result.changed ? one.action === "stop" ? "Stop requested" : one.action === "pause" ? "Schedule paused" : "Schedule resumed" : "The task had already changed");
+      } finally { acting = false; button.disabled = false; }
+    }, opened));
+  };
+  async function update(manual = false) {
+    if (!body.isConnected || acting || (!manual && (document.hidden || list.contains(document.activeElement)))) return;
+    const id = ++request;
+    if (manual) refresh.disabled = true;
+    try {
+      const next = await command("task-inbox");
+      if (!body.isConnected || id !== request) return;
+      if (!loaded || JSON.stringify(state) !== JSON.stringify(next)) {
+        state = next; loaded = true; draw();
+      }
+    } catch (error) {
+      if (!body.isConnected || id !== request) return;
+      if (!loaded) count.textContent = error.message || "Could not load tasks.";
+      else if (manual) showFailure(error);
+    } finally { if (manual) refresh.disabled = false; }
+  }
+  search.oninput = draw; kind.onchange = draw; refresh.onclick = () => update(true);
+  async function tick() {
+    if (!body.isConnected) return;
+    await update();
+    if (body.isConnected) setTimeout(tick, 5000);
+  }
+  draw(); update(true); setTimeout(tick, 5000);
+}
+
+let inboxTab = "";
+function showTaskInbox() { inboxTab = "tasks"; showPage("inbox"); }
+const drawInboxPage = () => toolPage("Inbox", (body) => {
+  const notifications = !panelShut("briefing");
+  if (!notifications || !inboxTab) inboxTab = notifications && inboxCount > 0 ? "notifications" : "tasks";
+  const nav = body.appendChild(el("div", "task-inbox-tabs"));
+  const content = body.appendChild(el("div", "task-inbox-content"));
+  const tabs = [["tasks", "Tasks"], ...(notifications ? [["notifications", "Notifications"]] : [])];
+  for (const [key, title] of tabs) {
+    const b = el("button", "btn small", title + (key === "notifications" && inboxCount > 0 ? ` (${inboxCount})` : ""));
+    b.type = "button"; b.dataset.tab = key;
+    b.id = key === "notifications" ? "inbox-notifications-tab" : "inbox-tasks-tab";
+    b.onclick = () => select(key); nav.appendChild(b);
+  }
+  function select(key) {
+    inboxTab = key;
+    for (const b of nav.children) b.setAttribute("aria-pressed", String(b.dataset.tab === key));
+    content.textContent = "";
+    const panel = content.appendChild(el("div", ""));
+    if (key === "notifications" && notifications) drawInboxNotifications(panel);
+    else drawTaskInbox(panel);
+  }
+  select(inboxTab);
 });
+
 function openSparkSafe(id) { if (typeof openSpark === "function") openSpark(id); else showPage("sparks"); }
 function markInbox() {
   const n = $("#inbox-n");
   if (!n) return;
   n.textContent = inboxCount > 0 ? String(inboxCount) : "";
+  const tab = $("#inbox-notifications-tab");
+  if (tab) tab.textContent = "Notifications" + (inboxCount > 0 ? ` (${inboxCount})` : "");
   // A small bump when something new lands, not when the page first counts.
   const was = markInbox.shown ?? -1;
   if (was >= 0 && inboxCount > was && !calm.matches) {
@@ -14827,6 +15027,7 @@ function markInbox() {
 }
 // Checked every minute and when sparks change: a new ask, with the page out of sight, is a notification.
 async function checkInbox() {
+  if (panelShut("briefing")) { inboxCount = 0; markInbox(); return; }
   let items; try { items = (await command("inbox")).items; } catch (_) { return; }
   const asks = items.filter((i) => i.kind === "approval");
   const before = checkInbox.asks || new Set();
@@ -16581,8 +16782,9 @@ function drawBgPanel() {
 }
 function openBgPanel() {
   const body = $("#bg-body");
-  body.innerHTML = `<h2>Background</h2><div class="bg-list"></div><div class="dialog-buttons"><button type="button" class="btn bg-all">Stop all</button><button type="button" class="btn primary bg-close">Close</button></div>`;
+  body.innerHTML = `<h2>Background</h2><div class="bg-list"></div><div class="dialog-buttons"><button type="button" class="btn bg-all">Stop all</button><button type="button" class="btn bg-tasks">Task inbox</button><button type="button" class="btn primary bg-close">Close</button></div>`;
   body.querySelector(".bg-close").onclick = closeBgPanel;
+  body.querySelector(".bg-tasks").onclick = () => { closeBgPanel(); showTaskInbox(); };
   body.querySelector(".bg-all").onclick = (e) => bgStop("all", e.currentTarget);
   showOverlay($("#bg-panel"));
   drawBgPanel();
@@ -30892,7 +31094,7 @@ function takeTeam(state) {
 }
 
 // A panel the owner of this Flash has not given whoever this page is.
-const PANEL_ROWS = { "projects-btn": "projects", "made-btn": "made", "skills-btn": "skills", "sparks-btn": "sparks", "spark-roster": "sparks", "extensions-btn": "extensions", "devices-btn": "devices", "briefing-btn": "briefing", "inbox-btn": "briefing" };
+const PANEL_ROWS = { "projects-btn": "projects", "made-btn": "made", "skills-btn": "skills", "sparks-btn": "sparks", "spark-roster": "sparks", "extensions-btn": "extensions", "devices-btn": "devices", "briefing-btn": "briefing" };
 const panelShut = (panel) => !!me.team && !!me.panels && me.panels[panel] === false;
 
 // Not one who runs Flash: a member, or an admin the owner has not given Settings.
@@ -37439,6 +37641,7 @@ const ACTIONS = [
   { label: "Skills", keys: "", slash: "/skills", run: () => showPage("skills") },
   { label: "Made: everything Flash made", keys: "", slash: "/made", run: () => showPage("made") },
   { label: "Inbox: approvals and reports from background work", keys: "", slash: "/inbox", run: () => showPage("inbox") },
+  { label: "Task inbox: agents, scheduled and background work", keys: "", slash: "/tasks", run: showTaskInbox },
   { label: "Sparks", keys: "", slash: "/sparks", run: () => showPage("sparks") },
   { label: "Background", keys: "", slash: "/background", run: () => showSettings("general") },
   { label: "Extensions", keys: "", slash: "/extensions", run: () => showPage("extensions") },

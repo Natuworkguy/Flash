@@ -187,6 +187,14 @@ def _read(task: Task, start_at: int, most: int) -> tuple[str, int]:
     return text, size
 
 
+def peek(task_id: str, most: int = TAIL_CHARS) -> str:
+    """A bounded preview without changing the model's output cursor.
+    Callers still have to check which user's task they are reading.
+    """
+    task = get(task_id)
+    return _read(task, 0, most)[0] if task is not None else ""
+
+
 def output(task_id: str, everything: bool = False,
            most: int = TAIL_CHARS) -> str:
     """What TASK printed since the model last read it (or all of it, up

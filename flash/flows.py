@@ -261,14 +261,15 @@ def _run_now(flow_id: str, run_id: str) -> dict:
     return next((r for r in flow["runs"] if r["id"] == run_id), {})
 
 
-def stop(key: str, now: Optional[float] = None) -> bool:
+def stop(key: str, now: Optional[float] = None, run_id: str = "") -> bool:
     now = time.time() if now is None else now
     with _lock:
         flows = _read()
         for f in flows:
             if f["id"] == key or f["name"].lower() == str(key).lower():
                 for r in f["runs"]:
-                    if r["state"] == "running":
+                    if r["state"] == "running" and (
+                            not run_id or r["id"] == run_id):
                         r.update(state="stopped", ended=now)
                         _write(flows)
                         return True

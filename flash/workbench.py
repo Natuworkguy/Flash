@@ -418,6 +418,18 @@ def move_project(source: str, target: str) -> int:
     return len(moved)
 
 
+def task_set_enabled(task_id: str, on: bool) -> bool:
+    """Pause or resume this definition without editing its prompt."""
+    with _lock:
+        every = tasks()
+        found = next((t for t in every if t.get("id") == task_id), None)
+        if found is None or bool(found.get("on")) == bool(on):
+            return False
+        found["on"] = bool(on)
+        _write("tasks.json", every)
+        return True
+
+
 def task_delete(task_id: str) -> dict:
     with _lock:
         _write("tasks.json", [t for t in tasks() if t.get("id") != task_id])
