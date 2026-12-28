@@ -1319,6 +1319,24 @@ pre code { display: block; padding: 2px 16px 14px; overflow-x: auto; font-size: 
   .chess.full .chess-board { width: min(calc(100% - 220px), calc(100dvh - 65px)); }
   .chess.full .chess-side { min-width: 200px; max-height: calc(100dvh - 65px); }
 }
+/* Read-only game flashbacks, above either inline or expanded chess. */
+dialog.chess-review { width: min(840px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); overflow: auto; color: var(--text); background: var(--surface); border: 1px solid var(--border); border-radius: 16px; padding: 16px; }
+dialog.chess-review::backdrop { background: rgba(0, 0, 0, .55); }
+.chess-review-head { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
+.chess-review-head h2 { font-size: 19px; margin: 0; flex: 1; }
+.chess-review .chess { padding: 0; border: 0; background: none; }
+.chess-review .chess-body { justify-content: center; align-items: flex-start; }
+.chess-review .chess-board { width: min(100%, 380px, calc(100dvh - 100px)); touch-action: auto; }
+.chess-review .chess-side { flex: 1 1 220px; }
+.chess-review-nav, .chess-review-choice { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.chess-review-choice [aria-pressed="true"] { color: var(--accent); border-color: var(--accent); }
+.chess-review-count, .chess-review-method { font-size: 12px; color: var(--text-3); }
+.chess-review-tip { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.5; }
+@media (max-width: 620px) and (orientation: portrait) {
+  .chess-review .chess-board { width: min(100%, 380px); }
+  .chess-review .chess-body { flex-direction: column; align-items: center; }
+  .chess-review .chess-side { flex: none; width: 100%; }
+}
 .chess.full.slide-in { z-index: 2001; animation: chess-slide-in 0.42s var(--ease) both; }
 .chess.full.slide-out { animation: chess-slide-out 0.42s var(--ease) both; }
 @keyframes chess-slide-in { from { transform: translateX(100%); } }
@@ -33080,7 +33098,7 @@ document.addEventListener("fullscreenchange", () => {
   if (!document.fullscreenElement) document.querySelectorAll(".chess.full").forEach((card) => chessFull(card, false));
 });
 document.addEventListener("keydown", (e) => {
-  if (e.key !== "Escape" || document.fullscreenElement) return;
+  if (e.key !== "Escape" || document.fullscreenElement || document.querySelector("dialog.chess-review[open]")) return;
   const card = document.querySelector(".chess.full");
   if (card) { e.stopPropagation(); chessFull(card, false); }
 }, true);
@@ -33190,9 +33208,76 @@ function chessGameStatus(card) {
     turn.lastChild.textContent = "Its turn ended without a move.";
     chessButton(row, "Ask Flash to move", "primary chess-nudge", () => { s.remark = ""; s.waiting = true; chessRemarkShow(card); chessGameStatus(card); chessSendMove(g); }, "retry");
   }
+  if (g.moves.length) chessButton(row, "Review moves", "chess-review-btn", () => chessReview(card), "flipBoard");
   if (g.end) chessButton(row, "New game", "primary chess-new-game", () => send("Play chess with me again."), "retry");
   chessButton(row, "Ask Flash", "chess-ask", () => send(`In our chess game (game ${g.id}, position ${g.fen}): can you explain the position?`), "chat");
   chessVoiceButton(card);
+}
+
+// A separate read-only board: the live game keeps its position even when
+// another device or Flash is playing while you review a flashback.
+function chessReview(card) {
+  const s = card._chess, g = s.game;
+  if (!g?.moves?.length || document.querySelector("dialog.chess-review[open]")) return;
+  if (chessDictation) chessCancelDictation("Dictation stopped for review.");
+  const dialog = el("dialog", "chess-review", `<div class="chess-review-head"><h2>Game flashbacks</h2><button class="icon-btn review-close" type="button" aria-label="Close review">${icon("x")}</button></div>
+    <div class="chess"><div class="chess-body"><div class="chess-board" role="img"><div class="chess-squares"></div><div class="chess-pieces"></div><svg class="chess-arrows" viewBox="0 0 8 8" aria-hidden="true"></svg></div>
+    <div class="chess-side"><div class="chess-review-nav"><button class="btn review-prev" type="button">Previous</button><span class="chess-review-count"></span><button class="btn review-next" type="button">Next</button></div>
+    <div class="chess-review-choice"><button class="btn review-before" type="button">Before</button><button class="btn review-played" type="button">Played</button><button class="btn review-better" type="button" hidden>Alternative</button></div>
+    <b class="chess-review-title"></b><div class="chess-review-tip" role="status" aria-live="polite"></div><div class="chess-review-method"></div></div></div></div>`);
+  document.body.appendChild(dialog);
+  const preview = dialog.querySelector(".chess");
+  preview._chess = { flip: s.flip, fen: g.fen, steps: [], at: 0, sel: null, last: null, open: false };
+  chessSquares(preview);
+  chessPlace(preview, g.fen);
+  const q = selector => dialog.querySelector(selector);
+  let index = g.moves.map(m => m.by).lastIndexOf("user");
+  if (index < 0) index = g.moves.length - 1;
+  let count = g.moves.length, generation = 0, result = null;
+  const choices = ["before", "played", "better"];
+  const choose = choice => {
+    if (!result || choice === "better" && !result.better) return;
+    const fen = choice === "before" ? result.before : choice === "played" ? result.after : result.better_fen;
+    const move = choice === "better" ? result.better_uci : result.uci;
+    preview._chess.last = choice === "before" ? null : [chessSq(move.slice(0, 2)), chessSq(move.slice(2, 4))];
+    chessPlace(preview, fen);
+    chessMarks(preview, choice === "before" ? { arrows: [result.uci] } : null);
+    for (const name of choices) q(".review-" + name).setAttribute("aria-pressed", String(name === choice));
+  };
+  for (const name of choices) q(".review-" + name).onclick = () => choose(name);
+  async function load() {
+    const ticket = ++generation;
+    result = null;
+    q(".chess-review-count").textContent = `${index + 1} / ${count}`;
+    q(".review-prev").disabled = index <= 0;
+    q(".review-next").disabled = index + 1 >= count;
+    q(".review-better").hidden = true;
+    q(".review-played").disabled = q(".review-before").disabled = true;
+    q(".chess-review-title").textContent = "";
+    q(".chess-review-tip").textContent = "Checking the position…";
+    try {
+      const found = await command("chess-review", g.id, s.chat, { ply: index });
+      if (!dialog.open || ticket !== generation) return;
+      result = found; count = found.count;
+      q(".chess-review-count").textContent = `${index + 1} / ${count}`;
+      q(".review-next").disabled = index + 1 >= count;
+      q(".chess-review-title").textContent = `${found.number}${found.turn === "b" ? "…" : "."} ${found.played} · ${found.title}`;
+      q(".chess-review-tip").textContent = found.text;
+      q(".chess-review-method").textContent = found.method;
+      q(".review-played").disabled = q(".review-before").disabled = false;
+      q(".review-better").hidden = !found.better;
+      if (found.better) q(".review-better").textContent = "Alternative: " + found.better;
+      choose("before");
+    } catch (error) {
+      if (dialog.open && ticket === generation) q(".chess-review-tip").textContent = error.message || "Could not review this position.";
+    }
+  }
+  q(".review-prev").onclick = () => { if (index > 0) { index--; load(); } };
+  q(".review-next").onclick = () => { if (index + 1 < count) { index++; load(); } };
+  q(".review-close").onclick = () => dialog.close();
+  dialog.addEventListener("close", () => { generation++; dialog.remove(); });
+  dialog.showModal();
+  load();
 }
 
 // The user's move in a game: checked by the page's server, then sent to Flash.

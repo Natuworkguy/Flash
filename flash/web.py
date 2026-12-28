@@ -9817,6 +9817,20 @@ def command(session: Session, body: dict, browser: str = "",
             waiting["done"].set()
         return {}
 
+    if name == "chess-review":
+        # Read only a saved game in this caller's chat. Snapshot under the
+        # lock; tactical checks do not hold the live game's lock.
+        from . import chess
+
+        chat = session.chat(chat_id)
+        with session._lock:  # pylint: disable=protected-access
+            game = next((dict(event) for event in chat.log
+                         if isinstance(event, dict) and event.get("type") == "chess"
+                         and event.get("mode") == "play" and event.get("id") == arg), None)
+        if game is None:
+            raise ValueError("That chess game is not in this chat.")
+        return chess.review_move(game, body.get("ply"))
+
     if name == "chess-play":
         # The user's move in a game with Flash, checked against the rules.
         from . import chess
@@ -13175,7 +13189,7 @@ def _bringover_command(session: "Session", name: str, body: dict) -> dict:
 # their own chats, projects, memory or look, or only reads what the page
 # needs to draw.
 MEMBER_COMMANDS = {
-    "new", "delete", "rename", "chess-step", "chess-play", "canvas-result",
+    "new", "delete", "rename", "chess-step", "chess-play", "chess-review", "canvas-result",
     "chat-link-preview",
     "chat-files", "made", "pasted-text", "reuse-file", "fork",
     "fork-switch", "fork-delete", "forks", "rate", "chat-seen", "compare",
