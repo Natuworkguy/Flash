@@ -62,6 +62,7 @@ from rich.text import Text
 from . import access as rules_of_access
 from . import agent as subagents
 from . import (
+    agent_reports,
     agentguard,
     askaloud,
     asked_on,
@@ -1185,6 +1186,9 @@ class Chat:
     # What the page needs to draw the chat again after a reload. Tokens
     # are not kept one by one: a finished reply is kept whole.
     log: list[dict] = field(default_factory=list)
+    # Per-caller snapshots of the actual results from this chat's agents.
+    # Not included in its shared transcript or in model conversation data.
+    agent_reports: dict = field(default_factory=dict)
     partial: str = ""
     thinking: str = ""
     busy: bool = False
@@ -1282,7 +1286,10 @@ class Chat:
         return found + [p for p in self.also if p and p not in found]
 
     def summary(self) -> dict:
+        count, running = agent_reports.counts(self.agent_reports)
         return {
+            "agent_count": count,
+            "agent_running": running,
             "id": self.id,
             "title": self.title,
             "busy": self.busy,
@@ -1318,6 +1325,8 @@ class Chat:
             "title": self.title,
             "messages": self.messages,
             "log": self.log,
+            **({"agent_reports": dict(self.agent_reports)}
+               if self.agent_reports else {}),
             "created": self.created,
             "updated": self.updated,
             "project": self.project,
@@ -1349,6 +1358,7 @@ class Chat:
             title=str(data.get("title") or "New chat"),
             messages=list(data.get("messages") or []),
             log=list(data.get("log") or []),
+            agent_reports=agent_reports.restore(data.get("agent_reports")),
             created=float(data.get("created") or time.time()),
             updated=float(data.get("updated") or time.time()),
             project=str(data.get("project") or ""),
@@ -3227,6 +3237,8 @@ class Session:
 
     def delete_chat(self, chat_id: str) -> None:
         chat = self.chats.pop(chat_id, None)
+        for agent_id in self.owned(chat_id):
+            self.agents.pop(agent_id, None)
         if chat is not None:
             chat.stop.set()
             keep_usage_of(chat)
@@ -3247,7 +3259,7 @@ class Session:
         if chat.incognito:
             # Kept in this Flash only: no file, so nothing reads it back.
             return
-        if chat.log and chat.id in self.chats:
+        if (chat.log or chat.agent_reports) and chat.id in self.chats:
             workspace.save_chat(chat.saved())
 
     def clear_chat(self, chat: Chat) -> None:
@@ -3256,6 +3268,9 @@ class Session:
         self.unqueue(chat)
         chat.messages.clear()
         chat.log.clear()
+        chat.agent_reports.clear()
+        for agent_id in self.owned(chat.id):
+            self.agents.pop(agent_id, None)
         chat.branches.clear()
         chat.forks.clear()
         chat.fork = ""
@@ -3603,12 +3618,62 @@ class Session:
     def adopt(self, chat: Chat, agent_ids: set) -> None:
         """Note that CHAT started these sub-agents, and watch for them."""
 
-        if not agent_ids:
+        if not agent_ids or chat.stop.is_set():
             return
+        caller = people.current() or people.OWNER
         for agent_id in agent_ids:
-            self.agents[agent_id] = chat.id
+            entry = subagents.status(agent_id)
+            if entry is None or (entry.person or people.OWNER) != caller:
+                continue
+            with self._lock:
+                self.agents.setdefault(agent_id, chat.id)
+        self._sync_agent_reports(chat)
         self.hub.publish({"type": "status"})
         self.ensure_watching()
+
+    def _sync_agent_reports(self, chat: Chat) -> None:
+        """Save meaningful progress and final replies even when the parent
+        model has already collected the result or is busy with work."""
+
+        owned = self.owned(chat.id)
+        if not owned:
+            return
+        snapshots = []
+        for entry in subagents.list_all():
+            if entry.id not in owned:
+                continue
+            old = chat.agent_reports.get(entry.id, {})
+            if (entry.finished and old.get("finished") == entry.finished
+                    and old.get("status") == entry.status
+                    and old.get("steps") == [
+                        s.label for s in entry.steps[-4:]]):
+                continue
+            snapshots.append(agent_reports.snapshot(entry))
+        changed = set()
+        with self._lock:
+            if self.chats.get(chat.id) is not chat:
+                return
+            reports = dict(chat.agent_reports)
+            for report in snapshots:
+                ident = report["id"]
+                if self.agents.get(ident) != chat.id:
+                    continue
+                if reports.get(ident) != report:
+                    reports[ident] = report
+                    changed.add(report["person"])
+            if not changed:
+                return
+            chat.agent_reports = reports
+        self.save(chat)
+        for person in changed:
+            # Existing SSE caller filtering (heard_by) also applies to
+            # shared chats. No result or credentials travel in the event.
+            own = [r for r in reports.values() if r["person"] == person]
+            self.hub.publish({
+                "type": "agent-state", "chat": chat.id, "heard_by": person,
+                "count": len(own), "running": sum(
+                    r["status"] == subagents.RUNNING for r in own),
+            })
 
     def ensure_watching(self) -> None:
         """Start the watch on sub-agents and waits, once."""
@@ -3737,7 +3802,10 @@ class Session:
             ended = {t.owner for t in bgtasks.unseen()}
             for chat_id in set(self.agents.values()) | ended:
                 chat = self.chats.get(chat_id)
-                if chat is None or chat.busy or chat.queued:
+                if chat is None:
+                    continue
+                self._sync_agent_reports(chat)
+                if chat.busy or chat.queued:
                     continue
                 if not (subagents.unseen(self.owned(chat_id))
                         or chat_id in ended):
@@ -3881,28 +3949,13 @@ class Session:
         self._stop_watching.clear()
 
     def agent_list(self, chat_id: str) -> list[dict]:
-        """What a chat's sub-agents are doing, for the page's menu."""
+        """The caller's actual agent results for this visible chat."""
 
-        if chat_id not in self.chats or not self.visible(
-                self.chats[chat_id]):
+        chat = self.chats.get(chat_id)
+        if chat is None or not self.visible(chat) or people.device():
             return []
-
-        owned = self.owned(chat_id)
-        return [
-            {
-                "id": entry.id,
-                "task": entry.task,
-                "status": entry.status,
-                "activity": entry.activity,
-                "model": entry.model,
-                "computer": entry.computer,
-                "seconds": round(entry.elapsed),
-                "steps": [step.label for step in entry.steps[-3:]],
-                "result": entry.result[:400],
-            }
-            for entry in subagents.list_all()
-            if entry.id in owned
-        ]
+        self._sync_agent_reports(chat)
+        return agent_reports.visible(chat.agent_reports)
 
     # Background ----------------------------------------------------
 
@@ -8144,11 +8197,16 @@ def _respond(
                 )
                 tool_count += 1
             else:
-                before = {e.id for e in subagents.list_all()}
                 output = flash_tools.run_tool((name, args))
                 if name == "agent":
-                    after = {e.id for e in subagents.list_all()}
-                    session.adopt(chat, after - before)
+                    # Adopt exactly the ID returned by this tool invocation,
+                    # not another chat's agent spawned at the same time.
+                    started = re.match(
+                        r"Started sub-agent\. ID: ([0-9a-f]{6})\b",
+                        str(output),
+                    )
+                    if started:
+                        session.adopt(chat, {started.group(1)})
                 tool_count += 1
             if spark is not None and name != "reason":
                 sparks.log(spark.id, "tool", tool=name, args=args,

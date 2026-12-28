@@ -2142,6 +2142,16 @@ body.empty #model-btn { min-width: 70px; }
 .pill svg { width: 15px; height: 15px; }
 #agents-btn { color: var(--text-2); }
 #agents-btn .pulse-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); animation: pulse 1.2s ease-in-out infinite; }
+#agent-results .dialog { width: min(720px, calc(100vw - 32px)); max-width: 720px; }
+#agent-results .agent-results-list { display: grid; gap: 12px; max-height: 60vh; overflow: auto; padding: 2px 4px 2px 0; }
+.agent-report-card { min-width: 0; border: 1px solid var(--border); border-radius: 12px; padding: 15px; }
+.agent-report-head { display: flex; gap: 12px; align-items: start; justify-content: space-between; }
+.agent-report-head b { overflow-wrap: anywhere; font-weight: 600; font-size: 14px; white-space: pre-wrap; }
+.agent-report-status { white-space: nowrap; color: var(--text-3); font-size: 12px; border: 1px solid var(--border); border-radius: 7px; padding: 3px 7px; }
+.agent-report-status.running { color: var(--accent); }
+.agent-report-card .agent-route, .agent-report-card .agent-meta { margin-top: 6px; color: var(--text-2); font-size: 12px; overflow-wrap: anywhere; }
+.agent-report-card .agent-output { background: var(--hover); border-radius: 8px; color: var(--text); font: inherit; font-size: 13px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 350px; overflow: auto; padding: 12px; margin: 12px 0 0; user-select: text; }
+.agent-report-card .agent-copy { margin-top: 8px; }
 .menu .agent-row { display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; border-radius: 9px; font-size: 13px; color: var(--text-2); min-width: 0; }
 .menu .agent-row .top { display: flex; gap: 8px; align-items: center; }
 .menu .agent-row .task { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
@@ -6020,6 +6030,7 @@ html.mac-app:not(.mac-full) #board.side .board-top { padding-left: 20px; }
 <div id="phone" class="overlay" hidden><div class="dialog" role="dialog" aria-label="Open on your phone"><div class="inner" id="phone-body"></div></div></div>
 <div id="setup" class="overlay" hidden><div class="dialog" role="dialog" aria-modal="true" aria-labelledby="setup-title"><div class="inner" id="setup-body"></div></div></div>
 <div id="bg-panel" class="overlay" hidden><div class="dialog" role="dialog" aria-label="Background"><div class="inner" id="bg-body"></div></div></div>
+<div id="agent-results" class="overlay" hidden><div class="dialog" role="dialog" aria-modal="true" aria-label="Agent results"><div class="inner" id="agent-results-body"></div></div></div>
 <div id="call-log" class="overlay" hidden><div class="dialog" role="dialog" aria-label="Call log"><div class="inner" id="call-log-body"></div></div></div>
 <div id="form" class="overlay" hidden><div class="dialog" role="dialog"><div class="inner" id="form-body"></div></div></div>
 <div id="tip" role="tooltip"></div>
@@ -12100,7 +12111,7 @@ function drawChat() {
   drawCtx = {};
   focusedIndex = -1;
   streamNode = null;
-  const empty = !chat || (!chat.log.length && !chat.busy && !chat.queued);
+  const empty = !chat || (!chat.log.length && !chat.busy && !chat.queued && !chat.agent_count);
   document.body.classList.toggle("empty", empty);
   if (!empty) {
     chat.log.forEach((entry, index) => { drawCtx.index = index; drawEntry(entry, drawCtx); });
@@ -12123,6 +12134,7 @@ function drawChat() {
   renderTreeBtn();
   renderIncognito();
   renderSparkBtn();
+  renderAgents();
   renderPending();
   renderBtw();
   syncUrl();
@@ -30537,6 +30549,13 @@ function apply(event) {
   if (event.type === "doc-proposal") { docProposal(event); return; }
   if (event.type === "answered") docAnswered(event);
   if (event.type === "wait-state") { waitChanged(event); return; }
+  if (event.type === "agent-state") {
+    const own = chats.get(event.chat);
+    if (own) { own.agent_count = event.count; own.agent_running = event.running; }
+    if (event.chat === current) renderAgents();
+    if (event.chat === agentPanelChat) refreshAgentResults();
+    return;
+  }
 
   const chat = chats.get(event.chat);
   if (!chat) { if (event.chat) refreshLite(); return; }
@@ -30579,6 +30598,9 @@ function apply(event) {
       return;
     }
     case "cleared":
+      chat.agent_count = chat.agent_running = 0;
+      if (event.chat === agentPanelChat) closeAgentResults();
+      if (here) renderAgents();
       chat.log = []; chat.partial = ""; chat.thinking = "";
       if (here) drawChat();
       return;
@@ -30875,7 +30897,7 @@ function refreshLite() {
     const ids = state.chats.map((c) => c.id);
     for (const c of state.chats) {
       const known = chats.get(c.id);
-      if (known) Object.assign(known, { title: c.title, busy: c.busy && !known.stopping, queued: c.queued && !known.stopping, pending: c.pending || [], project: c.project, projects: c.projects || [], spark: c.spark, model: c.model || "", updated: c.updated, waiting: c.waiting || [], pinned: c.pinned, archived: !!c.archived, owner: c.owner, shared: !!c.shared });
+      if (known) Object.assign(known, { title: c.title, busy: c.busy && !known.stopping, queued: c.queued && !known.stopping, pending: c.pending || [], project: c.project, projects: c.projects || [], spark: c.spark, model: c.model || "", updated: c.updated, waiting: c.waiting || [], pinned: c.pinned, archived: !!c.archived, owner: c.owner, shared: !!c.shared, agent_count: c.agent_count || 0, agent_running: c.agent_running || 0 });
       else chats.set(c.id, { ...c, log: [], partial: "", thinking: "" });
     }
     for (const id of [...chats.keys()]) if (!ids.includes(id)) chats.delete(id);
@@ -31180,28 +31202,89 @@ function renderChats() {
 
 function renderAgents() {
   const count = info.agents || 0;
+  const chat = view === "chat" && chats.get(current);
+  const own = chat?.agent_count || 0, running = chat?.agent_running || 0;
   const btn = $("#agents-btn");
-  // The Background bar over the message box says it now, with Stop.
-  btn.hidden = true;
+  // Unlike Background (which only lists live jobs), the current chat's
+  // agent reports remain available when they finish or Flash restarts.
+  btn.hidden = !own;
+  btn.querySelector(".pulse-dot").hidden = !running;
+  $("#agents-count").textContent = running ? plural(running, "agent") + " working" : plural(own, "agent result");
+  btn.dataset.tip = "View this chat's agent results";
   if (count && !bgNow.agents.length) pollBackground();
   renderBgBar();
-  $("#agents-count").textContent = `${count} agent${count === 1 ? "" : "s"} working`;
   const unread = $("#sparks-btn .count");
   if (unread) unread.textContent = info.sparks_unread || "";
+  if (agentPanelChat && (current !== agentPanelChat || view !== "chat")) closeAgentResults();
 }
 
-// What this chat's sub-agents are doing: a menu over the pill.
-async function openAgents() {
-  const anchor = $("#agents-btn");
-  const { agents } = await api("/api/agents?chat=" + encodeURIComponent(current || "")).catch(() => ({ agents: [] }));
-  const rows = agents.length ? [] : [{ header: true, html: '<span style="font-weight:400">Working in another chat</span>' }];
-  for (const a of agents) {
-    const state = a.status === "running" ? `running · ${a.seconds}s` : a.status === "done" ? "done" : "failed";
-    const detail = a.status === "running" ? (a.steps[a.steps.length - 1] || a.activity) : a.result.split("\n")[0];
-    rows.push({ header: true, html: `<div class="agent-row"><div class="top"><span class="task">${esc(a.task)}</span><span class="state ${a.status}">${esc(state)}</span></div><div class="detail">${esc([a.model, a.computer, detail].filter(Boolean).join(" · "))}</div></div>` });
-  }
-  openMenu(anchor, [{ header: true, html: "Sub-agents" }, ...rows], () => {}, "", true);
+let agentPanelChat = null, agentPanelRequest = 0;
+function agentText(tag, cls, text) {
+  const node = el(tag, cls);
+  node.textContent = text;
+  return node;
 }
+function agentReportCard(report) {
+  const card = el("article", "agent-report-card");
+  card.dataset.agent = report.id;
+  const header = card.appendChild(el("div", "agent-report-head"));
+  header.appendChild(agentText("b", "", report.task || "Agent task"));
+  const status = report.status === "done" ? "Completed" : report.status === "running" ? "Running" : report.status === "unknown" ? "Result not recorded" : "Failed";
+  header.appendChild(el("span", "agent-report-status" + (report.status === "running" ? " running" : ""), status));
+  const source = report.source || "This computer";
+  const target = report.target || report.computer || source;
+  const mode = report.execution === "remote_tools" ? "Model runs at source · tools on target" : report.execution === "destination" ? "Agent runs on target" : "Agent runs locally";
+  card.appendChild(agentText("div", "agent-route", "From " + source + " to " + target + " · " + mode));
+  card.appendChild(agentText("div", "agent-meta", [report.model, secs(report.seconds || 0), "ID " + report.id].filter(Boolean).join(" · ")));
+  const activity = report.status === "running" ? [report.activity, ...(report.steps || [])].filter(Boolean).join(" · ") : "";
+  if (activity) card.appendChild(agentText("div", "agent-meta", activity));
+  const result = report.result || (report.status === "running" ? "Working. The result will appear here." : "The agent returned no text.");
+  const output = card.appendChild(el("pre", "agent-output"));
+  // The remote agent's words are data, not markup or instructions for the
+  // page. Render them literally, preserving line breaks and code.
+  output.textContent = result;
+  if (report.result) {
+    const copy = card.appendChild(el("button", "btn small agent-copy", "Copy result"));
+    copy.type = "button";
+    copy.onclick = () => navigator.clipboard.writeText(report.result).then(() => toast("Agent result copied"), () => toast("Select the result text to copy it."));
+  }
+  return card;
+}
+async function refreshAgentResults() {
+  const id = agentPanelChat;
+  if (!id || !isOpen($("#agent-results"))) return;
+  const request = ++agentPanelRequest;
+  const list = $("#agent-results-body .agent-results-list");
+  let reports;
+  try { reports = (await api("/api/agents?chat=" + encodeURIComponent(id))).agents || []; }
+  catch (error) {
+    if (request === agentPanelRequest && agentPanelChat === id && isOpen($("#agent-results"))) list.replaceChildren(agentText("p", "sub", error.message || "Couldn't load agent results."));
+    return;
+  }
+  if (request !== agentPanelRequest || agentPanelChat !== id || current !== id || !isOpen($("#agent-results"))) return;
+  const top = list.scrollTop;
+  list.replaceChildren(...reports.map(agentReportCard));
+  if (!reports.length) list.appendChild(el("p", "sub", "No agent results in this chat."));
+  list.scrollTop = top;
+}
+function openAgents() {
+  if (!current) return;
+  closeMenu();
+  agentPanelChat = current;
+  const body = $("#agent-results-body");
+  body.innerHTML = '<h2>Agent results</h2><p class="sub">Reports from agents this chat started, including completed work.</p><div class="agent-results-list"><p class="sub">Loading…</p></div><div class="dialog-buttons"><button type="button" class="btn primary agent-results-close">Close</button></div>';
+  body.querySelector(".agent-results-close").onclick = closeAgentResults;
+  showOverlay($("#agent-results"));
+  refreshAgentResults();
+}
+function closeAgentResults() {
+  agentPanelChat = null;
+  ++agentPanelRequest;
+  hideOverlay($("#agent-results"));
+  // Do not keep a prior person's result in the closed panel.
+  $("#agent-results-body").textContent = "";
+}
+$("#agent-results").addEventListener("mousedown", e => { if (e.target.id === "agent-results") closeAgentResults(); });
 
 // A model's own name, without where it came from or which build:
 // "Natuworkguy/flash-onyx-2.5:31b-cloudbase" is "flash-onyx-2.5".
@@ -34922,7 +35005,7 @@ function switchTo(id, nav) {
 }
 
 function visibleChats() {
-  return [...chats.values()].filter((c) => !c.archived && (c.log.length || c.busy || c.queued)).sort(byRecent).map((c) => c.id);
+  return [...chats.values()].filter((c) => !c.archived && (c.log.length || c.busy || c.queued || c.agent_count)).sort(byRecent).map((c) => c.id);
 }
 
 // Chats put away: out of the list and of stepping through it, kept whole.
@@ -38257,7 +38340,7 @@ $("#scrim").onclick = closeSide;
 $("#auto-btn").onclick = modeMenu;
 $("#plus-btn").innerHTML = icon("plus");
 $("#plus-btn").onclick = () => (menuEl && !slashOpen ? closeMenu() : openPlus());
-$("#agents-btn").onclick = () => (menuEl ? closeMenu() : openAgents());
+$("#agents-btn").onclick = openAgents;
 for (const b of document.querySelectorAll(".model-pick")) b.onclick = () => (menuEl && !slashOpen ? closeMenu() : openModels());
 $("#project-btn").onclick = () => (menuEl && !slashOpen ? closeMenu() : openProjectPicker());
 $("#spark-btn").onclick = (e) => {
@@ -38323,6 +38406,7 @@ window.addEventListener("keydown", (e) => {
   if (up($("#setup"))) { if (e.key === "Escape") { e.preventDefault(); closeSetup(); } return; }
   if (up($("#call-log"))) { if (e.key === "Escape") { e.preventDefault(); closeCallLog(); } return; }
   if (up($("#bg-panel"))) { if (e.key === "Escape") { e.preventDefault(); closeBgPanel(); } return; }
+  if (up($("#agent-results"))) { if (e.key === "Escape") { e.preventDefault(); closeAgentResults(); } return; }
   if (up($("#form"))) return;
   if (up(palette) || up(searchBox)) return;
   // The team chat is over the page: Esc closes it, and the page's own
