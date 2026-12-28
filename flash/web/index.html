@@ -2985,6 +2985,32 @@ body.voice-on #music-bar { margin-top: 8px; }
 .setting-row[aria-checked="true"] .switch { background: var(--accent); }
 .setting-row[aria-checked="true"] .switch::after { transform: translateX(16px); }
 .setting-row.static { cursor: default; }
+/* A security permission is a choice, not a small native menu. */
+.remote-agent-picker { max-width: 620px; width: 100%; }
+.remote-agent-choices { display: flex; flex-direction: column; gap: 9px; }
+.remote-agent-choice.setting-row { min-width: 0; justify-content: flex-start; gap: 14px; }
+.remote-agent-choice.setting-row + .setting-row { margin-top: 0; }
+.remote-agent-choice .what { flex: 1 1 auto; min-width: 0; }
+.remote-agent-choice .what span { display: block; overflow-wrap: anywhere; }
+.remote-agent-choice .remote-agent-symbol { display: grid; place-items: center; flex: none; width: 40px; height: 40px; border-radius: 11px; background: var(--bg); border: 1px solid var(--border); color: var(--text-2); }
+.remote-agent-symbol .i { width: 21px; height: 21px; }
+.remote-agent-choice .remote-agent-mark { display: grid; place-items: center; flex: none; width: 23px; height: 23px; border: 1px solid var(--border-strong); border-radius: 50%; color: var(--text-3); }
+.remote-agent-mark .i { width: 15px; height: 15px; visibility: hidden; }
+.remote-agent-choice:not(:disabled):hover { border-color: var(--border-strong); }
+.remote-agent-choice[aria-checked="true"] { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 7%, var(--surface)); }
+.remote-agent-choice[aria-checked="true"] .remote-agent-symbol,
+.remote-agent-choice[aria-checked="true"] .remote-agent-mark { color: var(--accent); border-color: var(--accent); }
+.remote-agent-choice[aria-checked="true"] .remote-agent-mark .i { visibility: visible; }
+.remote-agent-choice:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.remote-agent-state { display: flex; gap: 10px; align-items: center; justify-content: space-between; flex-wrap: wrap; margin-top: 12px; }
+.remote-agent-state p { margin: 0; color: var(--text-3); font: 13px/1.45 var(--sans); }
+.remote-agent-picker .remote-agent-note { margin: 12px 2px 0; color: var(--text-3); font: 13px/1.45 var(--sans); }
+@media (max-width: 520px) {
+  .remote-agent-choice.setting-row { gap: 10px; align-items: flex-start; padding: 12px; }
+  .remote-agent-choice .remote-agent-symbol { width: 34px; height: 34px; }
+  .remote-agent-choice .remote-agent-mark { margin-top: 4px; }
+}
+
 /* The Developer tab: its parts, the debug text and the last model calls, each with space around it. */
 .dev-part { max-width: 620px; }
 .setting-row .version-tap { cursor: default; user-select: none; -webkit-user-select: none; }
@@ -22585,24 +22611,113 @@ async function drawSecurity(body) {
   if (r) { remember.setAttribute("aria-checked", !!r.remember); sayRemembering(body, r.remember); }
   if (!me.team || me.role === "owner") {
     body.insertAdjacentHTML("beforeend", `<h2 class="settings-section settings-gap">Remote agent access</h2><p class="settings-sub">Let an authenticated Flash on another computer give one agent temporary access to this machine, even without a display or a local model. Each grant expires after 30 minutes, ends when the agent finishes, and observes this computer’s approvals.</p>`);
-    const remote = el("div", "setting-row static", `<span class="what"><b>Allow remote agents</b><span>For trusted computers only. File inspection stays in the granted folder. Terminal access can run commands as your OS user; your sandbox and command rules still apply.</span></span><select aria-label="Remote agent access"><option value="off">Off</option><option value="inspect">Inspection only</option><option value="terminal">Terminal and files</option></select>`);
-    body.appendChild(remote);
-    const select = remote.querySelector("select");
-    const saved = await command("remote-agent-setting").catch(() => ({remote_agent_access: "off"}));
-    select.value = saved.remote_agent_access || "off";
-    let previous = select.value;
-    select.onchange = async () => {
-      const next = select.value;
-      if (next !== "off" && !(await confirmPop(select, {title: "Allow remote agents?", text: next === "terminal" ? "An authenticated, approved agent can run commands as your account. Only enable for computers you trust." : "An authenticated, approved agent can read files in its granted folder.", yes: "Allow"}))) { select.value = previous; return; }
-      try {
-        const result = await command("remote-agent-setting", next);
-        previous = select.value = result.remote_agent_access;
-        toast(next === "off" ? "Remote agent access revoked" : "Remote agent access enabled");
-      } catch (error) { select.value = previous; showFailure(error); }
-    };
+    await drawRemoteAgentAccess(body);
   }
   drawSecrets(body);
   drawRules(body);
+}
+
+// The owner's saved access policy. No permission is granted by moving
+// focus or by showing an optimistic selection: only the server confirms it.
+async function drawRemoteAgentAccess(body) {
+  const options = [
+    ["off", "Off", "Other computers cannot grant remote access. Revokes active grants on this machine.", "lock"],
+    ["inspect", "Inspection only", "An approved agent can inspect files inside its granted folder, but cannot edit files or run terminal commands.", "folder"],
+    ["terminal", "Terminal and files", "An approved agent can run commands as your OS user and work with files. This computer’s sandbox and command rules still apply.", "terminal"]
+  ];
+  const box = body.appendChild(el("div", "remote-agent-picker"));
+  const group = box.appendChild(el("div", "remote-agent-choices"));
+  group.setAttribute("role", "radiogroup");
+  group.setAttribute("aria-label", "Remote agent access");
+  let selected = null, focused = 0, busy = true;
+  const rows = options.map(([mode, title, detail, glyph], i) => {
+    const row = group.appendChild(el("button", "setting-row remote-agent-choice", `<span class="remote-agent-symbol" aria-hidden="true">${icon(glyph)}</span><span class="what"><b></b><span></span></span><span class="remote-agent-mark" aria-hidden="true">${icon("check")}</span>`));
+    row.type = "button";
+    row.dataset.mode = mode;
+    row.setAttribute("role", "radio");
+    row.setAttribute("aria-label", title);
+    row.setAttribute("aria-description", detail);
+    row.querySelector("b").textContent = title;
+    row.querySelector(".what span").textContent = detail;
+    row.onclick = () => choose(i);
+    row.onkeydown = (event) => {
+      if (busy || selected === null) return;
+      const delta = {ArrowLeft: -1, ArrowUp: -1, ArrowRight: 1, ArrowDown: 1};
+      let next = i;
+      if (Object.hasOwn(delta, event.key)) next = (i + delta[event.key] + options.length) % options.length;
+      else if (event.key === "Home") next = 0;
+      else if (event.key === "End") next = options.length - 1;
+      else return;
+      event.preventDefault();
+      focused = next;
+      paint();
+      rows[next].focus();
+      // Native button Enter/Space activates the now-focused choice.
+      // Arrows alone must never change a security setting.
+    };
+    return row;
+  });
+  const state = box.appendChild(el("div", "remote-agent-state", `<p role="status" aria-live="polite"></p><button type="button" class="btn small" hidden>Try again</button>`));
+  const status = state.querySelector("p");
+  const retry = state.querySelector("button");
+  retry.onclick = () => load();
+  box.appendChild(el("p", "remote-agent-note", "For trusted computers only. Changing access revokes existing grants; screen control is separately approved and requires Computer Use on this machine."));
+
+  function paint() {
+    group.setAttribute("aria-busy", busy);
+    rows.forEach((row, i) => {
+      row.setAttribute("aria-checked", options[i][0] === selected);
+      row.tabIndex = i === focused ? 0 : -1;
+      row.disabled = busy || selected === null;
+    });
+  }
+  function receive(result) {
+    const i = options.findIndex(([mode]) => mode === result?.remote_agent_access);
+    if (i < 0) throw new Error("Flash did not return a valid remote access setting.");
+    selected = options[i][0];
+    focused = i;
+    status.textContent = `Current access: ${options[i][1]}`;
+    retry.hidden = true;
+  }
+  async function load() {
+    busy = true;
+    selected = null;
+    status.textContent = "Checking current access…";
+    retry.hidden = true;
+    paint();
+    try { receive(await command("remote-agent-setting")); }
+    catch (error) {
+      status.textContent = "Couldn't verify the current access. No changes can be made until it is checked.";
+      retry.hidden = false;
+      showFailure(error);
+    } finally { busy = false; paint(); }
+  }
+  async function choose(i) {
+    const [next] = options[i];
+    if (busy || selected === null || next === selected) return;
+    busy = true;
+    focused = i;
+    paint();
+    try {
+      if (next !== "off" && !(await confirmPop(rows[i], {title: "Allow remote agents?", text: next === "terminal" ? "An authenticated, approved agent can run commands as your account. Only enable for computers you trust. Existing remote grants will be revoked." : "An authenticated, approved agent can read files in its granted folder. Existing remote grants will be revoked.", yes: "Allow"}))) {
+        focused = options.findIndex(([mode]) => mode === selected);
+        return;
+      }
+      status.textContent = "Saving access…";
+      receive(await command("remote-agent-setting", next));
+      toast(selected === "off" ? "Remote agent access revoked" : "Remote agent access enabled");
+    } catch (error) {
+      showFailure(error);
+      // A lost response is not proof the server didn't save. Re-read the
+      // actual setting; leave choices disabled if that can't be verified.
+      await load();
+    } finally {
+      busy = false;
+      paint();
+      if (selected !== null && box.parentNode) rows[focused].focus({preventScroll: true});
+    }
+  }
+  await load();
 }
 
 // Standing rules (flash/rules.py): the user's own word on one kind of step, between Ask first and Auto. Made with

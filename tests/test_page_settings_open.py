@@ -91,36 +91,104 @@ console.log(JSON.stringify({ toasts, drawn, tab: settingsTab }));
                     "drawn": ["usage"], "tab": "memory"}
 
 
-def test_remote_agent_setting_requires_confirmation_and_can_revoke():
-    result = run("""
-let mode = "off", saysYes = false, changes = [];
+REMOTE_WORLD = """
+let mode = "off", saysYes = false, changes = [], prompts = [];
+let failRead = false, failSave = false, saving = false, failures = [];
 const location = {port: 7433}, REMEMBER_DAYS = 180;
 const me = {team:false, role:"owner"};
-const confirmPop = async () => saysYes;
+const confirmPop = async (anchor, words) => {
+  prompts.push(words.title); return saysYes;
+};
 const signOutOthers = () => {}, sayRemembering = () => {};
 const renderBrowsers = async () => ({remember:false});
 const drawSecrets = () => {}, drawRules = () => {}, toast = () => {};
-const showFailure = err => { throw err; };
+const showFailure = err => failures.push(err.message);
 const command = async (name, value) => {
-  if (name === "remote-agent-setting" && value) {
+  if (name !== "remote-agent-setting") return {};
+  if (value) {
     changes.push(value); mode = value;
+    if (failSave) throw new Error("Lost save response");
   }
+  if (failRead && !value) throw new Error("Can't verify");
   return {remote_agent_access:mode};
 };
 const box = document.createElement("div");
 box.insertAdjacentHTML = (where, html) => box.appendChild(el("div", "", html));
-""", ["async function drawSecurity("], """
+const choice = mode => box.querySelector(`[data-mode="${mode}"]`);
+const checked = () => box.querySelector('[role="radio"][aria-checked="true"]')?.dataset.mode || null;
+const allDisabled = () => box.querySelectorAll('[role="radio"]').every(b => b.disabled);
+"""
+
+
+def test_remote_agent_setting_requires_confirmation_and_can_revoke():
+    result = run(
+        REMOTE_WORLD,
+        ["async function drawSecurity(", "async function drawRemoteAgentAccess("],
+        """
 await drawSecurity(box);
-const select = box.querySelector("select");
-const initial = select.value;
-select.value = "terminal"; await select.onchange();
-const cancelled = select.value;
+const initial = checked();
+const labels = box.querySelectorAll('[role="radio"]').map(b => b.getAttribute("aria-label"));
+const noSelect = !box.querySelector("select");
+await choice("terminal").onclick();
+const cancelled = checked();
+const beforeKeys = changes.length;
+choice("off").onkeydown({key:"ArrowDown",preventDefault(){}});
+const tabMoved = choice("inspect").tabIndex === 0;
+const keyDidNotChange = changes.length === beforeKeys && checked() === "off";
 saysYes = true;
-select.value = "inspect"; await select.onchange();
-const enabled = select.value;
-select.value = "off"; await select.onchange();
-console.log(JSON.stringify({initial, cancelled, enabled, changes, mode}));
+await choice("inspect").onclick();
+const enabled = checked();
+await choice("off").onclick();
+console.log(JSON.stringify({initial, labels, noSelect, cancelled, tabMoved, keyDidNotChange, enabled, changes, prompts:prompts.length, mode, checked:checked()}));
 """)
-    assert result == {"initial": "off", "cancelled": "off",
-                      "enabled": "inspect", "changes": ["inspect", "off"],
-                      "mode": "off"}
+    assert result == {
+        "initial": "off", "labels": ["Off", "Inspection only",
+                                     "Terminal and files"],
+        "noSelect": True, "cancelled": "off", "tabMoved": True,
+        "keyDidNotChange": True, "enabled": "inspect",
+        "changes": ["inspect", "off"], "prompts": 2, "mode": "off",
+        "checked": "off",
+    }
+
+
+def test_remote_agent_picker_fails_closed_and_reconciles_lost_save():
+    result = run(
+        REMOTE_WORLD,
+        ["async function drawRemoteAgentAccess("],
+        """
+failRead = true;
+await drawRemoteAgentAccess(box);
+const unknown = {selected:checked(), disabled:allDisabled(), retry:!box.querySelector(".remote-agent-state button").hidden};
+await choice("terminal").onclick();
+const before = changes.length;
+mode = "terminal"; failRead = false;
+await box.querySelector(".remote-agent-state button").onclick();
+const loaded = checked();
+failSave = true; saysYes = true;
+await choice("inspect").onclick();
+const reconciled = checked();
+// A second lost response and failed re-read: don't pretend to know.
+failRead = true;
+await choice("off").onclick();
+console.log(JSON.stringify({unknown,before,loaded,reconciled,unknownAfter:checked(),disabledAfter:allDisabled(),changes,failures}));
+""")
+    assert result == {
+        "unknown": {"selected": None, "disabled": True, "retry": True},
+        "before": 0, "loaded": "terminal", "reconciled": "inspect",
+        "unknownAfter": None, "disabledAfter": True,
+        "changes": ["inspect", "off"],
+        "failures": ["Can't verify", "Lost save response",
+                     "Lost save response", "Can't verify"],
+    }
+
+
+def test_remote_agent_picker_is_owner_only():
+    result = run(
+        REMOTE_WORLD,
+        ["async function drawSecurity(", "async function drawRemoteAgentAccess("],
+        """
+me.team = true; me.role = "member";
+await drawSecurity(box);
+console.log(JSON.stringify({picker:!!box.querySelector(".remote-agent-picker"), changes}));
+""")
+    assert result == {"picker": False, "changes": []}

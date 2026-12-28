@@ -252,6 +252,39 @@ def test_cli_parses_remote_access_and_confirms(monkeypatch, capsys):
     assert "No change." in capsys.readouterr().out
 
 
+def test_real_remote_access_setting_roundtrip(host, monkeypatch):
+    session, target, project, _, _ = host
+    from flash.notify import _saved
+
+    monkeypatch.setattr(remoteagent, "setting", lambda: (
+        _saved(remoteagent.SETTING).lower() or "off"
+    ))
+
+    def read_or_save(value=""):
+        status, _, data = servers._ask(
+            target["address"], "POST", "/api/command",
+            servers._jar(target["id"]),
+            body={"name": "remote-agent-setting", "arg": value},
+        )
+        assert status == 200
+        return servers._said(data)
+
+    # The setting is a signed-in browser command, not a delegation tool.
+    remoteagent.set_setting("off")
+    assert read_or_save() == {"remote_agent_access": "off"}
+    assert read_or_save("inspect") == {"remote_agent_access": "inspect"}
+    job = grant(target, project, True)
+    assert read_or_save("off") == {"remote_agent_access": "off"}
+    with pytest.raises(ValueError):
+        delegation.request(target, "remote-agent-poll", job=job)
+    paired = session.access.sign_in("127.0.0.1", "FlashDevice/1",
+                                    product="watchOS")
+    with pytest.raises(ValueError, match="signed-in browser"):
+        web.command(session, {"name": "remote-agent-setting",
+                              "arg": "terminal"}, browser=paired)
+    assert remoteagent.setting() == "off"
+
+
 def test_real_security_setting_in_chromium(host, monkeypatch):
     import shutil
 
@@ -279,24 +312,35 @@ def test_real_security_setting_in_chromium(host, monkeypatch):
               document.body.appendChild(box);
               await drawSecurity(box);
             }""")
-            selector = page.get_by_label("Remote agent access", exact=True)
-            selector.wait_for()
-            assert selector.input_value() == "off"
-            selector.select_option("terminal")
+            choices = page.get_by_role("radiogroup",
+                                       name="Remote agent access")
+            choices.wait_for()
+            off = choices.get_by_role("radio", name="Off", exact=True)
+            inspect = choices.get_by_role("radio", name="Inspection only")
+            terminal = choices.get_by_role("radio", name="Terminal and files")
+            assert off.get_attribute("aria-checked") == "true"
+            terminal.click()
             prompt = page.get_by_role("alertdialog")
             prompt.get_by_role("button", name="Cancel", exact=True).click()
-            assert selector.input_value() == "off"
+            assert off.get_attribute("aria-checked") == "true"
             assert config["mode"] == "off"
-            selector.select_option("inspect")
+            off.focus()
+            off.press("ArrowDown")
+            assert config["mode"] == "off"
+            assert inspect.evaluate("el => el === document.activeElement")
+            inspect.press("Enter")
             prompt.get_by_role("button", name="Allow", exact=True).click()
             page.wait_for_function(
-                "document.querySelector("
-                "'[aria-label=\"Remote agent access\"]').value === 'inspect'")
+                "document.querySelector('[data-mode=inspect]')"
+                ".getAttribute('aria-checked') === 'true'"
+            )
             deadline = time.monotonic() + 3
             while config["mode"] != "inspect":
                 assert time.monotonic() < deadline
                 time.sleep(.02)
-            selector.select_option("off")
+            page.set_viewport_size({"width": 390, "height": 844})
+            assert choices.evaluate("el => el.scrollWidth <= el.clientWidth")
+            off.click()
             while config["mode"] != "off":
                 assert time.monotonic() < deadline
                 time.sleep(.02)
