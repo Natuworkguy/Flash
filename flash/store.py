@@ -394,6 +394,23 @@ def _bundled() -> dict:
     return parse(data, "/static/store/catalog.json", official=True)
 
 
+
+def bundled_icon(source: str, name: str = "") -> str:
+    """Known XN artwork ships with Flash. Match the repository, not a name
+    another catalog or locally installed extension can impersonate."""
+    repo = _repo_of(source)
+    if not repo:
+        return ""
+    for entry in _bundled()["extensions"]:
+        if (entry["official"] and _repo_of(entry["source"]) == repo
+                and (not name or name == entry["name"])):
+            icon = entry["icon"]
+            if icon.startswith("/static/store/") and (
+                    STORE_DIR / icon.rsplit("/", 1)[-1]).is_file():
+                return icon
+    return ""
+
+
 def read(address: str, *, fresh: bool = False) -> dict:
     """One catalog: {id, address, official, name, about, extensions,
     ok, problem}. The official one is OFFICIAL_ID."""
@@ -472,6 +489,8 @@ def catalogs(*, fresh: bool = False) -> list[dict]:
 
 def _mark(entry: dict, ext: Any) -> dict:
     marked = dict(entry)
+    marked["icon"] = (bundled_icon(entry["source"], entry["name"])
+                      or entry["icon"])
     marked["installed"] = ext is not None
     marked["installed_version"] = getattr(ext, "version", "") or ""
     # Installed under its name from somewhere else: another extension
@@ -568,7 +587,9 @@ def own_icon(source: str, data: dict) -> str:
     address, or ""."""
 
     icon = data.get("icon")
-    if not isinstance(icon, str) or ".." in icon or icon.startswith("/"):
+    if (not isinstance(icon, str) or not icon
+            or any(part in ("", ".", "..") or not re.fullmatch(
+                r"[A-Za-z0-9_.-]+", part) for part in icon.split("/"))):
         return ""
     return _image(icon, _raw_base(source))
 
@@ -580,7 +601,7 @@ def preview(source: str) -> dict:
 
     data = manifest(source)
     found = summarize(data)
-    found["icon"] = own_icon(source, data)
+    found["icon"] = bundled_icon(source) or own_icon(source, data)
     return found
 
 
@@ -598,7 +619,8 @@ def _with_own_icons(entries: list[dict]) -> None:
         if icon:
             entry["icon"] = icon
 
-    github = [e for e in entries if _GITHUB_RE.match(e["source"])]
+    github = [e for e in entries if _GITHUB_RE.match(e["source"])
+              and not bundled_icon(e["source"], e["name"])]
     if github:
         with ThreadPoolExecutor(max_workers=min(8, len(github))) as pool:
             list(pool.map(look, github))

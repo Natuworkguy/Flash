@@ -9227,7 +9227,8 @@ def _extension_info(ext: "extensions.Extension") -> dict:
         # A newer version out, found by the background look: a dot.
         "newer": extensions.newer().get(ext.name, ""),
         # Its own picture, when its manifest names one.
-        "icon": (f"/extension-icon/{quote(ext.name)}?v="
+        "icon": store.bundled_icon(ext.source, ext.name) or (
+                 f"/extension-icon/{quote(ext.name)}?v="
                  f"{int(ext.icon.stat().st_mtime)}"
                  if ext.icon and ext.icon.is_file() else ""),
         "contents": ext.contents(),

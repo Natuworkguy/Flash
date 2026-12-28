@@ -569,3 +569,93 @@ def test_update_with_a_change_is_shown_first_and_goes_in(tmp_path):
                                  "arg": got["id"]})
     assert done["version"] == "1.1.0" and done["newer"] == ""
     assert extensions.newer() == {}
+
+
+def test_official_icons_stay_local_online_offline_and_installed(
+        tmp_path, monkeypatch):
+    """A remote catalog/manifest cannot replace the matching bundled art."""
+    bundled = store._bundled()["extensions"]
+    official = json.loads(store.OFFICIAL_FILE.read_text())["extensions"]
+    _online(monkeypatch, [dict(entry, icon="missing.png")
+                         for entry in official])
+    monkeypatch.setattr(store, "manifest", lambda source: {
+        "name": "claude", "icon": "missing.svg"})
+    for entry in store.catalogs()[0]["extensions"]:
+        expected = next(e["icon"] for e in bundled
+                        if e["name"] == entry["name"])
+        assert entry["icon"] == expected
+        assert store.preview(entry["source"])["icon"] == expected
+        root = tmp_path / entry["name"]
+        _manifest(root, name=entry["name"])
+        ext = extensions.load(root)
+        ext.source = entry["source"]
+        assert web._extension_info(ext)["icon"] == expected
+    assert not store.bundled_icon("github@someone/flash-claude", "claude")
+    assert not store.bundled_icon(official[0]["source"], "someone-else")
+
+
+@pytest.mark.parametrize("icon", ["https://other.example/icon.png",
+                                  "//other.example/icon.png", "a/%2e%2e/x.svg",
+                                  "a\\\\x.svg", "a/../x.svg", "a.svg?foo=bar"])
+def test_manifest_icon_must_be_a_safe_repository_relative_path(icon):
+    assert not store.own_icon("github@pal/weather", {"icon": icon})
+
+
+def test_bundled_store_icons_are_served_and_drawn():
+    import http.client
+    import shutil
+    import subprocess
+    import threading
+    from pathlib import Path
+
+    entries = store.catalogs()[0]["extensions"]
+    assert len(entries) == 10
+    server = web.Server(0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        def get(path):
+            conn = http.client.HTTPConnection(
+                "127.0.0.1", server.server_address[1], timeout=5)
+            conn.request("GET", path)
+            response = conn.getresponse()
+            data = response.read()
+            conn.close()
+            return response.status, response.getheader("Content-Type"), data
+
+        for entry in entries:
+            status, kind, data = get(entry["icon"])
+            assert status == 200 and kind == "image/svg+xml"
+            assert data == (store.STORE_DIR /
+                            entry["icon"].rsplit("/", 1)[1]).read_bytes()
+        assert get("/static/store/../catalog.json")[0] != 200
+        assert get("/static/store/missing.svg")[0] != 200
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(5)
+
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("DOM check requires Node")
+    dom = Path(__file__).with_name("page_dom.js").read_text()
+    page = (web.WEB_DIR / "index.html").read_text()
+    script = page[page.index("function storeIcon("):
+                  page.index("// An extension's page in the store:")]
+    code = dom + "\n" + script + "\n" + f"""
+      function officialTag() {{ return el('span', 'official'); }}
+      const entries = {json.dumps(entries)};
+      for (const e of entries) {{
+        for (const size of ['', 'big', 'small']) {{
+          const tile = storeIcon(e, size);
+          if (tile.classList.contains('letter') ||
+              tile.querySelector('img').src !== e.icon) throw Error(e.name);
+        }}
+        const card = storeCard(e, 0, () => {{}});
+        if (card.querySelector('img').src !== e.icon) throw Error(e.name);
+      }}
+      console.log(entries.length);
+    """
+    result = subprocess.run([node, "-e", code], text=True,
+                            capture_output=True, check=True)
+    assert result.stdout.strip() == str(len(entries))
