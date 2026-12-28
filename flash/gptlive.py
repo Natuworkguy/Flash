@@ -1,4 +1,5 @@
-"""Bridge to the installed ChatGPT extension's explicitly enabled voice route."""
+"""Bridge to the installed ChatGPT extension’s explicit voice route."""
+
 import os
 from pathlib import Path
 
@@ -21,23 +22,35 @@ def voice_guarded() -> bool:
     return voiceprint.guards() and voiceprint.owner_taught()
 
 
-
 def handle(body: dict, *, local_browser: bool) -> dict:
     action = body.get("action")
-    if not local_browser or people.current() != people.OWNER or people.device():
+    if (
+        not local_browser
+        or people.current() != people.OWNER
+        or people.device()
+    ):
         if action == "status":
-            return {"ready": False, "reason": "Only the local owner can use GPT-Live."}
+            return {
+                "ready": False,
+                "reason": "Only the local owner can use GPT-Live.",
+            }
         raise ValueError("Only the local owner can start GPT-Live.")
     if voice_guarded():
         if action == "status":
-            return {"ready": False, "reason": "Voice identity protection uses the Flash route."}
+            return {
+                "ready": False,
+                "reason": "Voice identity protection uses the Flash route.",
+            }
         raise ValueError("GPT-Live cannot replace voice identity protection.")
     if action == "alive":
         return {"alive": True}
     extension = extensions.find("chatgpt")
     if extension is None or not (extension.path / "live.py").is_file():
         if action == "status":
-            return {"ready": False, "reason": "Update the ChatGPT extension for GPT-Live."}
+            return {
+                "ready": False,
+                "reason": "Update the ChatGPT extension for GPT-Live.",
+            }
         raise ValueError("Update the ChatGPT extension first.")
     if action not in ("status", "start"):
         raise ValueError("Unknown GPT-Live request.")
@@ -49,13 +62,18 @@ def handle(body: dict, *, local_browser: bool) -> dict:
         if not isinstance(sdp, str) or len(sdp.encode()) > 65536:
             raise ValueError("Invalid GPT-Live audio offer.")
         request.update(sdp=sdp, consent=True)
-    result = extensions._ask_program(extension, ["python", "./live.py"],
-                                     "GPT-Live", 35, request)
+    result = extensions._ask_program(
+        extension, ["python", "./live.py"], "GPT-Live", 35, request
+    )
     if not result.get("ok"):
         if action == "status":
             return {"ready": False, "reason": "GPT-Live is not ready."}
         raise ValueError(result.get("error") or "GPT-Live could not start.")
     if action == "status":
-        return {"ready": result.get("ready") is True,
-                "reason": "Not enabled by the owner." if not result.get("ready") else ""}
+        return {
+            "ready": result.get("ready") is True,
+            "reason": "Not enabled by the owner."
+            if not result.get("ready")
+            else "",
+        }
     return {"id": result["id"], "sdp": result["sdp"]}
