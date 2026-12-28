@@ -1,5 +1,6 @@
 """Persists NAME=VALUE pairs to Flash's dotenv file."""
 
+import os
 from pathlib import Path
 
 
@@ -29,7 +30,12 @@ def set_env_var(path: str, name: str, value: str) -> None:
     else:
         lines.append(new_line)
 
-    file.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    file.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    # The settings file may contain private keys. Create it privately
+    # from the first byte, rather than tightening permissions later.
+    fd = os.open(file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as stream:
+        stream.write("\n".join(lines) + "\n")
 
 
 def unset_env_var(path: str, name: str) -> bool:

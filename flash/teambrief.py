@@ -10,7 +10,7 @@ the reports and failed shifts in the chat since the user last read it. A
 team with nothing to tell gets no brief. Said once a day, never in quiet
 hours, and not when Flash was off until well past the time.
 
-On unless the user turns it off in Settings, kept in ~/.flash.env as
+On unless the user turns it off in Settings, kept in ~/.flash/settings.env as
 TEAM_BRIEF like Flash's other settings.
 """
 

@@ -198,6 +198,14 @@ IMAGE_BACKEND_HINT = (
     "`ollama show <model>` and that the backend is healthy."
 )
 
+# Direct python -m flash.ai is also supported. The regular launcher and
+# background workers migrate before importing this module.
+if __name__ == "__main__":
+    from .paths import migrate_profile
+
+    for conflict in migrate_profile():
+        print(f"Older Flash data kept separately in {conflict}.",
+              file=sys.stderr)
 load_dotenv(dotenv_path=ENV_PATH)
 
 

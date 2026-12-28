@@ -143,7 +143,7 @@ def no_store_or_branch_reads(monkeypatch, tmp_path_factory):
 def no_developer_settings(monkeypatch):
     """Tests never see the developer's own Flash settings.
 
-    flash/ai.py loads the real ~/.flash.env into os.environ at import,
+    flash/ai.py loads the real ~/.flash/settings.env into os.environ at import,
     before any fixture runs, and the shell may export Flash settings too.
     Either turns on features (chat titles, ultra auto) tests do not expect.
     """
@@ -286,6 +286,7 @@ def isolated_home(tmp_path_factory, monkeypatch):
     monkeypatch.setenv("HOME", str(home))
     # Windows finds the home folder through USERPROFILE and ignores HOME.
     monkeypatch.setenv("USERPROFILE", str(home))
+    env_file = str(home / ".flash" / "settings.env")
     monkeypatch.setattr(terminal, "FLASH_DIR", home / ".flash")
     monkeypatch.setattr(terminal, "LOG_PATH", home / ".flash" / "terminal.log")
     # Every turn's tool list reads the installed extensions, so without
@@ -330,7 +331,7 @@ def isolated_home(tmp_path_factory, monkeypatch):
     from flash import updater
 
     monkeypatch.setattr(updater, "INSTALLED", home / ".flash" / "install.json")
-    monkeypatch.setattr(paths, "ENV_PATH", str(home / ".flash.env"))
+    monkeypatch.setattr(paths, "ENV_PATH", env_file)
     monkeypatch.delenv(updater.DEV_SETTING, raising=False)
     # The terminal's kept conversations, and the one it is on.
     monkeypatch.setattr(sessions, "FLASH_DIR", home / ".flash")
@@ -345,7 +346,7 @@ def isolated_home(tmp_path_factory, monkeypatch):
     )
     # The system prompt carries saved memory and the skill list, so
     # both have to come from the temp home too.
-    monkeypatch.setattr(memory, "MEMORY_PATH", home / ".flash_memory.md")
+    monkeypatch.setattr(memory, "MEMORY_PATH", home / ".flash" / "memory.md")
     monkeypatch.setattr(skills, "FLASH_DIR", home / ".flash")
     # Each skill's runs, trials and old versions.
     monkeypatch.setattr(skilltrials, "FLASH_DIR", home / ".flash")
@@ -361,10 +362,10 @@ def isolated_home(tmp_path_factory, monkeypatch):
     monkeypatch.setattr(sparks, "FLASH_DIR", home / ".flash")
     # How many notifications the agent has sent lately.
     monkeypatch.setattr(notify, "FLASH_DIR", home / ".flash")
-    monkeypatch.setattr(notify, "ENV_PATH", str(home / ".flash.env"))
+    monkeypatch.setattr(notify, "ENV_PATH", env_file)
     # Settings saved through paths at the moment they are saved
     # (usermodel, sandbox) go to the temp home's file too.
-    monkeypatch.setattr(paths, "ENV_PATH", str(home / ".flash.env"))
+    monkeypatch.setattr(paths, "ENV_PATH", env_file)
     monkeypatch.setenv(notify.LIMIT_SETTING, "")
     monkeypatch.setenv(notify.WINDOW_SETTING, "")
     # The tally of replies, and what tips have been shown.
@@ -393,21 +394,21 @@ def isolated_home(tmp_path_factory, monkeypatch):
     for name in [n for n in os.environ if n.startswith("PROGRESS_EMAIL")]:
         monkeypatch.delenv(name)
     # Voice settings and models too: the developer's own picks, loaded
-    # from ~/.flash.env when ai was imported, would otherwise decide
+    # from ~/.flash/settings.env when ai was imported, would otherwise decide
     # which model a test expects. And a setting a test saves lands in
     # the temp home, never in the developer's real env file.
     for name in [n for n in os.environ if n.startswith("VOICE_")]:
         monkeypatch.delenv(name)
     monkeypatch.setattr(voice, "MODELS_DIR", home / ".flash" / "models")
-    monkeypatch.setattr(ai, "ENV_PATH", str(home / ".flash.env"))
+    monkeypatch.setattr(ai, "ENV_PATH", env_file)
     # A shift reads autonomous mode from the env file: the temp one.
-    monkeypatch.setattr(sparks, "ENV_PATH", str(home / ".flash.env"))
+    monkeypatch.setattr(sparks, "ENV_PATH", env_file)
     # System One too, off and on its default model unless a test says.
-    monkeypatch.setattr(systemone, "ENV_PATH", str(home / ".flash.env"))
+    monkeypatch.setattr(systemone, "ENV_PATH", env_file)
     # "Hey Flash" with no page open (VOICE_WAKE_ALWAYS, cleared above).
-    monkeypatch.setattr(heyflash, "ENV_PATH", str(home / ".flash.env"))
+    monkeypatch.setattr(heyflash, "ENV_PATH", env_file)
     # The call monitor, set from Settings.
-    monkeypatch.setattr(calls, "ENV_PATH", str(home / ".flash.env"))
+    monkeypatch.setattr(calls, "ENV_PATH", env_file)
     # Custom instructions, none unless a test writes some.
     monkeypatch.setattr(instructions, "FLASH_DIR", home / ".flash")
     for name in ("SYSTEM_ONE", "SYSTEM_ONE_MODEL"):
@@ -492,7 +493,7 @@ def no_leftover_bang_commands(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def no_developer_config(monkeypatch):
-    """No test inherits the confirmation setting from a real ~/.flash.env.
+    """Tests never inherit confirmation settings from a real profile.
 
     `flash.ai` calls load_dotenv at import, which puts the developer's
     own settings into os.environ, and any later Config.refresh() copies

@@ -11,7 +11,7 @@ Nothing is retrained: the model's weights stay exactly as they are. A
 dream changes the lessons and nothing else, and the user can read, edit
 and clear them in Settings > Memory.
 
-Off until the user turns it on (DREAMS, kept in ~/.flash.env like
+Off until the user turns it on (DREAMS, kept in ~/.flash/settings.env like
 Flash's other settings). Made to cost little:
 
 - What to dream about is picked out by plain code, not by the model.

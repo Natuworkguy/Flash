@@ -2,7 +2,7 @@
 in place of its first message cut short.
 
 On unless turned off, in the web UI's Settings or with MODEL_TITLES=0 in
-~/.flash.env. Written once, after a chat's first reply, and never over
+~/.flash/settings.env. Written once, after a chat's first reply, and never over
 a name the user gave the chat themselves.
 """
 

@@ -4,8 +4,9 @@ calculators, buttons and forms where they explain something better.
 The model writes each as a ```ui block holding JSON. The web UI draws
 it as a live piece of the reply; the terminal shows it as Markdown
 (bars drawn in text, tables, numbered choices); speech reads its words.
-How often: More, the default, or Less (VISUALS=less in ~/.flash.env, or
-the web UI's Settings), when the model keeps to text and writes a block
+How often: More, the default, or Less (VISUALS=less in
+~/.flash/settings.env, or the web UI's Settings), when the model keeps to
+text and writes a block
 only where the user asks for one or the answer needs it.
 """
 

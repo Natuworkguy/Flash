@@ -62,9 +62,12 @@ def test_snapshot_private_restorable_and_excludes_runtime(profile):
     (profile / ".flash_memory.md.meta.json").unlink()
     backups.restore(made["id"], profile)
     assert (root / "web" / "chats.json").read_text() == '{"title":"test"}'
-    assert (profile / ".flash.env").read_text() == "KEY=local-private"
-    assert (profile / ".flash_memory.md").read_text() == "remember me"
-    assert (profile / ".flash_memory.md.meta.json").exists()
+    assert (root / "settings.env").read_text() == "KEY=local-private"
+    assert (root / "memory.md").read_text() == "remember me"
+    assert (root / "memory.md.meta.json").exists()
+    assert not (profile / ".flash.env").exists()
+    assert not (profile / ".flash_memory.md").exists()
+    assert not (profile / ".flash_memory.md.meta.json").exists()
     assert not (root / "web-browsers.json").exists()
     assert outside.read_text() == "outside"
     assert archive.exists()
@@ -144,14 +147,16 @@ def test_cli_real_backup_restore_and_cancel(profile):
     assert refused.returncode == 1 and "never overwrites" in refused.stdout
     cancelled = run("delete", "--snapshot", snap, answer="n\n")
     assert cancelled.returncode == 0 and "Nothing changed" in cancelled.stdout
+    assert (profile / ".flash" / "settings.env").exists()
+    assert not (profile / ".flash.env").exists()
+    assert not (profile / ".flash_memory.md").exists()
+    assert not (profile / ".flash_memory.md.meta.json").exists()
     shutil.rmtree(profile / ".flash")
-    (profile / ".flash.env").unlink()
-    (profile / ".flash_memory.md").unlink()
-    (profile / ".flash_memory.md.meta.json").unlink()
     restored = run("restore", "--snapshot", snap, "--yes")
     assert restored.returncode == 0, restored.stdout + restored.stderr
-    assert (profile / ".flash_memory.md").read_text() == "remember me"
-    assert (profile / ".flash_memory.md.meta.json").exists()
+    assert (profile / ".flash" / "memory.md").read_text() == "remember me"
+    assert (profile / ".flash" / "memory.md.meta.json").exists()
+    assert not (profile / ".flash_memory.md").exists()
     assert run("delete", "--snapshot", snap, "--yes").returncode == 0
     assert not backups.status(profile)["snapshots"]
     with pytest.raises(SystemExit):

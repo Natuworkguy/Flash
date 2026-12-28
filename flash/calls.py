@@ -118,7 +118,7 @@ def monitor_settings() -> dict:
 def set_monitor(on: Optional[bool] = None,
                 device: Optional[str] = None) -> dict:
     """Turn the call monitor on or off, or choose its device ("" for the
-    Mac's speakers), here and in ~/.flash.env."""
+    Mac's speakers), here and in ~/.flash/settings.env."""
 
     from .envfile import set_env_var, unset_env_var
 
@@ -968,7 +968,7 @@ def silence_settings() -> dict:
 
 def set_pause_seconds(seconds: str) -> dict:
     """Set how long the other side must be quiet before Flash answers,
-    here and in ~/.flash.env."""
+    here and in ~/.flash/settings.env."""
 
     from .envfile import set_env_var
 
@@ -988,7 +988,7 @@ def set_pause_seconds(seconds: str) -> dict:
 
 def set_user_mic(device: str) -> dict:
     """Choose the user's mic for calls ("" for the system default), here
-    and in ~/.flash.env."""
+    and in ~/.flash/settings.env."""
 
     from .envfile import set_env_var, unset_env_var
 
@@ -1702,8 +1702,8 @@ def greeting_settings() -> dict:
 
 
 def set_greeting(mode: str, text: str = "") -> dict:
-    """Choose how calls open, here and in ~/.flash.env: MODE is default,
-    custom (with TEXT, where {name} is the user's first name) or own."""
+    """Choose how calls open, here and in ~/.flash/settings.env: MODE is
+    default, custom (with TEXT, where {name} is the user's name) or own."""
 
     from .envfile import set_env_var
 

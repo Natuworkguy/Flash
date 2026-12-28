@@ -46,7 +46,9 @@ DOCKER_CHECK_SECONDS = 30.0
 # Where secrets live: hidden from a sandboxed command, read or write.
 SECRET_PLACES = (".ssh", ".aws", ".gnupg", ".kube", ".docker",
                  ".config/gcloud", ".azure", ".netrc", ".npmrc", ".pypirc",
-                 ".git-credentials", ".flash.env", ".flash/vault")
+                 ".git-credentials", ".flash.env", ".flash/settings.env",
+                 ".flash/profile-migration-conflicts", ".flash-backups",
+                 ".flash/vault")
 
 
 class SandboxError(Exception):

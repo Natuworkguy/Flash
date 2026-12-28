@@ -583,7 +583,7 @@ def test_the_developer_tab_shows_onboarding_and_can_turn_itself_off():
       setDev(true);
       said.answer = (name) => (name === "dev-info" ? {
         version: "1.2.3", python: "3.12.1", platform: "Linux",
-        flash_dir: "/home/me/.flash", env_file: "/home/me/.flash.env",
+        flash_dir: "/home/me/.flash", env_file: "/home/me/.flash/settings.env",
         ollama: false, ollama_host: "http://localhost:11434",
         llamacpp: "http://127.0.0.1:8080", llamacpp_up: true,
         llamacpp_models: ["@llamacpp/qwen3-8b"],

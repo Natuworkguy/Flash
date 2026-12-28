@@ -2,17 +2,21 @@
 
 FLASH CLI is configured entirely through environment variables. Values are
 read once at startup from your shell environment and from an optional
-`.flash.env` file in your home directory.
+`settings.env` file in your `~/.flash` directory.
 
 ## Where configuration is loaded from
 
 1. Real environment variables (highest priority).
-2. A `.flash.env` file in your home directory
-   (`~/.flash.env`, e.g. `C:\Users\<you>\.flash.env` on Windows).
+2. A `settings.env` file inside the Flash profile directory
+   (`~/.flash/settings.env`, e.g. `C:\Users\<you>\.flash\settings.env` on Windows).
 
 If a variable is set in both places, the real environment variable wins.
+On first launch after upgrading, Flash moves its legacy settings and memory
+(including memory metadata) into `~/.flash`. If the new and old files differ,
+the new one stays active and the older copy is preserved privately in
+`~/.flash/profile-migration-conflicts`, not read automatically.
 
-Example `~/.flash.env`:
+Example `~/.flash/settings.env`:
 
 ```env
 MODEL=my-model:8b

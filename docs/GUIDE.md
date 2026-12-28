@@ -126,7 +126,7 @@ python3 models/build.py models/onyx3/                                     # a mo
 ```
 
 Then set `MODEL` to whichever you built (`flash-onyx-<version>:31b`, or
-`:12b`) in `~/.flash.env` or your environment.
+`:12b`) in `~/.flash/settings.env` or your environment.
 
 ### Run
 
@@ -154,7 +154,7 @@ same for those shells.
 
 ## Configuration
 
-FLASH CLI is configured through environment variables. You can create a `.flash.env` file in your home directory:
+FLASH CLI is configured through environment variables. You can create a `~/.flash/settings.env` file:
 
 ```env
 MODEL=my-model:8b
@@ -978,7 +978,7 @@ starts it right away. No administrator rights are needed.
 With Flash closed, a spark with news sends a desktop notification. The
 background keeper and an open Flash never run shifts at the same time:
 whichever holds `~/.flash/sparks/.keeper.lock` does the work, and the
-other takes over when it quits. It reads `~/.flash.env` before every
+other takes over when it quits. It reads `~/.flash/settings.env` before every
 shift, so a model you switch to in Flash is the one the next shift uses.
 Ollama has to be reachable for a shift to run; one that cannot reach it
 says so in its report.
@@ -1435,7 +1435,7 @@ Say **"voice off"** (or "stop listening", "exit voice mode") to end the
 conversation. That hands the prompt back but leaves voice mode armed, so
 pressing Enter starts talking again without re-enabling anything. To turn
 the feature off altogether, type `/voice off`; the setting is saved in
-`~/.flash.env` as `VOICE`, so voice mode survives a restart either way.
+`~/.flash/settings.env` as `VOICE`, so voice mode survives a restart either way.
 
 To listen or speak with a different model, `/voice models` lists the ones
 Flash offers, with their sizes, which are downloaded, and which are in use.

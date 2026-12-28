@@ -17,7 +17,7 @@ import time
 from pathlib import Path
 from typing import Optional
 
-MEMORY_PATH = Path.home() / ".flash_memory.md"
+from .paths import MEMORY_PATH
 
 # Moving in from another assistant: the user pastes this into a chat
 # with it, and pastes back the code block it answers with. Each line
@@ -152,9 +152,8 @@ def backup(path: Optional[Path] = None) -> Optional[Path]:
     source = _file(path)
     if not source.exists():
         return None
-    # Beside where it lives: the user's in ~/.flash, as Flash's own are.
-    folder = (source.parent / ".flash" if source == MEMORY_PATH
-              else source.parent) / "memory-backups"
+    # Every memory and its backups now live beside one another.
+    folder = source.parent / "memory-backups"
     try:
         folder.mkdir(parents=True, exist_ok=True)
         copy = folder / time.strftime(f"{source.stem}-%Y%m%d-%H%M%S.md")

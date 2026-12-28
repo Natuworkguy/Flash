@@ -65,7 +65,18 @@ def main() -> None:
     if remote_args is None and any(flag in argv for flag in (
             "-h", "--help", "-V", "--version")):
         cli.parse_args(argv)
-    # The migration, when needed, runs before any real profile reads.
+    # Migration precedes real profile reads. Backup restore and listing
+    # must stay offline without creating an active profile.
+    if remote_args is not None or argv[:1] not in (["backup"], ["completion"]):
+        from .paths import ProfileMigrationError, migrate_profile
+
+        try:
+            for conflict in migrate_profile():
+                print(f"Older Flash data kept separately in {conflict}.",
+                      file=sys.stderr)
+        except ProfileMigrationError as exc:
+            print(f"Flash: {exc}", file=sys.stderr)
+            sys.exit(1)
     if remote_args is not None:
         try:
             from . import remoteagent

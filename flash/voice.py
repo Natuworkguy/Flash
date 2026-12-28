@@ -89,7 +89,7 @@ MIC_HINT = (
 def _setting(name: str, default: str) -> str:
     """Read a setting when it is used, never when this module is imported.
 
-    Flash loads ~/.flash.env after importing its modules, so anything
+    Flash loads ~/.flash/settings.env after importing its modules, so anything
     read at import time would only ever see the real environment, and
     /set VOICE_... would look like it did nothing.
     """

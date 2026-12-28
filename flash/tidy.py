@@ -1,6 +1,6 @@
 """What Flash writes, tidied the way the user asked in Settings.
 
-Two switches, both kept in ~/.flash.env like Flash's other settings:
+Two switches, both kept in ~/.flash/settings.env like Flash's other settings:
 
 - REMOVE_EM_DASHES, on unless set to off: em and en dashes and the
   horizontal bar go, by the rules in dashes.undash (a comma where a dash

@@ -1,12 +1,18 @@
 """The offline CLI for backing up and restoring a Flash profile."""
 import datetime as dt
+import sys
 
 from . import backups
+from .paths import ProfileMigrationError, migrate_profile
 
 
 def run(args) -> int:
     action = args.target or "list"
     try:
+        if action in ("now", "on", "off"):
+            for conflict in migrate_profile():
+                print(f"Older Flash data kept separately in {conflict}.",
+                      file=sys.stderr)
         if action == "now":
             made = backups.create()
             print(f"Saved {made['id']} ({made['files']} files).")
@@ -42,6 +48,7 @@ def run(args) -> int:
                 backups.delete(args.snapshot)
                 print("Backup deleted.")
         return 0
-    except (OSError, backups.BackupError, EOFError) as exc:
+    except (OSError, backups.BackupError, ProfileMigrationError,
+            EOFError) as exc:
         print(f"Backup: {exc}")
         return 1

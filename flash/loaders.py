@@ -6,7 +6,7 @@ terminal that can't show the fancy ones. The web UI draws most of them
 in CSS, and any it has no drawing of from these same frames, so one an
 extension adds shows in both.
 
-LOADER in ~/.flash.env picks one. It turns into another, at random,
+LOADER in ~/.flash/settings.env picks one. It turns into another, at random,
 every MORPH_SECONDS for as long as the wait goes on, unless
 LOADER_MORPH=0. An extension adds its own with "loaders" in its manifest.
 

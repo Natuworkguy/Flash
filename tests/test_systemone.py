@@ -243,7 +243,8 @@ def test_settings_saved_to_the_env_file(isolated_home):
     systemone.set_enabled(True)
     systemone.set_model("tev1:0.8b")
 
-    saved = (isolated_home / ".flash.env").read_text(encoding="utf-8")
+    saved = (isolated_home / ".flash" / "settings.env").read_text(
+        encoding="utf-8")
     assert "SYSTEM_ONE=1" in saved  # nosec B101
     assert "SYSTEM_ONE_MODEL=tev1:0.8b" in saved  # nosec B101
     assert systemone.model() == "tev1:0.8b"  # nosec B101

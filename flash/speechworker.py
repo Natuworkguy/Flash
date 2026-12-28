@@ -188,6 +188,11 @@ class SpeechHandler(BaseHTTPRequestHandler):
 
 
 def main():
+    from .paths import migrate_profile
+
+    for conflict in migrate_profile():
+        logging.warning("Older Flash data kept separately in %s.", conflict)
+
     from . import ai  # noqa: F401 - load Flash's local configuration
 
     parser = argparse.ArgumentParser(description=__doc__)

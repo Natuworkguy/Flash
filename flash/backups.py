@@ -39,6 +39,7 @@ SKIP_DIRS = frozenset({
 })
 SKIP_PROFILE = frozenset({
     ".flash/models", ".flash/xcode/DerivedData",
+    ".flash/.profile-migration.lock",
     ".flash/web-browsers.json", ".flash/web/running.json",
 })
 _worker = threading.Lock()
@@ -412,6 +413,12 @@ def restore(name: str, home: Path | None = None) -> None:
         moved = []
         try:
             _unpack(snapshot, stage)
+            # Restore old v1 archives directly into the current layout,
+            # before publishing the staged profile. Never recreate root
+            # dotfiles that would survive a later profile reset.
+            from .paths import migrate_profile
+
+            migrate_profile(stage)
             for directory, _, _ in os.walk(stage):
                 Path(directory).chmod(0o700)
             for root in ROOTS:

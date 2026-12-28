@@ -94,7 +94,7 @@ can't start from the shortcut, it says why on screen; what it said is in
 
 Flash makes a private local snapshot once a day while it runs (Settings →
 General → Backups). Snapshots in `~/.flash-backups` survive removing
-the Flash profile and legacy settings and memory files. They may contain
+the Flash profile (`~/.flash`). They may contain
 credentials and personal information: they are not encrypted or uploaded.
 Downloaded models, caches, temporary files, remembered browser sessions,
 and linked external files are not included. At most seven snapshots and
@@ -104,10 +104,19 @@ creating a partial backup.
 Run `flash backup now` to snapshot immediately, `flash backup list` to
 see snapshots, `flash backup on` or `flash backup off` to change the daily
 schedule. To restore, quit Flash and its background host/services and
-move existing profile paths aside. Then run
+move `~/.flash` aside (also move any not-yet-migrated legacy
+`~/.flash.env` and `~/.flash_memory.md*` files aside). Then run
 `flash backup restore --snapshot NAME` (replace NAME with a listed
 snapshot). Restore does not overwrite an existing profile.
 Use `flash backup delete --snapshot NAME` to delete a saved copy.
+Restoring an older archive also migrates its settings and memory into
+`~/.flash`, without leaving data outside the profile.
+
+To reset Flash without uninstalling it, quit every Flash process first.
+Once the updated app has run and migrated its old files, remove
+`~/.flash` (on macOS/Linux: `rm -rf ~/.flash`). This permanently deletes
+the active profile, but leaves `~/.flash-backups` and independently
+installed provider logins alone.
 
 To take Flash off a machine, run `flash uninstall`. It turns off the
 sparks and Hey Flash services that start at login, removes the flash://
@@ -254,7 +263,7 @@ under `models/`; build the newest one:
 python3 models/build.py models/flash-onyx-<version>.Modelfile
 ```
 
-Then set `MODEL=flash-onyx-<version>:31b` in `~/.flash.env`.
+Then set `MODEL=flash-onyx-<version>:31b` in `~/.flash/settings.env`.
 [Building Onyx](docs/GUIDE.md#flash-onyx-recommended-model).
 
 
@@ -263,7 +272,7 @@ Make it yours
 
 Extensions add slash commands, tools, prompt text and backgrounds, and
 install from GitHub (`/extension install github@you/my-ext`).
-[Write one](docs/EXTENSIONS.md). Every setting lives in `~/.flash.env`
+[Write one](docs/EXTENSIONS.md). Every setting lives in `~/.flash/settings.env`
 or your environment: [Configuration](docs/CONFIGURATION.md).
 
 

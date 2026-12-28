@@ -1179,7 +1179,7 @@ the user saves under a guide's name is used instead of it.
 A provider brings models that Flash does not get from Ollama. Its
 models are named `@provider/model`, such as `@example/big-model`, and are used
 like any other: `/model @example/big-model`, the web UI's model menu, a
-spark's model, or `MODEL` in `~/.flash.env`. They are listed beside
+spark's model, or `MODEL` in `~/.flash/settings.env`. They are listed beside
 Ollama's, and are never downloaded.
 
 ```json
@@ -1259,7 +1259,7 @@ To fail, print `{"error": "what went wrong"}` or exit non-zero with the
 reason on stderr: Flash shows it the way it shows Ollama's errors.
 
 A provider that needs an API key reads it from the environment. Set it
-with `/set EXAMPLE_API_KEY ...`, which saves it to `~/.flash.env`, and
+with `/set EXAMPLE_API_KEY ...`, which saves it to `~/.flash/settings.env`, and
 the program sees it on its next run. Provider models are never counted
 as running on your own machine in `/stats`, since Flash cannot see where
 a provider sends them.

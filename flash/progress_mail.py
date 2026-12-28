@@ -12,7 +12,7 @@ emails of one request share a thread. They go through the account
 /email connect set up, to your own address unless you name another.
 
 Off until turned on, with /email progress on or in the web UI's email
-settings. Kept in ~/.flash.env as PROGRESS_EMAIL (on or off),
+settings. Kept in ~/.flash/settings.env as PROGRESS_EMAIL (on or off),
 PROGRESS_EMAIL_TO, PROGRESS_EMAIL_FROM and PROGRESS_EMAIL_KINDS.
 """
 
@@ -53,7 +53,7 @@ DRY_RUN = "FLASH_PROGRESS_EMAIL_DRY_RUN"
 
 def settings() -> dict:
     """How progress emails are set up, from the environment, which
-    ~/.flash.env fills."""
+    ~/.flash/settings.env fills."""
 
     kinds = [
         k.strip() for k in (

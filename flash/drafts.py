@@ -164,8 +164,8 @@ def edit(draft: dict) -> dict:
     command = editor_command()
     if not command:
         raise DraftError(
-            "No editor to open it in. Set EDITOR in ~/.flash.env, say "
-            "EDITOR=nano.")
+            "No editor to open it in. Set EDITOR in ~/.flash/settings.env, "
+            "say EDITOR=nano.")
     handle, path = tempfile.mkstemp(prefix="flash-draft-", suffix=".txt")
     try:
         with os.fdopen(handle, "w", encoding="utf-8") as file:

@@ -41,8 +41,7 @@ def test_the_memory_keeper_tidies_and_backs_up_first(tmp_path):
     said = tidy({"action": "merge", "indexes": [1, 2],
                  "text": "[Preference] Likes tea a lot"})
     assert "Now:\n1. [Preference] Likes tea a lot" in said  # nosec B101
-    backups = list((memory.MEMORY_PATH.parent / ".flash"
-                    / "memory-backups").glob("*.md"))
+    backups = list((memory.MEMORY_PATH.parent / "memory-backups").glob("*.md"))
     assert len(backups) == 1  # nosec B101
     assert "likes tea a lot" in backups[0].read_text(
             encoding="utf-8")  # nosec B101

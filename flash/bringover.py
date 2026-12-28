@@ -7,7 +7,7 @@ tool servers it reached and the commands it could run without asking.
 This reads whatever of that a source holds and puts each where Flash
 keeps the same thing:
 
-    memories       ~/.flash_memory.md              (memory.py)
+    memories       ~/.flash/memory.md              (memory.py)
     instructions   ~/.flash/instructions.md        (instructions.py)
     chats          the web UI's chats               (workspace.py)
     projects       a project, its folder holding its files, its memory

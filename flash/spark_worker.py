@@ -29,6 +29,12 @@ def main(spark_id: str) -> int:
     # started at login.
     os.chdir(Path.home())
 
+    from .paths import migrate_profile
+
+    for conflict in migrate_profile():
+        print(f"Older Flash data kept separately in {conflict}.",
+              file=sys.stderr)
+
     from . import ai, connectors, shiftproc, sparks
     from . import tools as flash_tools
 
