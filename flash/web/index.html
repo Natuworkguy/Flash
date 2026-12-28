@@ -1301,10 +1301,24 @@ pre code { display: block; padding: 2px 16px 14px; overflow-x: auto; font-size: 
 .course.full .course-lesson { font-size: 16px; }
 /* A chess lesson on the full screen: the board as big as fits, and the
    next lesson sliding in over the last, like the next slide of a deck. */
-.chess.full { position: fixed; inset: 0; z-index: 2000; margin: 0; border: 0; border-radius: 0; overflow-y: auto; padding: max(24px, env(safe-area-inset-top)) max(16px, calc((100vw - 1100px) / 2)) max(32px, env(safe-area-inset-bottom)); background: var(--bg); }
-.chess.full .chess-title { font-size: 20px; }
-.chess.full .chess-board { width: min(100%, calc(100vh - 160px), 720px); }
-.chess.full .chess-side { flex: 1; min-width: 260px; font-size: 16px; }
+.chess.full { position: fixed; inset: 0; z-index: 2000; margin: 0; border: 0; border-radius: 0; overflow-y: auto; padding: max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) max(20px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left)); background: var(--bg); }
+.chess.full .chess-head { width: min(100%, 1200px); align-self: center; }
+.chess.full .chess-title { font-size: clamp(15px, 3.6vw, 20px); }
+.chess.full .chess-body { flex: 1; width: min(100%, 1500px); align-self: center; align-items: center; justify-content: center; flex-wrap: nowrap; }
+.chess.full .chess-board { width: min(calc(100% - 260px), calc(100dvh - 100px)); max-width: 100%; }
+.chess.full .chess-side { flex: 0 1 340px; min-width: 220px; max-height: calc(100dvh - 100px); overflow-y: auto; font-size: 16px; }
+@media (max-width: 640px) and (orientation: portrait), (max-width: 480px) {
+  .chess.full .chess-body { flex-direction: column; justify-content: flex-start; gap: 12px; }
+  .chess.full .chess-board { width: min(100%, max(220px, calc(100dvh - 180px))); }
+  .chess.full .chess-side { width: 100%; min-width: 0; max-height: none; flex: none; overflow: visible; }
+  .chess.full .chess-head { gap: 5px; }
+  .chess.full .chess-count { display: none; }
+}
+@media (max-height: 570px) and (orientation: landscape) {
+  .chess.full { padding-top: max(8px, env(safe-area-inset-top)); padding-bottom: max(8px, env(safe-area-inset-bottom)); gap: 6px; }
+  .chess.full .chess-board { width: min(calc(100% - 220px), calc(100dvh - 65px)); }
+  .chess.full .chess-side { min-width: 200px; max-height: calc(100dvh - 65px); }
+}
 .chess.full.slide-in { z-index: 2001; animation: chess-slide-in 0.42s var(--ease) both; }
 .chess.full.slide-out { animation: chess-slide-out 0.42s var(--ease) both; }
 @keyframes chess-slide-in { from { transform: translateX(100%); } }
@@ -6321,7 +6335,7 @@ function slideBox(parent) {
 const params = new URLSearchParams(location.search);
 // a flash://?prompt= link's words (#prompt=...), kept before the address is tidied below
 const linkHash = location.hash;
-if (params.has("token")) window.history.replaceState(null, "", location.pathname);
+if (params.has("token")) window.history.replaceState(null, "", location.pathname + (/^#chess=[a-f0-9]{6,24}$/.test(linkHash) ? linkHash : ""));
 try { sessionStorage.removeItem("flash-token"); } catch (_) { /* where older pages kept it */ }
 
 async function api(path, body) {
@@ -6365,6 +6379,7 @@ let hosts = [];            // { name, url, up }
 let attached = [];         // what goes with the next message: { name, size, image, url, id, uploading, node }
 // Recording needs a secure page: this computer, or HTTPS.
 const canRecord = !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && window.isSecureContext);
+const chessCanRecord = canRecord || !!window.flashChessNative;
 const VOICE_RATE = 16000;        // what Vosk listens at
 const VOICE_LOUD = 500 / 32768;  // the terminal's threshold for speech
 const VOICE_PAUSE = 1.2;         // seconds of quiet that end a turn, before what was said says otherwise
@@ -12130,6 +12145,9 @@ function markLatest() {
 let drawCtx = {};
 
 function drawChat() {
+  const expanded = document.querySelector(".chess.full");
+  const expandedId = expanded?._chess?.chat === current ? expanded?.dataset.chess : null;
+  if (expanded) chessFull(expanded, false, false);
   if (chessDictation && (current !== chessDictation.chat || view !== "chat")) chessCancelDictation();
   else if (chessDictation?.card && messagesEl.contains(chessDictation.card)) {
     // A redraw in the same chat may recreate this card. Cancel any old
@@ -12164,6 +12182,10 @@ function drawChat() {
     markLatest();
     markRetry();
     drawStreaming();
+  }
+  if (expandedId) {
+    const restored = messagesEl.querySelector(`.chess[data-chess="${CSS.escape(expandedId)}"]`);
+    if (restored) chessFull(restored, true, false);
   }
   setTitle($("#title"), chat ? chat.title : "New chat");
   renderModelButtons();
@@ -32614,6 +32636,9 @@ function chessLastMove(st) {
 function chessSpokenMove(game, spoken) {
   let words = String(spoken || "").toLowerCase().trim().replace(/[’']/g, "").replace(/[.!?]+$/, "").replace(/[–—]/g, "-").replace(/\s+/g, " ");
   words = words.replace(/^(?:please\s+)?(?:move\s+)?(?:the\s+|a\s+(?=pawn|knight|night|bishop|rook|queen|king))?/, "").replace(/\s+please$/, "");
+  // Common speech-to-text substitutions are only piece names at the
+  // beginning of a move, never ranks or arbitrary words in a sentence.
+  words = words.replace(/^(?:one|pollen|pon|pown|pawn)(?=\s+(?:to|from|takes?|captures?|[a-h][1-8]\b))/, "pawn");
   const ranks = { one: "1", two: "2", three: "3", four: "4", five: "5", six: "6", seven: "7", eight: "8", ate: "8", for: "4", too: "2", to: "2" };
   const files = { ay: "a", bee: "b", be: "b", see: "c", sea: "c", dee: "d", ee: "e", ef: "f", eff: "f", gee: "g", aitch: "h" };
   words = words.replace(/\b([a-h]|ay|bee|be|see|sea|dee|ee|ef|eff|gee|aitch)[ -]?(one|two|three|four|five|six|seven|eight|ate|for|too|to|[1-8])\b/g,
@@ -32715,10 +32740,10 @@ function chessVoiceButton(card) {
   if (!b || !s.game) return;
   const active = chessDictation?.card === card;
   const label = active ? "Stop chess dictation" : "Enable chess dictation";
-  b.disabled = !active && (!canRecord || !!s.game.end || !!chessDictation);
+  b.disabled = !active && (!chessCanRecord || !!s.game.end || !!chessDictation);
   b.setAttribute("aria-label", label);
   b.setAttribute("aria-pressed", String(active));
-  b.dataset.tip = !canRecord ? "Microphone requires a secure (HTTPS or local) page" : label;
+  b.dataset.tip = !chessCanRecord ? "Microphone requires a secure (HTTPS or local) page" : label;
   b.innerHTML = icon(active ? "stop" : "mic");
 }
 
@@ -32778,7 +32803,47 @@ function chessVoiceShow(mode, label, kind = "") {
 // One utterance, then release the microphone. Silence on the player's
 // turn is not a failure: keep waiting, retaining only a short pre-roll.
 // There is never an open chess microphone while Flash has the move.
+// Native iOS captures the same 16 kHz PCM as the web microphone, including
+// on a local HTTP connection. The browser remains the sole legal-move parser.
+let chessNativeRound = 0;
+const chessNativePending = new Map();
+window.flashChessAudio = (id, data, error) => {
+  const finish = chessNativePending.get(id);
+  if (finish) finish(data, error);
+};
+function chessNativeRecord(rec) {
+  return new Promise((resolve, reject) => {
+    const id = ++chessNativeRound, bridge = window.webkit.messageHandlers.flashChessMic;
+    let timer;
+    const stop = () => {
+      clearTimeout(timer);
+      chessNativePending.delete(id);
+      bridge.postMessage({ action: "stop", id });
+    };
+    rec.resolve = () => { stop(); resolve(null); };
+    rec.stop = stop;
+    chessNativePending.set(id, (data, error) => {
+      stop();
+      if (error) { reject(new Error(error)); return; }
+      if (!data || !chessVoiceCurrent(rec)) { resolve(null); return; }
+      const raw = Uint8Array.from(atob(data), c => c.charCodeAt(0));
+      resolve(new Int16Array(raw.buffer));
+    });
+    // Let the turn cue finish before opening the native microphone.
+    timer = setTimeout(() => {
+      if (!chessVoiceCurrent(rec)) { rec.resolve(); return; }
+      bridge.postMessage({ action: "start", id });
+      timer = setTimeout(() => {
+        stop();
+        reject(new Error("The microphone did not respond."));
+      }, 120000);
+      chessVoiceShow(rec.mode, 'Listening… say “pawn to e4”.', "listening");
+    }, 400);
+  });
+}
+
 function chessRecord(rec) {
+  if (window.flashChessNative) return chessNativeRecord(rec);
   return new Promise((resolve, reject) => {
     let settled = false, parts = [], before = [], loudFor = 0, quiet = 0, total = 0, floor = .004, lastFrame = Date.now();
     const close = () => {
@@ -32894,7 +32959,7 @@ async function chessVoiceTurn(mode) {
 async function chessDictate(card) {
   if (chessDictation?.card === card) { chessCancelDictation(); return; }
   const s = card._chess;
-  if (s.game.end || chessDictation || !canRecord || current !== s.chat) return;
+  if (s.game.end || chessDictation || !chessCanRecord || current !== s.chat) return;
   if (voice.on || meeting || sparkCall.on) { chessVoiceStatus(card, "End voice mode, the call, or the meeting before dictating a move.", "wrong"); chessCue("trouble"); return; }
   const mode = chessDictation = { card, id: s.game.id, chat: current, checking: true, playing: false, rec: null };
   stopWake();
@@ -32921,7 +32986,7 @@ function chessCard(entry) {
   card.tabIndex = 0;
   card.querySelector(".chess-title").textContent = entry.title;
   const steps = entry.steps || [];
-  card._chess = { entry, steps, at: Math.min(entry.at || 0, steps.length), solved: new Set(entry.solved || []), flip: entry.side === "black", sel: null, wrong: 0, open: false, fen: entry.start, last: null, timers: [] };
+  card._chess = { entry, steps, chat: current, at: Math.min(entry.at || 0, steps.length), solved: new Set(entry.solved || []), flip: entry.side === "black", sel: null, wrong: 0, open: false, fen: entry.start, last: null, timers: [] };
   card.querySelector(".chess-flip").onclick = () => { card._chess.flip = !card._chess.flip; chessSquares(card); chessPlace(card, card._chess.fen); chessMarks(card, card._chess.shownMarks); };
   card.querySelector(".course-full").onclick = () => chessFullScreen(card);
   card.addEventListener("keydown", (e) => {
@@ -32965,7 +33030,9 @@ function chessFullScreen(card) {
   chessFull(card, true);
 }
 
-function chessFull(card, on) {
+function chessFull(card, on, animate = true) {
+  const board = card.querySelector(".chess-board");
+  const before = board.getBoundingClientRect();
   if (on && !card._home) {
     card._home = document.createComment("chess");
     card.replaceWith(card._home);
@@ -32980,6 +33047,16 @@ function chessFull(card, on) {
   button.innerHTML = icon(on ? "shrink" : "expand");
   button.dataset.tip = button.ariaLabel = on ? "Exit full screen" : "Full screen";
   if (on) card.focus({ preventScroll: true });
+  if (animate && !matchMedia("(prefers-reduced-motion: reduce)").matches && board.animate) {
+    const after = board.getBoundingClientRect();
+    if (before.width && after.width) {
+      board.getAnimations().forEach(a => a.cancel());
+      board.animate([
+        { transformOrigin: "top left", transform: `translate(${before.left - after.left}px, ${before.top - after.top}px) scale(${before.width / after.width})` },
+        { transformOrigin: "top left", transform: "none" }
+      ], { duration: 280, easing: "cubic-bezier(.2,.8,.2,1)" });
+    }
+  }
 }
 
 // A new lesson asked for from a lesson on the full screen: it slides in
@@ -33105,7 +33182,7 @@ function chessGameStatus(card) {
     turn.firstChild.textContent = "Stalemate: a draw";
   } else if (g.turn === mine) {
     turn.firstChild.textContent = "Your move";
-    turn.lastChild.textContent = canRecord ? "Drag a piece, tap its square, or turn on the mic to say your moves." : "Drag a piece, or tap it and then its square.";
+    turn.lastChild.textContent = chessCanRecord ? "Drag a piece, tap its square, or turn on the mic to say your moves." : "Drag a piece, or tap it and then its square.";
   } else if (working || s.waiting || !g.moves.length) {
     turn.firstChild.textContent = "Flash is thinking";
   } else {
@@ -39233,7 +39310,15 @@ updateSend();
 // A flash://?prompt= link opened here (#prompt=...): its words wait in the
 // box, not sent, so they are read before anything is asked. As for every
 // such link, a / command or ! shell line is not taken.
+function chessFromLink() {
+  const id = new URLSearchParams(linkHash.slice(1)).get("chess");
+  if (!id || !/^[a-f0-9]{6,24}$/.test(id)) return;
+  const card = messagesEl.querySelector(`.chess[data-chess="${CSS.escape(id)}"]`);
+  if (card) chessFull(card, true);
+  else toast("That chess board is not in this chat.");
+}
 function promptFromLink() {
+  chessFromLink();
   const found = /(?:^#|&)prompt=([^&]*)/.exec(linkHash || location.hash);
   if (!found) return;
   if (location.hash) history.replaceState(null, "", location.pathname + location.search);

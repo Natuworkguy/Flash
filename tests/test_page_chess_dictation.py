@@ -25,7 +25,7 @@ def run(script, names, world=""):
     page = PAGE.read_text(encoding="utf-8")
     constants = page[page.index("const CHESS_GLYPH ="):page.index("function chessBoard(")]
     output = subprocess.run(  # nosec B603
-        [NODE, "-"], input=world + constants + "\n" + "".join(function(page, n) for n in names) + "\n" + script,
+        [NODE, "-"], input="const window = {};\n" + world + constants + "\n" + "".join(function(page, n) for n in names) + "\n" + script,
         capture_output=True, text=True, encoding="utf-8", check=True, timeout=15,
     )
     return json.loads(output.stdout)
@@ -85,7 +85,7 @@ def test_turn_cue_is_not_repeated_on_the_same_position():
 
 WORLD = """
 let chessDictation = null, current = "chat1", view = "chat", meeting = null, heard = "", stale = false;
-const voice = {on:false}, sparkCall = {on:false}, canRecord = true;
+const voice = {on:false}, sparkCall = {on:false}, canRecord = true, chessCanRecord = true;
 const pings = [], sent = [], statuses = [], captures = [], chessTurnCues = new Map();
 let statusChecks = 0, resumeCount = 0, pending = null, deferred = false;
 const s = {open:true, moving:false, chat:"chat1"};
@@ -218,3 +218,66 @@ const chessVoiceCurrent = () => false, chessVoiceShow = () => {};
 const voiceMic = () => new Promise(r => opened = r);
 """)
     assert result == {"pcm": None, "stopped": 1}
+
+def test_common_pawn_mishearings_are_only_normalized_as_piece_names():
+    got = matches(chess.new_game("g"), "pollen to f4", "one to f4", "pon to f4", "one to f5", "I saw pollen to f4", "pawn to f one")
+    assert [m.get("move") for m in got] == ["f2f4", "f2f4", "f2f4", None, None, None]
+    promotion = chess.new_game("g", start="8/4P2k/8/8/8/8/8/4K3 w - - 0 1")
+    assert "More than one" in matches(promotion, "pollen to e8")[0]["error"]
+
+
+def test_native_bridge_uses_pcm_and_stops_on_cancellation():
+    got = run("""
+(async () => {
+  const rec = {mode:{}}, clip = chessNativeRecord(rec);
+  await new Promise(r => setTimeout(r, 420));
+  chessNativePending.get(1)("AQD//w==", "");
+  const data = Array.from(await clip);
+  const later = {mode:{}}, pending = chessNativeRecord(later);
+  later.resolve();
+  await new Promise(r => setTimeout(r, 420));
+  console.log(JSON.stringify({data, cancelled:await pending, calls, pending:chessNativePending.size}));
+})();
+""", ["chessNativeRecord"], """
+let chessNativeRound = 0;
+const chessNativePending = new Map(), calls = [];
+window.webkit = {messageHandlers:{flashChessMic:{postMessage: v => calls.push(v)}}};
+const chessVoiceCurrent = () => true, chessVoiceShow = () => {};
+""")
+    assert got["data"] == [1, -1]
+    assert got["cancelled"] is None and got["pending"] == 0
+    assert got["calls"] == [{"action": "start", "id": 1}, {"action": "stop", "id": 1}, {"action": "stop", "id": 2}]
+
+
+def test_expand_animates_board_and_restores_same_game_with_reduced_motion():
+    got = run("""
+const calls = [], button = {dataset:{}}, classes = new Set();
+const card = {
+  _chess:{game:{id:"g", fen:"saved"}}, querySelector: selector => selector === ".chess-board" ? board : button,
+  classList:{toggle:(_, on) => { if (on) classes.add("full"); else classes.delete("full"); }},
+  replaceWith: home => calls.push("placeholder"),
+  focus: () => calls.push("focused")
+};
+const board = {
+  getBoundingClientRect: () => classes.has("full") ? {left:120,top:80,width:700} : {left:12,top:200,width:300},
+  getAnimations: () => [],
+  animate: (frames, timing) => calls.push([frames[0].transform, timing.duration])
+};
+const document = {
+ createComment: () => ({replaceWith: () => calls.push("restored")}),
+ body:{appendChild:() => calls.push("expanded"),classList:{toggle:()=>{}}},
+ querySelector:()=>null
+};
+const icon = x => x;
+let reduced = false;
+const matchMedia = () => ({matches:reduced});
+chessFull(card,true);
+chessFull(card,false);
+reduced=true;
+chessFull(card,true);
+console.log(JSON.stringify({calls, game:card._chess.game, classes:[...classes], label:button.ariaLabel}));
+""", ["chessFull"])
+    assert got["game"] == {"id": "g", "fen": "saved"}
+    assert got["classes"] == ["full"] and got["label"] == "Exit full screen"
+    assert len([event for event in got["calls"] if isinstance(event, list)]) == 2
+    assert "restored" in got["calls"]

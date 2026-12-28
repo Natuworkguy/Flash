@@ -78,7 +78,8 @@ def test_a_move_and_its_reply_stay_out_of_the_chat():
         """
 const drawn = [], remarks = [];
 const messagesEl = { appendChild: (n) => { drawn.push(n.what); return n; }, querySelector: () => ({}), querySelectorAll: () => [] };
-const userBlock = (e) => ({ what: "user:" + e.text, dataset: {} });
+const userBlock = (e) => ({ what: "user:" + e.text, dataset: {}, querySelector: () => null });
+const attachLinkPreviews = () => {};
 const assistantBlock = (e) => ({ querySelector: () => null, what: "reply:" + e.text });
 const toolCard = (label) => ({ what: "tool:" + label });
 const chessRemark = (id, text) => remarks.push([id, text]);
