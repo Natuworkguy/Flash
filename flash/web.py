@@ -1067,6 +1067,7 @@ class Hub:
         self.note_seq = 0
         # Told of each note as it is made, a phone's pushes say.
         self.listeners: list[Callable[[dict], None]] = []
+        self.event_listener: Optional[Callable[[dict], None]] = None
 
     def note(self, kind: str, title: str, text: str, chat: str = "") -> None:
         with self._lock:
@@ -1174,6 +1175,11 @@ class Hub:
                 if self.allows is not None and not self.allows(owner, event):
                     continue  # someone else's private chat or words
                 queue.put(event)
+        if self.event_listener is not None:
+            try:
+                self.event_listener(event)
+            except Exception:  # noqa: BLE001, S110 -- optional delivery
+                pass
         return event
 
 
@@ -1895,6 +1901,12 @@ class Access:
         with self._lock:
             found = dict(self._browsers.get(_hashed(key)) or {})
         return found if self._credentials_current(found) else {}
+
+    def apns_device(self, fingerprint: str) -> dict:
+        """Check the exact remembered credential, without keeping its key."""
+        with self._lock:
+            found = dict(self._browsers.get(fingerprint) or {})
+        return found if found and self._credentials_current(found) else {}
 
     def signed_out(self, key: str) -> bool:
         with self._lock:
@@ -3000,6 +3012,10 @@ class Session:
         self.access = Access()
         self.hub.device_of = self._device_id
         self.hub.allows = self._allows
+        from . import apns
+
+        self.apns = apns.Delivery(self)
+        self.hub.event_listener = self.apns.enqueue
         # The code a device types in to sign in (see Pairing).
         self.pairing = Pairing()
         # Tells whoever started Flash its new link, once the old one is
@@ -5959,6 +5975,11 @@ class Session:
                     with self._lock:
                         following = self._take_next(chat)
                         chat.busy = False
+                    if following is None:
+                        self.apns.enqueue({
+                            "type": "apns-finished", "chat": chat.id,
+                            "ok": _outcome(chat, begun)[0],
+                        })
                     self.emit(chat, {"type": "busy", "busy": False})
                     self.hub.publish({"type": "status"})
             # Not after one cut short: the next turn's reply names it.
@@ -9642,6 +9663,9 @@ def command(session: Session, body: dict, browser: str = "",
     name = str(body.get("name", ""))
     arg = str(body.get("arg", "") or "").strip()
     chat_id = str(body.get("chat", "") or "")
+
+    if name == "phone-push":
+        return session.apns.command(body, browser, for_extension)
 
     if name in ("task-inbox", "task-inbox-action"):
         from . import taskinbox

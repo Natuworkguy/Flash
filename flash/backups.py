@@ -38,7 +38,7 @@ SKIP_DIRS = frozenset({
     "venv", "node_modules",
 })
 SKIP_PROFILE = frozenset({
-    ".flash/models", ".flash/xcode/DerivedData",
+    ".flash/models", ".flash/xcode/DerivedData", ".flash/apns",
     ".flash/.profile-migration.lock",
     ".flash/web-browsers.json", ".flash/web/running.json",
 })

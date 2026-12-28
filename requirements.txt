@@ -2,7 +2,7 @@ argcomplete>=3.5
 colorama
 types-colorama
 ollama
-httpx
+httpx[http2]
 playwright
 prompt_toolkit
 python-dotenv
