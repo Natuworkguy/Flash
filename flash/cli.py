@@ -11,7 +11,8 @@ from .version import __version__
 EXTENSION_COMMANDS = ("install", "update", "remove", "list")
 # Commands of their own, not about extensions.
 OTHER_COMMANDS = ("doctor", "completion", "uninstall", "setup", "speech",
-                  "remote-agent")
+                  "remote-agent", "backup")
+BACKUP_TARGETS = ("list", "now", "on", "off", "restore", "delete")
 SPEECH_TARGETS = (
     "share",
     "serve",
@@ -52,6 +53,7 @@ COMMANDS_SAID = {
     "setup": "set up speech models, Home Assistant, Ollama and more",
     "speech": "share or connect remote speech processing",
     "remote-agent": "control authenticated remote agent access",
+    "backup": "make, list or restore local Flash backups",
 }
 # Where an extension to install can come from, offered as it is typed.
 SOURCES = ("github@", "git@", "path@")
@@ -72,6 +74,8 @@ def _targets(prefix: str, parsed_args: Any, **_kwargs: Any) -> list[str]:
     if command == "remote-agent":
         return [s for s in ("status", "off", "inspect", "terminal")
                 if s.startswith(prefix)]
+    if command == "backup":
+        return [s for s in BACKUP_TARGETS if s.startswith(prefix)]
     if command in ("update", "remove"):
         from . import extensions  # only read when it is asked for
 
@@ -140,7 +144,10 @@ def build_parser() -> argparse.ArgumentParser:
             "speech share starts a private speech "
             "worker, and speech connect pairs another Flash; "
             "remote-agent [status|off|inspect|terminal] controls access "
-            "by agents on authenticated Flash computers"
+            "by agents on authenticated Flash computers; "
+            "backup now makes a private local snapshot, backup list shows "
+            "saved snapshots, backup on/off controls daily backups, and "
+            "backup restore/delete --snapshot NAME manages one"
         ),
     )
     command.completer = _commands  # type: ignore[attr-defined]
@@ -151,6 +158,8 @@ def build_parser() -> argparse.ArgumentParser:
              "shell",
     )
     target.completer = _targets  # type: ignore[attr-defined]
+    parser.add_argument("--snapshot", help="with backup restore or delete, "
+                        "the name shown by backup list")
     parser.add_argument(
         "-y", "--yes",
         action="store_true",
@@ -474,8 +483,19 @@ def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
         parser.error(
             "Specify --direction up or down with speech move-fallback"
         )
+    if args.command == "remote-agent" and args.target not in (
+            None, "status", "off", "inspect", "terminal"):
+        parser.error("flash remote-agent needs status, off, inspect "
+                     "or terminal")
+    if args.command == "backup" and args.target and \
+            args.target not in BACKUP_TARGETS:
+        parser.error("flash backup needs one of: " + ", ".join(BACKUP_TARGETS))
+    if bool(args.snapshot) != (args.command == "backup" and args.target in
+                               ("restore", "delete")):
+        parser.error("--snapshot goes with backup restore or backup delete")
     if args.target and args.command not in ("install", "update", "remove",
-                                            "completion", "setup", "speech"):
+                                            "completion", "setup", "speech",
+                                            "backup", "remote-agent"):
         parser.error(f"unexpected {args.target!r}")
     if (args.here or args.no_account) and args.command != "setup":
         parser.error("--here and --no-account go with setup home-assistant")

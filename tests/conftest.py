@@ -548,3 +548,11 @@ def no_leftover_listeners(monkeypatch):
         for thread in (found._thread, found._beats):
             if thread is not None:
                 thread.join(timeout=5)
+
+
+@pytest.fixture(autouse=True)
+def no_automatic_local_backups(monkeypatch):
+    """Ordinary application tests do not snapshot the developer's profile."""
+    from flash import backups
+
+    monkeypatch.setattr(backups, "start", lambda: None)

@@ -90,6 +90,25 @@ when none of them is there). Settings, General, Flash shortcut, or
 can't start from the shortcut, it says why on screen; what it said is in
 `~/.flash/background.log`.
 
+### Local backups
+
+Flash makes a private local snapshot once a day while it runs (Settings →
+General → Backups). Snapshots in `~/.flash-backups` survive removing
+the Flash profile and legacy settings and memory files. They may contain
+credentials and personal information: they are not encrypted or uploaded.
+Downloaded models, caches, temporary files, remembered browser sessions,
+and linked external files are not included. At most seven snapshots and
+4 GiB are retained; a profile over 2 GiB is refused, rather than silently
+creating a partial backup.
+
+Run `flash backup now` to snapshot immediately, `flash backup list` to
+see snapshots, `flash backup on` or `flash backup off` to change the daily
+schedule. To restore, quit Flash and its background host/services and
+move existing profile paths aside. Then run
+`flash backup restore --snapshot NAME` (replace NAME with a listed
+snapshot). Restore does not overwrite an existing profile.
+Use `flash backup delete --snapshot NAME` to delete a saved copy.
+
 To take Flash off a machine, run `flash uninstall`. It turns off the
 sparks and Hey Flash services that start at login, removes the flash://
 handler and the shortcut, then the flash command itself. It asks before

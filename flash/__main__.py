@@ -61,6 +61,11 @@ def main() -> None:
     from . import macapp
 
     macapp.free_browser()
+    # Restore must run before imports that may create Flash's profile.
+    if sys.argv[1:2] == ["backup"]:
+        from . import backupcli
+
+        sys.exit(backupcli.run(cli.parse_args()))
     if sys.argv[1:2] == ["completion"]:
         args = cli.parse_args()
         print(cli.completion_script(args.target or ""))

@@ -9382,6 +9382,22 @@ def command(session: Session, body: dict, browser: str = "",
             return delegation.receive(session, name, body, browser,
                                       for_extension)
         raise ValueError("Unknown delegation command.")
+    if name.startswith("backup-"):
+        from . import backups
+
+        if (not browser or for_extension or people.device() or
+                people.current() != people.OWNER):
+            raise ValueError("Manage backups from the owner's browser.")
+        if name == "backup-status":
+            return backups.status()
+        if name == "backup-now":
+            backups.create()
+            return backups.status()
+        if name == "backup-setting" and arg in ("on", "off"):
+            return backups.enable(arg == "on")
+        if name == "backup-delete" and body.get("confirmed") is True:
+            return backups.delete(arg)
+        raise ValueError("Unknown or unconfirmed backup command.")
     if name.startswith("email-compose"):
         if (for_extension or people.device()
                 or (people.enabled() and

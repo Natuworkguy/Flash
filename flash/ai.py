@@ -8042,6 +8042,11 @@ def _main() -> None:
 
         sys.exit(remoteagent.cli(args.target or "status"))
 
+    if args.command == "backup":
+        from . import backupcli
+
+        sys.exit(backupcli.run(args))
+
     if args.command == "speech":
         from . import speechcli
 
@@ -8084,6 +8089,9 @@ def _main() -> None:
                                   getattr(args, "only", "") or "") else 1)
 
     if args.sparks:
+        from . import backups
+
+        backups.start()
         _keep_sparks()
         return
 
@@ -8102,6 +8110,10 @@ def _main() -> None:
             sys.exit(1)
         console.print(Text(said, style=DIM))
         return
+
+    from . import backups
+
+    backups.start()
 
     # The Flash shortcut (the Mac's Flash app, the Start menu's, the apps
     # menu's), made again if it is out of date (a fix to it, or Flash

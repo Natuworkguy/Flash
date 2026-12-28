@@ -12799,6 +12799,73 @@ function signInSettings() {
   return box;
 }
 
+// Local snapshots stay on the host; only their metadata comes to this page.
+async function drawBackups(body) {
+  const panel = el("section", "backups-settings");
+  body.appendChild(panel);
+  let info;
+  try { info = await command("backup-status"); }
+  catch (_) { panel.remove(); return; }
+  if (!body.isConnected) return;
+  const size = n => n >= 1073741824 ? (n / 1073741824).toFixed(1) + " GiB" : n >= 1048576 ? (n / 1048576).toFixed(1) + " MiB" : Math.ceil(n / 1024) + " KiB";
+  const draw = () => {
+    panel.innerHTML = '<h2 class="settings-section settings-gap">Backups</h2><p class="settings-sub">Private copies of Flash data on this computer. Saved outside the profile so resetting Flash keeps them. They can contain credentials and personal information; do not share them. Downloaded models, caches, active browser sessions and linked external files are excluded.</p>';
+    const toggle = el("button", "setting-row", '<span class="what"><b>Automatic backups</b><span>Once a day while Flash runs. Up to seven snapshots and 4 GiB on disk.</span></span><span class="switch" aria-hidden="true"></span>');
+    toggle.type = "button"; toggle.setAttribute("role", "switch"); toggle.setAttribute("aria-checked", info.enabled);
+    toggle.onclick = async () => {
+      toggle.disabled = true;
+      try { info = await command("backup-setting", info.enabled ? "off" : "on"); draw(); }
+      catch (error) { showFailure(error); toggle.disabled = false; }
+    };
+    panel.appendChild(toggle);
+    const row = el("div", "setting-row static");
+    row.appendChild(el("span", "what", "<b>Back up now</b><span>Make a local snapshot immediately.</span>"));
+    const now = el("button", "btn", "Back up now"); now.type = "button";
+    now.onclick = async () => {
+      now.disabled = true; now.textContent = "Backing up…";
+      try { info = await command("backup-now"); draw(); toast("Backup saved"); }
+      catch (error) { showFailure(error); now.disabled = false; now.textContent = "Back up now"; }
+    };
+    row.appendChild(now); panel.appendChild(row);
+    const note = el("p", "settings-sub");
+    note.textContent = `${info.folder} · ${size(info.total_bytes)} used`;
+    panel.appendChild(note);
+    if (info.last_error) {
+      const err = el("p", "settings-sub"); err.textContent = "Last backup failed: " + info.last_error; panel.appendChild(err);
+    }
+    if (info.last_skipped) {
+      const hint = el("p", "settings-sub"); hint.textContent = `${info.last_skipped} excluded folders, temporary files or links in the last snapshot.`; panel.appendChild(hint);
+    }
+    if (!info.snapshots.length) panel.appendChild(el("p", "settings-sub", "No backups yet."));
+    for (const snapshot of info.snapshots) {
+      const r = el("div", "setting-row static");
+      const what = el("span", "what", "<b></b><span></span>");
+      what.querySelector("b").textContent = new Date(snapshot.created * 1000).toLocaleString();
+      what.querySelector("span").textContent = size(snapshot.bytes) + " · " + snapshot.id;
+      r.appendChild(what);
+      const buttons = el("span", "buttons");
+      const restore = el("button", "btn", "Restore instructions");
+      restore.type = "button";
+      restore.onclick = async () => {
+        const cmd = "flash backup restore --snapshot " + snapshot.id;
+        const help = el("p", "settings-sub"); help.textContent = "Stop Flash (including its background host), move ~/.flash, ~/.flash.env, ~/.flash_memory.md and ~/.flash_memory.md.meta.json aside, then run: " + cmd;
+        r.after(help); restore.disabled = true;
+        try { await navigator.clipboard.writeText(cmd); toast("Restore command copied"); }
+        catch (_) { /* The full command is still shown. */ }
+      };
+      const del = el("button", "btn", "Delete"); del.type = "button";
+      del.onclick = async () => {
+        if (!await confirmPop(del, { title: "Delete this backup?", text: "This permanently deletes the saved snapshot.", yes: "Delete" })) return;
+        del.disabled = true;
+        try { info = await command("backup-delete", snapshot.id, null, { confirmed: true }); draw(); }
+        catch (error) { showFailure(error); del.disabled = false; }
+      };
+      buttons.append(restore, del); r.appendChild(buttons); panel.appendChild(r);
+    }
+  };
+  draw();
+}
+
 function drawGeneral(body) {
   body.innerHTML = `<h2 class="settings-section">Appearance</h2><p class="settings-sub">How Flash looks in this browser. System follows your computer's light or dark setting.</p><div class="appearance" role="radiogroup" aria-label="Appearance"></div>`;
   const grid = body.querySelector(".appearance");
@@ -12841,6 +12908,7 @@ function drawGeneral(body) {
 
   body.insertAdjacentHTML("beforeend", `<h2 class="settings-section settings-gap">Custom instructions</h2><p class="settings-sub">How you want every reply, in your own words, here and in the terminal: “use metric”, “no bullet points”, “answer in Spanish”. Memories are what Flash knows about you; these are how it answers.</p><div class="instructions-box"></div>`);
   drawInstructions(body.querySelector(".instructions-box"));
+  drawBackups(body);
 
   // Thinking: Flash turns it on by itself for a reply that needs it.
   const auto = el("button", "setting-row", `<span class="what"><b>Think when it helps</b><span>Flash turns its thinking on by itself when a message needs careful reasoning, like tricky maths, a hard bug or a plan with many steps, and leaves it off for quick ones. Think harder in the + menu still turns it on for the next message.</span></span><span class="switch" aria-hidden="true"></span>`);
