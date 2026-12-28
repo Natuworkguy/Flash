@@ -231,13 +231,39 @@ def _end(proc: Any) -> None:
 
 _open: dict[str, Hands] = {}
 _lock = threading.Lock()
+_claims: dict[str, str] = {}
+
+
+def reserve(udid: str, owner: str) -> None:
+    """Keep another UI test from taking over a live phone preview."""
+    with _lock:
+        if udid in _claims or (udid in _open and _open[udid].running()):
+            raise HandsError("That simulator is already being controlled.")
+        _claims[udid] = owner
+
+
+def owns(udid: str, owner: str) -> bool:
+    with _lock:
+        return _claims.get(udid) == owner
+
+
+def release(udid: str, owner: str) -> None:
+    with _lock:
+        if _claims.get(udid) != owner:
+            return
+        _claims.pop(udid)
+        one = _open.pop(udid, None)
+    if one is not None:
+        one.stop()
 
 
 def hands(udid: str, run: Any, version: str,
-          root: Optional[Path] = None) -> Hands:
+          root: Optional[Path] = None, *, owner: str = "") -> Hands:
     """The hands on simulator UDID, built and started as needed."""
 
     with _lock:
+        if _claims.get(udid, "") != owner:
+            raise HandsError("That simulator is in use by a live preview.")
         kept = _open.get(udid)
         if kept is None:
             kept = _open[udid] = Hands(udid, build(
@@ -251,6 +277,9 @@ def let_go(udid: str = "") -> None:
 
     with _lock:
         gone = [_open.pop(u) for u in list(_open) if udid in ("", u)]
+        for u in list(_claims):
+            if udid in ("", u):
+                _claims.pop(u)
     for one in gone:
         one.stop()
 

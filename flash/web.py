@@ -4111,7 +4111,13 @@ class Session:
 
     def auto_update_blockers(self) -> list[str]:
         """Also cover work whose last reply/recording is not yet durable."""
-        from . import bgtasks, quickwrite, remoteagent, shiftproc
+        from . import (
+            bgtasks,
+            quickwrite,
+            remoteagent,
+            shiftproc,
+            simulator_preview,
+        )
 
         out = self.running_now()
         if self.turn_holder or any(c.pending or c.saved_doc
@@ -4136,6 +4142,8 @@ class Session:
             out.append("A model or package installation")
         if remoteagent.active(self):
             out.append("Remote agent access")
+        if simulator_preview.active(self):
+            out.append("An iOS simulator preview")
         if shiftproc.busy():
             out.append("Spark shift processes")
         keeper = sparks.keeper()
@@ -9679,6 +9687,11 @@ def command(session: Session, body: dict, browser: str = "",
         if name == "task-inbox":
             return taskinbox.listing(session)
         return taskinbox.action(session, arg, str(body.get("action") or ""))
+    if name.startswith("simulator-preview-"):
+        from . import simulator_preview
+
+        return simulator_preview.command(session, name, body, browser,
+                                         for_extension)
     if name.startswith("remote-agent-"):
         from . import remoteagent
         if name == "remote-agent-setting":
