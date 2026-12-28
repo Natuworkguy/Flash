@@ -10,7 +10,8 @@ from .version import __version__
 
 EXTENSION_COMMANDS = ("install", "update", "remove", "list")
 # Commands of their own, not about extensions.
-OTHER_COMMANDS = ("doctor", "completion", "uninstall", "setup", "speech")
+OTHER_COMMANDS = ("doctor", "completion", "uninstall", "setup", "speech",
+                  "remote-agent")
 SPEECH_TARGETS = (
     "share",
     "serve",
@@ -50,6 +51,7 @@ COMMANDS_SAID = {
     "completion": "print what turns on Tab completion",
     "setup": "set up speech models, Home Assistant, Ollama and more",
     "speech": "share or connect remote speech processing",
+    "remote-agent": "control authenticated remote agent access",
 }
 # Where an extension to install can come from, offered as it is typed.
 SOURCES = ("github@", "git@", "path@")
@@ -67,6 +69,9 @@ def _targets(prefix: str, parsed_args: Any, **_kwargs: Any) -> list[str]:
         return [s for s in SETUP_TARGETS if s.startswith(prefix)]
     if command == "speech":
         return [s for s in SPEECH_TARGETS if s.startswith(prefix)]
+    if command == "remote-agent":
+        return [s for s in ("status", "off", "inspect", "terminal")
+                if s.startswith(prefix)]
     if command in ("update", "remove"):
         from . import extensions  # only read when it is asked for
 
@@ -133,7 +138,9 @@ def build_parser() -> argparse.ArgumentParser:
             "connects Home Assistant, and setup ollama, llama.cpp or "
             "docker installs it (with --remove, takes it away); "
             "speech share starts a private speech "
-            "worker, and speech connect pairs another Flash"
+            "worker, and speech connect pairs another Flash; "
+            "remote-agent [status|off|inspect|terminal] controls access "
+            "by agents on authenticated Flash computers"
         ),
     )
     command.completer = _commands  # type: ignore[attr-defined]

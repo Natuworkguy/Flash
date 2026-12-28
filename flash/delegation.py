@@ -11,7 +11,7 @@ import re
 import threading
 from typing import Any
 
-from . import people, providers, servers
+from . import people, providers, remoteagent, servers
 
 COMMANDS = {"delegation-catalog", "delegation-start",
             "delegation-status", "delegation-stop"}
@@ -73,7 +73,7 @@ def computer(asked: str) -> dict:
 
 def request(target: dict, command: str, **fields: Any) -> dict:
     """Use only a still-saved, unchanged authenticated route."""
-    if command not in COMMANDS:
+    if command not in COMMANDS | remoteagent.COMMANDS:
         raise ValueError("Unsupported delegation command")
     saved = servers.get(target["id"])
     address = saved["addresses"][0]
@@ -88,7 +88,7 @@ def request(target: dict, command: str, **fields: Any) -> dict:
         body={"name": command, **fields}, seconds=20)
     said = servers._said(data)
     if not 200 <= status < 300 or not said or said.get("error"):
-        raise ValueError(str(said.get("error") or
+        raise ValueError(str((said or {}).get("error") or
                              "The computer refused the request. Update Flash "
                              "on both computers and check the sign-in.")[:500])
     return said
@@ -139,6 +139,7 @@ def receive(session, name: str, body: dict, browser: str,
     if name == "delegation-catalog":
         names = web.list_models(ai) or []
         return {"models": eligible_names(names),
+                "remote_agent_access": remoteagent.setting(),
                 "projects": [{"id": p.id, "name": p.name}
                              for p in web.visible_projects()]}
     job = str(body.get("job") or "")

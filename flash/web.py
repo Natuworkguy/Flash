@@ -8461,6 +8461,8 @@ def usage(chats, today: Optional[date] = None) -> dict:
 def status(ai) -> dict:
     """The facts the page shows beside the composer."""
 
+    from . import remoteagent
+
     host = ai.Config.host
     named = next(
         (h["name"] for h in workspace.hosts(host)
@@ -8492,6 +8494,7 @@ def status(ai) -> dict:
         "compact_amount": ai.Config.compact_amount,
         "model_titles": titles.enabled(),
         "computer": computer.enabled(),
+        "remote_agent_access": remoteagent.setting(),
         **_computer_use(),
         **_sandbox(),
         **_awake_state(),
@@ -9361,6 +9364,18 @@ def command(session: Session, body: dict, browser: str = "",
     arg = str(body.get("arg", "") or "").strip()
     chat_id = str(body.get("chat", "") or "")
 
+    if name.startswith("remote-agent-"):
+        from . import remoteagent
+        if name == "remote-agent-setting":
+            remoteagent._owner(session, browser, for_extension)
+            if arg:
+                remoteagent.set_setting(arg)
+                session.hub.publish({"type": "status"})
+            return {"remote_agent_access": remoteagent.setting()}
+        if name in remoteagent.COMMANDS:
+            return remoteagent.receive(session, name, body, browser,
+                                       for_extension)
+        raise ValueError("Unknown remote agent command.")
     if name.startswith("delegation-"):
         from . import delegation
         if name in delegation.COMMANDS:

@@ -1,0 +1,43 @@
+# Debug another computer using your own model
+
+You can give one Flash agent access to a second computer, even a headless
+Linux machine with no display, Ollama, or inference model installed.
+
+1. On the computer you want to debug, run Flash as your regular, non-root
+   OS user. Start the headless web host with `flash --run --lan`. Use a
+   trusted private network (for example, your private Tailscale network).
+2. Open that Flash's **Settings → Security → Remote agent access** and choose
+   **Inspection only** or **Terminal and files**. On a headless machine you
+   can instead run `flash remote-agent inspect` or
+   `flash remote-agent terminal` and confirm the prompt.
+3. In your normal Flash, open **Flash servers / Computers** and add the
+   destination's authenticated Flash link. Sign in as the destination owner.
+   Never paste the sign-in token into an agent chat. Do not enable access on
+   an untrusted or publicly exposed host.
+4. Ask: “Give an agent access to my Linux server to inspect the app's logs
+   and debug it. Use the model here.” If you only need inspection say
+   “read-only”. You can name an existing project on the destination.
+5. Review the permission prompt showing the computer, task and access level.
+   The model continues to run on your usual computer. Remote commands run on
+   the other computer, and their outputs return to your model. Commands
+   still observe the destination's sandbox, rules, and both computers'
+   approval modes. In Ask first mode, open the destination Flash browser
+   page to answer its command approvals. It does not need a local GUI.
+
+## Stop or revoke access
+
+Stop the agent in the source agent list. Each grant also ends when the
+agent finishes, after 30 minutes, when the signed-in browser is signed out,
+or if the source disappears. On the destination choose **Off** in the
+security setting (or run `flash remote-agent off`) to revoke all grants.
+
+Inspection includes scoped read, grep, glob and system information, no
+shell or file changes. Terminal grants allow ordinary shell and scoped
+file editing. The default starting folder is the destination's OS user's
+home, or the selected project's main folder. File tools enforce that scope;
+a shell runs as the destination OS user with normal permissions and is not
+a filesystem sandbox unless that computer's own sandbox is enabled. Do not
+grant Terminal access on a machine you would not trust the agent to use.
+
+Existing cross-computer delegation (where the requested model itself runs
+on the destination) remains unchanged.

@@ -89,3 +89,38 @@ console.log(JSON.stringify({ toasts, drawn, tab: settingsTab }));
 """)
     assert said == {"toasts": ["one part broke", "no answer"],
                     "drawn": ["usage"], "tab": "memory"}
+
+
+def test_remote_agent_setting_requires_confirmation_and_can_revoke():
+    result = run("""
+let mode = "off", saysYes = false, changes = [];
+const location = {port: 7433}, REMEMBER_DAYS = 180;
+const me = {team:false, role:"owner"};
+const confirmPop = async () => saysYes;
+const signOutOthers = () => {}, sayRemembering = () => {};
+const renderBrowsers = async () => ({remember:false});
+const drawSecrets = () => {}, drawRules = () => {}, toast = () => {};
+const showFailure = err => { throw err; };
+const command = async (name, value) => {
+  if (name === "remote-agent-setting" && value) {
+    changes.push(value); mode = value;
+  }
+  return {remote_agent_access:mode};
+};
+const box = document.createElement("div");
+box.insertAdjacentHTML = (where, html) => box.appendChild(el("div", "", html));
+""", ["async function drawSecurity("], """
+await drawSecurity(box);
+const select = box.querySelector("select");
+const initial = select.value;
+select.value = "terminal"; await select.onchange();
+const cancelled = select.value;
+saysYes = true;
+select.value = "inspect"; await select.onchange();
+const enabled = select.value;
+select.value = "off"; await select.onchange();
+console.log(JSON.stringify({initial, cancelled, enabled, changes, mode}));
+""")
+    assert result == {"initial": "off", "cancelled": "off",
+                      "enabled": "inspect", "changes": ["inspect", "off"],
+                      "mode": "off"}

@@ -932,6 +932,12 @@ def _run_owned(args, *, shell: bool, seconds: int,
     with _running_lock:
         _running.setdefault(owner, set()).add(proc)
         _running_info[proc.pid] = (owner, shown, time.time())
+    from . import remoteagent
+
+    if remoteagent.cancelled():
+        with _running_lock:
+            _stopped.add(proc.pid)
+        _end_tree_soon(proc)
     try:
         out, err = proc.communicate(timeout=seconds)
     except BaseException:
@@ -1237,7 +1243,10 @@ def _iter_files(root: Path):
 def _open_files(root: Path):
     """The files under ROOT that whoever this turn is for may open."""
 
-    return access.allowed(_iter_files(root))
+    from . import remoteagent
+
+    return (p for p in access.allowed(_iter_files(root))
+            if remoteagent.file_ok(p))
 
 
 def _relative_path(file_path: Path, root: Path) -> str:
@@ -3491,7 +3500,8 @@ def agent_targets_tool(computer: str = "") -> str:
 
 
 def agent_tool(task: str, read_only: Any = False, model: str = "",
-               computer: str = "", project: str = "") -> str:
+               computer: str = "", project: str = "",
+               execution: str = "destination") -> str:
     """Start an async sub-agent for TASK; return immediately with its ID."""
 
     task = str(task).strip()
@@ -3515,19 +3525,54 @@ def agent_tool(task: str, read_only: Any = False, model: str = "",
                 return "Error: the delegated task is too long."
             remote = delegation.computer(computer)
             catalog = delegation.request(remote, "delegation-catalog")
-            model = delegation.choose_model(
-                asked_model or MODEL_NAME or "", catalog.get("models") or [])
             project_id = delegation.choose_project(
                 str(project or "").strip(), catalog.get("projects") or [])
-            if not _user_allows(
-                    f"Send this task to {remote['name']} using {model}"
-                    + (f" in project {project}" if project else "")
-                    + f"? Only the task below is shared.\n\n{task}"):
+            if execution == "remote_tools":
+                read_only = _truthy(read_only)
+                access_mode = catalog.get("remote_agent_access", "off")
+                if access_mode == "off":
+                    return ("Enable Remote agent access on that computer "
+                            "in Settings, Security, or its CLI.")
+                if not read_only and access_mode != "terminal":
+                    return "That computer allows remote inspection only."
+                if asked_model:
+                    model = delegation.choose_model(
+                        asked_model, delegation.local_models(
+                            OLLAMA_HOST or subagents.OLLAMA_HOST_DEFAULT))
+                else:
+                    model = MODEL_NAME or ""
+                if not model:
+                    return "Choose a model for the source agent."
+                permission = ("read files within the selected folder"
+                              if read_only else
+                              "run shell commands as that OS user and "
+                              "read/edit files")
+                question = (
+                    f"Give this agent ({model}) access to {remote['name']}"
+                    f" to {permission}, for this task only (up to 30 min)? "
+                    "Its normal approval and sandbox settings still apply."
+                    + (f" Project: {project}." if project else
+                       " Starting in its home folder.")
+                    + " Command/file results go to the source model.\n\n"
+                    + task)
+            elif execution == "destination":
+                model = delegation.choose_model(
+                    asked_model or MODEL_NAME or "",
+                    catalog.get("models") or [])
+                question = (f"Send this task to {remote['name']} using {model}"
+                            + (f" in project {project}" if project else "")
+                            + f"? Only the task below is shared.\n\n{task}")
+            else:
+                return "Choose destination or remote_tools execution."
+            if not _user_allows(question):
                 return "Blocked by user."
             from . import ai
 
             remote = {**remote, "project": project_id,
-                      "mode": turn_mode() or ai.mode()}
+                      "mode": turn_mode() or ai.mode(),
+                      "execution": execution}
+        elif execution != "destination":
+            return "Choose a connected computer for remote_tools execution."
         elif project:
             return "Error: use start_chat for a local project."
         elif asked_model:
@@ -13461,7 +13506,8 @@ tools: list[dict[str, Any]] = [
             "description": (
                 "List available models and saved Flash computers. With a "
                 "computer name or ID, list that computer's models and "
-                "projects. Use before delegating to a named model or computer "
+                "projects and remote terminal permissions. Use before "
+                "delegating to a named computer "
                 "if you do not know the exact name. No task is sent."
             ),
             "parameters": {
@@ -13502,6 +13548,13 @@ tools: list[dict[str, Any]] = [
                     "computer": {"type": "string",
                                  "description": "Saved computer name/ID; "
                                                 "omit for this computer."},
+                    "execution": {
+                        "type": "string",
+                        "enum": ["destination", "remote_tools"],
+                        "description": "destination: model runs on target. "
+                        "remote_tools: model stays here and gets temporary "
+                        "shell/file access to target (even headless).",
+                    },
                     "project": {"type": "string",
                                 "description": "Existing project on the "
                                                "destination computer."},
@@ -14482,6 +14535,10 @@ def run_tool(call, stop: Any = None):
             return f"Unknown tool: {name}"
         return _from_outside(answered, source)
 
+    from . import remoteagent
+
+    if remoteagent.cancelled():
+        return "Remote agent permission ended before this tool ran."
     try:
         if name in ("digest", "agent_result") and stop is not None:
             return _from_outside(func(**args, stop=stop),

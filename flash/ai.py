@@ -8037,6 +8037,11 @@ def _main() -> None:
     if args.command == "setup":
         sys.exit(0 if _setup_command(args) else 1)
 
+    if args.command == "remote-agent":
+        from . import remoteagent
+
+        sys.exit(remoteagent.cli(args.target or "status"))
+
     if args.command == "speech":
         from . import speechcli
 

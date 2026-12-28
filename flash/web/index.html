@@ -22274,6 +22274,24 @@ async function drawSecurity(body) {
   body.querySelector(".settings-sub").after(remember);
   const r = await renderBrowsers(body.querySelector(".browser-list"));
   if (r) { remember.setAttribute("aria-checked", !!r.remember); sayRemembering(body, r.remember); }
+  if (!me.team || me.role === "owner") {
+    body.insertAdjacentHTML("beforeend", `<h2 class="settings-section settings-gap">Remote agent access</h2><p class="settings-sub">Let an authenticated Flash on another computer give one agent temporary access to this machine, even without a display or a local model. Each grant expires after 30 minutes, ends when the agent finishes, and observes this computer’s approvals.</p>`);
+    const remote = el("div", "setting-row static", `<span class="what"><b>Allow remote agents</b><span>For trusted computers only. File inspection stays in the granted folder. Terminal access can run commands as your OS user; your sandbox and command rules still apply.</span></span><select aria-label="Remote agent access"><option value="off">Off</option><option value="inspect">Inspection only</option><option value="terminal">Terminal and files</option></select>`);
+    body.appendChild(remote);
+    const select = remote.querySelector("select");
+    const saved = await command("remote-agent-setting").catch(() => ({remote_agent_access: "off"}));
+    select.value = saved.remote_agent_access || "off";
+    let previous = select.value;
+    select.onchange = async () => {
+      const next = select.value;
+      if (next !== "off" && !(await confirmPop(select, {title: "Allow remote agents?", text: next === "terminal" ? "An authenticated, approved agent can run commands as your account. Only enable for computers you trust." : "An authenticated, approved agent can read files in its granted folder.", yes: "Allow"}))) { select.value = previous; return; }
+      try {
+        const result = await command("remote-agent-setting", next);
+        previous = select.value = result.remote_agent_access;
+        toast(next === "off" ? "Remote agent access revoked" : "Remote agent access enabled");
+      } catch (error) { select.value = previous; showFailure(error); }
+    };
+  }
   drawSecrets(body);
   drawRules(body);
 }

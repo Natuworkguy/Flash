@@ -240,8 +240,9 @@ global.requestAnimationFrame = () => {};
                 tab.wait_for_timeout(250)
                 self.assertAlmostEqual(tab.evaluate("snapshot().time"),
                                        position, delta=0.06)
-                self.assertEqual(tab.get_attribute(".audio-play", "aria-label"),
-                                 "Play")
+                self.assertEqual(
+                    tab.get_attribute(".audio-play", "aria-label"),
+                    "Play")
                 tab.evaluate("actions.play()")
                 tab.wait_for_function(
                     "at => snapshot().time > at + .1 && !snapshot().paused",
