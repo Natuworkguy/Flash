@@ -504,3 +504,211 @@ def test_ultraauto_agent_grant_skips_only_its_source_prompt(host, monkeypatch):
     ident = result.split("ID: ")[1].split()[0]
     assert agent.follow(ident, timeout=12).status == agent.DONE
     assert (folder / "log.txt").exists()
+
+
+@pytest.fixture
+def gui_host(host, monkeypatch):
+    """The real HTTP host and Computer Use ownership, simulated OS display."""
+    import struct
+    import zlib
+
+    from flash import agentguard, computeruse, screenglow
+
+    session, target, project, _, config = host
+    config["mode"] = "terminal"
+    computeruse.end()
+    sent = []
+    shots = []
+
+    def png(n):
+        def chunk(kind, data):
+            return (struct.pack(">I", len(data)) + kind + data
+                    + struct.pack(">I", zlib.crc32(kind + data)))
+        return (b"\x89PNG\r\n\x1a\n"
+                + chunk(b"IHDR", struct.pack(">IIBBBBB", 4, 3, 8, 2, 0, 0, 0))
+                + chunk(b"IDAT", zlib.compress(
+                    (b"\x00" + bytes([n, 0, 30]) * 4) * 3))
+                + chunk(b"IEND", b""))
+
+    def screenshot():
+        computeruse._shot.update(scale=2.0, size=(4, 3))
+        shot = png(len(shots) + 1)
+        shots.append(shot)
+        return shot, (4, 3)
+
+    monkeypatch.setattr(computeruse, "enabled", lambda: True)
+    monkeypatch.setattr(computeruse, "system", lambda: "linux")
+    monkeypatch.setattr(remoteagent, "_desktop", lambda _: True)
+    monkeypatch.setattr(computeruse, "missing", lambda: "")
+    monkeypatch.setattr(computeruse, "screen_locked", lambda: False)
+    monkeypatch.setattr(computeruse, "when_locked", lambda: False)
+    monkeypatch.setattr(computeruse, "wake", lambda **_: False)
+    monkeypatch.setattr(computeruse, "screenshot", screenshot)
+    monkeypatch.setattr(computeruse, "_watch", lambda: None)
+    monkeypatch.setattr(computeruse, "pointer", lambda: (0., 0.))
+    monkeypatch.setattr(computeruse, "_send",
+                        lambda kind, command: sent.append(command) or {})
+    monkeypatch.setattr(computeruse, "SETTLE", 0)
+    monkeypatch.setattr(screenglow, "show", lambda *_: None)
+    monkeypatch.setattr(screenglow, "hide", lambda *_: None)
+    monkeypatch.setattr(agentguard, "check", lambda *_: "")
+    monkeypatch.setattr(remoteagent, "source_vision", lambda *_: True)
+    # Destination has no model itself; only the authorized source sees.
+    monkeypatch.setattr(tools, "model_sees_images", lambda *_: False)
+    monkeypatch.setattr(tools, "ultra_allowed", lambda: True)
+    try:
+        yield session, target, project, sent, shots
+    finally:
+        computeruse.end()
+
+
+def answer_gui(session, target):
+    until = time.monotonic() + 5
+    while not session.asks:
+        assert time.monotonic() < until
+        time.sleep(.01)
+    ident = next(iter(session.asks))
+    assert "connected Flash" in session.asks[ident].question
+    status, _, _ = servers._ask(
+        target["address"], "POST", "/api/answer", servers._jar(target["id"]),
+        body={"id": ident, "answer": "y"})
+    assert status == 200
+
+
+@pytest.mark.parametrize("stop_after_click", [False, True])
+def test_remote_gui_screenshot_and_click_reach_source_model(
+        gui_host, monkeypatch, stop_after_click):
+    session, target, project, sent, shots = gui_host
+    seen = []
+
+    class Model:
+        def one(self, **kwargs):
+            seen.append(kwargs)
+            schema = next(t for t in kwargs["tools"]
+                          if t["function"]["name"] == "computer_use")
+            assert "DESTINATION" in schema["function"]["description"]
+            images = [image for message in kwargs["messages"]
+                      for image in message.get("images", [])]
+            if len(seen) == 1:
+                assert not images
+                action = {"action": "screenshot"}
+            elif len(seen) == 2:
+                assert images == [shots[0]]
+                action = {"action": "click", "x": 2, "y": 1}
+            else:
+                assert images == [shots[1]]
+                if not stop_after_click:
+                    return SimpleNamespace(message=SimpleNamespace(
+                        content="Clicked the remote desktop", tool_calls=[]))
+                from flash import computeruse
+
+                computeruse.taken_back()
+                # A model that tries anyway must not cause another click.
+                action = {"action": "click", "x": 1, "y": 1}
+            tool = SimpleNamespace(function=SimpleNamespace(
+                name="computer_use", arguments=action))
+            return SimpleNamespace(message=SimpleNamespace(
+                content="", tool_calls=[tool]))
+
+    monkeypatch.setattr(providers, "client", lambda *_: Model())
+    # Source UltraAuto skips grant confirmation; Computer Use still asks
+    # on the destination even though its general command mode is Auto.
+    with tools.mode_for_turn("ultra"):
+        result = tools.agent_tool(
+            "Use the remote graphical desktop", computer=target["name"],
+            project=project.name, execution="remote_tools", gui=True)
+    assert "GUI requested" in result
+    ident = result.split("ID: ")[1].split()[0]
+    answer_gui(session, target)
+    done = agent.follow(ident, timeout=12)
+    assert done.status == (agent.FAILED if stop_after_click
+                           else agent.DONE), done.result
+    assert len(shots) == 2
+    assert len(sent) == 1
+    assert any(command["do"] == "click" and command["x"] == 4
+               and command["y"] == 2 for command in sent)
+    assert not any(shot in list(tools._pending_images) for shot in shots)
+    until = time.monotonic() + 3
+    while not all(g.revoked for g in remoteagent._GRANTS.values()):
+        assert time.monotonic() < until
+        time.sleep(.01)
+    from flash import computeruse
+
+    assert not any(computeruse.holds(c.id) for c in session.chats.values())
+
+
+def test_remote_gui_stop_and_no_cross_browser_screenshot(gui_host):
+    from flash import computeruse
+
+    session, target, project, sent, shots = gui_host
+    job = uuid.uuid4().hex
+    made = delegation.request(target, "remote-agent-grant", job=job,
+                              task="Inspect desktop", read_only=False,
+                              project=project.id, mode="auto", gui=True)
+    assert made["gui"]
+    ident = uuid.uuid4().hex
+    state = delegation.request(
+        target, "remote-agent-call", job=job, call=ident,
+        tool="computer_use", args={"action": "screenshot"})
+    assert state["state"] == "running"
+    answer_gui(session, target)
+    until = time.monotonic() + 5
+    while state["state"] == "running":
+        assert time.monotonic() < until
+        time.sleep(.01)
+        state = delegation.request(target, "remote-agent-poll",
+                                   job=job, call=ident)
+    assert base64.b64decode(state["images"][0]) == shots[0]
+    other = session.access.sign_in("127.0.0.1", "Another browser")
+    with pytest.raises(ValueError, match="agent/browser"):
+        remoteagent.receive(
+            session, "remote-agent-poll", {"job": job, "call": ident}, other)
+    computeruse.taken_back()
+    assert not computeruse.holds(made["chat"])
+    with pytest.raises(ValueError, match="permission ended"):
+        delegation.request(target, "remote-agent-call", job=job,
+                           call=uuid.uuid4().hex, tool="computer_use",
+                           args={"action": "click", "x": 2, "y": 1})
+    assert not sent and len(shots) == 1
+
+
+def test_gui_requires_scope_desktop_and_vision(gui_host, monkeypatch):
+    _, target, project, _, shots = gui_host
+    job = grant(target, project, False)
+    with pytest.raises(ValueError, match="not granted separately"):
+        call(target, job, "computer_use", {"action": "screenshot"})
+    monkeypatch.setattr(remoteagent, "_desktop", lambda _: False)
+    result = tools.agent_tool(
+        "Show the desktop", computer=target["name"], execution="remote_tools",
+        gui=True)
+    assert "graphical desktop" in result
+    with pytest.raises(ValueError, match="graphical desktop"):
+        delegation.request(
+            target, "remote-agent-grant", job=uuid.uuid4().hex,
+            task="Read screen", read_only=False, project=project.id, gui=True)
+    monkeypatch.setattr(remoteagent, "_desktop", lambda _: True)
+    monkeypatch.setattr(remoteagent, "source_vision", lambda *_: False)
+    result = tools.agent_tool(
+        "Show the desktop", computer=target["name"], execution="remote_tools",
+        gui=True)
+    assert "vision capability" in result
+    assert not shots
+
+
+def test_remote_gui_withholds_locked_and_protected_screens(
+        gui_host, monkeypatch):
+    from flash import agentguard, computeruse
+
+    _, target, project, sent, shots = gui_host
+    job = uuid.uuid4().hex
+    delegation.request(target, "remote-agent-grant", job=job,
+                       task="Inspect desktop", read_only=False,
+                       project=project.id, mode="auto", gui=True)
+    monkeypatch.setattr(computeruse, "screen_locked", lambda: True)
+    result = call(target, job, "computer_use", {"action": "screenshot"})
+    assert "locked" in result.lower()
+    monkeypatch.setattr(computeruse, "screen_locked", lambda: False)
+    monkeypatch.setattr(agentguard, "check", lambda *_: "protected window")
+    result = call(target, job, "computer_use", {"action": "screenshot"})
+    assert "protected window" in result
+    assert not shots and not sent

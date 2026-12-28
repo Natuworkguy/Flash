@@ -42,6 +42,23 @@ not cause another source-side access prompt. The destination's own Ask
 First approvals or stricter standing rules still apply; if it needs an
 answer, open that computer in Flash servers.
 
+## Optional graphical desktop access
+
+If the destination has a GUI session, enable its usual **Computer Use**
+setting as well as **Remote agent access → Terminal and files**. Ask for
+an agent to use the remote desktop by name, with a vision-capable source
+model. A GUI grant is explicit and separate: normal terminal grants never
+receive screenshots. Headless computers remain fully usable for terminal
+and file tools; agents cannot claim GUI support where there is none.
+
+The destination's regular Computer Use approval still asks before the
+agent gets its screen, mouse or keyboard. Only the authorized source
+agent receives its screenshots for the current task. Use a trusted private
+network or HTTPS; screenshots are sent to the source agent's chosen model.
+Locked screens and protected windows are refused, and stopping or taking
+the destination's pointer back also ends its remote grant. No screenshot
+is saved as an agent report or added to another chat.
+
 ## Stop or revoke access
 
 Stop the agent in the source agent list. Each grant also ends when the

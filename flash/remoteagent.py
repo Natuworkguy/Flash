@@ -8,8 +8,10 @@ bound to their issuing browser and destination session, and expire.
 
 from __future__ import annotations
 
+import base64
 import contextlib
 import hashlib
+import io
 import json
 import os
 import re
@@ -32,6 +34,7 @@ MAX_GRANTS = 12
 MAX_CALLS = 120
 MAX_ARGS = 128_000
 MAX_OUTPUT = 48_000
+MAX_SCREEN_BYTES = 1_200_000
 POLL_SECONDS = 0.25
 COMMANDS = {"remote-agent-grant", "remote-agent-call", "remote-agent-poll",
             "remote-agent-revoke"}
@@ -75,6 +78,7 @@ MAX_LIST_ENTRIES = 500
 MAX_LIST_SCAN = 10000
 _ID = re.compile(r"[0-9a-f]{32}")
 _LOCK = threading.RLock()
+_GUI_LOCK = threading.Lock()
 
 
 @dataclass
@@ -82,6 +86,7 @@ class Call:
     id: str
     result: str = ""
     done: bool = False
+    image: str = field(default="", repr=False)
 
 
 @dataclass
@@ -97,12 +102,115 @@ class Grant:
     expires: float
     seen: float
     revision: str
+    gui: bool = False
     calls: dict[str, Call] = field(default_factory=dict)
     revoked: bool = False
 
 
 _GRANTS: dict[str, Grant] = {}
 _FILE_SCOPE = threading.local()
+
+
+def _desktop(kind: str) -> bool:
+    """A GUI session must actually be available to this host process."""
+    if kind == "linux":
+        return bool(os.environ.get("DISPLAY"))  # Computer Use needs X11
+    if kind == "mac":
+        try:
+            return os.stat("/dev/console").st_uid == os.getuid()
+        except OSError:
+            return False
+    if kind == "windows":
+        import ctypes
+
+        try:
+            user = ctypes.windll.user32
+            user.OpenInputDesktop.restype = ctypes.c_void_p
+            user.CloseDesktop.argtypes = [ctypes.c_void_p]
+            desktop = user.OpenInputDesktop(0, False, 1)
+            if desktop:
+                user.CloseDesktop(desktop)
+                return True
+        except (AttributeError, OSError):
+            return False
+    return False
+
+
+def gui_status() -> dict:
+    from . import computeruse
+
+    reason = ""
+    if setting() != "terminal":
+        reason = "Terminal and files must be enabled for remote GUI control."
+    elif not computeruse.enabled():
+        reason = "Computer Use is off on the destination."
+    elif not _desktop(computeruse.system()):
+        reason = "No usable graphical desktop session on the destination."
+    else:
+        reason = computeruse.missing()
+    if reason:
+        return {"available": False, "reason": reason}
+    return {"available": True, "system": computeruse.system(),
+            "fast": computeruse.fast()}
+
+
+def source_vision(host: str, model: str) -> bool:
+    """Remote screens are sensitive: unlike ordinary images, fail closed
+    when a provider does not explicitly report vision capability."""
+    from . import routing, sysprompt
+
+    capabilities = sysprompt._show(
+        host, routing.preset_model(model)).get("capabilities")
+    return isinstance(capabilities, list) and "vision" in capabilities
+
+
+def gui_authorized() -> bool:
+    grant = getattr(_FILE_SCOPE, "grant", None)
+    return bool(grant and grant.gui and not grant.read_only
+                and _live(grant) and gui_status()["available"])
+
+
+def _screen_bytes(image: bytes) -> bytes:
+    """Bound screenshot transport without changing its coordinate system."""
+    if len(image) <= MAX_SCREEN_BYTES:
+        if image.startswith((b"\x89PNG\r\n\x1a\n", b"\xff\xd8")):
+            return image
+        raise ValueError("The screenshot has an unsupported format.")
+    try:
+        from PIL import Image
+
+        with Image.open(io.BytesIO(image)) as picture:
+            rgb = picture.convert("RGB")
+            for quality in (85, 65, 45, 25):
+                buffer = io.BytesIO()
+                rgb.save(buffer, format="JPEG", quality=quality)
+                packed = buffer.getvalue()
+                if len(packed) <= MAX_SCREEN_BYTES:
+                    return packed
+    except (ImportError, OSError, ValueError):
+        raise ValueError(
+            "Screenshot exceeds the remote transfer limit.") from None
+    raise ValueError("Screenshot exceeds the remote transfer limit.")
+
+
+def capture_gui_image(image: bytes) -> None:
+    """Store this grant/call's screenshot, never in the global image queue."""
+    from . import agentguard, computeruse
+
+    grant = getattr(_FILE_SCOPE, "grant", None)
+    call = getattr(_FILE_SCOPE, "call", None)
+    if (grant is None or call is None or not gui_authorized()
+            or not computeruse.holds(grant.chat.id)
+            or computeruse.screen_locked()):
+        raise ValueError("Remote screen access ended or the screen is locked.")
+    why = agentguard.check(computeruse.system())
+    if why:
+        raise ValueError(f"Remote screenshot withheld: {why}")
+    encoded = base64.b64encode(_screen_bytes(image)).decode("ascii")
+    with _LOCK:
+        if not _live(grant):
+            raise ValueError("Remote screen permission ended.")
+        call.image = encoded
 
 
 def _inside(root: Path, path: Path) -> bool:
@@ -130,16 +238,19 @@ def file_ok(path: Path) -> bool:
 
 
 @contextlib.contextmanager
-def file_scope(grant: Grant):
+def file_scope(grant: Grant, call: Call):
     before = getattr(_FILE_SCOPE, "grant", None)
     old_root = getattr(_FILE_SCOPE, "root", None)
+    old_call = getattr(_FILE_SCOPE, "call", None)
     _FILE_SCOPE.root = Path(grant.folder).resolve()
     _FILE_SCOPE.grant = grant
+    _FILE_SCOPE.call = call
     try:
         yield
     finally:
         _FILE_SCOPE.root = old_root
         _FILE_SCOPE.grant = before
+        _FILE_SCOPE.call = old_call
 
 
 def in_grant() -> bool:
@@ -194,6 +305,10 @@ def _revoke(grant: Grant) -> None:
     if not grant.revoked:
         grant.revoked = True
         grant.session.halt(grant.chat)
+        if grant.gui:
+            from . import computeruse
+
+            computeruse.end(grant.chat.id)
         grant.calls.clear()
 
 
@@ -214,6 +329,11 @@ def _owner(session, browser: str, extension: str) -> None:
 def _live(grant: Grant) -> bool:
     now = time.monotonic()
     mode = setting()
+    if grant.gui:
+        from . import computeruse
+
+        if not computeruse.enabled():
+            return False
     return (not grant.revoked and not grant.chat.stop.is_set()
             and grant.revision == _revision()
             and mode != "off" and (grant.read_only or mode == "terminal")
@@ -247,6 +367,14 @@ def _checked_args(grant: Grant, name: str, args: Any) -> dict:
     allowed = READ_TOOLS.get(name)
     if allowed is None and not grant.read_only:
         allowed = WRITE_TOOLS.get(name)
+    if name == "computer_use":
+        if not grant.gui or grant.read_only:
+            raise ValueError("GUI Computer Use is not granted separately.")
+        available = gui_status()
+        if not available["available"]:
+            raise ValueError(available["reason"])
+        allowed = set(tools.computer_use_tools()[0]["function"][
+            "parameters"]["properties"])
     if name == "shell" and grant.read_only:
         raise ValueError("Shell is not granted in inspection-only access. "
                          "Use remote_list_directory for ls or pwd, or ask "
@@ -258,6 +386,12 @@ def _checked_args(grant: Grant, name: str, args: Any) -> dict:
         raise ValueError("Tool calls cannot transfer secrets or "
                          "oversized data.")
     given = dict(args)
+    if name == "computer_use" and "steps" in given:
+        steps = given["steps"]
+        if (not isinstance(steps, list) or any(
+                not isinstance(step, dict) or set(step) - (allowed - {"steps"})
+                for step in steps)):
+            raise ValueError("Invalid remote Computer Use steps.")
     # All filesystem tools stay in the grant's folder, resolving links.
     # A terminal grant is OS-account authority, not a filesystem sandbox.
     if name in ("glob", "grep", "read", "write", "edit", "multi_edit",
@@ -344,11 +478,19 @@ def _run(grant: Grant, call: Call, name: str, args: dict) -> None:
             # apply. An Ask-first target can approve from a remote browser.
             with tools.mode_for_turn(mode), tools.running_as(chat.id), \
                     answer_from(session.answerer(chat)), \
-                    capture_tool_output(audit), file_scope(grant):
+                    capture_tool_output(audit), file_scope(grant, call):
                 if cancelled():
                     raise ValueError("Remote permission ended.")
                 if name == "remote_list_directory":
                     result = vault.scrub(_list_directory(grant, args))
+                elif name == "computer_use":
+                    # Retain the actual destination's existing Computer Use
+                    # owner and stop callback across this grant's calls.
+                    with _GUI_LOCK, tools.computer_user(
+                            chat.id, chat.stop.set):
+                        if not gui_authorized():
+                            raise ValueError("Remote GUI permission ended.")
+                        result = tools.run_tool((name, args))
                 else:
                     result = tools.run_tool((name, args))
             call.result = str(result)[:MAX_OUTPUT]
@@ -381,7 +523,7 @@ def receive(session, name: str, body: dict, browser: str,
             if job in _GRANTS:
                 grant = _current(session, browser, job)
                 return {"chat": grant.chat.id, "read_only": grant.read_only,
-                        "directory": grant.folder,
+                        "directory": grant.folder, "gui": grant.gui,
                         "scope": "inspect" if grant.read_only else "terminal"}
             # Keep recent tombstones so a retry cannot resurrect a closed
             # grant. Discard older expired history to keep memory bounded.
@@ -394,8 +536,16 @@ def receive(session, name: str, body: dict, browser: str,
             if sum(_live(g) for g in _GRANTS.values()) >= MAX_GRANTS:
                 raise ValueError("Too many active remote agent grants.")
             read_only = body.get("read_only") is True
+            gui = body.get("gui") is True
             if not read_only and mode != "terminal":
                 raise ValueError("This computer permits inspection only.")
+            if gui:
+                if read_only:
+                    raise ValueError("GUI requires a separate terminal and "
+                                     "Computer Use grant.")
+                available = gui_status()
+                if not available["available"]:
+                    raise ValueError(available["reason"])
             task = str(body.get("task") or "").strip()
             if not task or len(task) > delegation.MAX_TASK:
                 raise ValueError("A bounded task is required.")
@@ -412,18 +562,20 @@ def receive(session, name: str, body: dict, browser: str,
                 :web.TITLE_CHARS]
             chat.named = True
             permission = "inspection only" if read_only else "shell and files"
+            if gui:
+                permission += " and explicit GUI Computer Use"
             session.emit(chat, {"type": "note",
                                 "text": f"Remote permission: {permission}"})
             session.save(chat)
             now = time.monotonic()
             grant = Grant(job, _hash(browser), session, chat, folder, task,
                           str(body.get("mode") or "ask"), read_only,
-                          now + LEASE_SECONDS, now, _revision())
+                          now + LEASE_SECONDS, now, _revision(), gui=gui)
             _GRANTS[job] = grant
             threading.Thread(target=_monitor, args=(grant, browser),
                              daemon=True).start()
             return {"chat": chat.id, "read_only": read_only,
-                    "directory": folder,
+                    "directory": folder, "gui": gui,
                     "scope": "inspect" if read_only else "terminal"}
         if name == "remote-agent-revoke":
             grant = _GRANTS.get(job)
@@ -448,6 +600,8 @@ def receive(session, name: str, body: dict, browser: str,
                 raise ValueError("One remote call may run at a time.")
             tool = str(body.get("tool") or "")
             args = _checked_args(grant, tool, body.get("args"))
+            for old in grant.calls.values():
+                old.image = ""
             call = Call(call_id)
             grant.calls[call_id] = call
             threading.Thread(target=people.bound(
@@ -455,6 +609,8 @@ def receive(session, name: str, body: dict, browser: str,
         if call is None:
             raise ValueError("No such call on this grant.")
         return {"state": "done" if call.done else "running",
+                **({"images": [call.image]} if grant.gui and call.done
+                   and call.image else {}),
                 "directory": grant.folder,
                 "scope": "inspect" if grant.read_only else "terminal",
                 "result": call.result if call.done else "",

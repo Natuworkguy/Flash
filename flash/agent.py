@@ -11,6 +11,7 @@ Their tool output never reaches the terminal directly. It is recorded as
 steps on the SubAgent, which render() draws and /agents watches live.
 """
 
+import base64
 import copy
 import dataclasses
 import threading
@@ -198,7 +199,8 @@ def _system_prompt(host: str, model: str, date_prompt: str) -> str:
 
 
 def _call_tool(
-    entry: SubAgent, name: str, args: dict, allowed: tuple[str, ...]
+    entry: SubAgent, name: str, args: dict, allowed: tuple[str, ...],
+    remote_images: Optional[list[bytes]] = None,
 ) -> str:
     from . import tools as flash_tools  # deferred: avoids a module cycle
 
@@ -222,16 +224,32 @@ def _call_tool(
         return result
 
     if entry.remote and entry.remote.get("execution") == "remote_tools":
-        return _remote_tool(entry, name, args)
+        return _remote_tool(entry, name, args, remote_images)
     return flash_tools.run_tool((name, args))
 
 
-def _remote_tool(entry: SubAgent, name: str, args: dict) -> str:
+def _remote_permission_ended(exc: Exception) -> bool:
+    text = str(exc).lower()
+    return any(reason in text for reason in (
+        "permission ended", "no remote access grant",
+        "destination owner's signed-in browser",
+    ))
+
+
+def _remote_stop(entry: SubAgent) -> None:
+    entry.stop_event.set()
+    _update(entry, stop_asked=True)
+
+
+def _remote_tool(entry: SubAgent, name: str, args: dict,
+                 remote_images: Optional[list[bytes]] = None) -> str:
     from . import delegation, guard, remoteagent
 
     target = entry.remote or {}
     call = uuid.uuid4().hex
     fields = {"job": target["job"], "call": call}
+    if remote_images is not None and name == "computer_use":
+        remote_images.clear()
     if entry.stop_event.is_set():
         return "Stopped before the remote tool ran."
     _add_step(entry, Step(label=f"{entry.computer}: {name}"))
@@ -250,12 +268,33 @@ def _remote_tool(entry: SubAgent, name: str, args: dict) -> str:
             state = delegation.request(target, "remote-agent-poll", **fields)
         if state.get("state") != "done":
             raise ValueError("Unknown remote call state.")
+        images = state.get("images")
+        if images:
+            if (name != "computer_use" or not target.get("gui")
+                    or entry.read_only or remote_images is None):
+                raise ValueError("Unexpected remote screenshot refused.")
+            if (not isinstance(images, list) or len(images) != 1
+                    or not isinstance(images[0], str)
+                    or len(images[0]) > remoteagent.MAX_SCREEN_BYTES * 2):
+                raise ValueError("Invalid remote screenshot response.")
+            image = base64.b64decode(images[0], validate=True)
+            if (len(image) > remoteagent.MAX_SCREEN_BYTES
+                    or not image.startswith((b"\x89PNG\r\n\x1a\n",
+                                             b"\xff\xd8"))):
+                raise ValueError("Invalid remote screenshot.")
+            if entry.stop_event.is_set():
+                return "Stopped before the remote screenshot was used."
+            # Per-agent/per-round, never queued globally or logged to a chat.
+            remote_images[:] = [image]
         result = guard.screen(str(state.get("result", "")),
                               f"the remote computer {entry.computer}")
         _add_step(entry, Step(label=f"{entry.computer}: {name} finished",
                               detail=result[:300]))
         return result
     except Exception as exc:  # noqa: BLE001 -- uncertainty is not success
+        if _remote_permission_ended(exc):
+            _remote_stop(entry)
+            return "The destination ended this agent's remote permission."
         return f"Remote tool did not complete or its result was lost: {exc}"
 
 
@@ -268,11 +307,14 @@ def _run_remote_tools(entry: SubAgent) -> None:
     # destination expire it if this source dies or loses its connection.
 
     def heartbeat():
-        while not ended.wait(15):
+        while not ended.wait(2 if target.get("gui") else 15):
             try:
                 delegation.request(target, "remote-agent-poll",
                                    job=target["job"])
-            except Exception:  # noqa: BLE001
+            except Exception as exc:  # noqa: BLE001
+                if _remote_permission_ended(exc):
+                    _remote_stop(entry)
+                    return
                 _update(entry, activity=f"Checking access to {entry.computer}")
 
     try:
@@ -281,12 +323,16 @@ def _run_remote_tools(entry: SubAgent) -> None:
         made = delegation.request(
             target, "remote-agent-grant", job=target["job"], task=entry.task,
             project=target.get("project", ""), read_only=entry.read_only,
-            mode=target.get("mode", "ask"))
+            mode=target.get("mode", "ask"), gui=bool(target.get("gui")))
         if made.get("read_only") is not entry.read_only:
             raise ValueError("Destination grant does not match "
                              "requested scope.")
+        if bool(made.get("gui")) != bool(target.get("gui")):
+            raise ValueError("Destination GUI scope does not match request.")
         target["directory"] = str(made.get("directory") or "")
         scope_name = "inspection only" if entry.read_only else "terminal"
+        if target.get("gui"):
+            scope_name += " + GUI (destination approval)"
         _add_step(entry, Step(
             "Remote access", f"{entry.computer} · {scope_name} · "
             f"{target['directory']} · chat {made.get('chat')}"))
@@ -319,18 +365,22 @@ def _run(entry: SubAgent) -> None:
         client = providers.client(host)
         remote_tools = entry.remote and (
             entry.remote.get("execution") == "remote_tools")
+        gui = bool(remote_tools and (entry.remote or {}).get("gui"))
         if remote_tools:
             from . import remoteagent
 
             names = set(remoteagent.READ_TOOLS) | {"reason"}
             if not entry.read_only:
                 names |= set(remoteagent.WRITE_TOOLS)
+            if gui:
+                names.add("computer_use")
             allowed = tuple(sorted(names))
         else:
             allowed = allowed_tool_names(entry.read_only)
         schemas = [
             t for t in flash_tools.available_tools()
             if t["function"]["name"] in allowed
+            and not (gui and t["function"]["name"] == "computer_use")
         ]
         if remote_tools:
             # The target enforces a narrower contract for remote commands.
@@ -358,6 +408,15 @@ def _run(entry: SubAgent) -> None:
                             description="Timeout (maximum 120 seconds).",
                             maximum=120)
             schemas.append(remoteagent.DIRECTORY_SCHEMA)
+            if gui:
+                schema = copy.deepcopy((entry.remote or {})["gui_schema"])
+                schema["function"]["description"] = (
+                    "Work the authorized DESTINATION computer's screen, "
+                    "mouse and keyboard. Start with screenshot, use its "
+                    "actual current coordinates; never assume the source's "
+                    "screen or bypass destination approval and stop. "
+                    + schema["function"]["description"])
+                schemas.append(schema)
         messages: list[dict] = [
             {
                 "role": "system",
@@ -384,6 +443,15 @@ def _run(entry: SubAgent) -> None:
                 "Do not attempt to read credentials, launch background "
                 "processes, bypass approval, or access any other machine."
             )
+        if gui:
+            messages[0]["content"] += (
+                "\n\nExplicit remote GUI access is granted. Use "
+                "computer_use only on the destination, after its separate "
+                "approval. Its latest screenshot is attached as an image "
+                "to your next model request. Never type passwords or "
+                "payment details. If a screenshot is withheld, screen "
+                "is locked, user takes back control, or permission ends, "
+                "stop GUI work; do not use stale screen coordinates.")
         if entry.read_only:
             messages[0]["content"] += (
                 "\n\nThis is a read-only task. Inspect and report your "
@@ -420,6 +488,22 @@ def _run(entry: SubAgent) -> None:
                        getattr(message, "tool_calls", None) or []],
             )
 
+        remote_images: list[bytes] = []
+        screen_note = ("Latest screenshot from the authorized remote "
+                       f"computer {entry.computer}. Not the local screen.")
+
+        def after_round(convo: list, calls: list) -> None:
+            if not gui or not any(name == "computer_use" for name, _ in calls):
+                return
+            # Remove prior screenshots even after a denied/failed step.
+            for message in convo:
+                if message.get("content") == screen_note:
+                    message.pop("images", None)
+            if remote_images and not entry.stop_event.is_set():
+                convo.append({"role": "user", "content": screen_note,
+                              "images": list(remote_images[-1:])})
+            remote_images.clear()
+
         # The same loop as the main one's: an empty reply is asked for
         # again, changed code is checked, and at the round limit the
         # steps asked for still run before the answer.
@@ -428,7 +512,9 @@ def _run(entry: SubAgent) -> None:
                 flash_tools.running_as(f"agent:{entry.id}"):
             done = loop.run(
                 messages, ask=ask,
-                call=lambda name, args: _call_tool(entry, name, args, allowed),
+                call=lambda name, args: _call_tool(
+                    entry, name, args, allowed, remote_images),
+                after_round=after_round if gui else None,
                 rounds=MAX_SUBAGENT_ROUNDS or -1,
                 last_word=lambda _ran: ROUND_LIMIT_MESSAGE,
                 stopping=lambda: entry.stop_asked,

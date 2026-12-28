@@ -318,6 +318,11 @@ def take(owner: str, stop: Optional[Callable[[], None]] = None) -> None:
     when the user presses the stop keys or moves the mouse."""
 
     with _lock:
+        # Do not replace another reply that acquired the computer while
+        # this reply was waiting for confirmation.
+        if (_holder and _holder.get("owner") != owner and
+                time.monotonic() - _holder["at"] <= IDLE_SECONDS):
+            raise UseError("Another reply has the computer right now.")
         if _holder.get("owner") != owner:
             _shot.clear()
             _elements.clear()
@@ -506,6 +511,8 @@ def do(action: str, args: dict, owner: str) -> tuple[str, Optional[bytes]]:
     woke = wake(force=action == "wake")
     if action in _SCREEN_STEPS and screen_locked():
         raise UseError(LOCKED_STEP if when_locked() else LOCKED_OFF)
+    if not holds(owner):
+        raise TakenBack("The user took the computer back. Stop here.")
     if action == "wait":
         seconds = min(MOST_WAIT, max(0.0, _number(args.get("seconds"), 1)))
         time.sleep(seconds)
@@ -526,6 +533,8 @@ def do(action: str, args: dict, owner: str) -> tuple[str, Optional[bytes]]:
     with _lock:
         if _holder.get("owner") == owner:
             _holder["at"] = time.monotonic()
+    if not holds(owner):
+        raise TakenBack("The user took the computer back. Stop here.")
     image, size = screenshot()
     shown = f"The screen now, {size[0]}x{size[1]}."
     if woke:
@@ -559,8 +568,9 @@ def _check_pointer(owner: str) -> None:
     is theirs again, and the reply stops."""
 
     with _lock:
-        left = _holder.get("pointer") if _holder.get("owner") == owner \
-            else None
+        if _holder.get("owner") != owner:
+            raise TakenBack("The user took the computer back. Stop here.")
+        left = _holder.get("pointer")
     # Turned off: the user can move the mouse while Flash works, and
     # only the stop keys take it back.
     if left is None or not mouse_stops():

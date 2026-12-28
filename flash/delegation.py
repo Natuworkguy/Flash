@@ -140,6 +140,7 @@ def receive(session, name: str, body: dict, browser: str,
         names = web.list_models(ai) or []
         return {"models": eligible_names(names),
                 "remote_agent_access": remoteagent.setting(),
+                "remote_agent_gui": remoteagent.gui_status(),
                 "projects": [{"id": p.id, "name": p.name}
                              for p in web.visible_projects()]}
     job = str(body.get("job") or "")

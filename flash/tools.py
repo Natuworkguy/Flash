@@ -3646,7 +3646,7 @@ def remote_computer_tool(computer: str, action: str = "list",
 
 def agent_tool(task: str, read_only: Any = False, model: str = "",
                computer: str = "", project: str = "",
-               execution: str = "destination") -> str:
+               execution: str = "destination", gui: Any = False) -> str:
     """Start an async sub-agent for TASK; return immediately with its ID."""
 
     task = str(task).strip()
@@ -3657,8 +3657,14 @@ def agent_tool(task: str, read_only: Any = False, model: str = "",
         tool_result(result, style=ERROR)
         return result
 
-    from . import delegation
+    from . import delegation, remoteagent
 
+    gui_requested = _truthy(gui)
+    gui_schema = None
+    if gui_requested and execution != "remote_tools":
+        return "GUI access requires explicit remote_tools execution."
+    if gui_requested and _truthy(read_only):
+        return "GUI control requires a separate terminal + GUI grant."
     remote = None
     asked_model = str(model or "").strip()
     computer = str(computer or "").strip()
@@ -3688,19 +3694,44 @@ def agent_tool(task: str, read_only: Any = False, model: str = "",
                     model = MODEL_NAME or ""
                 if not model:
                     return "Choose a model for the source agent."
+                if gui_requested:
+                    status = catalog.get("remote_agent_gui") or {}
+                    if not status.get("available"):
+                        return ("Remote GUI is unavailable on "
+                                + remote["name"] + ": "
+                                + str(status.get("reason") or
+                                      "enable Computer Use on a graphical "
+                                      "desktop and update that Flash."))
+                    if not remoteagent.source_vision(
+                            OLLAMA_HOST or subagents.OLLAMA_HOST_DEFAULT,
+                            model):
+                        return ("Remote GUI requires a source model that "
+                                "explicitly reports vision capability.")
+                    kind = status.get("system")
+                    if kind not in ("linux", "mac", "windows"):
+                        return "Destination did not identify its desktop."
+                    # Build our own schema for the destination OS/mode;
+                    # do not execute arbitrary remote tool definitions.
+                    gui_schema = computer_use_tools(
+                        kind=kind, quick=status.get("fast") is True)[0]
                 permission = ("list directories and read files within "
                               "the selected folder (no shell)"
                               if read_only else
                               "run shell commands as that OS user and "
                               "read/edit files")
+                if gui_requested:
+                    permission += ", see its screen and use mouse/keyboard"
                 question = (
                     f"Give this agent ({model}) access to {remote['name']}"
                     f" to {permission}, for this task only (up to 30 min)? "
                     "Its normal approval and sandbox settings still apply."
                     + (f" Project: {project}." if project else
                        " Starting in its home folder.")
-                    + " Command/file results go to the source model.\n\n"
-                    + task)
+                    + " Command/file results go to the source model."
+                    + (" Authorized remote screenshots also go to that "
+                       "model; the destination asks before controlling it."
+                       if gui_requested else "")
+                    + "\n\n" + task)
             elif execution == "destination":
                 model = delegation.choose_model(
                     asked_model or MODEL_NAME or "",
@@ -3721,6 +3752,8 @@ def agent_tool(task: str, read_only: Any = False, model: str = "",
             remote = {**remote, "project": project_id,
                       "mode": turn_mode() or ai.mode(),
                       "execution": execution}
+            if gui_requested:
+                remote.update(gui=True, gui_schema=gui_schema)
         elif execution != "destination":
             return "Choose a connected computer for remote_tools execution."
         elif project:
@@ -3745,6 +3778,8 @@ def agent_tool(task: str, read_only: Any = False, model: str = "",
         if execution == "remote_tools":
             result += (" · inspection only (no shell)" if _truthy(read_only)
                        else " · terminal and file tools")
+            if gui_requested:
+                result += " · GUI requested (destination approval)"
     tool_result(result)
     return result
 
@@ -4325,11 +4360,12 @@ def computer_tools() -> list[dict[str, Any]]:
     return found
 
 
-def computer_use_tools() -> list[dict[str, Any]]:
-    """Computer Use's one tool, said for this computer."""
+def computer_use_tools(kind: Optional[str] = None,
+                       quick: Optional[bool] = None) -> list[dict[str, Any]]:
+    """Computer Use's schema for the selected desktop."""
 
-    mac = computer.system() == "mac"
-    quick = computeruse.fast()
+    mac = (kind or computer.system()) == "mac"
+    quick = computeruse.fast() if quick is None else quick
     actions = {**computeruse.ACTIONS, **computeruse.FAST_ACTIONS} if quick \
         else computeruse.ACTIONS
     schema: dict[str, Any] = {
@@ -5913,7 +5949,20 @@ def computer_use_tool(action: str = "", **args: Any) -> str:
     if why:
         tool_result(why, style=ERROR)
         return f"Error: {why}"
-    if not model_sees_images(OLLAMA_HOST, MODEL_NAME):
+    from . import remoteagent
+
+    remote_gui = remoteagent.in_grant()
+    if remote_gui:
+        if not remoteagent.gui_authorized():
+            return "Remote GUI scope is not granted or has ended."
+        if computeruse.screen_locked():
+            return "The remote screen is locked. No screenshot was shared."
+        from . import agentguard
+
+        why = agentguard.check(computeruse.system())
+        if why:
+            return f"Remote Computer Use refused: {why}"
+    if not remote_gui and not model_sees_images(OLLAMA_HOST, MODEL_NAME):
         result = (
             f"Error: the active model ({MODEL_NAME}) has no vision "
             "support, so it cannot see the screen. Tell the user Computer "
@@ -5927,19 +5976,32 @@ def computer_use_tool(action: str = "", **args: Any) -> str:
         tool_result(result, style=WARN)
         return result
     if not computeruse.holds(owner):
+        question = ("Let an agent on your connected Flash see screenshots "
+                    "and use your screen, mouse and keyboard? Its selected "
+                    "model receives screenshots. "
+                    if remote_gui else
+                    "Let Flash see and draw on your screen and use your "
+                    "mouse and keyboard for this reply? ")
         if not ultra_auto() and not _user_allows(
-            "Let Flash see and draw on your screen and use your mouse "
-            "and keyboard "
-            f"for this reply? {computeruse.how_to_stop()} to take it "
-            "back.", ask_why=True,
+            question + f"{computeruse.how_to_stop()} to take it back.",
+            ask_why=True,
         ):
             why = denial_why()
             return ("The user said no to Computer Use"
                     + (f', and why: "{why}"' if why else "")
                     + ". Do it another way, or tell them what to do; do "
                     "not ask again.")
-        computeruse.take(owner, stop)
+        if remote_gui and not remoteagent.gui_authorized():
+            return "Remote GUI permission ended before computer control."
+        try:
+            computeruse.take(owner, stop)
+        except computeruse.UseError as exc:
+            return f"Error: {exc}"
     try:
+        if remote_gui:
+            if not remoteagent.gui_authorized() or computeruse.screen_locked():
+                return "Remote GUI permission ended or screen is locked."
+            computeruse._check_pointer(owner)
         if computeruse.fast() and (action == "steps" or (
                 isinstance(args.get("steps"), list) and args["steps"])):
             said, image = computeruse.do_steps(
@@ -5950,7 +6012,14 @@ def computer_use_tool(action: str = "", **args: Any) -> str:
         tool_result(str(exc), style=ERROR)
         return f"Error: {exc}"
     if image:
-        _pending_images.append(image)
+        if remote_gui:
+            try:
+                remoteagent.capture_gui_image(image)
+            except ValueError as exc:
+                tool_result(str(exc), style=WARN)
+                return f"{said} Screenshot withheld: {exc}"
+        else:
+            _pending_images.append(image)
     tool_result(said)
     return said + (" The screenshot is included with this result: look "
                    "at it before the next step." if image else "")
@@ -13752,6 +13821,11 @@ tools: list[dict[str, Any]] = [
                     "project": {"type": "string",
                                 "description": "Existing project on the "
                                                "destination computer."},
+                    "gui": {"type": "boolean",
+                            "description": "Explicitly requested remote "
+                            "Computer Use. Requires a graphical desktop, "
+                            "terminal grant, destination Computer Use enabled "
+                            "and a vision model. Not implied by terminal."},
                     "read_only": {
                         "type": "boolean",
                         "description": "Inspect without changes. In remote_"
