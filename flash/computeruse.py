@@ -33,7 +33,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Optional
 
-from . import screenglow
+from . import screenglow, screenink
 
 SETTING = "COMPUTER_USE"
 TIMEOUT = 15
@@ -65,6 +65,11 @@ ACTIONS = {
     "key": "press keys, e.g. enter, cmd+c, ctrl+shift+t",
     "scroll": "scroll at x, y, direction up, down, left or right, amount "
               "steps",
+    "draw": "draw temporary screen ink without clicking; use shape, color, "
+            "width and points from the screenshot (macOS and Windows)",
+    "clear_drawing": "clear all temporary screen ink",
+    "stroke": "draw into the current app with one continuous mouse stroke; "
+              "use points after choosing its pen tool",
     "wait": "wait seconds (at most 10) for something to load",
 }
 _POINTED = ("click", "double_click", "right_click", "move", "drag",
@@ -143,7 +148,7 @@ def set_mouse_stops(on: bool) -> None:
 LOCKED_SETTING = "COMPUTER_USE_WHEN_LOCKED"
 # The steps that need the screen itself.
 _SCREEN_STEPS = ("screenshot",) + _POINTED + (
-    "type", "key", "scroll")
+    "type", "key", "scroll", "draw", "clear_drawing", "stroke")
 
 
 def when_locked() -> bool:
@@ -313,6 +318,9 @@ def take(owner: str, stop: Optional[Callable[[], None]] = None) -> None:
     when the user presses the stop keys or moves the mouse."""
 
     with _lock:
+        if _holder.get("owner") != owner:
+            _shot.clear()
+            _elements.clear()
         _holder.clear()
         _holder.update(owner=owner, stop=stop, at=time.monotonic(),
                        pointer=None)
@@ -510,8 +518,11 @@ def do(action: str, args: dict, owner: str) -> tuple[str, Optional[bytes]]:
     else:
         _check_pointer(owner)
         _check_window(action, args)
-        said = _act(action, args)
-        time.sleep(SETTLE)
+        if action in ("draw", "clear_drawing", "stroke"):
+            said = _draw_action(action, args, owner)
+        else:
+            said = _act(action, args)
+            time.sleep(SETTLE)
     with _lock:
         if _holder.get("owner") == owner:
             _holder["at"] = time.monotonic()
@@ -595,6 +606,57 @@ def _point(args: dict, x: str = "x", y: str = "y") -> tuple[float, float]:
             f"{width}x{height}."
         )
     return px * _shot["scale"], py * _shot["scale"]
+
+
+def _draw_action(action: str, args: dict, owner: str) -> str:
+    """Temporary overlay ink and real mouse strokes are distinct actions."""
+    if not holds(owner):
+        raise TakenBack("The user took the computer back. Stop here.")
+    kind = system()
+    if action == "clear_drawing":
+        if not screenglow.ink():
+            raise UseError("The screen ink overlay is unavailable.")
+        return "Cleared the temporary screen drawing."
+    if not _shot:
+        raise UseError("Take a screenshot first, to see where things are.")
+    try:
+        if action == "draw":
+            if kind not in ("mac", "windows"):
+                raise UseError("Temporary screen ink is available on macOS "
+                               "and Windows. Use stroke in a drawing app.")
+            mark = screenink.mark_for(args, _shot["size"])
+            if not screenglow.ink(mark):
+                raise UseError("The screen ink renderer did not confirm "
+                               "the drawing.")
+            return "Drew temporary screen ink (not in the app)."
+        points = screenink.points_for(args, _shot["size"])
+    except ValueError as exc:
+        raise UseError(str(exc)) from None
+
+    # Check each waypoint where the platform can identify its window.
+    # On macOS and Linux agentguard only checks the front window; do that
+    # once, as for a normal drag. The user can stop the reply at any time.
+    if kind == "windows":
+        for x, y in points:
+            _check_window("stroke", {"x": x, "y": y})
+    if not holds(owner) or screen_locked():
+        raise TakenBack("The computer is no longer available. Stop here.")
+    coords = [(x * _shot["scale"], y * _shot["scale"]) for x, y in points]
+    steps = [{"m": coords[0]}, {"d": "left"}]
+    steps.extend({"m": point} for point in coords[1:])
+    steps.append({"u": "left"})
+    try:
+        # One native input batch keeps the pen down throughout the path.
+        _send(kind, {"do": "steps", "steps": steps})
+    except UseError:
+        with contextlib.suppress(UseError):
+            _send(kind, {"do": "steps", "steps": [{"u": "left"}]})
+        raise
+    _left_at(*coords[-1])
+    if not holds(owner):
+        raise TakenBack("The user took the computer back. Stop here.")
+    time.sleep(FAST_SETTLE)
+    return f"Drew one continuous app stroke through {len(points)} points."
 
 
 def _act(action: str, args: dict) -> str:
@@ -1532,6 +1594,10 @@ def do_steps(steps: list, owner: str) -> tuple[str, Optional[bytes]]:
                       "steps.")
             break
         try:
+            if not holds(owner):
+                raise TakenBack("The user took the computer back. Stop here.")
+            if action in _SCREEN_STEPS and screen_locked():
+                raise UseError(LOCKED_STEP if when_locked() else LOCKED_OFF)
             if action == "wait":
                 seconds = min(MOST_WAIT, max(0.0, _number(
                     step.get("seconds"), 1)))
@@ -1541,7 +1607,11 @@ def do_steps(steps: list, owner: str) -> tuple[str, Optional[bytes]]:
             if action not in ACTIONS:
                 raise UseError(f"{action!r} is not an action.")
             _check_pointer(owner)
-            done.append(_act(action, step).rstrip("."))
+            _check_window(action, step)
+            if action in ("draw", "clear_drawing", "stroke"):
+                done.append(_draw_action(action, step, owner).rstrip("."))
+            else:
+                done.append(_act(action, step).rstrip("."))
         except TakenBack:
             raise
         except UseError as exc:
@@ -1552,11 +1622,15 @@ def do_steps(steps: list, owner: str) -> tuple[str, Optional[bytes]]:
         if _holder.get("owner") == owner:
             _holder["at"] = time.monotonic()
     time.sleep(max(0.0, SETTLE - FAST_SETTLE))
-    image, size = screenshot()
     said = (f"Did {len(done)} of {len(steps)} steps"
             + (f": {'; '.join(done)}." if done else "."))
     if failed:
         said += f" {failed} Nothing after it was done."
+    if not holds(owner):
+        raise TakenBack("The user took the computer back. Stop here.")
+    if screen_locked():
+        return said + " The screen is locked.", None
+    image, size = screenshot()
     said += f" The screen now, {size[0]}x{size[1]}."
     if woke:
         said = "Woke the screen first. " + said

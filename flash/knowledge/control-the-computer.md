@@ -32,3 +32,21 @@ computer_use {"action": "screenshot"}
 ```
 computer_use {"action": "click", "x": 412, "y": 288}
 ```
+
+## Drawing and pointing
+Use **draw** on macOS or Windows to annotate the real screen while Flash
+has control. It is click-through ink, not editing the open app.
+Use **clear_drawing** to remove the marks. They also disappear when you
+give control back. For a whiteboard or other drawing app, choose its pen
+first, then use **stroke** to draw one continuous mouse-down path. Use
+the latest screenshot's pixel coordinates, not CSS or device pixels.
+A line can use x, y, to_x, to_y; for a path use points (up to 64).
+
+```
+computer_use {"action":"draw","shape":"arrow","color":"yellow","points":[{"x":200,"y":100},{"x":400,"y":200}]}
+computer_use {"action":"stroke","points":[{"x":100,"y":100},{"x":120,"y":145},{"x":150,"y":100}]}
+computer_use {"action":"clear_drawing"}
+```
+
+For speed, group independent strokes with steps in direct input mode.
+Never use an app stroke just to highlight something: it edits the app.

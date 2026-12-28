@@ -9,6 +9,7 @@ thin Tk windows on Linux. It goes away by itself if Flash does.
 """
 
 import contextlib
+import json
 import os
 import shutil
 import subprocess  # nosec B404
@@ -29,6 +30,8 @@ HIDE_WAIT = 0.12
 
 _lock = threading.RLock()
 _glow: dict = {}
+MAX_MARKS = 32
+INK_WAIT = 2.0
 
 
 def _rgb() -> str:
@@ -53,7 +56,8 @@ def show(kind: str) -> None:
         with contextlib.suppress(Exception):
             process = _launch(kind, folder)
             if process is not None:
-                _glow.update(process=process, folder=folder)
+                _glow.update(process=process, folder=folder, kind=kind,
+                             marks=[], serial=0)
                 return
         shutil.rmtree(folder, ignore_errors=True)
 
@@ -64,11 +68,46 @@ def hide() -> None:
     with _lock:
         process = _glow.pop("process", None)
         folder = _glow.pop("folder", None)
+        _glow.clear()
     if process is not None and process.poll() is None:
         with contextlib.suppress(OSError):
             process.kill()
     if folder is not None:
         shutil.rmtree(folder, ignore_errors=True)
+
+
+def ink(mark: Optional[dict] = None) -> bool:
+    """Append an annotation (or clear all) to the owned overlay.
+
+    An acknowledgement comes from the native window after installing its
+    new paths. A missing or dead renderer must not report success.
+    """
+    with _lock:
+        if not shown() or _glow.get("kind") not in ("mac", "windows"):
+            return False
+        folder = _glow["folder"]
+        marks = (_glow["marks"] + [mark])[-MAX_MARKS:] if mark else []
+        serial = _glow["serial"] + 1
+        _glow["serial"] = serial
+        try:
+            temp = folder / "ink.tmp"
+            temp.write_text(json.dumps({"serial": serial, "marks": marks}),
+                            encoding="utf-8")
+            temp.replace(folder / "ink.json")
+            _glow["marks"] = marks
+        except OSError:
+            return False
+    deadline = time.monotonic() + INK_WAIT
+    while time.monotonic() < deadline:
+        with _lock:
+            if _glow.get("folder") != folder or not shown():
+                return False
+        with contextlib.suppress(OSError):
+            if (folder / "ink.ack").read_text(
+                    encoding="utf-8").strip() == str(serial):
+                return True
+        time.sleep(LOOK_EVERY)
+    return False
 
 
 @contextlib.contextmanager
@@ -164,8 +203,53 @@ function run(argv) {
   edge.addAnimationForKey(pulse, 'breathe');
   win.orderFrontRegardless;
   const files = $.NSFileManager.defaultManager;
+  const inkFile = flag.replace(/hide$/, 'ink.json');
+  const ackFile = flag.replace(/hide$/, 'ink.ack');
+  const inkLayer = $.CALayer.layer;
+  inkLayer.frame = view.bounds;
+  view.layer.addSublayer(inkLayer);
+  let inkSerial = -1;
+  function updateInk() {
+    if (!files.fileExistsAtPath(inkFile)) return;
+    try {
+      const raw = $.NSString.stringWithContentsOfFileEncodingError(
+        inkFile, $.NSUTF8StringEncoding, null);
+      const data = JSON.parse(ObjC.unwrap(raw));
+      if (data.serial === inkSerial) return;
+      const layers = $.NSMutableArray.array;
+      const w = frame.size.width, h = frame.size.height;
+      for (const mark of data.marks) {
+        const hex = mark.color.substring(1);
+        const rgb = [0, 2, 4].map(i => parseInt(hex.substring(i, i+2),16)/255);
+        const p = $.NSBezierPath.bezierPath;
+        const pts = mark.points;
+        p.moveToPoint({x:pts[0][0]*w, y:(1-pts[0][1])*h});
+        for (const pt of pts.slice(1))
+          p.lineToPoint({x:pt[0]*w, y:(1-pt[1])*h});
+        const path = $.CAShapeLayer.layer;
+        path.frame = view.bounds;
+        path.path = p.CGPath;
+        if (!path.path) throw Error("Cannot create ink path");
+        path.fillColor = $.NSColor.clearColor.CGColor;
+        path.strokeColor = $.NSColor.colorWithSRGBRedGreenBlueAlpha(
+          rgb[0], rgb[1], rgb[2], 1).CGColor;
+        path.lineWidth = mark.width*w;
+        path.lineCap = 'round';
+        path.lineJoin = 'round';
+        layers.addObject(path);
+      }
+      $.CATransaction.begin;
+      $.CATransaction.setDisableActions(true);
+      inkLayer.sublayers = layers;
+      $.CATransaction.commit;
+      inkSerial = data.serial;
+      $(String(inkSerial)).writeToFileAtomicallyEncodingError(
+        ackFile, true, $.NSUTF8StringEncoding, null);
+    } catch (_) { /* No ack on native rendering failure. */ }
+  }
   let up = true, ticks = 0;
   $.NSTimer.scheduledTimerWithTimeIntervalRepeatsBlock(0.04, true, () => {
+    updateInk();
     const hidden = files.fileExistsAtPath(flag);
     if (hidden === up) {
       if (hidden) win.orderOut(null); else win.orderFrontRegardless;
@@ -213,7 +297,40 @@ $glow.Color = $color
 $glow.BlurRadius = 30
 $glow.ShadowDepth = 0
 $edge.Effect = $glow
-$w.Content = $edge
+$grid = New-Object Controls.Grid
+[void]$grid.Children.Add($edge)
+$ink = New-Object Controls.Canvas
+$ink.IsHitTestVisible = $false
+[void]$grid.Children.Add($ink)
+$w.Content = $grid
+$inkFile = Join-Path (Split-Path -Parent $flag) 'ink.json'
+$ackFile = Join-Path (Split-Path -Parent $flag) 'ink.ack'
+$script:inkSerial = -1
+function Update-Ink {
+  if (-not (Test-Path -LiteralPath $inkFile)) { return }
+  try {
+    $data = Get-Content -Raw -LiteralPath $inkFile |
+      ConvertFrom-Json -ErrorAction Stop
+    if ($data.serial -eq $script:inkSerial) { return }
+    $lines = @()
+    foreach ($mark in $data.marks) {
+      $line = New-Object Shapes.Polyline
+      $line.Stroke = [BrushConverter]::new().ConvertFromString($mark.color)
+      $line.StrokeThickness = $mark.width * $w.Width
+      $line.StrokeStartLineCap = 'Round'
+      $line.StrokeEndLineCap = 'Round'
+      $line.StrokeLineJoin = 'Round'
+      foreach ($pt in $mark.points) {
+        $line.Points.Add([Point]::new($pt[0]*$w.Width, $pt[1]*$w.Height))
+      }
+      $lines += $line
+    }
+    $ink.Children.Clear()
+    foreach ($line in $lines) { [void]$ink.Children.Add($line) }
+    $script:inkSerial = $data.serial
+    [IO.File]::WriteAllText($ackFile, [string]$data.serial)
+  } catch { } # No acknowledgement on failure.
+}
 $w.Add_SourceInitialized({
   $h = (New-Object Interop.WindowInteropHelper $w).Handle
   $style = [FlashGlow.User32]::GetWindowLong($h, -20)
@@ -230,6 +347,7 @@ $script:ticks = 0
 $timer = New-Object Threading.DispatcherTimer
 $timer.Interval = [TimeSpan]::FromMilliseconds(40)
 $timer.Add_Tick({
+  Update-Ink
   if (Test-Path -LiteralPath $flag) { $w.Opacity = 0 }
   else { $w.Opacity = 1 }
   $script:ticks++

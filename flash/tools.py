@@ -4174,6 +4174,27 @@ def computer_use_tools() -> list[dict[str, Any]]:
                     "to_x": {"type": "number",
                              "description": "Where a drag ends."},
                     "to_y": {"type": "number"},
+                    "points": {
+                        "type": "array",
+                        "description": "2–64 points in screenshot pixels; "
+                        "draw adds overlay ink, stroke draws into an app.",
+                        "minItems": 2, "maxItems": 64,
+                        "items": {
+                            "type": "object",
+                            "properties": {"x": {"type": "number"},
+                                           "y": {"type": "number"}},
+                            "required": ["x", "y"],
+                        },
+                    },
+                    "shape": {"type": "string",
+                              "enum": ["line", "arrow", "rectangle",
+                                       "ellipse", "freehand"]},
+                    "color": {"type": "string",
+                              "enum": ["orange", "red", "yellow",
+                                       "green", "blue", "white"]},
+                    "width": {"type": "number", "minimum": 2,
+                              "maximum": 20,
+                              "description": "Overlay line width in pixels."},
                     "button": {"type": "string",
                                "enum": ["left", "right", "middle"]},
                     "text": {"type": "string",
@@ -5709,7 +5730,8 @@ def computer_use_tool(action: str = "", **args: Any) -> str:
         return result
     if not computeruse.holds(owner):
         if not ultra_auto() and not _user_allows(
-            "Let Flash see your screen and use your mouse and keyboard "
+            "Let Flash see and draw on your screen and use your mouse "
+            "and keyboard "
             f"for this reply? {computeruse.how_to_stop()} to take it "
             "back.", ask_why=True,
         ):
