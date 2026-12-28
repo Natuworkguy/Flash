@@ -248,3 +248,71 @@ def test_real_http_cookie_required_and_owner_action(monkeypatch):
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_ios_personal_device_http_scopes(monkeypatch):
+    monkeypatch.setattr(people, "enabled", lambda: True)
+    monkeypatch.setattr(people, "known",
+                        lambda who: who in (people.OWNER, "member"))
+    monkeypatch.setattr(sparks, "all_sparks", lambda: [])
+    with people.acting(people.OWNER):
+        server = web.Server(0)
+        owner_chat = server.session.new_chat()
+        owner_chat.shared = True
+        for ident, person in (("owner-private", people.OWNER),
+                              ("member-private", "member")):
+            report = agent.SubAgent(id=ident, task=ident, person=person,
+                                    status=agent.DONE,
+                                    result=ident + " result")
+            owner_chat.agent_reports[ident] = agent_reports.snapshot(report)
+        task = workbench.task_save({
+            "name": "Owner schedule", "prompt": "Report",
+            "schedule": "0 9 * * *"})["task"]
+        code = web.command(server.session, {"name": "device-pair"})["code"]
+    th = threading.Thread(target=server.serve_forever,
+                          kwargs={"poll_interval": .02}, daemon=True)
+    th.start()
+    try:
+        def send(path, body, key=""):
+            conn = http.client.HTTPConnection("127.0.0.1", server.port,
+                                              timeout=5)
+            headers = {"Content-Type": "application/json",
+                       "User-Agent": "FlashDevice/1.0 iOS"}
+            if key:
+                headers["X-Flash-Device"] = key
+            conn.request("POST", path, json.dumps(body), headers)
+            r = conn.getresponse()
+            result = r.status, json.loads(r.read())
+            conn.close()
+            return result
+
+        status, payload = send("/api/pair", {"code": code, "name": "iPhone"})
+        assert status == 200
+        ios = payload["key"]
+        member = server.session.access.sign_in(
+            "127.0.0.1", "FlashDevice/1.0 iOS", product="iOS", person="member")
+        status, payload = send("/api/command", {"name": "task-inbox"}, ios)
+        assert status == 200
+        rows = {x["key"]: x for x in payload["tasks"]}
+        assert rows["agent:owner-private"]["result"] == "owner-private result"
+        assert "agent:member-private" not in rows
+        schedule = "schedule:" + task["id"]
+        assert rows[schedule]["action"] == "pause"
+        status, payload = send("/api/command", {"name": "task-inbox"}, member)
+        assert status == 200
+        rows = {x["key"]: x for x in payload["tasks"]}
+        assert rows["agent:member-private"]["result"] == (
+            "member-private result")
+        assert "agent:owner-private" not in rows and schedule not in rows
+        action = {"name": "task-inbox-action", "arg": schedule,
+                  "action": "pause"}
+        assert send("/api/command", action, member)[0] != 200
+        status, payload = send("/api/command", action, ios)
+        assert status == 200 and payload["changed"]
+        assert server.session.access.set_shared(
+            server.session.access.about(ios)["id"], True)
+        assert send("/api/command", {"name": "task-inbox"}, ios)[0] != 200
+    finally:
+        server.shutdown()
+        server.server_close()
+        server.session.close()
