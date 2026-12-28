@@ -20627,12 +20627,35 @@ async function drawOnyx3(box = document.querySelector(".onyx3-box")) {
   }
 }
 
+// The ordinary route keeps the configured Flash speech and model settings.
+// It never starts the separately billed, direct-to-OpenAI GPT-Live route.
+async function drawConversationRoute(box) {
+  const row = box.appendChild(el("div", "setting-row"));
+  const label = row.appendChild(el("div"));
+  label.appendChild(el("b", "", "Conversation route"));
+  label.appendChild(el("p", "settings-sub", "Flash uses your existing voice models (local when configured locally). GPT-Live uses native cloud audio with explicit consent and delegates work to Flash."));
+  const pick = row.appendChild(el("select", ""));
+  pick.appendChild(new Option("Flash (local / configured models)", "flash"));
+  pick.appendChild(new Option("GPT-Live (separate API)", "gpt-live"));
+  pick.value = pref("conversation-route", "flash");
+  pick.onchange = () => savePref("conversation-route", pick.value);
+  let status;
+  try { status = await api("/api/voice/gpt-live", { action: "status" }); }
+  catch (_) { status = { ready: false, reason: "GPT-Live is unavailable here." }; }
+  if (!row.isConnected) return;
+  if (!status.ready) {
+    pick.options[1].disabled = true;
+    label.appendChild(el("p", "settings-sub", status.reason || "GPT-Live not enabled."));
+  }
+}
+
 async function drawVoiceModels(box = document.querySelector(".voice-models")) {
   if (!box) return;
   let r;
   try { r = await command("voice-models"); } catch (error) { showFailure(error); return; }
   if (!box.isConnected) return;
   box.textContent = "";
+  drawConversationRoute(box);
   const warning = remoteSpeechWarning(r);
   if (warning) {
     const note = box.appendChild(el("p", "settings-sub"));
@@ -26690,6 +26713,12 @@ function setVoice(state, hint) {
 // and talking, and hears none of what is said meanwhile. Not a pause, and
 // not kept: voice mode opens with it on.
 function muteVoice(off = !voice.muted) {
+  if (voice.gptLive) {
+    voice.muted = off; openMic(); drawMute();
+    if (off) { liveNewLine(voice.gptLive); showHeard(""); }
+    setVoice("listening", off ? "Microphone off" : "GPT-Live · full duplex");
+    return;
+  }
   if (!voice.on || sparkCall.on || off === voice.muted) return;
   voice.muted = off;
   openMic();
@@ -26850,6 +26879,9 @@ function showHeard(text, final = false) {
 async function startVoice(team = null, how = "button") {
   if (voice.on) return;
   if (meeting) { toast("A meeting is being recorded: stop it first, and voice mode can have the microphone"); return; }
+  if (!team && how === "button" && pref("conversation-route", "flash") === "gpt-live") {
+    await startGptLive(); return;
+  }
   chessCancelDictation("Dictation cancelled for voice mode.", false);
   stopWake();
   let status;
@@ -26960,6 +26992,225 @@ async function startVoice(team = null, how = "button") {
   voiceLoop();
 }
 
+// GPT-Live, deliberately separate from the standard Flash voice loop.
+// WebRTC carries the audio directly, while Flash's ordinary authenticated
+// chat endpoints handle delegated requests, permission prompts and steering.
+function liveEvent(state, type, data = {}) {
+  if (!state.channel || state.channel.readyState !== "open" || state.closing) return false;
+  try {
+    state.channel.send(JSON.stringify({ type, event_id: "flash_" + Math.random().toString(36).slice(2), ...data }));
+    return true;
+  } catch (_) { return false; }
+}
+
+function liveComment(state, id, text) {
+  // No raw tool outputs or credentials from the browser's state. Only
+  // the same final reply Flash already displays to the user, kept short.
+  liveEvent(state, "session.commentary.append", { delegation_id: id, content: String(text).slice(0, 1200) });
+}
+
+async function liveReply(state, chatId, from, delegation) {
+  const began = Date.now();
+  while (voice.gptLive === state && !state.closing && Date.now() - began < 600000) {
+    const chat = chats.get(chatId);
+    if (!chat) break;
+    if (!chat.busy && !chat.queued && chat.log.length > from) {
+      const reply = chat.log.slice(from).filter((e) => e.type === "assistant" && e.text).at(-1);
+      if (reply) { liveComment(state, delegation, spokenOf(reply.text)); return; }
+    }
+    // The normal Flash confirmation is still visible on screen. Never
+    // interpret a Live acknowledgement as permission to accept it.
+    if (pendingAsk() && current === chatId && !state.asked.has(delegation)) {
+      state.asked.add(delegation);
+      liveEvent(state, "session.thinking.append", { delegation_id: delegation, content: "Flash is waiting for the user's confirmation on screen. Do not confirm it yourself." });
+    }
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  }
+  if (voice.gptLive === state && !state.closing) liveComment(state, delegation, "Flash has not reported a completed reply; look at the chat. Do not claim success.");
+}
+
+function liveNewLine(state) {
+  state.words = ""; state.line = Math.random().toString(36).slice(2, 12);
+  state.early = null; state.uncertain = false; state.from = null; state.lastEnd = 0;
+}
+
+async function liveTranscript(state, event) {
+  if (voice.gptLive !== state || state.closing || voice.muted) return;
+  if (event.type === "session.input_transcript.delta" && typeof event.delta === "string") {
+    // A delta is not a final utterance; do not send arbitrary clicks,
+    // typing, or other actions based purely on partial recognition.
+    if (!state.early && state.lastEnd && event.start_ms > state.lastEnd + 1800 && state.outputAt >= state.lastEnd) liveNewLine(state);
+    state.words = (state.words + event.delta).slice(-4000);
+    state.lastEnd = Number(event.end_ms) || state.lastEnd;
+    setVoice("hearing", "GPT-Live · listening while speaking");
+    showHeard(state.words);
+    // The existing whiteboard-specific live-drawing path already divides
+    // clear stretches, reconciles corrections and never duplicates the
+    // completed turn. Use exactly that path, not a second action handler.
+    if (!state.uncertain && current === state.chat && (boardUp() && board.chat === state.chat || DRAW_WORDS.test(state.words))) {
+      if (state.from === null) state.from = (chats.get(state.chat) || { log: [] }).log.length;
+      try {
+        const r = await api("/api/voice/words", { id: state.line, chat: state.chat, board: boardUp() && board.chat === state.chat, text: state.words, voice_note: clockNote() });
+        if (r.live) state.early = r.live;
+      } catch (_) { state.uncertain = true; }
+    }
+    return;
+  }
+  if (event.type === "session.output_transcript.delta" && typeof event.delta === "string") {
+    state.outputAt = Number(event.start_ms) || state.outputAt;
+    // Do not clear the user's visible caption or stop the microphone.
+    const hint = $("#voice .voice-hint");
+    state.output = (state.output + event.delta).slice(-160);
+    hint.textContent = state.output;
+    return;
+  }
+  if (event.type !== "session.delegation.created" || event.delegation?.target !== "client" || typeof event.delegation.id !== "string") return;
+  const id = event.delegation.id;
+  if (state.delegations.has(id)) return;
+  state.delegations.add(id);
+  // Delegate on the model's explicit signal; only the user transcript,
+  // never the model's generated words, enters Flash as the request.
+  const said = state.words.trim(), line = state.line;
+  const early = state.early, uncertain = state.uncertain, from = state.from ?? (chats.get(state.chat) || { log: [] }).log.length;
+  liveNewLine(state);
+  if (!said) { liveComment(state, id, "There is no clear user transcript to act on. Ask what they want."); return; }
+  if (uncertain) { liveComment(state, id, "The earlier drawing request could have reached Flash. Check the board before retrying; no duplicate action was started."); return; }
+  if (current !== state.chat) { liveComment(state, id, "The user switched chats. Ask them to return to this conversation before asking Flash to act."); return; }
+  if (voice.muted) { liveComment(state, id, "The microphone is muted; no new work was started."); return; }
+  if (pendingAsk()) { liveComment(state, id, "Flash needs the user's confirmation on the screen. Do not approve it through Live."); return; }
+  setVoice("thinking", "GPT-Live · Flash is working");
+  if (early) {
+    const finalized = await api("/api/voice/words", { id: line, chat: state.chat, text: said, final: true });
+    if (!finalized.live) { liveComment(state, id, "The partial drawing did not resolve. Check the board before retrying."); return; }
+  } else {
+    const chat = chats.get(state.chat);
+    if (chat && (chat.busy || chat.queued)) {
+      const result = await api("/api/voice/also", { chat: state.chat, text: said, voice_note: clockNote() });
+      if (result.did === "answer") { liveComment(state, id, result.say); return; }
+      if (result.did === "stopped") { liveComment(state, id, "Flash received the stop request."); return; }
+      if (result.did === "idle") await api("/api/send", { chat: state.chat, text: said, voice: true, voice_note: clockNote() });
+      else if (!result.did) { liveComment(state, id, "Flash did not identify a new instruction."); return; }
+    } else {
+      await api("/api/send", { chat: state.chat, text: said, voice: true, voice_note: clockNote() });
+    }
+  }
+  // Unlike the ordinary route, don't wait for the backend turn before
+  // consuming another transcript or correction. Speech continues.
+  liveReply(state, state.chat, from, id);
+}
+
+function cleanGptLive(state) {
+  clearTimeout(state.timeout); clearTimeout(state.closeTimeout); clearInterval(state.keepAlive);
+  state.mic?.getTracks().forEach((track) => track.stop());
+  state.audio.pause(); state.audio.srcObject = null; state.audio.remove();
+  state.channel?.close(); state.pc.close();
+}
+
+function finishGptLive() {
+  const state = voice.gptLive;
+  if (!state) return;
+  voice.gptLive = null;
+  clearInterval(state.keepAlive);
+  state.mic?.getTracks().forEach((track) => track.stop());
+  state.audio.pause(); state.audio.muted = true;
+  voiceCam.hidden = false;
+  if (state.ready && liveEvent(state, "session.close")) {
+    state.closing = true;
+    // Wait for final usage without keeping the microphone open or
+    // playing any further output. Never reopen the session automatically.
+    state.closeTimeout = setTimeout(() => cleanGptLive(state), 15000);
+  } else { state.closing = true; cleanGptLive(state); }
+  // An unfinished drawing fragment is not a new instruction on close.
+}
+
+async function startGptLive() {
+  if (voice.on || voice.gptLive || voice.gptOpening) return;
+  voice.gptOpening = true;
+  try {
+    const status = await api("/api/voice/gpt-live", { action: "status" });
+    if (!status.ready) { toast(status.reason || "GPT-Live is unavailable. Select the Flash route in Voice models."); return; }
+    if (!canRecord || typeof RTCPeerConnection !== "function") { toast("GPT-Live needs a compatible local WebRTC browser."); return; }
+    if (!(await confirmPop(document.activeElement, { title: "Start GPT-Live?", text: "Microphone audio goes to OpenAI. Delegated reply excerpts may be shared with the conversation. This is separate project API usage, not ChatGPT plan usage.", yes: "Start conversation" }))) return;
+    if (voice.on || meeting) return;
+    chessCancelDictation("Dictation cancelled for voice mode.", false);
+    stopWake();
+    if (!current) await createChat(viewProject || "", viewSpark || "");
+    const state = { pc: new RTCPeerConnection(), audio: document.createElement("audio"), chat: current, channel: null,
+      words: "", output: "", outputAt: 0, line: "", early: null, delegations: new Set(), asked: new Set(), serial: Promise.resolve() };
+    liveNewLine(state);
+    voice.gptLive = state;
+    voice.on = true; voice.team = null; voice.muted = false; voice.mic = null;
+    voice.how = "gpt-live"; voice.talk = Math.random().toString(36).slice(2, 12);
+    document.body.classList.add("voice-on");
+    $("#voice").hidden = false; voiceCam.hidden = true; drawMute();
+    setVoice("setup", "Connecting GPT-Live…");
+    const active = () => voice.gptLive === state && !state.closing;
+    const fail = (error) => { if (active()) { toast(error || "GPT-Live disconnected."); endVoice(); } };
+    state.timeout = setTimeout(() => fail("GPT-Live connection timed out. No alternate route was started."), 60000);
+    state.audio.autoplay = true; state.audio.hidden = true; document.body.appendChild(state.audio);
+    state.pc.ontrack = (e) => {
+      if (!active()) { e.track.stop(); return; }
+      state.audio.srcObject = new MediaStream([e.track]);
+      state.audio.play().catch(() => fail("The browser blocked GPT-Live audio playback."));
+    };
+    state.pc.onconnectionstatechange = () => {
+      if (state.pc.connectionState === "failed" || state.pc.connectionState === "closed") fail("GPT-Live disconnected.");
+    };
+    // The normal Flash voice loop keeps the background wake listener out
+    // of the microphone; the Live route must also renew that reservation.
+    const alive = () => api("/api/voice/gpt-live", { action: "alive" }).catch(() => fail("GPT-Live cannot keep the local microphone reserved."));
+    await alive();
+    if (!active()) return;
+    state.keepAlive = setInterval(alive, 3000);
+    state.mic = await askForMic();
+    if (!active()) { state.mic.getTracks().forEach((track) => track.stop()); return; }
+    voice.stream = state.mic;
+    for (const track of state.mic.getAudioTracks()) {
+      state.pc.addTrack(track, state.mic);
+      track.onended = () => fail("The GPT-Live microphone disconnected.");
+    }
+    state.channel = state.pc.createDataChannel("oai-events");
+    state.channel.onclose = () => { if (state.closing) cleanGptLive(state); else fail("GPT-Live data connection closed."); };
+    state.channel.onmessage = (message) => {
+      let event;
+      try { event = JSON.parse(message.data); } catch (_) { return; }
+      if (!event || typeof event.type !== "string") return;
+      if (event.type === "session.closed") {
+        state.ready = false;
+        if (active()) endVoice(); else cleanGptLive(state);
+        return;
+      }
+      if (!active()) return;
+      if (event.type === "session.started") {
+        state.ready = true; clearTimeout(state.timeout);
+        setVoice("listening", "GPT-Live · full duplex");
+        return;
+      }
+      if (event.type === "error") { fail("GPT-Live reported a session error. No alternate route was started."); return; }
+      if (!state.ready) return;
+      state.serial = state.serial.then(() => liveTranscript(state, event)).catch(() => {
+        if (event.delegation?.id) liveComment(state, event.delegation.id, "Flash could not submit or verify that request. Do not claim it succeeded.");
+      });
+    };
+    const offer = await state.pc.createOffer();
+    if (!active()) return;
+    await state.pc.setLocalDescription(offer);
+    if (state.pc.iceGatheringState !== "complete") await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => { state.pc.removeEventListener("icegatheringstatechange", check); reject(new Error("ICE negotiation timed out.")); }, 10000);
+      function check() { if (state.pc.iceGatheringState === "complete") { clearTimeout(timer); state.pc.removeEventListener("icegatheringstatechange", check); resolve(); } }
+      state.pc.addEventListener("icegatheringstatechange", check); check();
+    });
+    if (!active()) return;
+    const result = await api("/api/voice/gpt-live", { action: "start", consent: true, sdp: state.pc.localDescription.sdp });
+    if (!active()) return;
+    await state.pc.setRemoteDescription({ type: "answer", sdp: result.sdp });
+  } catch (error) {
+    toast(error.message || "GPT-Live could not connect.");
+    if (voice.gptLive) endVoice();
+    else if (!voice.on) startWake();
+  } finally { voice.gptOpening = false; }
+}
+
 // Everything a turn uses is loaded as voice mode opens, and kept so while
 // it is open: what hears, and a model on Flash's own computer.
 function keepVoiceReady() {
@@ -27035,13 +27286,15 @@ function endPause(heard) {
 }
 
 function endVoice() {
+  const wasGptLive = !!voice.gptLive;
+  if (wasGptLive) finishGptLive();
   musicDuck(false);
   endSparkCall();
   if (!voice.on) return;
   voiceTell("end");
   voiceShow("off");
   setTimeout(startWake, 800);
-  if (voice.state === "setup") command("voice-cancel").catch(() => {});
+  if (!wasGptLive && voice.state === "setup") command("voice-cancel").catch(() => {});
   voice.on = false;
   if (voice.source) { try { voice.source.stop(); } catch (_) { /* already over */ } }
   voice.interp = null;
@@ -29614,6 +29867,7 @@ const drawVoiceLook = () => $("#voice").classList.toggle("companion", voiceLook(
 drawVoiceLook();
 
 $("#voice .voice-orb").onclick = () => {
+  if (voice.gptLive) { if (voice.muted) muteVoice(false); return; }
   if (headBack()) return;
   if (voice.state === "speaking") cutReading("tap");
   else if (voice.state === "paused" && voice.tap) voice.tap();

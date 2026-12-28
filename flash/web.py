@@ -15322,6 +15322,23 @@ class Handler(BaseHTTPRequestHandler):
         if path.startswith("/api/meeting/"):
             return _meeting_post(session, path, body)
 
+        if path == "/api/voice/gpt-live":
+            from . import gptlive
+
+            # Never expose the owner's separately billed route to paired
+            # devices, LAN users, extension tokens, or a public tunnel.
+            address = self._address()
+            local = (address in ("127.0.0.1", "::1") and self.browser
+                     and self._cookie() == self.browser
+                     and not self.headers.get("X-Flash-Device")
+                     and not self.for_extension
+                     and self.headers.get("Host", "").rsplit(":", 1)[0]
+                     in ("localhost", "127.0.0.1", "[::1]"))
+            result = gptlive.handle(body, local_browser=bool(local))
+            if body.get("action") in ("start", "alive"):
+                session.always.page_listening()
+            return result
+
         if path == "/api/voice/live":
             session.always.page_listening()
             if remote_speech.enabled("stt"):
