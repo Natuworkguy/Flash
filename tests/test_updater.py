@@ -696,6 +696,11 @@ def test_before_install_can_discard_download_without_touching_pipx(
     ran = _record_commands(monkeypatch)
     checked = []
     monkeypatch.setattr(updater, "_cloned_commit", lambda folder: "a" * 40)
+    target = updater.InstallTarget(
+        "pipx", updater.Path("/tmp/pipx/venvs/flash"),
+        updater.Path("/tmp/pipx/venvs/flash/lib/flash"), sys.executable)
+    monkeypatch.setattr(updater, "current_installation", lambda: target)
+    monkeypatch.setattr(updater, "_owned_writable", lambda path: True)
 
     def not_yet(branch, commit):
         checked.append((branch, commit))

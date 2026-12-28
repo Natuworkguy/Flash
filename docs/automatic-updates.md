@@ -1,6 +1,6 @@
 # Automatic updates
 
-On macOS or Linux with the pipx-installed standalone Flash host, turn on
+On macOS or Linux with an installed, user-owned standalone Flash host, turn on
 **Settings → General → Updates → Automatic updates**, or run:
 
 ```sh
@@ -12,6 +12,18 @@ Use `flash auto-update status` or `flash auto-update off` to inspect or turn
 it off. It follows your existing update channel (releases or selected
 development branch), not an arbitrary download URL. Flash checks hourly
 while the host stays running.
+
+The installer-created pipx host (including macOS's current
+Library/Application Support location), an existing uv tool install,
+a non-editable install in a user-owned virtual environment, and a
+working pip --user installation are supported. Flash chooses the actual
+running interpreter, rather than a different Flash executable found on
+PATH. For a regular virtual environment or uv tool it updates the
+installed package in place and leaves compatible dependencies and
+optional voices installed. Externally managed Python installations,
+root-owned files, and editable/source checkouts are not changed by
+unattended updates. No sudo, system-Python override, or new package
+manager is installed automatically.
 
 Flash downloads the checked commit first and leaves the running software
 alone while tasks are active. It waits for chats (including queued turns),

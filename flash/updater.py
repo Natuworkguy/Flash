@@ -8,15 +8,20 @@ reported as "unknown" rather than raised.
 """
 
 import glob
+import importlib.metadata
+import importlib.util
 import json
 import os
 import re
 import shutil
+import site
 import subprocess  # nosec B404
 import sys
+import sysconfig
 import tempfile
 import urllib.request
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
@@ -180,9 +185,12 @@ def auto_update_reason() -> str:
     """The supported unattended path must be able to exec the new build."""
     if os.name == "nt":
         return "Windows updates need the manual installer handoff."
-    if global_venv() is None or not running_globally():
-        return "Automatic updates need Flash's pipx-installed host."
-    return ""
+    target = current_installation()
+    if target is None:
+        return ("Automatic updates need a user-owned installed Flash "
+                "(pipx, uv tool, a virtual environment or pip --user). "
+                "Source checkouts and system installations are left alone.")
+    return installation_reason(target)
 
 
 def auto_cli(target: str) -> int:
@@ -472,7 +480,13 @@ def _pipx_venvs() -> list[Path]:
     given = os.environ.get("PIPX_HOME")
     if given:
         found.append(Path(given) / "venvs")
-    found += [home / ".local" / "share" / "pipx" / "venvs",
+    data = os.environ.get("XDG_DATA_HOME")
+    if data:
+        found.append(Path(data) / "pipx" / "venvs")
+    # The current pipx release uses platformdirs on macOS. Older
+    # releases used ~/.local/share/pipx or ~/.local/pipx.
+    found += [home / "Library" / "Application Support" / "pipx" / "venvs",
+              home / ".local" / "share" / "pipx" / "venvs",
               home / ".local" / "pipx" / "venvs",
               home / "pipx" / "venvs"]
     if os.name == "nt" and os.environ.get("LOCALAPPDATA"):
@@ -484,9 +498,175 @@ def _pipx_venvs() -> list[Path]:
 def global_venv() -> Optional[Path]:
     """The pipx venv the global `flash` command runs from, if any."""
 
-    for venvs in _pipx_venvs():
-        if (venvs / "flash").is_dir():
-            return venvs / "flash"
+    prefix = Path(sys.prefix)
+    # A custom PIPX_HOME need not be exported inside a launched app.
+    if (prefix.name == "flash"
+            and (prefix / "pipx_metadata.json").is_file()):
+        return prefix
+    found = [venvs / "flash" for venvs in _pipx_venvs()
+             if (venvs / "flash").is_dir()]
+    for venv in found:
+        if prefix.resolve() == venv.resolve():
+            return venv
+    return found[0] if found else None
+
+
+@dataclass(frozen=True)
+class InstallTarget:
+    """The actual package and interpreter of an installed Flash process."""
+
+    kind: str
+    prefix: Path
+    package: Path
+    python: str
+
+
+def _owned_writable(path: Path) -> bool:
+    """Do not let an unattended update mutate a system or root install."""
+
+    try:
+        uid = os.geteuid()
+        return (uid != 0 and path.stat().st_uid == uid
+                and os.access(path, os.W_OK))
+    except (AttributeError, OSError):
+        return False
+
+
+def _user_destination(value: str) -> bool:
+    """A pipx-configured destination must stay user-owned even if new."""
+
+    path = Path(value).expanduser()
+    if not path.is_absolute():
+        return False
+    while not path.exists() and path.parent != path:
+        path = path.parent
+    return _owned_writable(path)
+
+
+def _inside(path: Path, parent: Path) -> bool:
+    return path.resolve().is_relative_to(parent.resolve())
+
+
+def current_installation() -> Optional[InstallTarget]:
+    """Identify the distribution actually imported, not another flash on
+    PATH. Only update non-editable packages in a user-owned environment."""
+
+    if os.name == "nt":
+        # The established Windows pipx handoff is a separate manual path.
+        return None
+    try:
+        dist = importlib.metadata.distribution("flash")
+        package = Path(__file__).resolve().parent
+        if package != Path(dist.locate_file("flash")).resolve():
+            return None
+        origin = json.loads(dist.read_text("direct_url.json") or "{}")
+        if not isinstance(origin, dict):
+            return None
+        directory = origin.get("dir_info", {})
+        if isinstance(directory, dict) and directory.get("editable"):
+            return None
+        prefix = Path(sys.prefix).resolve()
+        python = sys.executable
+        # Site-packages and the installed distribution itself must be
+        # writable by this account, not simply an arbitrary source path.
+        if not _owned_writable(package) or not _owned_writable(package.parent):
+            return None
+        if sys.prefix != sys.base_prefix:
+            if (not (prefix / "pyvenv.cfg").is_file()
+                    or not _owned_writable(prefix)
+                    or not _inside(package, prefix)
+                    or not _inside(Path(python).absolute().parent, prefix)):
+                return None
+            sites = [sysconfig.get_path(k) for k in ("purelib", "platlib")]
+            if not any(s and _inside(package, Path(s)) for s in sites):
+                return None
+            pipx = global_venv()
+            if pipx is not None and pipx.resolve() == prefix:
+                kind = "pipx"
+            elif (prefix / "uv-receipt.toml").is_file():
+                kind = "uv tool"
+            else:
+                kind = "virtual environment"
+            return InstallTarget(kind, prefix, package, python)
+        # Never write to a base interpreter's ordinary site-packages.
+        # A genuine per-user install must be in its enabled user site.
+        if site.ENABLE_USER_SITE:
+            user = Path(site.getusersitepackages()).resolve()
+            base = Path(site.getuserbase()).resolve()
+            scripts = base / "bin"
+            if (_owned_writable(user) and _owned_writable(base)
+                    and _inside(user, base) and _inside(package, user)
+                    and (not scripts.exists()
+                         or (_owned_writable(scripts)
+                             and _inside(scripts, base)))):
+                return InstallTarget("pip --user", prefix, package, python)
+    except (OSError, ValueError, TypeError, RuntimeError,
+            importlib.metadata.PackageNotFoundError):
+        pass
+    return None
+
+
+def _pip_available() -> bool:
+    try:
+        return importlib.util.find_spec("pip") is not None
+    except (ImportError, ValueError):
+        return False
+
+
+def installation_reason(target: InstallTarget) -> str:
+    """Why this particular installed package cannot safely self-update."""
+
+    if target.kind == "pip --user":
+        standard = sysconfig.get_path("stdlib")
+        if standard and (Path(standard) / "EXTERNALLY-MANAGED").exists():
+            return ("This Python is externally managed. Flash cannot "
+                    "change it automatically; use a user-owned virtual "
+                    "environment or its installer.")
+        if not _pip_available():
+            return "This user installation needs its own Python's pip."
+    elif (target.kind != "pipx" and not _pip_available()
+          and not _which("uv")):
+        return "This virtual environment has neither pip nor uv available."
+    return ""
+
+
+def _direct_env() -> dict:
+    """Keep network configuration, but never let pip/uv redirect the
+    install into a different prefix or a system environment."""
+
+    env = _child_env()
+    for key in ("PYTHONPATH", "PYTHONHOME", "PIP_TARGET", "PIP_PREFIX",
+                "PIP_ROOT", "PIP_USER", "PIP_BREAK_SYSTEM_PACKAGES",
+                "UV_TARGET", "UV_PREFIX", "UV_SYSTEM_PYTHON", "UV_PYTHON",
+                "UV_BREAK_SYSTEM_PACKAGES", "VIRTUAL_ENV",
+                "PIP_DRY_RUN", "PIP_IGNORE_INSTALLED", "PIP_FORCE_REINSTALL",
+                "PIP_REQUIREMENT", "PIP_NO_DEPS", "PIP_EDITABLE",
+                "PIP_UPGRADE", "PIP_UPGRADE_STRATEGY", "PIP_PLATFORM",
+                "PIP_PYTHON_VERSION", "PIP_IMPLEMENTATION", "PIP_ABI",
+                "UV_DRY_RUN", "UV_NO_DEPS", "UV_REINSTALL",
+                "UV_REINSTALL_PACKAGE", "UV_UPGRADE", "UV_UPGRADE_PACKAGE"):
+        env.pop(key, None)
+    # Neither global nor user pip config may silently change the target.
+    env["PIP_CONFIG_FILE"] = os.devnull
+    return env
+
+
+def _direct_install(target: InstallTarget, folder: str) -> Optional[list[str]]:
+    """Update exactly the current interpreter without recreating its venv.
+
+    Local project paths are explicitly installed even for same-version
+    dev builds. Keep compatible dependencies and optional voice packages.
+    uv-created environments (including uv tool) often have no pip.
+    """
+
+    uv = _which("uv") if target.kind != "pip --user" else None
+    if uv and (target.kind == "uv tool" or not _pip_available()):
+        return [uv, "pip", "install", "--no-config", "--python",
+                target.python, "--reinstall-package", "flash", folder]
+    if _pip_available():
+        flags = ["--user"] if target.kind == "pip --user" else []
+        return [target.python, "-m", "pip", "install", *flags,
+                "--upgrade", "--upgrade-strategy", "only-if-needed", folder]
     return None
 
 
@@ -494,6 +674,8 @@ def running_globally() -> bool:
     """Whether this Flash is the globally installed one (or there is no
     other to tell it from)."""
 
+    if current_installation() is not None:
+        return True
     venv = global_venv()
     if venv is None:
         return True
@@ -509,6 +691,11 @@ def restart_command() -> list[str]:
     (a clone), so a restart after an update lands on the new version."""
 
     here = [sys.executable, "-m", "flash"]
+    target = current_installation()
+    if target is not None:
+        # Avoid picking up another Flash from the working directory.
+        return [sys.executable, *(["-P"] if sys.version_info >= (3, 11)
+                                  else []), "-m", "flash"]
     if running_globally():
         return here
     venv = global_venv()
@@ -693,11 +880,13 @@ def _voice_commands(pipx: Optional[list[str]] = None) -> list[list[str]]:
 def _install_voice(
     on_output: Optional[Callable[[str], None]] = None,
     pipx: Optional[list[str]] = None,
+    env: Optional[dict] = None,
 ) -> bool:
     """Reinstall the voice packages the update wiped. True if they took."""
 
     for command in _voice_commands(pipx):
-        code, _output = _stream(command, on_output)
+        code, _output = _stream(command, on_output,
+                                **({"env": env} if env else {}))
 
         if code != 0:
             return False
@@ -777,7 +966,8 @@ def _detached(command: list[str]) -> None:
 
 
 def _remake_app(pipx: "list[str] | str",
-                on_step: Optional[Callable[[str], None]] = None) -> bool:
+                on_step: Optional[Callable[[str], None]] = None,
+                env: Optional[dict] = None) -> bool:
     """The Flash app (flash --shortcut's), made again by the Flash just
     installed, where there is one. On a Mac it is built from that Flash's
     own launcher and runs that Flash: without this an update reaches it
@@ -796,7 +986,7 @@ def _remake_app(pipx: "list[str] | str",
             [*pipx, "environment", "--value", "PIPX_BIN_DIR"],
             capture_output=True, text=True,
             encoding="utf-8", errors="replace", timeout=30, check=False,
-            env=_child_env())
+            env=env or _child_env())
         folder = done.stdout.strip() if done.returncode == 0 else ""
         flash = Path(folder or Path.home() / ".local" / "bin") / (
             "flash.exe" if os.name == "nt" else "flash")
@@ -809,7 +999,7 @@ def _remake_app(pipx: "list[str] | str",
             [str(flash), "--shortcut"],
             capture_output=True, text=True,
             encoding="utf-8", errors="replace", timeout=900, check=False,
-            env=_child_env())
+            env=env or _child_env())
     except (OSError, subprocess.SubprocessError):
         return False
     return done.returncode == 0
@@ -821,11 +1011,12 @@ def perform_update(
     branch: Optional[str] = None,
     before_install: Optional[Callable[[str, str], bool]] = None,
 ) -> tuple[bool, str]:
-    """Reinstall the global Flash, the one the `flash` command runs
+    """Reinstall the actual installed Flash, the one the `flash` command runs
     everywhere on this computer, from the latest of BRANCH (the update
     channel unless given: `main` for releases, `dev` with Dev builds on).
 
-    Mirrors install.sh: clone the branch to a temp dir, `pipx install
+    Clone the branch to a temp dir, then install in this user-owned
+    environment. The existing pipx path mirrors install.sh: `pipx install
     --force` it, then put the voice packages that reinstall wiped back
     in. pipx is found off PATH too, so this works from an app opened
     outside a terminal. Returns (success, message).
@@ -844,16 +1035,49 @@ def perform_update(
     if not git:
         return False, "git is required to update but was not found."
 
-    pipx = pipx_command()
+    if os.name != "nt" and os.geteuid() == 0:
+        return False, "Flash will not update software as root."
+    target = current_installation()
+    if before_install is not None and target is None:
+        return False, auto_update_reason() or "No supported installation."
+    reason = installation_reason(target) if target is not None else ""
+    if reason:
+        return False, reason
 
-    if pipx is None:
+    pipx = (pipx_command() if target is None or target.kind == "pipx"
+            else None)
+    pipx_env = None
+    if pipx and target is not None and target.kind == "pipx":
+        home = target.prefix.parent.parent
+        bin_dir = os.environ.get("PIPX_BIN_DIR", "")
+        if not (_owned_writable(home)
+                and _owned_writable(target.prefix.parent)
+                and (not bin_dir or _user_destination(bin_dir))):
+            pipx = None
+        else:
+            pipx_env = _direct_env()
+            pipx_env["PIPX_HOME"] = str(home)
+
+    if pipx and target is None and os.name != "nt":
+        existing = global_venv()
+        if existing is not None and not _owned_writable(existing):
+            return False, "The installed pipx environment is not user-owned."
+        for name in ("PIPX_HOME", "PIPX_BIN_DIR"):
+            value = os.environ.get(name, "")
+            if value and not _user_destination(value):
+                return False, f"{name} is not a user-owned destination."
+    direct = target is not None and pipx is None
+    if direct and _direct_install(target, ".") is None:
+        return False, ("The current installation has no supported installer "
+                       "(pip or uv); no files were changed.")
+    if not direct and pipx is None:
         if os.name == "nt":
             reinstall = f"irm {INSTALL_SCRIPT_PS1_URL} | iex"
         else:
             reinstall = f"curl -fsSL {INSTALL_SCRIPT_URL} | bash"
         return False, (
-            "pipx is required to update but was not found. Run this "
-            f"command:\n\n```\n{reinstall}\n```"
+            "This copy cannot update itself. A source checkout is left alone. "
+            f"To use the standard installer:\n\n```\n{reinstall}\n```"
         )
 
     tmp_dir = tempfile.mkdtemp(prefix="flash-update-")
@@ -923,6 +1147,26 @@ def perform_update(
         if before_install is not None and not before_install(branch, commit):
             return False, "Automatic update deferred; no install was started."
 
+        if target is not None and current_installation() != target:
+            return False, ("Automatic update deferred; no install was "
+                           "started. The installation changed.")
+        if direct:
+            assert target is not None  # nosec B101
+            command = _direct_install(target, tmp_dir)
+            if command is None:
+                return False, ("The current installation has no supported "
+                               "installer; no files were changed.")
+            step(f"Installing in this {target.kind}")
+            code, output = _stream(command, on_output, env=_direct_env())
+            if code != 0:
+                return False, _failed("Could not install the update",
+                                      code, output)
+            record(branch, commit)
+            # Unlike a rebuilt pipx venv, optional voice packages and the
+            # app/CLI launcher remain at the same interpreter path.
+            return True, (f"Flash updated to {got} in this {target.kind}. "
+                          "Restart flash to use the new version.")
+
         # Windows locks every running executable, and reinstalling means
         # deleting two of them: the venv's python, which is this very
         # process, and flash's own launcher. pipx cannot do that from
@@ -958,14 +1202,17 @@ def perform_update(
         step("Installing")
         code, output = _stream(
             pipx + ["install", "--force", tmp_dir],
-            on_output,
+            on_output, **({"env": pipx_env} if pipx_env else {}),
         )
         if code != 0:
             return False, _failed(
                 "Could not install the update", code, output
             )
         record(branch, commit)
-        _remake_app(pipx, step)
+        if pipx_env:
+            _remake_app(pipx, step, pipx_env)
+        else:
+            _remake_app(pipx, step)
 
         # The reinstall took the injected voice packages with it. Voice
         # is optional, so this reports and moves on rather than calling
@@ -975,7 +1222,8 @@ def perform_update(
         done = (f"Flash updated to {got}, for the flash command "
                 "everywhere on this computer. Restart flash to use the "
                 "new version.")
-        if not _install_voice(on_output, pipx):
+        if not (_install_voice(on_output, pipx, pipx_env)
+                if pipx_env else _install_voice(on_output, pipx)):
             return True, f"{done} {_VOICE_FAILED}"
         return True, done
     except OSError as exc:
