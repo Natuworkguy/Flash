@@ -470,3 +470,97 @@ def test_a_real_flash_with_people(mine):
     finally:
         there.shutdown()
         there.server_close()
+
+
+def test_pairing_preview_and_verified_success(mine, other, store):
+    status, found = here(mine, {"do": "preview", "link": other.link})
+    assert status == 200
+    assert found == {
+        "address": other.at,
+        "name": "Flash at 127.0.0.1",
+        "authorization": "link",
+        "unencrypted": False,
+    }
+    assert here(mine)[1]["servers"] == []
+    assert all("token=" not in path for path, _, _ in other.handler.seen)
+    assert other.handler.token not in json.dumps(found)
+    made = here(mine, {"do": "add", "link": other.link, "name": "Studio"})[1]
+    assert made["paired"] is True
+    assert made["name"] == "Studio"
+    assert here(mine, {"do": "confirm", "id": made["id"]})[1]["paired"]
+    assert other.handler.token not in (store / "servers.json").read_text()
+    other.handler._in = lambda self: False
+    assert not here(mine, {"do": "confirm", "id": made["id"]})[1]["paired"]
+
+
+def test_pairing_link_without_authentication_not_saved(mine, other):
+    other.handler._in = lambda self: False
+    status, result = here(mine, {"do": "add", "link": other.link})
+    assert status == 400
+    assert "finish signing in" in result["error"]
+    assert here(mine)[1]["servers"] == []
+
+
+def test_pending_account_only_confirmed_after_real_sign_in(mine):
+    there = _serving(web.Server(0))
+    try:
+        people.turn_on("Nat")
+        people.join(people.invite(people.OWNER), "Ada", "password1")
+        link = f"http://127.0.0.1:{there.port}"
+        assert here(mine, {"do": "preview", "link": link})[1][
+            "authorization"] == "account"
+        made = here(mine, {"do": "add", "link": link, "name": "Lab"})[1]
+        check = {"do": "confirm", "id": made["id"]}
+        assert not made["paired"]
+        assert not here(mine, check)[1]["paired"]
+        port, cookie, _ = opened(made["url"])
+        own = {"Cookie": cookie, "Origin": f"http://localhost:{port}"}
+        assert ask(port, "POST", "/api/signin", {
+            "name": "Ada", "password": "wrongwrong"}, **own)[0] == 403
+        assert not here(mine, check)[1]["paired"]
+        assert ask(port, "POST", "/api/signin", {
+            "name": "Ada", "password": "password1"}, **own)[0] == 200
+        assert here(mine, check)[1]["paired"]
+    finally:
+        there.shutdown()
+        there.server_close()
+
+
+def test_discovery_only_accepts_nearby_pairing_announcements(monkeypatch):
+    received = iter([
+        (b"FLASH-PAIR 7433", ("192.168.0.11", 1234)),
+        (b"FLASH-PAIR 7433", ("192.168.0.11", 1234)),
+        (b"FLASH-PAIR 7433", ("192.168.0.10", 1234)),
+        (b"FLASH-PAIR 7433", ("8.8.8.8", 1234)),
+        (b"FLASH-PAIR 99999", ("192.168.0.12", 1234)),
+        (b"FLASH-PAIR 7433 token=abc", ("192.168.0.13", 1234)),
+        (b"FLASH-PAIR 7434", ("192.168.0.14", 1234)),
+    ])
+
+    class Listener:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            pass
+
+        def bind(self, addr):
+            assert addr == ("", web.PAIR_BEACON_PORT)
+
+        def settimeout(self, seconds):
+            assert seconds > 0
+
+        def recvfrom(self, size):
+            assert size == 64
+            try:
+                return next(received)
+            except StopIteration:
+                raise TimeoutError from None
+
+    monkeypatch.setattr(servers.socket, "socket", lambda *_: Listener())
+    assert servers.discover(web.PAIR_BEACON_PORT, {"192.168.0.10"}) == [
+        {"address": "http://192.168.0.11:7433",
+         "name": "Flash at 192.168.0.11"},
+        {"address": "http://192.168.0.14:7434",
+         "name": "Flash at 192.168.0.14"},
+    ]

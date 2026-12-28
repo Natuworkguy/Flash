@@ -2182,6 +2182,7 @@ class Pairing:
         # extension ("" for none): [code, until, tries]
         self._codes: dict[str, list] = {}
         self._announcing = False
+        self._announce_until = 0.0
 
     # The code for no extension in particular, as it was before each had
     # its own.
@@ -2220,13 +2221,16 @@ class Pairing:
             return {e: {"code": c[0], "expires": c[1]} for e,
                     c in self._codes.items()}
 
-    def announce(self, port: int) -> None:
-        """While a code is waiting, say once a second, to this network
+    def announce(self, port: int, seconds: float = 0) -> None:
+        """While a code or an explicitly opened link is waiting, say once
+        a second, to this network
         only, that Flash is here and on which port, so a device being
         set up (a robot with no phone to type an address on) can find
         it. Says nothing else: the code is still typed in by hand."""
 
         with self._lock:
+            self._announce_until = max(self._announce_until,
+                                       time.monotonic() + seconds)
             if self._announcing:
                 return
             self._announcing = True
@@ -2236,7 +2240,8 @@ class Pairing:
             try:
                 with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as out:
                     out.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
-                    while self.waiting():
+                    while self.waiting() or (
+                            time.monotonic() < self._announce_until):
                         try:
                             out.sendto(message, ("255.255.255.255",
                                                  PAIR_BEACON_PORT))
@@ -15076,8 +15081,10 @@ class Handler(BaseHTTPRequestHandler):
         elif url.path == "/api/qr":
             # The link signs in whoever opens it as the owner: anyone else
             # gets the address, and signs in with their own name.
-            self._json(phone_link(self.server, people.current() in (
-                None, people.OWNER)))
+            owner = people.current() in (None, people.OWNER)
+            if owner and self._at_this_computer() and self.server.session.lan:
+                self.server.session.pairing.announce(self.server.port, 60)
+            self._json(phone_link(self.server, owner))
         elif url.path == "/api/browser/frame" and \
                 not self.server.session.browser_is_mine():
             self._refuse()
@@ -15347,6 +15354,15 @@ class Handler(BaseHTTPRequestHandler):
             "port": DEFAULT_PORT, "own_token": self.server.token,
             "clear": bool(body.get("clear")),
         }
+        if what == "discover":
+            return {"nearby": servers.discover(
+                PAIR_BEACON_PORT, set(lan_addresses(every=True)))}
+        if what == "confirm":
+            return servers.pairing_status(one)
+        if what == "preview":
+            return servers.preview(str(body.get("link") or ""),
+                                   port=DEFAULT_PORT,
+                                   own_token=self.server.token)
         if what in ("add", "again"):
             link = str(body.get("link") or "")
             try:
@@ -15357,7 +15373,10 @@ class Handler(BaseHTTPRequestHandler):
                 if what == "again":
                     raise
                 return {"in_the_clear": str(exc)}
-            return {"id": made["id"],
+            return {"id": made["id"], "paired": made.get("paired", False),
+                    "name": servers.get(made["id"])["name"],
+                    "servers": servers.listing(),
+                    "app": sys.platform != "darwin",
                     "url": servers.open_link(made["id"], made["path"])}
         if what == "open":
             return {"url": servers.open_link(one)}

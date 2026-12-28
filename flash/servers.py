@@ -621,6 +621,68 @@ def _free_port(retired: list[int]) -> int:
     raise ServerError("This computer has no free port.")
 
 
+def discover(beacon_port: int, own: set[str], seconds: float = 2.5
+             ) -> list[dict]:
+    """Listen to existing pairing beacons for a short, user-started search.
+    Do not send packets, scan hosts or treat a beacon as authentication."""
+    candidates: dict[str, dict] = {}
+    until = time.monotonic() + seconds
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as incoming:
+            incoming.bind(("", beacon_port))
+            while time.monotonic() < until and len(candidates) < 20:
+                incoming.settimeout(max(0.01, until - time.monotonic()))
+                try:
+                    packet, sender = incoming.recvfrom(64)
+                except TimeoutError:
+                    break
+                match = re.fullmatch(rb"FLASH-PAIR ([0-9]{1,5})", packet)
+                number = _numeric(sender[0])
+                if not match or number is None or number.is_loopback or (
+                        sender[0] in own or not number.is_private):
+                    continue
+                port = int(match[1])
+                if not 1 <= port <= 65535:
+                    continue
+                address = f"http://{sender[0]}:{port}"
+                candidates[address] = {"address": address,
+                                       "name": f"Flash at {sender[0]}"}
+    except OSError:
+        raise ServerError("Nearby search is unavailable here. Paste a link "
+                          "or enter the address instead.") from None
+    return list(candidates.values())
+
+
+def preview(link: str, *, port: int = 7433, own_token: str = "") -> dict:
+    """Find a selected address without transmitting any sign-in secret."""
+    tries, token, code = read_link(link, port)
+    if token and own_token and secrets.compare_digest(token, own_token):
+        raise ServerError("That is this Flash's own link. Copy the one the "
+                          "other Flash shows.")
+    address, _ = _first_flash(tries)
+    # Do not ask for a sign-in or reveal a secret until the user confirms.
+    clear = address.startswith("http://") and not _stays_private(address)
+    return {
+        "address": address, "name": _name_from([address])
+        or f"{UNNAMED}{urlsplit(address).hostname}",
+        "authorization": "link" if token else "invite" if code else
+        "account" if _shared(address) else "link-needed",
+        "unencrypted": clear,
+    }
+
+
+def pairing_status(server_id: str) -> dict:
+    """Only claim a new browser pairing after its saved key works at the
+    current address. A beacon or reachable sign-in page is not enough."""
+    found = get(server_id)
+    jar = _jar(server_id)
+    paired = False
+    if jar:
+        with contextlib.suppress(ServerError):
+            paired = look(found["addresses"][0], jar) == "in"
+    return {"id": server_id, "name": found["name"], "paired": paired}
+
+
 def add(link: str, name: str = "", *, agent: str = "", port: int = 7433,
         own_token: str = "",
         clear: bool = False) -> dict:
@@ -643,6 +705,9 @@ def add(link: str, name: str = "", *, agent: str = "", port: int = 7433,
     jar: dict[str, str] = {}
     if token:
         jar = _sign_in(address, token, agent)
+        if look(address, jar) != "in":
+            raise ServerError("That link did not finish signing in. "
+                              "Copy a new link from the other computer.")
     elif not _shared(address):
         if code:
             raise ServerError("That Flash isn't shared with people any "
@@ -681,7 +746,7 @@ def add(link: str, name: str = "", *, agent: str = "", port: int = 7433,
     if jar:
         _set_jar(found["id"], jar)
         _learn_addresses(found["id"])
-    return {"id": found["id"],
+    return {"id": found["id"], "paired": bool(jar),
             "path": f"/join?code={quote(code)}" if code else "/"}
 
 

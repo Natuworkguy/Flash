@@ -72,6 +72,34 @@ input { font-weight: 400; font-size: 15px; padding: 10px 12px; border-radius: 10
 .card { border: 1px solid var(--border); border-radius: 14px; padding: 20px; display: flex; flex-direction: column; gap: 16px; }
 .said { color: var(--del); font-size: 14px; }
 .said:empty { display: none; }
+
+.pair-steps { display: flex; gap: 5px; margin: 0; padding: 0; list-style: none; color: var(--text-3); font-size: 12px; }
+.pair-steps li { flex: 1; padding-top: 8px; border-top: 2px solid var(--border-strong); }
+.pair-steps li[aria-current="step"] { color: var(--text); border-color: var(--accent); font-weight: 600; }
+.pair-steps li.done { color: var(--add); border-color: var(--add); }
+.pair-stage { display: flex; flex-direction: column; gap: 14px; }
+.pair-stage p { font-size: 14px; }
+.pair-stage .row .btn { flex: 0 1 auto; }
+.pair-choice { display: flex; gap: 8px; }
+.pair-choice input { flex: 1; }
+.nearby-list { display: grid; gap: 8px; }
+.nearby-list:empty { display: none; }
+.nearby-list button { text-align: left; padding: 10px 12px; white-space: normal; }
+.pair-review { padding: 15px; border: 1px solid var(--border-strong); border-radius: 12px; background: var(--surface); overflow-wrap: anywhere; }
+.pair-review strong { display: block; }
+.pair-warning { color: var(--warn); }
+.ready-wrap { text-align: center; align-items: center; padding: 14px 10px 4px; }
+.ready-badge { width: 72px; height: 72px; color: var(--add); border: 2px solid currentColor; border-radius: 50%; display: grid; place-items: center; }
+.ready-badge svg { width: 38px; height: 38px; }
+.ready-badge path { fill: none; stroke: currentColor; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 31; stroke-dashoffset: 0; }
+.ready-wrap.arrive .ready-badge { animation: pair-pop .48s cubic-bezier(.17,.85,.39,1.25) both; }
+.ready-wrap.arrive .ready-badge path { animation: pair-check .38s .12s ease-out both; }
+@keyframes pair-pop { from { opacity: 0; transform: scale(.68); } to { opacity: 1; transform: scale(1); } }
+@keyframes pair-check { from { stroke-dashoffset: 31; } to { stroke-dashoffset: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .ready-wrap.arrive .ready-badge, .ready-wrap.arrive .ready-badge path { animation: none; }
+}
+
 details { color: var(--text-2); font-size: 14px; }
 details summary { cursor: pointer; color: var(--text); }
 details ul { margin: 12px 0 0; padding-left: 20px; display: flex; flex-direction: column; gap: 8px; }
@@ -87,23 +115,47 @@ details ul { margin: 12px 0 0; padding-left: 20px; display: flex; flex-direction
   <p class="said" id="blocked" role="alert"></p>
   <ul class="list" id="list" aria-label="Flash servers"></ul>
   <section class="card" id="adding" hidden>
-    <h2>Add a server</h2>
-    <form id="add">
-      <label>Its link or address
-        <input id="link" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="http://192.168.1.20:7433/?token=…" required></label>
-      <label>Name, if you like
-        <input id="name" autocomplete="off" maxlength="40" placeholder="Studio"></label>
-      <p class="said" id="said" role="alert"></p>
-      <div class="row"><button class="btn primary" id="go">Add</button><button class="btn" type="button" id="anyway" hidden>Add it anyway</button></div>
-    </form>
-    <details>
-      <summary>Where to find the link</summary>
-      <ul>
-        <li>Your own Flash on another computer: open it there, choose Open on phone in the sidebar, and copy the link.</li>
-        <li>A Flash someone shares with you: paste the invite link they sent.</li>
-        <li>One you already have a name and password on: its address is enough, and it asks you to sign in.</li>
-      </ul>
-    </details>
+    <h2>Connect another computer</h2>
+    <ol class="pair-steps" aria-label="Connection progress">
+      <li id="step-find" aria-current="step">1. Find</li><li id="step-connect">2. Connect</li><li id="step-ready">3. Ready</li>
+    </ol>
+    <p class="said" id="said" role="alert"></p>
+    <p id="pair-status" role="status" aria-live="polite"></p>
+    <div class="pair-stage" id="finding">
+      <p>On the other computer, open Flash. Choose <strong>Open on phone</strong> in its sidebar and copy its connection link.</p>
+      <form id="find-form">
+        <label>Connection link or address
+          <span class="pair-choice"><input id="link" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Mac-mini.local or a Flash link" required><button class="btn" id="paste" type="button">Paste</button></span>
+        </label>
+        <div class="row"><button class="btn primary" id="go">Find computer</button><button class="btn" type="button" id="discover">Find nearby</button></div>
+      </form>
+      <div class="nearby-list" id="nearby" aria-label="Nearby computers"></div>
+      <details>
+        <summary>More ways to connect</summary>
+        <ul>
+          <li>Nearby: keep Open on phone open on the other computer, then choose Find nearby here. A sign-in is still required.</li>
+          <li>Across Tailscale: paste its 100.x.x.x address, .ts.net name, or HTTPS tunnel address. Both computers need a working route.</li>
+          <li>Shared Flash: use its invite link or the address where you already have a name and password.</li>
+          <li>No answer? Check that Flash is running there and Settings → General → Network allows access from another computer.</li>
+        </ul>
+      </details>
+    </div>
+    <div class="pair-stage" id="connecting" hidden>
+      <div class="pair-review"><strong id="found-name"></strong><p id="found-address"></p></div>
+      <p id="authorization"></p>
+      <form id="add">
+        <label>Computer name
+          <input id="name" autocomplete="off" maxlength="40" placeholder="Studio"></label>
+        <p class="pair-warning" id="warning" role="alert" hidden></p>
+        <div class="row"><button class="btn" type="button" id="back">Back</button><button class="btn primary" id="connect">Connect</button><button class="btn" type="button" id="anyway" hidden>Connect anyway</button></div>
+      </form>
+    </div>
+    <div class="pair-stage ready-wrap" id="ready" hidden>
+      <div class="ready-badge" aria-hidden="true"><svg viewBox="0 0 38 38"><path d="M9 20l7 7 14-16"/></svg></div>
+      <h2 id="success-title">Connected</h2>
+      <p id="success-detail"></p>
+      <div class="row"><button class="btn primary" id="open-paired">Open Flash</button><button class="btn" id="another">Connect another</button></div>
+    </div>
   </section>
 </main>
 <script>
@@ -217,7 +269,12 @@ details ul { margin: 12px 0 0; padding-left: 20px; display: flex; flex-direction
   // Back/forward restores can retain a page and its buttons. Do not
   // leave the old sweep or a disabled Open button on that restored page.
   window.addEventListener("pageshow", (event) => {
-    if (event.persisted) resetOpening();
+    if (event.persisted) {
+      resetOpening();
+      pairingBusy(false);
+      resetPair();
+      api().then(take).then(resumePair).then(look).catch(error => { $("blocked").textContent = error.message; });
+    }
   });
   window.addEventListener("pagehide", () => clearTimeout(navigationTimer));
 
@@ -311,25 +368,142 @@ details ul { margin: 12px 0 0; padding-left: 20px; display: flex; flex-direction
     for (const [id, entry] of drawers) updateMachineStatus(id, entry);
   }
 
-  async function add(clear) {
+  let pairBusy = false, pairPreview = null, pairId = "";
+  function stage(step) {
+    const steps = ["find", "connect", "ready"];
+    const current = steps.indexOf(step);
+    for (const [index, name] of steps.entries()) {
+      const li = $("step-" + name);
+      li.setAttribute("aria-current", index === current ? "step" : "false");
+      li.classList.toggle("done", index < current);
+    }
+    $("finding").hidden = step !== "find";
+    $("connecting").hidden = step !== "connect";
+    $("ready").hidden = step !== "ready";
+    if (step === "find") $("link").focus();
+    if (step === "connect") $("name").focus();
+    if (step === "ready") $("open-paired").focus();
+  }
+  function pairingBusy(busy, words = "") {
+    pairBusy = busy;
+    for (const id of ["go", "discover", "paste", "link", "back", "connect", "anyway", "name"]) $(id).disabled = busy;
+    $("pair-status").textContent = words;
+  }
+  function resetPair() {
+    pairPreview = null; pairId = "";
+    $("link").value = ""; $("name").value = "";
+    $("said").textContent = ""; $("pair-status").textContent = "";
+    $("nearby").replaceChildren();
+    $("ready").classList.remove("arrive");
+    stage("find");
+  }
+  async function find() {
+    if (pairBusy) return;
     $("said").textContent = "";
-    $("anyway").hidden = true;
-    $("go").disabled = $("anyway").disabled = true;
+    pairingBusy(true, "Finding your computer…");
+    try {
+      pairPreview = await api({ do: "preview", link: $("link").value });
+      if (pairPreview.authorization === "link-needed") {
+        $("said").textContent = "Found Flash. To authorize this computer, paste its connection link from Open on phone.";
+        return;
+      }
+      $("found-name").textContent = pairPreview.name;
+      $("found-address").textContent = pairPreview.address;
+      $("name").value = pairPreview.name;
+      $("authorization").textContent = pairPreview.authorization === "link" ? "Your connection link authorizes this computer. The key will be stored in Flash’s vault." :
+        "You’ll finish signing in on the other computer’s own Flash page.";
+      $("connect").textContent = pairPreview.authorization === "link" ? "Connect" : "Continue to sign in";
+      $("warning").hidden = !pairPreview.unencrypted;
+      $("warning").textContent = pairPreview.unencrypted ? "This public address is not encrypted. Use the HTTPS address if you have one. No credentials have been sent." : "";
+      $("connect").hidden = pairPreview.unencrypted;
+      $("anyway").hidden = !pairPreview.unencrypted;
+      stage("connect");
+    } catch (error) { $("said").textContent = error.message; }
+    finally {
+      pairingBusy(false);
+      if (!$("connecting").hidden) $("name").focus();
+    }
+  }
+  async function discover() {
+    if (pairBusy) return;
+    $("said").textContent = "";
+    $("nearby").replaceChildren();
+    pairingBusy(true, "Listening for nearby computers…");
+    try {
+      const r = await api({ do: "discover" });
+      for (const device of r.nearby || []) {
+        const found = el("button", "btn", device.name + " · " + device.address);
+        found.onclick = () => { if (!pairBusy) { $("link").value = device.address; find(); } };
+        $("nearby").append(found);
+      }
+      $("said").textContent = r.nearby.length ? "" : "No computers discovered. Open the other computer’s “Open on phone” panel, then try again or paste its link.";
+    } catch (error) { $("said").textContent = error.message; }
+    finally { pairingBusy(false); }
+  }
+  function connected(r) {
+    pairId = r.id;
+    states[pairId] = {state: "in"};
+    if (r.servers) take(r);
+    $("link").value = "";
+    $("success-title").textContent = "Connected to " + r.name;
+    $("success-detail").textContent = "Signed in and saved. You can open this computer anytime from Flash servers.";
+    stage("ready");
+    $("ready").classList.add("arrive");
+    try { sessionStorage.removeItem("flash-pair-pending"); } catch { /* no storage */ }
+  }
+  async function resumePair() {
+    let pending = "";
+    try { pending = sessionStorage.getItem("flash-pair-pending") || ""; } catch { /* no storage */ }
+    if (!pending) return;
+    // A source tab remembers only the server ID, never a credential.
+    try {
+      const r = await api({do: "confirm", id: pending});
+      if (r.paired) connected(r);
+    } catch { /* It may have been removed or the destination is offline. */ }
+  }
+  async function add(clear) {
+    if (pairBusy || !pairPreview) return;
+    $("said").textContent = "";
+    pairingBusy(true, "Authorizing the connection…");
     try {
       const r = await api({ do: "add", link: $("link").value, name: $("name").value, clear });
-      if (r.in_the_clear) { $("said").textContent = r.in_the_clear; $("anyway").hidden = false; }
-      else { location.href = r.url; return; }
+      if (r.in_the_clear) {
+        $("warning").textContent = r.in_the_clear;
+        $("warning").hidden = false; $("connect").hidden = true; $("anyway").hidden = false;
+      } else if (r.paired) {
+        connected(r);
+      } else {
+        // The password or invitation is handled by the destination itself.
+        // No success indicator until the remote sign-in actually works.
+        try { sessionStorage.setItem("flash-pair-pending", r.id); } catch { /* no storage */ }
+        $("link").value = "";
+        opening = true; openingButton = $("connect");
+        navigateTo(r.url);
+        return;
+      }
     } catch (error) { $("said").textContent = error.message; }
-    $("go").disabled = $("anyway").disabled = false;
+    finally {
+      if (!opening) pairingBusy(false);
+    }
   }
-  $("add").onsubmit = (e) => { e.preventDefault(); add(false); };
+  $("find-form").onsubmit = (e) => { e.preventDefault(); find(); };
+  $("discover").onclick = discover;
+  $("paste").onclick = async () => {
+    if (pairBusy) return;
+    try { $("link").value = await navigator.clipboard.readText(); $("link").focus(); }
+    catch { $("said").textContent = "Paste the connection link into the field using your usual Paste shortcut."; $("link").focus(); }
+  };
+  $("add").onsubmit = (e) => { e.preventDefault(); if (!$("connect").hidden) add(false); };
   $("anyway").onclick = () => add(true);
+  $("back").onclick = () => { if (!pairBusy) { $("said").textContent = ""; stage("find"); } };
+  $("another").onclick = resetPair;
+  $("open-paired").onclick = () => openMachine($("open-paired"), $("adding"), pairId);
 
   api().then((r) => {
     take(r);
     $("adding").hidden = false;
     if (!servers.length) $("link").focus();
-    return look();
+    return resumePair().then(look);
   }).catch((error) => { $("blocked").textContent = error.message; });
 })();
 </script>

@@ -159,3 +159,101 @@ def test_machine_status_refresh_does_not_replace_focused_drawer():
     """
     subprocess.run([node, "-e", script], check=True,  # nosec B603
                    capture_output=True, text=True)
+
+
+def test_pairing_wizard_real_dom_handlers():
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("needs Node")
+    page = PAGE.read_text(encoding="utf-8")
+    functions = page[page.index("  let pairBusy ="):
+                     page.index("  api().then((r)")]
+    markup = page[page.index('<section class="card" id="adding"'):
+                  page.index("</section>") + len("</section>")]
+    import json
+
+    script = DOM.read_text(encoding="utf-8") + """
+      { const assert = require("node:assert/strict");
+      const form = el("div");
+      form.innerHTML = """ + json.dumps(markup) + """;
+      const $ = id => form.querySelector("#" + id);
+      FakeNode.prototype.replaceChildren = function(...nodes) {
+        this.textContent = ""; this.append(...nodes);
+      };
+      let opening = false, openingButton, destination = "", fail = false;
+      let pending = false, confirm = false;
+      const states = {}, calls = [];
+      const values = new Map();
+      const sessionStorage = {
+        getItem: k => values.get(k), setItem: (k, v) => values.set(k,v),
+        removeItem: k => values.delete(k)
+      };
+      const navigateTo = url => { destination = url; };
+      const take = r => { assert.ok(r.servers); };
+      const openMachine = async (_, __, id) => { destination = id; };
+      const api = async body => {
+        calls.push(body);
+        if (fail) throw new Error("not answering");
+        if (body.do === "discover") return {nearby: [
+          {name: "Studio", address: "http://192.168.0.2:7433"}]};
+        if (body.do === "preview") return {name: "Studio",
+          address: "http://192.168.0.2:7433",
+          authorization: pending ? "account" : "link"};
+        if (body.do === "add") return {id: "abc", name: body.name,
+          paired: !pending, url: "/sign-in", servers: []};
+        if (body.do === "confirm") return {id: body.id, name: "Studio",
+          paired: confirm};
+        throw new Error("unexpected request");
+      };
+    """ + functions + """
+      (async () => {
+        stage("find");
+        await $("discover").click();
+        assert.equal($("nearby").querySelector("button").textContent,
+          "Studio · http://192.168.0.2:7433");
+        $("link").value = "http://studio.local";
+        fail = true;
+        await find();
+        assert.ok($("connecting").hidden);
+        assert.equal($("said").textContent, "not answering");
+        assert.equal($("go").disabled, false);
+        fail = false;
+        await find();
+        assert.equal($("connecting").hidden, false);
+        assert.equal($("step-connect").getAttribute("aria-current"), "step");
+        assert.equal($("name").value, "Studio");
+        $("name").value = "Mac mini";
+        await add(false);
+        assert.equal($("ready").hidden, false);
+        assert.ok($("ready").classList.contains("arrive"));
+        assert.equal($("success-title").textContent, "Connected to Mac mini");
+        assert.equal($("link").value, "");
+        assert.equal(destination, "");
+        await $("open-paired").click();
+        assert.equal(destination, "abc");
+        $("another").click();
+        assert.ok($("ready").hidden);
+        assert.equal($("name").value, "");
+        pending = true;
+        $("link").value = "https://studio.example";
+        await find();
+        await add(false);
+        assert.ok($("ready").hidden);
+        assert.equal(destination, "/sign-in");
+        assert.equal(values.get("flash-pair-pending"), "abc");
+        opening = false;
+        pairingBusy(false);
+        await resumePair();
+        assert.ok($("ready").hidden);
+        confirm = true;
+        await resumePair();
+        assert.equal($("ready").hidden, false);
+        assert.equal(values.has("flash-pair-pending"), false);
+        assert.equal($("success-title").textContent, "Connected to Studio");
+      })().catch(e => { console.error(e); process.exitCode = 1; }); }
+    """
+    result = subprocess.run([node, "-e", script], check=False,  # nosec B603
+                            capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+    assert "pair-check" in page
+    assert ".ready-wrap.arrive .ready-badge path { animation: none; }" in page
