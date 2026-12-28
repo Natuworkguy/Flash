@@ -51,7 +51,20 @@ button, input { font: inherit; color: inherit; }
 .btn:focus-visible, .icon:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .icon { flex: none; width: 34px; height: 34px; border: 0; border-radius: 9px; background: none; color: var(--text-3); display: grid; place-items: center; cursor: pointer; }
 .icon:hover, .icon[aria-expanded="true"] { background: var(--hover); color: var(--text); }
+/* Keep each machine drawer mounted, so a disclosure animates both ways
+   without recreating its input fields or moving focus. */
+.more-wrap { display: grid; grid-template-rows: 0fr; margin-top: -14px; opacity: 0; pointer-events: none; transition: grid-template-rows 0.26s cubic-bezier(0.3, 0, 0, 1), margin-top 0.26s cubic-bezier(0.3, 0, 0, 1), opacity 0.2s ease; }
+.more-wrap.expanded { grid-template-rows: 1fr; margin-top: 0; opacity: 1; pointer-events: auto; }
+.more-clip { min-height: 0; overflow: hidden; }
 .more { display: flex; flex-direction: column; gap: 14px; border-top: 1px solid var(--border); padding-top: 14px; }
+.machine-status { display: flex; flex-direction: column; gap: 8px; }
+.machine-status:empty { display: none; }
+/* Match Flash's theme-sweep circle before entering another server.
+   Its next document is on a different port, so it cannot participate in
+   the same-document View Transition used by Flash's theme picker. */
+.navigation-wipe { position: fixed; inset: 0; z-index: 1000; background: var(--bg); animation: server-sweep 0.8s cubic-bezier(0.45, 0, 0.3, 1) both; }
+@keyframes server-sweep { from { clip-path: circle(0% at 0% 0%); } to { clip-path: circle(142% at 0% 0%); } }
+@media (prefers-reduced-motion: reduce) { .more-wrap { transition: none; } .navigation-wipe { animation: none; } }
 .row { display: flex; flex-wrap: wrap; justify-content: flex-start; gap: 10px; }
 form { display: flex; flex-direction: column; gap: 16px; }
 label { display: flex; flex-direction: column; gap: 7px; font-size: 13px; font-weight: 600; }
@@ -123,6 +136,90 @@ details ul { margin: 12px 0 0; padding-left: 20px; display: flex; flex-direction
   }
 
   let servers = [], states = {}, open = location.hash.slice(1), app = false;
+  const drawers = new Map();
+  const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
+  let opening = false, navigationTimer = null, navigationWipe = null;
+  let openingButton = null;
+
+  function syncDrawer(id, entry) {
+    const expanded = open === id;
+    entry.button.setAttribute("aria-expanded", String(expanded));
+    entry.panel.setAttribute("aria-hidden", String(!expanded));
+    entry.panel.inert = !expanded;
+    entry.panel.classList.toggle("expanded", expanded);
+  }
+
+  function toggleDrawer(id) {
+    open = open === id ? "" : id;
+    for (const [key, entry] of drawers) syncDrawer(key, entry);
+  }
+
+  function updateMachineStatus(id, entry) {
+    const state = states[id] || {};
+    entry.dot.className = `dot ${state.state || ""}`;
+    entry.dot.title = STATES[state.state] || "Looking";
+    entry.dot.setAttribute("aria-label", entry.dot.title);
+    const lines = [];
+    if (state.state) lines.push(el("p", "why", `${STATES[state.state]}.${state.why ? ` ${state.why}` : ""}`));
+    if (state.state === "out") lines.push(el("p", "why", "Open it to sign in with your name and password, or paste a new link from it below."));
+    entry.status.replaceChildren(...lines);
+  }
+
+  function resetOpening() {
+    clearTimeout(navigationTimer);
+    navigationTimer = null;
+    navigationWipe?.remove();
+    navigationWipe = null;
+    if (openingButton) openingButton.disabled = false;
+    openingButton = null;
+    opening = false;
+  }
+
+  // A one-use server link must only be requested and opened once. Wait
+  // for the same circular sweep as a theme change, with a timeout in a
+  // browser that never dispatches animationend.
+  function navigateTo(url) {
+    if (reducedMotion.matches || document.hidden) {
+      location.href = url;
+      return;
+    }
+    navigationWipe = el("div", "navigation-wipe");
+    navigationWipe.setAttribute("aria-hidden", "true");
+    let ended = false;
+    const finish = () => {
+      if (ended || !opening) return;
+      ended = true;
+      clearTimeout(navigationTimer);
+      location.href = url;
+    };
+    navigationWipe.addEventListener("animationend", finish, { once: true });
+    document.body.appendChild(navigationWipe);
+    navigationTimer = setTimeout(finish, 900);
+  }
+
+  async function openMachine(button, item, id) {
+    if (opening) return;
+    opening = true;
+    openingButton = button;
+    button.disabled = true;
+    const said = item.querySelector(".said");
+    if (said) said.textContent = "";
+    try {
+      const url = id ? (await api({ do: "open", id })).url : "/";
+      if (!url) throw new Error("Flash did not return an address.");
+      navigateTo(url);
+    } catch (error) {
+      if (said) said.textContent = error.message;
+      resetOpening();
+    }
+  }
+
+  // Back/forward restores can retain a page and its buttons. Do not
+  // leave the old sweep or a disabled Open button on that restored page.
+  window.addEventListener("pageshow", (event) => {
+    if (event.persisted) resetOpening();
+  });
+  window.addEventListener("pagehide", () => clearTimeout(navigationTimer));
 
   function here() {
     const item = el("li", "server"), line = item.appendChild(el("div", "line")), who = line.appendChild(el("div", "who"));
@@ -130,7 +227,7 @@ details ul { margin: 12px 0 0; padding-left: 20px; display: flex; flex-direction
     name.append(el("span", "", "This computer"));
     who.append(el("div", "where", location.host));
     const go = line.appendChild(el("button", "btn primary", "Open"));
-    go.onclick = () => { location.href = "/"; };
+    go.onclick = () => openMachine(go, item, "");
     return item;
   }
 
@@ -142,28 +239,29 @@ details ul { margin: 12px 0 0; padding-left: 20px; display: flex; flex-direction
   }
 
   function row(s) {
-    const state = states[s.id] || {};
     const item = el("li", "server"), line = item.appendChild(el("div", "line")), who = line.appendChild(el("div", "who"));
     const name = who.appendChild(el("div", "name"));
     name.append(el("span", "", s.name));
-    const dot = name.appendChild(el("i", `dot ${state.state || ""}`));
-    dot.title = STATES[state.state] || "Looking";
+    const dot = name.appendChild(el("i", "dot"));
     dot.setAttribute("role", "img");
-    dot.setAttribute("aria-label", dot.title);
     who.append(el("div", "where", s.address.replace(/^https?:\/\//, "")));
     const go = line.appendChild(el("button", "btn primary", "Open"));
-    go.onclick = () => act(go, item, { do: "open", id: s.id }, (r) => { location.href = r.url; });
+    go.onclick = () => openMachine(go, item, s.id);
     const more = line.appendChild(el("button", "icon"));
     more.innerHTML = DOTS;
     more.setAttribute("aria-label", `More for ${s.name}`);
-    more.setAttribute("aria-expanded", String(open === s.id));
-    more.onclick = () => { open = open === s.id ? "" : s.id; draw(); };
+    more.onclick = () => toggleDrawer(s.id);
     item.append(el("p", "said"));
-    if (open !== s.id) return item;
 
-    const box = item.appendChild(el("div", "more"));
-    if (state.state) box.append(el("p", "why", `${STATES[state.state]}.${state.why ? ` ${state.why}` : ""}`));
-    if (state.state === "out") box.append(el("p", "why", "Open it to sign in with your name and password, or paste a new link from it below."));
+    const panel = item.appendChild(el("div", "more-wrap"));
+    panel.id = `machine-drawer-${s.id}`;
+    more.setAttribute("aria-controls", panel.id);
+    const box = panel.appendChild(el("div", "more-clip")).appendChild(el("div", "more"));
+    const status = box.appendChild(el("div", "machine-status"));
+    const entry = { button: more, panel, dot, status };
+    drawers.set(s.id, entry);
+    syncDrawer(s.id, entry);
+    updateMachineStatus(s.id, entry);
     const form = box.appendChild(el("form")), field = form.appendChild(el("label", "", "New link or another address"));
     const link = field.appendChild(el("input"));
     link.autocomplete = "off"; link.spellcheck = false; link.required = true;
@@ -199,14 +297,18 @@ details ul { margin: 12px 0 0; padding-left: 20px; display: flex; flex-direction
     return item;
   }
 
-  function draw() { $("list").replaceChildren(here(), ...servers.map(row)); }
+  function draw() {
+    drawers.clear();
+    $("list").replaceChildren(here(), ...servers.map(row));
+  }
   function take(r) { servers = r.servers; app = r.app; draw(); }
 
   async function look() {
     if (!servers.length) return;
     states = (await api({ do: "check" })).states;
-    // Not under someone typing in a server's own form.
-    if (!$("list").contains(document.activeElement) || document.activeElement.tagName !== "INPUT") draw();
+    // Only the connection badges and advice change, not the drawers,
+    // their form fields, focused controls or animation.
+    for (const [id, entry] of drawers) updateMachineStatus(id, entry);
   }
 
   async function add(clear) {

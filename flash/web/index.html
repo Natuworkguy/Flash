@@ -326,6 +326,13 @@ body.side-compact #side-nav > .side-row .count:empty, body.side-compact #side-na
 }
 .side-foot { margin-top: auto; padding: 8px 0 12px; border-top: 1px solid var(--border); }
 .side-foot .side-row svg { color: var(--text-3); }
+/* Quick links fold independently of the chat list and Settings. */
+#quick-links-toggle { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: calc(100% - 16px); min-height: 30px; margin: 0 8px 2px; padding: 5px 10px; border-radius: 8px; text-align: left; transition: background 0.14s, color 0.14s; }
+#quick-links-toggle:hover, #quick-links-toggle:focus-visible { background: var(--hover); color: var(--text-2); }
+#quick-links-toggle i { display: grid; flex: none; transition: transform 0.28s var(--spring); }
+#quick-links-toggle i svg { width: 13px; height: 13px; }
+#quick-links-toggle[aria-expanded="false"] i { transform: rotate(-90deg); }
+@media (pointer: coarse) { #quick-links-toggle { min-height: 40px; } }
 .side-sep { height: 1px; background: var(--border); margin: 6px 12px; }
 
 #scrim { display: none; }
@@ -5841,9 +5848,12 @@ html.mac-app:not(.mac-full) #board.side .board-top { padding-left: 20px; }
     <button class="side-label" id="recents-btn" type="button" aria-expanded="true" aria-controls="chats"><span>Recents</span><span class="count"></span><i></i></button>
     <nav id="chats"></nav>
     <div class="side-foot">
-      <button class="side-row" id="servers-btn" data-tip="Flash on another computer, or one shared with you" hidden></button>
-      <button class="side-row" id="phone-btn" data-tip="Open on your phone"></button>
-      <button class="side-row" id="keys-btn" data-tip="Keyboard shortcuts" data-keys="?"></button>
+      <button class="side-label" id="quick-links-toggle" type="button" aria-expanded="true" aria-controls="quick-links"><span>Quick links</span><i aria-hidden="true"></i></button>
+      <div id="quick-links">
+        <button class="side-row" id="servers-btn" data-tip="Flash on another computer, or one shared with you" hidden></button>
+        <button class="side-row" id="phone-btn" data-tip="Open on your phone"></button>
+        <button class="side-row" id="keys-btn" data-tip="Keyboard shortcuts" data-keys="?"></button>
+      </div>
       <div class="side-sep" role="separator"></div>
       <button class="side-row" id="settings-btn" data-tip="Settings" data-keys="Alt ,"></button>
     </div>
@@ -30966,6 +30976,19 @@ function placePill(nav) {
   pill.classList.add("on");
 }
 
+// Sidebar quick links fold separately and stay that way in this browser.
+// Hide the group, not its rows: an independently unavailable server
+// stays unavailable when the group is reopened.
+function foldQuickLinks(fold) {
+  const b = $("#quick-links-toggle");
+  const links = $("#quick-links");
+  b.setAttribute("aria-expanded", !fold);
+  b.dataset.tip = fold ? "Show quick links" : "Hide quick links";
+  links.hidden = fold;
+  savePref("quick-links", fold ? "folded" : "open");
+  rosterMore();
+}
+
 // Recents folds away, and stays that way in this browser until opened.
 function foldRecents(fold, instant) {
   const list = $("#chats");
@@ -38703,6 +38726,9 @@ $("#briefing .bf-brief").onclick = () => briefMe();
 $("#recents-btn i").innerHTML = icon("chevDown");
 $("#recents-btn").onclick = () => foldRecents($("#recents-btn").getAttribute("aria-expanded") === "true");
 foldRecents(pref("recents", "open") === "folded", true);
+$("#quick-links-toggle i").innerHTML = icon("chevDown");
+$("#quick-links-toggle").onclick = () => foldQuickLinks($("#quick-links-toggle").getAttribute("aria-expanded") === "true");
+foldQuickLinks(pref("quick-links", "open") === "folded");
 $("#viewer-download").innerHTML = icon("download");
 $("#viewer-edit").innerHTML = icon("edit");
 
