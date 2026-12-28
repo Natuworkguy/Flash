@@ -12,6 +12,7 @@ import contextlib
 import hashlib
 import json
 import re
+import sys
 import threading
 import time
 import uuid
@@ -379,7 +380,12 @@ def cli(target: str) -> int:
         print("Only signed-in owner browsers can connect. Terminal access "
               "can run commands as your OS user; normal permission rules "
               "still apply. Use a trusted private network.")
-        if input(f"Enable {target} access? [y/N] ").strip().lower() != "y":
+        try:
+            approved = input(f"Enable {target} access? [y/N] ")
+        except (EOFError, KeyboardInterrupt):
+            print("No change: confirmation required.", file=sys.stderr)
+            return 1
+        if approved.strip().lower() != "y":
             print("No change.")
             return 0
     set_setting(target)

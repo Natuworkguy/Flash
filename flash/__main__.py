@@ -56,6 +56,24 @@ def main() -> None:
     from . import cli
 
     cli.complete()
+    argv = sys.argv[1:]
+    # Help is pure parsing, with no model, profile, welcome screen or
+    # startup animation. This also gives remote access its own errors.
+    remote_argv = cli.remote_agent_invocation(argv)
+    remote_args = (cli.build_remote_agent_parser().parse_args(remote_argv)
+                   if remote_argv is not None else None)
+    if remote_args is None and any(flag in argv for flag in (
+            "-h", "--help", "-V", "--version")):
+        cli.parse_args(argv)
+    # The migration, when needed, runs before any real profile reads.
+    if remote_args is not None:
+        try:
+            from . import remoteagent
+
+            sys.exit(remoteagent.cli(remote_args.target))
+        except ModuleNotFoundError as error:
+            _repair(error)
+            return
     # Started by Flash.app: its window is Flash's page, and nothing else
     # inherits a browser that opens nothing (sign-in links open).
     from . import macapp

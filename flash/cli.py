@@ -13,6 +13,7 @@ EXTENSION_COMMANDS = ("install", "update", "remove", "list")
 OTHER_COMMANDS = ("doctor", "completion", "uninstall", "setup", "speech",
                   "remote-agent", "backup")
 BACKUP_TARGETS = ("list", "now", "on", "off", "restore", "delete")
+REMOTE_AGENT_TARGETS = ("status", "off", "inspect", "terminal")
 SPEECH_TARGETS = (
     "share",
     "serve",
@@ -49,6 +50,7 @@ COMMANDS_SAID = {
     "remove": "remove an extension",
     "list": "list the installed extensions",
     "doctor": "check that everything Flash needs works",
+    "uninstall": "uninstall Flash from this computer",
     "completion": "print what turns on Tab completion",
     "setup": "set up speech models, Home Assistant, Ollama and more",
     "speech": "share or connect remote speech processing",
@@ -72,7 +74,7 @@ def _targets(prefix: str, parsed_args: Any, **_kwargs: Any) -> list[str]:
     if command == "speech":
         return [s for s in SPEECH_TARGETS if s.startswith(prefix)]
     if command == "remote-agent":
-        return [s for s in ("status", "off", "inspect", "terminal")
+        return [s for s in REMOTE_AGENT_TARGETS
                 if s.startswith(prefix)]
     if command == "backup":
         return [s for s in BACKUP_TARGETS if s.startswith(prefix)]
@@ -113,10 +115,99 @@ def _commands(prefix: str, **_kwargs: Any) -> dict[str, str]:
             if name.startswith(prefix)}
 
 
+_COMMAND_USAGE = {
+    "install": "install SOURCE",
+    "update": "update [NAME]",
+    "remove": "remove NAME",
+    "completion": "completion [SHELL]",
+    "setup": "setup TARGET",
+    "speech": "speech ACTION",
+    "remote-agent": "remote-agent [ACTION]",
+    "backup": "backup [ACTION]",
+    "auto-update": "auto-update [ACTION]",
+}
+
+
+def _command_help() -> str:
+    """A legible index instead of an argparse choice list in the usage."""
+    commands = EXTENSION_COMMANDS + OTHER_COMMANDS
+    lines = ["Commands (instead of the default interactive session):"]
+    for name in commands:
+        usage = _COMMAND_USAGE.get(name, name)
+        said = COMMANDS_SAID.get(name, "")
+        lines.append(f"  {usage:<24} {said}")
+    return "\n".join(lines)
+
+
+def _examples() -> str:
+    lines = [
+        "Examples:",
+        "  flash --web                        Open the web interface",
+        "  flash --run --lan                  Host Flash on a trusted network",
+        "  flash --update --dev -y             Install the latest dev build",
+        "  flash install github@owner/repo     Install an extension",
+        "  flash remote-agent --help           Remote access help",
+        "",
+        "setup targets: " + ", ".join(SETUP_TARGETS),
+        "Extension sources: github@owner/repo, github@owner/repo#branch,",
+        "                   git@URL, path@FOLDER",
+        "Backup actions: " + ", ".join(BACKUP_TARGETS),
+    ]
+    return "\n".join(lines)
+
+
+def build_remote_agent_parser() -> argparse.ArgumentParser:
+    """Only the remote agent access command's options and help."""
+    parser = argparse.ArgumentParser(
+        prog="flash remote-agent",
+        usage="%(prog)s [status|off|inspect|terminal]",
+        description=(
+            "Choose whether an authenticated Flash owner can give a remote "
+            "agent temporary access to this computer."),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=(
+            "Actions:\n"
+            "  status    Show the current setting (default).\n"
+            "  off       Revoke all grants and disable remote access.\n"
+            "  inspect   Permit read-only inspection in the granted folder.\n"
+            "  terminal  Permit shell commands and file tools.\n\n"
+            "Enable access on the destination; then run Flash with\n"
+            "  flash --run --lan\n"
+            "on a trusted private network and sign in from Flash servers.\n"
+            "Enabling access always asks you to confirm. Existing command\n"
+            "approvals and sandbox settings still apply."),
+    )
+    parser.add_argument(
+        "target", nargs="?", choices=REMOTE_AGENT_TARGETS, default="status",
+        metavar="ACTION", help="access level or status")
+    # A previously accepted global switch does not bypass the explicit
+    # opt-in to giving another machine shell authority.
+    parser.add_argument("-y", "--yes", action="store_true",
+                        help=argparse.SUPPRESS)
+    parser.add_argument("-V", "--version", action="version",
+                        version=f"Flash CLI v{__version__}")
+    return parser
+
+
+def remote_agent_invocation(argv: list[str]) -> Optional[list[str]]:
+    """Recognize this command even when the legacy -y precedes it."""
+    prefix = []
+    while argv and argv[0] in ("-y", "--yes"):
+        prefix.append(argv[0])
+        argv = argv[1:]
+    if argv[:1] == ["remote-agent"]:
+        return prefix + argv[1:]
+    return None
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="flash",
-        description="FLASH (Fast Local Agent SHell) CLI",
+        usage="%(prog)s [COMMAND [TARGET]] [OPTIONS]",
+        description=("Flash - a local-first AI assistant for your terminal, "
+                     "computer and connected devices.\n\n" + _command_help()),
+        epilog=_examples(),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     parser.add_argument(
         "-V", "--version",
@@ -127,110 +218,90 @@ def build_parser() -> argparse.ArgumentParser:
         "command",
         nargs="?",
         choices=EXTENSION_COMMANDS + OTHER_COMMANDS,
-        help=(
-            "extensions: install SOURCE (github@owner/repo, "
-            "github@owner/repo#branch, git@<repository URL>, or "
-            "path@/some/folder for one on disk), update [NAME] (pull it "
-            "again from where it came from; all of them with no NAME), "
-            "remove NAME, or list; "
-            "doctor checks that everything Flash needs works; "
-            "completion [SHELL] prints what turns on Tab completion for "
-            "flash in your shell (bash by default); "
-            "uninstall takes Flash off this machine; "
-            "setup models downloads the speech models voice mode uses, "
-            "setup home-assistant finds, installs (with --here) and "
-            "connects Home Assistant, and setup ollama, llama.cpp or "
-            "docker installs it (with --remove, takes it away); "
-            "speech share starts a private speech "
-            "worker, and speech connect pairs another Flash; "
-            "remote-agent [status|off|inspect|terminal] controls access "
-            "by agents on authenticated Flash computers; "
-            "backup now makes a private local snapshot, backup list shows "
-            "saved snapshots, backup on/off controls daily backups, and "
-            "backup restore/delete --snapshot NAME manages one"
-        ),
+        metavar="COMMAND",
+        help="command to run; see the command index above",
     )
     command.completer = _commands  # type: ignore[attr-defined]
     target = parser.add_argument(
         "target",
         nargs="?",
-        help="what to install, update or remove; with completion, the "
-             "shell",
+        metavar="TARGET",
+        help="action, name, source or path for the selected command",
     )
     target.completer = _targets  # type: ignore[attr-defined]
-    parser.add_argument("--snapshot", help="with backup restore or delete, "
-                        "the name shown by backup list")
     parser.add_argument(
         "-y", "--yes",
         action="store_true",
         help="answer yes to confirmation prompts, including --update "
              "and extension installation",
     )
-    parser.add_argument(
+    hosting = parser.add_argument_group("Start Flash and connect devices")
+    maintenance = parser.add_argument_group("Updates, setup and maintenance")
+    imports = parser.add_argument_group("Import and memory")
+    background = parser.add_argument_group("Background services")
+    speech = parser.add_argument_group("Remote speech")
+    backups = parser.add_argument_group("Backups")
+    backups.add_argument("--snapshot",
+                         help="name shown by backup list (restore or delete)")
+    maintenance.add_argument(
         "--purge",
         action="store_true",
-        help="with uninstall, also delete your chats, memories and "
-             "settings in ~/.flash without asking; with setup --remove, "
-             "also delete downloaded models or Docker's containers, "
-             "images and volumes",
+        help="uninstall including saved data, or remove setup downloads "
+             "and containers (destructive)",
     )
-    parser.add_argument(
+    maintenance.add_argument(
         "--keep-data",
         action="store_true",
-        help="with uninstall, keep ~/.flash without asking",
+        help="with uninstall, keep your chats, memories and settings",
     )
-    parser.add_argument(
+    maintenance.add_argument(
         "--fix",
         action="store_true",
         help="with doctor, run the commands that fix what it found",
     )
-    parser.add_argument(
+    maintenance.add_argument(
         "--here",
         action="store_true",
-        help="with setup home-assistant, install Home Assistant on this "
-             "computer (in Docker) when none answers, without asking",
+        help="with setup home-assistant, install it here if not running",
     )
-    parser.add_argument(
+    maintenance.add_argument(
         "--remove",
         action="store_true",
         help="with setup ollama, llama.cpp or docker, remove it from this "
              "computer instead",
     )
-    parser.add_argument(
+    maintenance.add_argument(
         "--no-account",
         action="store_true",
         help="with setup home-assistant, stop once it runs, leaving its "
              "account for Flash's Settings",
     )
-    parser.add_argument(
+    hosting.add_argument(
         "--uri",
         metavar="URL",
         help="a flash://?prompt=... URL to open in a new session",
     )
-    parser.add_argument(
+    hosting.add_argument(
         "--register-url-scheme",
         action="store_true",
         help="register this machine's handler for flash:// URLs",
     )
-    parser.add_argument(
+    hosting.add_argument(
         "--unregister-url-scheme",
         action="store_true",
         help="remove this machine's handler for flash:// URLs",
     )
-    parser.add_argument(
+    maintenance.add_argument(
         "--update",
         action="store_true",
         help="check for a newer Flash version and update if one exists",
     )
-    parser.add_argument(
+    maintenance.add_argument(
         "--dev",
         action="store_true",
-        help=(
-            "with --update, update to the dev branch (changes before a "
-            "release), and keep updating from it"
-        ),
+        help="with --update, install and follow the dev branch",
     )
-    parser.add_argument(
+    maintenance.add_argument(
         "--branch",
         metavar="BRANCH",
         help=(
@@ -238,7 +309,7 @@ def build_parser() -> argparse.ArgumentParser:
             "and keep updating from it"
         ),
     )
-    parser.add_argument(
+    maintenance.add_argument(
         "--force",
         action="store_true",
         help=(
@@ -247,24 +318,23 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
 
-    parser.add_argument(
+    hosting.add_argument(
         "--web",
         action="store_true",
         help="open Flash in your browser instead of the terminal",
     )
-    parser.add_argument(
+    hosting.add_argument(
         "--run",
         action="store_true",
-        help="start Flash's server in the background without opening "
-             "a window (new)",
+        help="start Flash in the background without opening a window",
     )
-    parser.add_argument(
+    hosting.add_argument(
         "--port",
         type=int,
         default=None,
         help="with --web or --run, the port to serve on (default 7433)",
     )
-    parser.add_argument(
+    hosting.add_argument(
         "--lan",
         action="store_true",
         help=(
@@ -272,19 +342,19 @@ def build_parser() -> argparse.ArgumentParser:
             "use --url to see the phone QR code"
         ),
     )
-    parser.add_argument(
+    hosting.add_argument(
         "--no-open",
         action="store_true",
         help="with --web, serve in the foreground without opening a browser "
              "(deprecated; use --run for background hosting)",
     )
 
-    parser.add_argument(
+    hosting.add_argument(
         "--stop",
         action="store_true",
         help="stop the Flash web UI running on this computer",
     )
-    parser.add_argument(
+    hosting.add_argument(
         "--url",
         action="store_true",
         # Not args.url: that is the flash:// link --uri gives (below), and
@@ -293,7 +363,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="print the running web UI's links, with a QR code for a phone",
     )
 
-    parser.add_argument(
+    hosting.add_argument(
         "--shortcut",
         nargs="?",
         const="add",
@@ -305,7 +375,7 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
 
-    parser.add_argument(
+    imports.add_argument(
         "--import-memories",
         metavar="FILE",
         help=(
@@ -316,23 +386,17 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
 
-    parser.add_argument(
+    imports.add_argument(
         "--import",
         dest="bring_over",
         metavar="PATH",
         nargs="?",
         const="",
-        help=(
-            "bring over what another agent kept, and exit: chats, projects "
-            "and their files, memories, custom instructions, skills, "
-            "characters, saved prompts, scheduled tasks and tool servers, "
-            "from an app's data export (a .zip or its folder), an agent's "
-            "own folder, a saved session or Flash's import bundle. With no "
-            "PATH, lists the agents' folders found on this computer"
-        ),
+        help="import chats, projects, memory and settings from another "
+             "assistant's export or folder; omit PATH to list local sources",
     )
 
-    parser.add_argument(
+    imports.add_argument(
         "--only",
         metavar="KINDS",
         help=(
@@ -343,7 +407,7 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
 
-    parser.add_argument(
+    imports.add_argument(
         "--memory-prompt",
         action="store_true",
         help=(
@@ -352,7 +416,7 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
 
-    parser.add_argument(
+    background.add_argument(
         "--sparks",
         action="store_true",
         help=(
@@ -361,7 +425,7 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
 
-    parser.add_argument(
+    background.add_argument(
         "--listen",
         action="store_true",
         help=(
@@ -371,12 +435,12 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
 
-    parser.add_argument(
+    speech.add_argument(
         "--network", choices=("auto", "tailscale", "lan"),
         help="with speech share or serve, choose the private network "
              "(auto prefers Tailscale)",
     )
-    parser.add_argument(
+    speech.add_argument(
         "--speech-mode",
         choices=("both", "stt", "tts"),
         help="with speech connect, test or add-fallback, choose listening, "
@@ -384,9 +448,9 @@ def build_parser() -> argparse.ArgumentParser:
         "or both (default both)",
     )
 
-    parser.add_argument("--fallback-index", type=int,
+    speech.add_argument("--fallback-index", type=int,
                         help="1-based position from flash speech fallbacks")
-    parser.add_argument("--direction", choices=("up", "down"),
+    speech.add_argument("--direction", choices=("up", "down"),
                         help="with speech move-fallback, move up or down")
 
     return parser
@@ -483,8 +547,8 @@ def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
         parser.error(
             "Specify --direction up or down with speech move-fallback"
         )
-    if args.command == "remote-agent" and args.target not in (
-            None, "status", "off", "inspect", "terminal"):
+    if (args.command == "remote-agent" and args.target is not None
+            and args.target not in REMOTE_AGENT_TARGETS):
         parser.error("flash remote-agent needs status, off, inspect "
                      "or terminal")
     if args.command == "backup" and args.target and \
