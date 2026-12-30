@@ -171,6 +171,7 @@ def begin(source: str, chat: str = "", title: str = "", request: str = "",
     }
     _turn.started = time.monotonic()
     _turn.error = ""
+    _turn.hushed = ""
     _emit("turn-start")
 
 
@@ -193,6 +194,9 @@ def end(ok: bool, summary: str = "", error: str = "") -> None:
     # it counts.
     from .humanvoice import strip
 
+    hushed = getattr(_turn, "hushed", "")
+    if hushed:
+        summary = hushed if ok else ""
     lines = [line for line in strip(str(summary or "")).splitlines()
              if line.strip()]
     _emit(
@@ -203,9 +207,19 @@ def end(ok: bool, summary: str = "", error: str = "") -> None:
     _turn.now = None
 
 
+def hush(summary: str) -> None:
+    """This thread's turn read something private (health.py): SUMMARY is
+    all that is told of its answer, its steps and its questions."""
+
+    if getattr(_turn, "now", None) is not None:
+        _turn.hushed = summary
+
+
 def plan(steps: list[dict], change: str, index: int = 0) -> None:
     """The checklist was set out, or a step of it ticked."""
 
+    if getattr(_turn, "hushed", ""):
+        return
     done = sum(1 for step in steps if step.get("status") == "done")
     _emit(
         "plan", steps=[dict(step) for step in steps], done=done,
@@ -216,4 +230,6 @@ def plan(steps: list[dict], change: str, index: int = 0) -> None:
 def ask(question: str) -> None:
     """The turn is waiting on the user's yes or no."""
 
+    if getattr(_turn, "hushed", ""):
+        question = "Flash has a question for you in the chat."
     _emit("ask", question=str(question or "").strip()[:SUMMARY_CHARS])

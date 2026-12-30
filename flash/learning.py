@@ -603,6 +603,12 @@ def after_turn(
         # they ask to be remembered goes to their own memory as they ask.
         return None
 
+    from . import health
+
+    if health.in_messages(messages):
+        # Nothing about the user's health is learned from what they asked.
+        return None
+
     try:
         # The skills it used: scored, judged, rewritten if they keep
         # going badly. Never at the cost of the turn.

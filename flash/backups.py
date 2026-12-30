@@ -39,6 +39,8 @@ SKIP_DIRS = frozenset({
 })
 SKIP_PROFILE = frozenset({
     ".flash/models", ".flash/xcode/DerivedData", ".flash/apns",
+    # Deleting health data deletes all of it: no copy stays behind.
+    ".flash/health",
     ".flash/.profile-migration.lock",
     ".flash/web-browsers.json", ".flash/web/running.json",
 })

@@ -2479,6 +2479,18 @@ lists them all:
 - Outside the message box, `j` and `k` move between blocks, `c` copies
   one, and `g` and `G` jump to the top and bottom.
 
+**Health data** is off until you turn it on. In the Flash app on your
+iPhone, open Settings, Health, pick what Flash may read, and ask away: "how
+did I sleep?", "am I walking more than last week?", "is my resting heart
+rate going up?", typed or in voice mode. What a watch records arrives through
+the phone. Flash only reads, keeps one total or average a day on this computer
+(for 30, 90 or 365 days), and never shows a number in a notification, the
+briefing, Recall or a progress report. Nobody else on a shared Flash can ask,
+and a chat it was used in can't be shared. Models that don't run on this
+computer are told it was left out, unless you allow them in Settings, Memory,
+Health, which says where it would go first. Turning it off deletes what was
+kept; answers already in a chat stay until you delete the chat.
+
 **Editing a message** happens where it is. Hover over one you sent and
 click the pencil, or press `Alt E` for the last one. Change it, then
 press `Enter` or Save, or `Esc` to cancel. The chat goes back to that

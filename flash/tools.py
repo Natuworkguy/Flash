@@ -471,7 +471,7 @@ def ultra_auto() -> bool:
 _SELF_LIMITING_TOOLS = {
     "read", "open_page", "interact", "devtools", "play_realtime",
     "check_inbox",
-    "read_email",
+    "read_email", "health",
 }
 
 
@@ -3233,7 +3233,7 @@ def available_tools() -> list[dict[str, Any]]:
     user has allowed it, and only what they have not switched off of
     it, so a model is not offered tools that can only fail."""
 
-    from . import smarthome
+    from . import health, smarthome
 
     home = smarthome.connected()
     return (
@@ -3254,6 +3254,7 @@ def available_tools() -> list[dict[str, Any]]:
         + ([] if computer.system() != "mac" else
            XCODE_TOOLS if _has_xcode() else XCODE_SETUP_TOOLS)
         + TIMER_TOOLS
+        + [health.schema()]
     )
 
 
@@ -5598,6 +5599,28 @@ def headphones_tool(action: str = "list", device: str = "",
         tool_result(result, style=ERROR)
         return result
     tool_result(result)
+    return result
+
+
+def health_tool(kinds: Any = "", days: Any = 7, end: str = "",
+                **_more: Any) -> str:
+    """The user's own health data (health.py). Which kinds are asked for is
+    shown; what they say goes to the model alone."""
+
+    from . import health
+
+    asked = ", ".join(map(str, kinds)) if isinstance(kinds, (list, tuple)) \
+        else str(kinds or "")
+    tool_line(f"Health({asked or 'all'}, {days})")
+    try:
+        result = health.tool(kinds, days, end)
+    except health.HealthError as exc:
+        result = f"Error: {exc}"
+    given = result.startswith(health.MARK)
+    if given:
+        tool_result("Read")
+    else:
+        tool_result("Nothing read", style=WARN)
     return result
 
 
@@ -14587,6 +14610,7 @@ FUNCTIONS = {
     "widget": widget_tool,
     "devices": devices_tool,
     "headphones": headphones_tool,
+    "health": health_tool,
     "read_imessages": read_imessages,
     "debate": debate_tool,
     "mark_imessages_read": mark_imessages_read,

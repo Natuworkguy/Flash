@@ -74,13 +74,16 @@ def _chats() -> Iterator[tuple[str, str, str, float, str, list]]:
     """Every kept conversation: (id, where, title, updated, project,
     messages)."""
 
-    from . import people, sessions, workspace
+    from . import health, people, sessions, workspace
 
     # On a Flash shared by a team: only the chats whoever this is for can
     # see. Work for nobody in particular (what the nights look back over) is
     # the owner's, and so are the terminal's chats.
     person = people.current() or people.OWNER
     for chat in workspace.load_chats():
+        # One about the user's health stays where they had it (health.py).
+        if chat.get("health"):
+            continue
         if not people.can_see(str(chat.get("owner") or ""),
                               bool(chat.get("shared")), person):
             continue
@@ -94,7 +97,8 @@ def _chats() -> Iterator[tuple[str, str, str, float, str, list]]:
             raw = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             continue
-        if isinstance(raw, dict):
+        if isinstance(raw, dict) and not health.in_messages(
+                raw.get("messages")):
             yield (str(raw.get("id") or path.stem), "terminal",
                    str(raw.get("title") or ""), float(raw.get("updated") or 0),
                    "", raw.get("messages") or [])

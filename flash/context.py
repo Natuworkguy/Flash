@@ -22,6 +22,8 @@ import math
 from dataclasses import dataclass, field
 from typing import Optional
 
+from . import health
+
 # Characters per token. Real tokenizers average nearer 4 on prose and
 # worse on code and JSON, which is most of what a tool result holds.
 # Guessing low means trimming slightly early, which costs a little
@@ -315,7 +317,9 @@ def summary_request(messages: list[dict]) -> list[dict]:
 
     return [
         {"role": "system", "content": SUMMARY_INSTRUCTION},
-        {"role": "user", "content": transcript(messages)},
+        # A summary is only words, with nothing to say which of them are
+        # about the user's health: those are left out of it.
+        {"role": "user", "content": transcript(health.without(messages))},
     ]
 
 

@@ -420,6 +420,9 @@ def _conversations(since: float) -> Iterable[tuple[float, list]]:
 
     with contextlib.suppress(OSError):
         for chat in workspace.load_chats():
+            if chat.get("health"):
+                # What was said about their health isn't dreamt about.
+                continue
             if not people.can_see(str(chat.get("owner") or ""),
                                   bool(chat.get("shared")), people.OWNER):
                 # Someone else's, on a Flash shared by a team: a dream is
@@ -434,7 +437,8 @@ def _conversations(since: float) -> Iterable[tuple[float, list]]:
                 raw = json.loads(path.read_text(encoding="utf-8"))
             except (OSError, ValueError):
                 continue
-            if isinstance(raw, dict):
+            if isinstance(raw, dict) and not health.in_messages(
+                    raw.get("messages")):
                 at = float(raw.get("updated") or 0)
                 if at > since:
                     yield at, raw.get("messages") or []

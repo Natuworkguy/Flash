@@ -1287,6 +1287,9 @@ class Chat:
     # been opened in it: whoever is at the device next starts another.
     device: str = ""
     opened_private: bool = False
+    # Whether the user's health data was read in it (health.py): it is then
+    # theirs alone, and what it says stays in it.
+    health: bool = False
 
     def projects(self) -> list[str]:
         """Every project it is in, the one it works in first."""
@@ -1318,6 +1321,7 @@ class Chat:
             "mode": self.mode,
             "worktree": self.worktree,
             "incognito": self.incognito,
+            **({"health": True} if self.health else {}),
             "forks": len(self.forks),
             "owner": self.owner or people.OWNER,
             "shared": self.shared,
@@ -1358,6 +1362,7 @@ class Chat:
             **({"shared": True} if self.shared else {}),
             **({"asked_by": self.asked_by} if self.asked_by else {}),
             **({"at_device": self.device} if self.device else {}),
+            **({"health": True} if self.health else {}),
         }
 
     @classmethod
@@ -1389,6 +1394,7 @@ class Chat:
             shared=bool(data.get("shared")),
             asked_by=str(data.get("asked_by") or ""),
             device=str(data.get("at_device") or ""),
+            health=data.get("health") is True,
         )
 
 
@@ -3119,6 +3125,29 @@ class Session:
                     if e.get("type") == "assistant"][:each]
         return out
 
+    def keeps_here(self, said: str) -> bool:
+        """Whether SAID, about to be read aloud, is out of an answer about
+        the user's health, which they keep from a voice that doesn't run on
+        this computer."""
+
+        if not remote_speech.enabled("tts"):
+            return False
+        from . import health
+
+        if health.settings()["elsewhere"]:
+            return False
+
+        def plain(text: Any) -> str:
+            return "".join(c for c in str(text or "").lower() if c.isalnum())
+
+        words = plain(humanvoice.strip(said))
+        return bool(words) and any(
+            words in plain(humanvoice.strip(text))
+            for chat in list(self.chats.values()) if chat.health
+            for text in (chat.partial, *(
+                e.get("text") for e in chat.log[-60:]
+                if e.get("type") == "assistant")))
+
     def _device_id(self, key: str) -> str:
         """The id of the paired device holding KEY, or "" for a page."""
 
@@ -3346,6 +3375,7 @@ class Session:
         chat.messages.clear()
         chat.log.clear()
         chat.agent_reports.clear()
+        chat.health = False
         for agent_id in self.owned(chat.id):
             self.agents.pop(agent_id, None)
         chat.branches.clear()
@@ -3829,7 +3859,8 @@ class Session:
                 continue
             self.handoff_seen[child_id] = len(child.log)
             self.wakes[parent_id] = self.wakes.get(parent_id, 0) + 1
-            said = [str(e.get("text")) for e in new][-2:]
+            said = replies(child, 2) if child.health else \
+                [str(e.get("text")) for e in new][-2:]
             self.send(parent, handoff_note(child, said), wake=True,
                       note=f"{child.title} answered.",
                       note_card=chat_message_entry("from", child, said[-1]))
@@ -5056,7 +5087,8 @@ class Session:
                  if e["type"] == "tool"]
         messages = livetalk.side_messages(side.context(
             list(chat.messages), question,
-            str(log[began].get("text") or "") if log else "", chat.partial,
+            str(log[began].get("text") or "") if log else "",
+            "" if chat.health else chat.partial,
         ), steps)
         try:
             said = side.ask(ai._client(), model, messages,
@@ -5170,7 +5202,8 @@ class Session:
                 "",
             )
         messages = side.context(
-            list(chat.messages), question, working_on, chat.partial,
+            list(chat.messages), question, working_on,
+            "" if chat.health else chat.partial,
         )
 
         def say(**event: Any) -> None:
@@ -5717,7 +5750,8 @@ class Session:
         from . import ai  # deferred: ai imports half of Flash
 
         was, chat.auto_title = chat.auto_title, ""
-        if not titles.enabled() or chat.title != was:
+        if not titles.enabled() or chat.title != was or chat.health:
+            # One about their health keeps their own first words.
             return
         asked = next(
             (e.get("text", "") for e in chat.log if e["type"] == "user"), "",
@@ -5994,6 +6028,11 @@ class Session:
                     self.asked.pop(chat.id, None)
                     self.started.pop(chat.id, None)
                     said = humanvoice.strip(_reply_since(chat, begun))
+                    if said and chat.health:
+                        # Seen on a lock screen: that it answered, not what.
+                        from . import health
+
+                        said = health.QUIET_SUMMARY
                     if said and not board_move:
                         self.hub.note("reply", chat.title, said, chat.id)
                     # Saved before it is done: whatever looks once it is
@@ -6716,6 +6755,10 @@ def replies(chat: Chat, last: int = 2,
             chars: int = HANDOFF_READ) -> list[str]:
     """CHAT's latest LAST replies, oldest first, cut to CHARS in all."""
 
+    if chat.health:
+        from . import health
+
+        return [health.ELSEWHERE]
     said = [str(e.get("text") or "") for e in chat.log
             if e.get("type") == "assistant" and e.get("text")]
     picked = said[-max(1, min(5, last)):]
@@ -7533,6 +7576,9 @@ def _finish_reply(
     }
     if spark is not None:
         event["spark"] = spark.id
+    if chat.health:
+        # For the page: not to be handed to a voice that runs elsewhere.
+        event["health"] = True
     session.emit(chat, event)
 
 
@@ -8218,6 +8264,26 @@ def _resumable(kept: list[dict]) -> list[dict]:
     return kept
 
 
+def _read_health(chat: Chat, call: tuple, by_spark: bool) -> str:
+    """The health tool in CHAT: only where nobody but the owner reads what
+    comes of it, and the chat is theirs alone from then on."""
+
+    from . import health
+
+    refuse = ""
+    if by_spark or chat.delegation_id or chat.device \
+            or not _owner_asks(chat):
+        refuse = health.NOT_ASKED
+    elif chat.shared:
+        refuse = health.SHARED
+    with health.asked_in(chat.id, refuse, bool(
+            chat.heard and remote_speech.enabled("tts"))):
+        output = _tools().run_tool(call)
+    if str(output).startswith(health.MARK):
+        chat.health = True
+    return output
+
+
 def _respond(
     session: Session,
     chat: Chat,
@@ -8466,6 +8532,9 @@ def _respond(
                     chat.id,
                 )
                 tool_count += 1
+            elif name == "health":
+                output = _read_health(chat, (name, args), spark is not None)
+                tool_count += 1
             else:
                 output = flash_tools.run_tool((name, args))
                 if name == "agent":
@@ -8614,6 +8683,13 @@ def _respond(
         chat.messages.extend(ai._worth_keeping(convo, keep_from))
         if reply.content:
             chat.messages.append(ai._message("assistant", reply.content))
+    if chat.health:
+        # Its answers go no further than what they were made from.
+        for message in chat.messages:
+            if message.get("role") == "assistant" or \
+                    str(message.get("content") or "").startswith(
+                        sparks.CALLED):
+                message["health"] = True
     # Side questions answered after the turn's last step: kept for the next
     # one.
     for question, said in session.take_asides(chat):
@@ -11772,6 +11848,9 @@ def command(session: Session, body: dict, browser: str = "",
         return {"location": location.save(
             body.get("lat"), body.get("lon"), body.get("accuracy"))}
 
+    if name in HEALTH_COMMANDS:
+        return _health_command(session, name, body, browser, for_extension)
+
     if name == "device":
         # The watch's battery, sent when Flash is opened on it.
         from . import devices
@@ -13477,6 +13556,10 @@ def _people_command(
                     "Only the person who started a chat can share it.")
             if chat.incognito:
                 raise people.TeamError("An incognito chat can't be shared.")
+            if chat.health and arg_on(arg):
+                raise people.TeamError(
+                    "This chat has your health data in it, so it can't be "
+                    "shared. Start another one to share.")
             chat.shared = arg_on(arg)
             session.save(chat)
             # Everyone's page: it comes or goes from their list.
@@ -13680,6 +13763,46 @@ def _connector_names() -> list[str]:
         return [str(c.name) for c in connectors.servers()]
     except Exception:  # noqa: BLE001 -- a broken list of them is none
         return []
+
+
+HEALTH_COMMANDS = ("health", "health-set", "health-delete", "device-health")
+
+
+def _health_command(session: Session, name: str, body: dict, browser: str,
+                    for_extension: str) -> dict:
+    """The user's health data (health.py): what is on, changing it,
+    deleting what is kept, and a paired device's days. The owner's own
+    screens and devices only, and no answer says what the data is."""
+
+    from . import ai, health
+
+    about = session.access.about(browser) if browser else {}
+    if for_extension or people.device() or shared_device(about) or \
+            (about.get("person") or people.OWNER) != people.OWNER or \
+            people.current() not in (None, people.OWNER):
+        raise ValueError("Health data is only for the owner of this Flash, "
+                         "on a screen of their own.")
+    if name == "device-health":
+        if DEVICE_AGENT not in str(about.get("agent") or ""):
+            raise ValueError("Only a paired device can send health data.")
+        return health.report(
+            str(about.get("id") or ""),
+            str(about.get("name") or about.get("product") or "Device"), body)
+    if name == "health-set":
+        if not browser and body.get("on") is True:
+            # A program on this computer can't turn it on by itself.
+            raise ValueError("Turn health data on from Flash's own page or "
+                             "the app on your phone.")
+        on, elsewhere = body.get("on"), body.get("elsewhere")
+        health.change(
+            on=on if isinstance(on, bool) else None,
+            kinds=body.get("kinds"),
+            elsewhere=elsewhere if isinstance(elsewhere, bool) else None,
+            keep_days=body.get("keep_days"))
+        session.hub.publish({"type": "status"})
+    elif name == "health-delete":
+        health.delete()
+    return health.status(ai.Config.model or "", ai.Config.host or "")
 
 
 def _recall_command(name: str, body: dict) -> dict:
@@ -16016,7 +16139,10 @@ class Handler(BaseHTTPRequestHandler):
                 return (voice.synthesize(line, speaker=own["voice"])
                         if own.get("voice") else voice.synthesize(line))
 
-            wav, why = remote_speech.with_fallback("tts", said, local_say)
+            if session.keeps_here(said):
+                wav, why = local_say(said)
+            else:
+                wav, why = remote_speech.with_fallback("tts", said, local_say)
             if why:
                 raise ValueError(why)
             # Its own pitch on top: the feeling it is said with, and the
@@ -16851,6 +16977,10 @@ def _player_hooks(session: "Session") -> None:
     from . import device_headphones
 
     device_headphones.publish = session.hub.publish
+    from . import health
+
+    health.publish = session.hub.publish
+    health.listening = session.hub.listening
 
     def devices() -> list[dict]:
         found = session.access.listing("", set(), only=lambda b: (

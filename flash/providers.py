@@ -847,7 +847,12 @@ class Client:
 
     def _one(self, model: str, **kwargs):
         if "messages" in kwargs:
-            kwargs["messages"] = _own_folder_messages(kwargs["messages"])
+            from . import health  # deferred: only a call needs it
+
+            # Health data goes to no model the user didn't let have it,
+            # whichever one this call came down to.
+            kwargs["messages"] = _own_folder_messages(health.for_model(
+                kwargs["messages"], model, self._host))
         if not routed(model):
             return self._inner.chat(model=model, **kwargs)
         return chat(model, **kwargs)
@@ -925,7 +930,10 @@ class Client:
             chain = routing.order(chain)
         stream = bool(kwargs.get("stream"))
         tools = bool(kwargs.get("tools"))
-        keep = routing.cacheable(kwargs, asked_cache)
+        from . import health
+
+        keep = routing.cacheable(kwargs, asked_cache) \
+            and not health.in_messages(kwargs.get("messages"))
         if keep:
             for name in chain[:1]:
                 hit = routing.cached(name, kwargs)

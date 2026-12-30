@@ -1090,6 +1090,43 @@ how packets are cut into pieces and framed, and each control's read and
 write as hex, with `{v}` for the value; `flash/headphone_profiles.py` says
 every field.
 
+### Health data
+
+Any paired device's app can send the user's health data, and Flash's
+`health` tool answers from it. The owner turns it on first and picks the
+kinds; nothing else is taken. Nothing in Flash knows one device from
+another.
+
+The command `health` says what is on (`on`, `kinds`, `catalog` with each
+kind's `unit`, `from`, the first day that is kept, and `goes_to`, where the
+data would go with the model in use), never what the data says. A device
+shows its user `goes_to.says` before it sends `health-set` (`on`, `kinds`,
+`elsewhere` for models that don't run on this computer, `keep_days`).
+`health-delete` deletes what is kept.
+
+```json
+POST /api/command {"name": "device-health", "measure": "metric", "days": {
+  "steps": {"2026-03-17": {"value": 6000}},
+  "heart_rate": {"2026-03-17": {"value": 71, "min": 52, "max": 140}},
+  "sleep": {"2026-03-18": {"value": 445, "start": "23:10", "end": "07:05",
+                           "deep": 62, "core": 288, "rem": 95, "awake": 20}},
+  "workouts": {"2026-03-17": [{"type": "Running", "minutes": 31, "start": "18:05",
+                               "energy": 310, "distance": 5.0}]}}}
+```
+
+A day is the user's own, `YYYY-MM-DD`, and has one total, average or latest
+reading in the catalog's unit, never single readings. A night's sleep
+belongs to the day it ends, in minutes. A day sent again replaces the one
+kept, and one sent as `null` is removed. `measure` is `us` or `metric`, for
+how answers are worded. The answer has the `kinds` to send and the first
+day (`from`) to send them from. Send whenever there is news; when somebody
+asks about it, an awake device also hears `{"type": "health-ask", "id",
+"kinds", "from", "until"}` and answers with the same command, the id in
+`ask`.
+
+Only the owner's own devices may send, an extension's program can't turn it
+on, and what comes of it stays out of `turn-end`, notifications and Recall.
+
 ### Importers
 
 When someone brings over what another agent kept (Settings, Memory,

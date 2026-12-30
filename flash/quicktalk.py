@@ -63,7 +63,7 @@ ALWAYS = {
     "wait_for", "guide_step", "remember", "remind_me", "ask_spark", "notes",
     "search_files", "web_search", "fetch", "read_email", "send_email",
     "messages", "reminders", "print", "computer_use", "find_document",
-    "send_document",
+    "send_document", "health",
 }
 # The most of others' tools (extensions', connected apps') offered in full:
 # past this, theirs wait by name too, however short each is.

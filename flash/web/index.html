@@ -858,6 +858,9 @@ body.empty #suggestions { display: flex; flex-wrap: wrap; justify-content: cente
 .src .src-go:disabled { cursor: default; opacity: .75; }
 .src .src-go svg { width: 13px; height: 13px; }
 .recall-foot { display: flex; flex-wrap: wrap; gap: 10px; }
+.health-kinds { display: flex; flex-wrap: wrap; gap: 8px; max-width: 620px; margin: 14px 0; }
+.health-kinds .btn[aria-pressed="true"] { background: var(--text); color: var(--bg); border-color: var(--text); }
+.health-foot { display: flex; flex-wrap: wrap; justify-content: flex-start; gap: 10px; margin: 14px 0; }
 .setting-row.recall-source.dim { opacity: 0.45; pointer-events: none; }
 /* 3D structures */
 .mol-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
@@ -24766,7 +24769,92 @@ async function drawMemory(body) {
   body.querySelector(".facts-head").appendChild(buttons);
   body.querySelector(".mem-path").textContent = `Saved in ${shortPath(m.path)}`;
   renderMemories(host, m.entries);
-  drawRecall(body);
+  await drawRecall(body);
+  drawHealth(body);
+}
+
+// Health: what Flash may read of the user's health data, sent by the app on
+// their phone. The page is told how much is kept, never what it says.
+async function drawHealth(body) {
+  let s;
+  try { s = await command("health"); } catch (_) { return; }  // not the owner's screen
+  if (!body.isConnected) return;
+  body.insertAdjacentHTML("beforeend", `<h2 class="settings-section settings-gap">Health</h2><p class="settings-sub">Ask how you slept or how far you walked, and Flash reads it from the app on your phone. It only reads. Nobody else on this Flash can ask, and a chat it was used in can’t be shared.</p>`);
+  const row = (name) => {
+    const made = el("button", "setting-row health-row", `<span class="what"><b></b><span></span></span><span class="switch" aria-hidden="true"></span>`);
+    made.type = "button";
+    made.setAttribute("role", "switch");
+    made.querySelector("b").textContent = name;
+    body.appendChild(made);
+    return made;
+  };
+  const say = (made, words) => { made.querySelector(".what span").textContent = words; };
+  const main = row("Use my health data");
+  const kinds = el("div", "health-kinds");
+  kinds.setAttribute("role", "group");
+  kinds.setAttribute("aria-label", "What Flash may read");
+  body.appendChild(kinds);
+  for (const kind of s.catalog) {
+    const pick = el("button", "btn small");
+    pick.type = "button";
+    pick.dataset.kind = kind.id;
+    pick.textContent = kind.label;
+    pick.onclick = () => {
+      const now = s.kinds.includes(kind.id) ? s.kinds.filter((k) => k !== kind.id) : [...s.kinds, kind.id];
+      change({ kinds: now });
+    };
+    kinds.appendChild(pick);
+  }
+  const away = row("Models that run elsewhere");
+  const keep = el("div", "setting-row static", `<span class="what"><b>Keep it for</b><span>One total or average a day, on this computer. Older days are deleted.</span></span><span class="side"><select aria-label="Keep health data for"></select></span>`);
+  const span = keep.querySelector("select");
+  for (const days of s.keep_choices) span.add(new Option(days === 365 ? "A year" : `${days} days`, days));
+  body.appendChild(keep);
+  const foot = el("div", "health-foot");
+  const clear = el("button", "btn small danger", "Delete what’s kept");
+  clear.type = "button";
+  foot.appendChild(clear);
+  body.appendChild(foot);
+  const kept = el("div", "mem-path");
+  body.appendChild(kept);
+
+  async function change(what) {
+    try { show(await command("health-set", null, null, what)); }
+    catch (error) { show(s); showFailure(error); }
+  }
+  function show(now) {
+    s = now;
+    main.setAttribute("aria-checked", !!s.on);
+    say(main, s.on ? s.goes_to.says : `Off, and nothing is read or kept. ${s.goes_to.says}`);
+    for (const part of [kinds, away, keep, foot, kept]) part.hidden = !s.on;
+    for (const pick of kinds.children) pick.setAttribute("aria-pressed", s.kinds.includes(pick.dataset.kind));
+    away.setAttribute("aria-checked", !!s.elsewhere);
+    say(away, s.elsewhere
+      ? "On. What Flash reads to answer you is sent to whoever runs the model you use, and to a voice that runs elsewhere if you use one."
+      : "Off. Only models on this computer see it. Any other model you use, a fallback too, is told it was left out.");
+    span.value = String(s.keep_days);
+    const k = s.kept;
+    kept.textContent = !s.kinds.length ? "Pick what Flash may read."
+      : k.days ? `${plural(k.days, "day")} kept from ${k.device}, ${k.first} to ${k.last}.`
+        : "Nothing kept yet. Turn on Health in the Flash app’s settings on your phone.";
+  }
+  main.onclick = async () => {
+    if (s.on) {
+      if (await confirmPop(main, { title: "Turn health data off?", text: "Everything Flash kept of it is deleted. Answers already in your chats stay until you delete those chats.", yes: "Turn off" })) change({ on: false });
+      return;
+    }
+    if (await confirmPop(main, { title: "Let Flash use your health data?", text: `${s.goes_to.says} You pick what it may read next.`, yes: "Turn on", danger: false })) change({ on: true });
+  };
+  away.onclick = async () => {
+    if (!s.elsewhere && !await confirmPop(away, { title: "Send health data to other models?", text: `${s.goes_to.here ? "" : `${s.goes_to.says} `}Every model you use that doesn’t run on this computer gets the numbers it needs to answer you, and so does the company behind it. Flash can’t take them back.`, yes: "Let them have it" })) return;
+    change({ elsewhere: !s.elsewhere });
+  };
+  span.onchange = () => change({ keep_days: Number(span.value) });
+  clear.onclick = async () => {
+    if (!await confirmPop(clear, { title: "Delete what’s kept?", text: "Every day Flash kept is deleted, and it starts again from today. Answers already in your chats stay until you delete those chats.", yes: "Delete" })) return;
+    try { show(await command("health-delete")); toast("Deleted"); } catch (error) { showFailure(error); }
+  };
+  show(s);
 }
 
 // Recall: Flash looks back through the user's own messages, mail, calendar
@@ -27528,7 +27616,8 @@ async function liveReply(state, chatId, from, delegation) {
     if (!chat) break;
     if (!chat.busy && !chat.queued && chat.log.length > from) {
       const reply = chat.log.slice(from).filter((e) => e.type === "assistant" && e.text).at(-1);
-      if (reply) { liveComment(state, delegation, spokenOf(reply.text)); return; }
+      // One about their health stays here: this voice runs elsewhere.
+      if (reply) { liveComment(state, delegation, reply.health ? "Flash has answered. It is about the user's health, so it is only on their screen: tell them to read it there." : spokenOf(reply.text)); return; }
     }
     // The normal Flash confirmation is still visible on screen. Never
     // interpret a Live acknowledgement as permission to accept it.
@@ -38127,6 +38216,7 @@ const ACTIONS = [
   { label: "Extensions", keys: "", slash: "/extensions", run: () => showPage("extensions") },
   { label: "Devices", keys: "", slash: "/devices", run: () => showPage("devices") },
   { label: "Recall: look back through your messages, mail, calendar and chats", keys: "", slash: "/recall", run: () => showSettings("memory") },
+  { label: "Health data: what Flash may read from your phone", keys: "", slash: "/health", run: () => showSettings("memory") },
   { label: "Import memory from another AI", keys: "", slash: "/import-memories", run: () => { showSettings("memory"); importMemory(); } },
   { label: "Import chats, projects and skills from another agent", keys: "", slash: "/import", run: () => { showSettings("memory"); bringOver(); } },
   { label: "Voice mode", keys: "", slash: "/voice", run: () => startVoice() },

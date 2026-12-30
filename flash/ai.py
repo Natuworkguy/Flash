@@ -38,6 +38,7 @@ from . import (
     extensions,
     frontmatter,
     greetings,
+    health,
     humanvoice,
     interrupt,
     learning,
@@ -48,6 +49,7 @@ from . import (
     plan,
     progress,
     providers,
+    remote_speech,
     scope,
     serif,
     showcase,
@@ -9239,6 +9241,7 @@ def _main() -> None:
                 progress.end(True, summary=final)
                 listening_on = _speak_reply(final, heard)
                 messages.append(_message("assistant", final))
+                health.keep_in(messages)
                 _fit_and_compact(console, client, messages)
                 _after_turn(messages, 0)
                 console.print()
@@ -9269,7 +9272,9 @@ def _main() -> None:
                 # Not `tool_result`: that is the imported renderer, and a
                 # local of that name shadows it for the whole of main(),
                 # including code that runs before this.
-                output = run_tool((name, call_args))
+                with health.asked_in(aloud_elsewhere=bool(heard)
+                                     and remote_speech.enabled("tts")):
+                    output = run_tool((name, call_args))
                 tool_outputs.append(
                     f"{name}:\n{trim_tool_output(output, name)}"
                 )
@@ -9357,6 +9362,7 @@ def _main() -> None:
             listening_on = _speak_reply(followup, heard)
             messages.extend(_worth_keeping(tool_messages, keep_from))
             messages.append(_message("assistant", followup))
+            health.keep_in(messages)
             _fit_and_compact(console, client, messages)
             _after_turn(messages, len(tool_outputs))
 

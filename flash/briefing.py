@@ -19,6 +19,7 @@ from collections.abc import Iterable
 from typing import Any, Optional
 
 from . import workspace
+from .health import QUIET_SUMMARY
 
 # How far back the feed looks, and how far ahead for what is coming up.
 DAY = 24 * 60 * 60
@@ -606,7 +607,8 @@ def _chat_cards(session: Any, now: float) -> list[dict]:
             continue
         cards.append(_card(
             "chat", f"{chat.id}:{int(chat.updated)}", chat.title,
-            _plain(last["text"]), chat.updated, chat=chat.id,
+            QUIET_SUMMARY if getattr(chat, "health", False)
+            else _plain(last["text"]), chat.updated, chat=chat.id,
             spark=chat.spark,
         ))
     return cards

@@ -6845,8 +6845,13 @@ def guest_view(messages: list[dict], host: str) -> str:
     it: the latest part, who said what, then what was said to it, and
     what any spark called before it answered.
 
-    MESSAGES are the chat's, the user's message to it among them.
+    MESSAGES are the chat's, the user's message to it among them. What was
+    said of the user's health is not for a spark.
     """
+
+    from . import health
+
+    messages = health.without(messages)
 
     asked_at = max(
         (i for i, m in enumerate(messages) if m.get("role") == "user"),
