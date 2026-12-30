@@ -1,6 +1,6 @@
 """Settings in a real browser, on a Flash of its own: every tab draws with
-nothing going wrong in the page. Runs where Chrome or Edge is installed, as
-on GitHub's machines."""
+nothing going wrong in the page, and on Windows with no terminal window
+opening. Runs where Chrome or Edge is installed, as on GitHub's machines."""
 
 # pylint: disable=C0114,C0115,C0116
 
@@ -9,6 +9,7 @@ import os
 import socket
 import subprocess  # nosec B404
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -21,6 +22,55 @@ TABS = ["general", "usage", "memory", "email", "connectors", "security",
 # Who's talking, as a new Flash has it: voices can be told apart, and none
 # has been taught.
 NEW = {"on": True, "for": "answers", "people": [], "lines": [], "wanted": 6}
+
+
+def _consoles() -> set:
+    """The terminal windows on this screen (Windows)."""
+
+    import ctypes
+    from ctypes import wintypes
+
+    user = ctypes.windll.user32
+    found = set()
+
+    def look(window, _):
+        name = ctypes.create_unicode_buffer(100)
+        user.GetClassNameW(window, name, 100)
+        if user.IsWindowVisible(window) and name.value in (
+                "ConsoleWindowClass", "CASCADIA_HOSTING_WINDOW_CLASS"):
+            found.add(window)
+        return True
+
+    user.EnumWindows(ctypes.WINFUNCTYPE(
+        ctypes.c_bool, wintypes.HWND, wintypes.LPARAM)(look), 0)
+    return found
+
+
+@pytest.fixture(name="opened")
+def _opened():
+    """The terminal windows that open during a test, however shortly."""
+
+    before = _consoles() if os.name == "nt" else set()
+    opened, over = set(), threading.Event()
+
+    def watch():
+        while not over.wait(0.02):
+            opened.update(_consoles() - before)
+
+    watching = threading.Thread(target=watch, daemon=True)
+    if os.name == "nt":
+        watching.start()
+    yield opened
+    over.set()
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows' consoles")
+def test_a_terminal_window_is_seen_when_one_opens(opened):
+    pythonw = Path(sys.executable).with_name("pythonw.exe")
+    subprocess.run(  # nosec B603
+        [str(pythonw), "-c", "import subprocess, sys; subprocess.run("
+         "['ping', '-n', '3', '127.0.0.1'])"], timeout=30, check=False)
+    assert opened
 
 
 @pytest.fixture(name="browser", scope="module")
@@ -43,9 +93,12 @@ def _link(tmp_path_factory, browser):  # pylint: disable=unused-argument
     with socket.socket() as free:
         free.bind(("127.0.0.1", 0))
         port = free.getsockname()[1]
+    # As its shortcut runs it on Windows: on a Python with no console.
+    python = (str(Path(sys.executable).with_name("pythonw.exe"))
+              if os.name == "nt" else sys.executable)
     with open(home / "said.log", "wb") as log:
         flash = subprocess.Popen(  # nosec B603
-            [sys.executable, "-m", "flash", "--web", "--no-open",
+            [python, "-m", "flash", "--web", "--no-open",
              "--port", str(port)],
             cwd=ROOT, stdin=subprocess.DEVNULL, stdout=log, stderr=log,
             env={**os.environ, "HOME": str(home), "USERPROFILE": str(home)})
@@ -64,7 +117,7 @@ def _link(tmp_path_factory, browser):  # pylint: disable=unused-argument
         flash.wait(20)
 
 
-def test_every_tab_opens_with_nothing_wrong(browser, link):
+def test_every_tab_opens_with_nothing_wrong(browser, link, opened):
     page = browser.new_page()
     wrong = []
     page.on("pageerror", lambda e: wrong.append(e.stack or e.message))
@@ -78,8 +131,8 @@ def test_every_tab_opens_with_nothing_wrong(browser, link):
           info.voice_print = voices; settingsTab = tab; view = 'settings';
           drawPage(); }""", ["general" if tab == "usage" else "usage", NEW])
         page.click(f'.settings .tabs button[data-tab="{tab}"]')
+        page.wait_for_selector(".settings .tab-body > *", state="attached")
         page.wait_for_timeout(1500)
-        assert page.locator(".settings .tab-body > *").count(), tab
         assert not wrong, tab
     page.evaluate("settingsTab = 'general'; drawPage()")
     assert page.locator(".vp-buttons button").count() == 1
@@ -90,4 +143,5 @@ def test_every_tab_opens_with_nothing_wrong(browser, link):
     page.click(".remote-speech-box [data-test]")
     page.wait_for_timeout(500)
     assert not wrong
+    assert not opened, "a terminal window opened"
     page.close()

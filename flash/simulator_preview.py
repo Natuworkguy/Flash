@@ -84,7 +84,7 @@ def _apps(where: dict) -> list[dict]:
     raw = runner._out(["xcrun", "simctl", "listapps", where["udid"]], 15)
     with tempfile.TemporaryDirectory(prefix="flash-sim-apps-") as temp:
         path = Path(temp) / "apps.plist"
-        path.write_text(raw)
+        path.write_text(raw, encoding="utf-8")
         parsed = runner._out(["plutil", "-convert", "xml1", "-o", "-",
                               str(path)], 10)
     listing = plistlib.loads(parsed.encode())
