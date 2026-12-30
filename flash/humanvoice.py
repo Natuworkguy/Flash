@@ -26,6 +26,8 @@ import zlib
 from dataclasses import dataclass
 from typing import Any, Optional
 
+from . import realspeech
+
 
 @dataclass(frozen=True)
 class Mood:
@@ -813,4 +815,6 @@ def note_for(given) -> str:
         said.append(f'They talked over you while you were saying "{cut}". '
                     "Answer them; if what you were saying still matters, "
                     "come back to it briefly after.")
+    if given.get("unsure") is True:
+        said.append(realspeech.NOTE)
     return f"({' '.join(said)})" if said else ""

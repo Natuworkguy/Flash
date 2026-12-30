@@ -1103,9 +1103,9 @@ GENERAL = Page("general", "General", [
         Setting("general.interrupt-voice", "Interrupting Flash",
                 "In voice mode, what stops Flash mid-sentence.",
                 kind="choice",
-                choices=[("word", "The wake word"),
+                choices=[("word", "The word interrupt"),
                          ("anything", "Anything you say")],
-                read=_key("voice_interrupt", "word"),
+                read=_key("voice_interrupt", "anything"),
                 write=lambda p, v: p.run("interrupt-setting", "voice",
                                          how=v)),
         Setting("general.interrupt-calls", "Interrupting on spark calls",
@@ -1128,6 +1128,11 @@ GENERAL = Page("general", "General", [
         _pref("general.voice-look", "Voice mode look",
               "The orb, or a companion with a face.", "voice-look", "orb",
               [("orb", "Orb"), ("companion", "Companion")]),
+        _switch("general.voice-along", "Talk to Flash while it works",
+                "In voice mode, what you say while it works on something "
+                "joins the work, or is answered at once. Off, it listens "
+                "again once it is answering you.", "voice_along",
+                "voice-along"),
         Setting("general.voice-quick", "Quick answers in voice mode",
                 "Flash answers right away instead of thinking first, and "
                 "asks for its bigger tools only when it needs them.",
@@ -1135,7 +1140,7 @@ GENERAL = Page("general", "General", [
                 write=lambda p, on: p.run("voice-quick", _onoff(on))),
         _pref_switch("general.voice-sounds", "Voice mode sounds",
                      "A soft note when Flash starts listening, has heard "
-                     "you, or takes in what you say while it works.",
+                     "you, or takes in what you say.",
                      "voice-sounds", "on", "off", default=True),
         Setting("general.quick-write", "Write in any app by voice",
                 "Hold a key and talk: what you say is typed where the "

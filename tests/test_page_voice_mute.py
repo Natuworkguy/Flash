@@ -19,7 +19,7 @@ NAMES = ["function muteVoice(", "function openMic(", "function stillMuted(",
 
 # Voice mode, open and listening, with one turn that has begun.
 WORLD = """
-const sent = [], ended = [], VOICE_LOUD = 0.01, VOICE_RATE = 16000;
+const sent = [], ended = [], VOICE_LOUD = 0.01, VOICE_RATE = 16000, VOICE_TALKING = 0.17, hasVoice = () => true;
 const api = async (path, body) => { sent.push([path, body]); return {}; };
 const sparkCall = { on: false };
 const track = { enabled: true };

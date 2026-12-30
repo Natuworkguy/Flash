@@ -1564,12 +1564,12 @@ def test_voice_devices_default_to_the_system_ones(monkeypatch):
 def test_how_talking_over_a_reply_cuts_it_off(monkeypatch):
     monkeypatch.delenv("VOICE_INTERRUPT", raising=False)
     monkeypatch.delenv("CALL_INTERRUPT", raising=False)
-    # Voice mode waits for the word; a call is cut by anything said.
-    assert voice.interrupt_how("voice") == "word"
-    assert voice.interrupt_how("calls") == "anything"
-    monkeypatch.setenv("VOICE_INTERRUPT", "anything")
-    monkeypatch.setenv("CALL_INTERRUPT", "word")
+    # Anything said cuts it, unless told to wait for the word.
     assert voice.interrupt_how("voice") == "anything"
+    assert voice.interrupt_how("calls") == "anything"
+    monkeypatch.setenv("VOICE_INTERRUPT", "word")
+    monkeypatch.setenv("CALL_INTERRUPT", "word")
+    assert voice.interrupt_how("voice") == "word"
     assert voice.interrupt_how("calls") == "word"
     monkeypatch.setenv("CALL_INTERRUPT", "nonsense")
     assert voice.interrupt_how("calls") == "anything"

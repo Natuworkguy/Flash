@@ -22,7 +22,7 @@ NAMES = ["function headLook(", "function headWorn(", "function headBack(",
 # the headphones.
 WORLD = """
 const told = [], lines = [], prefs = {}, sparkCall = { on: false }, toast = () => {}, setVoice = () => {};
-const muteVoice = (off) => { voice.muted = off; }, $ = () => ({});
+const muteVoice = (off) => { voice.muted = off; }, $ = () => ({}), tapVoice = () => told.push("tapped");
 let ears = true, current = "b", meeting = false;
 const window = globalThis;
 window.webkit = { messageHandlers: { flashHead: { postMessage: (m) => {
@@ -49,6 +49,8 @@ def run(script):
     for name in NAMES:
         i = page.index(name)
         parts.append(page[i:page.index("\n}\n", i) + 3])
+    i = page.index("const pressDoes =")
+    parts.append(page[i:page.index("\n", i) + 1])
     i = page.index("const headStays =")
     parts.append(page[i:page.index("function headRoom(", i)])
     done = subprocess.run(  # nosec B603
@@ -93,6 +95,17 @@ voice.muted = false; window.flashHead({ what: "muted", on: true }); const off = 
 voice.on = true; window.flashHead({ what: "muted", on: true });
 show([off, voice.muted]);
 """) == [False, True]
+
+
+def test_what_a_press_does_is_picked_for_voice_mode_and_for_calls():
+    assert run("""
+voice.on = true; voice.muted = false; voice.state = "speaking"; prefs["press-voice"] = "interrupt";
+window.flashHead({ what: "muted", on: true });
+const stopped = [voice.muted, told.includes("tapped"), told.some((t) => t.do === "muted" && !t.on)];
+prefs["press-voice"] = "off"; window.flashHead({ what: "muted", on: true }); const off = voice.muted;
+sparkCall.on = true; prefs["press-calls"] = "off"; const calls = pressDoes(); delete prefs["press-calls"];
+show([stopped, off, calls, pressDoes()]);
+""") == [[False, True, True], False, "off", "mute"]
 
 
 # A room as the browser's sound has it: where the voice is, and how far round

@@ -9,9 +9,10 @@ search finds (nothing to sign in to or set up), and Apple Music plays what
 is in the library. Pause, resume, skip and the volume go to whichever is
 playing.
 
-"Hey Flash, pause the music" works while it plays: the page turns the
-music down only once it has heard "Hey Flash", for as long as it takes
-to hear the rest, so the listening is not touched until then.
+Said out loud ("Hey Flash, play some jazz", "pause the music"), it goes to
+Flash like anything else, which uses play_music. The page turns the music
+down only once it has heard "Hey Flash", so the listening is not touched
+until then.
 """
 
 from __future__ import annotations

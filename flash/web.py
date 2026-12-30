@@ -19,6 +19,7 @@ request from a page has to come from this server's own origin.
 
 import base64
 import contextlib
+import functools
 import hashlib
 import hmac
 import html
@@ -107,6 +108,7 @@ from . import (
     progress,
     providers,
     quicktalk,
+    realspeech,
     remote_speech,
     rules,
     scope,
@@ -5016,6 +5018,23 @@ class Session:
                   asked_from=asked)
         return whole
 
+    def take_back(self, chat: Chat) -> bool:
+        """The last message of CHAT, heard but not meant for Flash, taken
+        out again. False when there is more to its turn than that."""
+
+        with self._lock:
+            at = next((i for i in range(len(chat.log) - 1, -1, -1)
+                       if chat.log[i]["type"] == "user"), -1)
+            if at < 0 or chat.pending or any(
+                    e["type"] == "tool" for e in chat.log[at:]):
+                return False
+            cut = self._cut(chat, at)
+            del chat.log[at:]
+            del chat.messages[cut:]
+        self.hub.publish({"type": "rewound", "chat": chat.id, "keep": at,
+                          "tail": [], "unmeant": True})
+        return True
+
     def _answer_aside(self, chat: Chat, question: str) -> str:
         """A short answer to QUESTION, given while CHAT's turn runs, from
         what is known already; "" when it is for the work itself."""
@@ -8556,10 +8575,18 @@ def _respond(
         if tool_count and reply.content and livetalk.silent(reply.content):
             # Drawn, with nothing said (livetalk): nothing to show either.
             reply.content = ""
+        # What was heard made no sense as something said to Flash
+        # (realspeech.NOTE): taken back, as if it had not been.
+        unmeant = chat.heard and not tool_count and not guest and bool(
+            reply.content) and not reply.stopped and livetalk.silent(
+                reply.content)
 
     # Woken by a save that asked nothing of it: nothing to show, and
     # nothing kept but that the file changed, for the next message.
     nothing = reply.quiet and not tool_count
+    if unmeant and session.take_back(chat):
+        chat.partial = chat.thinking = ""
+        return False, 0
     if reply.stopped and not reply.content:
         chat.partial = chat.thinking = ""
         session.emit(chat, {"type": "note", "text": "Stopped."})
@@ -8816,6 +8843,7 @@ def status(ai) -> dict:
         "greetings": greetings.POOLS,
         "voice_style": voice.voice_style(),
         "voice_interrupt": voice.interrupt_how("voice"),
+        "voice_along": livetalk.enabled(),
         # Said at once, before an answer, and while the user talks on:
         # made ahead by the page, so they cost no wait when said.
         "voice_acks": sorted({a for kind in humanvoice._ACKS.values()
@@ -12096,6 +12124,13 @@ def command(session: Session, body: dict, browser: str = "",
             raise ValueError("on or off")
         ai.set_config_var(quicktalk.SETTING, "1" if arg == "on" else "0")
         return {"quick": quicktalk.enabled()}
+
+    if name == "voice-along":
+        # Talking to Flash while it works (livetalk): off unless wanted.
+        if arg not in ("on", "off"):
+            raise ValueError("on or off")
+        ai.set_config_var(livetalk.SETTING, "1" if arg == "on" else "0")
+        return {"voice_along": livetalk.enabled()}
 
     if name == "voice-disfluency":
         if arg not in humanvoice.DISFLUENCIES:
@@ -15703,10 +15738,18 @@ class Handler(BaseHTTPRequestHandler):
                         "that recording did not arrive whole"
                     ) from None
                 text, why = remote_speech.with_fallback(
-                    "stt", pcm, voice.transcribe
+                    "stt", pcm,
+                    # A chess move is one short word: all of it is taken.
+                    voice.transcribe if body.get("dictation") is True
+                    else functools.partial(voice.transcribe, turn=True)
                 )
                 if why:
                     raise ValueError(why)
+            sure = getattr(text, "sure", None)
+            if realspeech.filler(text) and body.get("asked") is not True \
+                    and body.get("dictation") is not True:
+                # An "um", or a cough heard as one: nothing to answer.
+                text = ""
             if stream:
                 # What the live words were, heard right: shown in place.
                 _voice_words(session, stream, text, final=True)
@@ -15719,6 +15762,12 @@ class Handler(BaseHTTPRequestHandler):
                    if stream else {}),
                 "text": text,
                 "final": True,
+                # Only to show they are listening ("right", "okay"): said
+                # over Flash, it is no reason to stop.
+                "nod": bool(text) and not livetalk.sort(text),
+                # Maybe not meant for Flash: the page says so with the turn.
+                "unsure": bool(text) and sure is not None
+                and sure < realspeech.DOUBT,
                 **voice.voice_command(text, speaking,
                                       bool(body.get("first"))),
                 # "Help me talk to someone who speaks French": the two
@@ -15828,6 +15877,8 @@ class Handler(BaseHTTPRequestHandler):
             said = " ".join(str(body.get("text") or "").split())[:4000]
             speaker = _not_the_one_signed_in(_speaker_for(body))
             asked_from = self._from_voice(body)
+            if body.get("only") == "go-on" and not livetalk.sort(said):
+                return {"did": ""}
             if body.get("go_on") is True:
                 # Said right after a message taken to be whole: the rest
                 # of it, unless Flash has started on something already.
@@ -15835,6 +15886,9 @@ class Handler(BaseHTTPRequestHandler):
                                       body.get("voice_note"))
                 if whole:
                     return {"did": "went-on", "text": whole}
+                if body.get("only") == "go-on":
+                    # It is their next turn, then: the page sends it.
+                    return {"did": "talked-over"}
             return session.also(chat, said, speaker=speaker,
                                 asked_from=asked_from)
 

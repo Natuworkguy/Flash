@@ -139,6 +139,8 @@ KEYS: dict[str, Callable[[str], str]] = {
     # Headphones: voices stay in place as the head turns; long work told.
     "head-room": _one_of("on", "off"),
     "head-news": _one_of("on", "off"),
+    "press-voice": _one_of("mute", "interrupt", "off"),
+    "press-calls": _one_of("mute", "off"),
     "chess-style": _one_of(*CHESS_STYLES),
     "model-tree": _one_of("0", "1"),
     "tree-bare": _one_of("0", "1"),

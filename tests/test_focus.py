@@ -112,3 +112,18 @@ def test_the_loop_passes_the_nudges_on():
     said = [m["content"] for m in messages if m["role"] in ("system", "user")]
     assert any("failed the same way twice" in s for s in said)  # nosec B101
     assert any("Never say something worked" in s for s in said)  # nosec B101
+
+
+def test_a_song_turned_down_untried_is_sent_back_once():
+    asked = [{"role": "user", "content": "Flash. Play, uh, that song."}]
+    no = "I can\u2019t stream the copyrighted recording here."
+    watch = focus.Watch()
+    assert "play_music" in watch.music_nudge(no, asked)
+    assert watch.music_nudge(no, asked) == ""
+
+    tried = focus.Watch()
+    tried.saw("play_music", {"query": "that song"}, "Error: nothing found")
+    assert tried.music_nudge("I can't play it: nothing found.", asked) == ""
+
+    other = [{"role": "user", "content": "Is this logo copyrighted?"}]
+    assert focus.Watch().music_nudge("Yes, it is copyrighted.", other) == ""

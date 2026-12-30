@@ -160,7 +160,8 @@ def run(
             # once, to run the project's checks.
             nudge = watch.nudge() if watch is not None else ""
             if not nudge:
-                nudge = persist.done_nudge(reply.content)
+                nudge = persist.done_nudge(reply.content) or \
+                    persist.music_nudge(reply.content, messages)
             if not nudge and review is not None:
                 nudge = review(reply.content)
                 review = None       # once: a second answer stands

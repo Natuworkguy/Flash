@@ -247,11 +247,10 @@ python run.py
   a Mac (with a free Spotify app's `SPOTIFY_CLIENT_ID` and
   `SPOTIFY_CLIENT_SECRET` in the vault, Flash finds the song itself;
   without, it opens Spotify's search), and "on Apple Music" plays it
-  from your Music library. While it plays, "Hey Flash, pause the music"
-  works: the music dips only once "Hey Flash" is heard, for as long as
-  it takes to hear the rest, then comes back, so listening is untouched
-  until you call. "Resume the music", "next song", "turn it up" and
-  "turn it down" work too, on Flash's player or any app's.
+  from your Music library. While it plays, ask for anything else the same
+  way, typed or out loud: "pause the music", "next song", "turn it down".
+  The music dips only once "Hey Flash" is heard, for as long as it takes to
+  hear the rest and do it, so listening is untouched until you call.
 - **Timer jingles**: a timer or alarm plays a jingle, not a phone's ring:
   Chime, Marimba, Bells, Sunrise, Arcade or Pop, or a sound of your own
   (Settings > General > Timers and alarms, or `/settings`). The watch plays
@@ -1334,13 +1333,27 @@ listens for what you say next, so you never have to sit through an answer
 that started off wrong. "stop talking" and "be quiet" work too, as does
 Ctrl+C, and the word can be changed with `VOICE_INTERRUPT_WORD`. It is
 matched as a whole word, so "the interrupted process" is just a message.
-Or let anything you say cut in: set **Interrupting Flash** to "Anything
-you say" in Settings, General (or `VOICE_INTERRUPT=anything`), and talking
-over Flash stops it and what you said is your next turn, as on a phone.
-Calls with sparks work that way by default; **Interrupting on spark
-calls** (or `CALL_INTERRUPT=word`) makes them wait for the word instead.
+In the web UI and in the phone app you needn't say it: just start talking.
+Flash stops where it is and listens. What you said is your next turn; if it
+was only a cough, an "okay" or somebody else in the room, Flash carries on
+from where it stopped. The same goes for an answer it is still writing.
+Calls with sparks work that way too. **Interrupting Flash** and
+**Interrupting on spark calls** in Settings, General (or
+`VOICE_INTERRUPT=word` and `CALL_INTERRUPT=word`) make them wait for the word
+instead. In a terminal it is always the word, unless `VOICE_INTERRUPT` says
+`anything`.
 
-In the web UI and in the phone app you can keep talking while Flash works.
+Background noise is not taken for speech: what the listening model was
+unsure of, or heard where there is no voice, is left out, and the screen says
+so in case it was you.
+
+Pressing your headphones mutes your microphone, in voice mode and on spark
+calls (Flash.app on a Mac, and the phone app). Settings, General changes what
+a press does in each: mute, stop Flash talking (voice mode), or nothing. One
+press or two is picked in the headphones' own settings on the Mac or phone.
+
+With **Talk to Flash while it works** on in Settings, General (`VOICE_ALONG=1`;
+it is off to begin with), you can also keep talking while Flash is busy.
 A change ("make it shorter", "and add Friday") goes into the work at its next
 step, a question ("how is it going?") is answered out loud at once while the
 work carries on, and "stop" stops it. "Okay" and other nods are let pass.

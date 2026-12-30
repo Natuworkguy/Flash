@@ -18,6 +18,7 @@ phone that hears for itself; web.py runs the turns.
 
 from __future__ import annotations
 
+import os
 import re
 import time
 from dataclasses import dataclass, field
@@ -26,6 +27,17 @@ from typing import Optional
 from . import humanvoice
 
 # While Flash works ----------------------------------------------------------
+
+SETTING = "VOICE_ALONG"
+
+
+def enabled() -> bool:
+    """Whether Flash listens while it works, for more to add: off unless
+    turned on. Talking over its answer stops it either way."""
+
+    return (os.environ.get(SETTING) or "").strip().lower() in (
+        "1", "on", "true", "yes")
+
 
 _STOP = re.compile(
     r"^(?:(?:okay|ok|no|wait|hey|flash|please|oh|actually)[ ,]+)*"

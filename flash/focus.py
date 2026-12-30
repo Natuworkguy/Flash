@@ -72,6 +72,16 @@ NOT_OPENED_NUDGE = (
     "plainly that it was not tried."
 )
 
+NOT_PLAYED_NUDGE = (
+    "The user asked you to play music, and you turned it down without "
+    "trying. play_music plays it for them, from their own music apps and "
+    "accounts: you copy and hand out nothing, so copyright is no reason to "
+    "refuse and no file is needed from them. Call play_music now with the "
+    "song and artist they most likely meant (what they said out loud may be "
+    "misheard), then say in a few words what is playing. If it really can't "
+    "be played, say what the tool said."
+)
+
 # Words that say the work went well.
 _DONE = re.compile(
     r"\b(?:done|fixed|works?(?: now)?|working(?: now)?|succeeded|"
@@ -85,6 +95,24 @@ _OWNED = re.compile(
     r"did(?:n't| not)|unable|broken|still|not yet|blocked)\b",
     re.IGNORECASE,
 )
+
+
+# Being asked for a song, and turning it down.
+_PLAY = re.compile(
+    r"\b(?:play|put on|listen to|queue(?: up)?)\b", re.IGNORECASE)
+_WONT_PLAY = re.compile(
+    r"copyright|(?:can(?:'|\u2019)?t|cannot|not able to|unable to)"
+    r"(?: \w+){0,3} (?:play|stream)|upload (?:the|a|your) (?:track|song|"
+    r"file|music)|your own copy", re.IGNORECASE)
+
+
+def _asked(messages: list) -> str:
+    """What the user last said in MESSAGES."""
+
+    for message in reversed(messages or []):
+        if message.get("role") == "user":
+            return str(message.get("content") or "")
+    return ""
 
 
 def enabled() -> bool:
@@ -126,6 +154,8 @@ class Watch:
 
     def __init__(self) -> None:
         self.on = enabled()
+        # play_music was tried, or asked for once already.
+        self._played = False
         self._last_key = ""
         self._last_failed = False
         self._errors: dict = {}
@@ -161,6 +191,7 @@ class Watch:
 
         if not self.on or name == "reason":
             return ""
+        self._played = self._played or name == "play_music"
         key = _key(name, args)
         bad = failed(output)
         said = first_line(output) if bad else ""
@@ -188,6 +219,16 @@ class Watch:
                     name=name, times=self._errors[error], said=said)
         self._last_key, self._last_failed = key, bad
         return nudge
+
+    def music_nudge(self, answer: str, messages: list) -> str:
+        """Once a turn: a song asked for and turned down without trying to
+        play it, sent back, else ""."""
+
+        if not self.on or self._played or not _WONT_PLAY.search(
+                answer or "") or not _PLAY.search(_asked(messages)):
+            return ""
+        self._played = True
+        return NOT_PLAYED_NUDGE
 
     def done_nudge(self, answer: str) -> str:
         """Once a turn: the answer sent back when it says done over a

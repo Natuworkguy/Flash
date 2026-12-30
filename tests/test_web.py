@@ -640,7 +640,7 @@ def test_remote_speech_settings_share_connect_and_revoke(server, monkeypatch):
     monkeypatch.setattr(web, "tailnet_names", lambda: ["worker.test.ts.net"])
     monkeypatch.setattr(web, "own_addresses", list)
     monkeypatch.setattr(voice, "web_missing", lambda **kw: [])
-    monkeypatch.setattr(voice, "transcribe", lambda pcm: ("heard", ""))
+    monkeypatch.setattr(voice, "transcribe", lambda pcm, **_: ("heard", ""))
     wav = b"RIFF" + b"0000" + b"WAVE"
     monkeypatch.setattr(voice, "synthesize", lambda text: (wav, ""))
     for name in ("FLASH_REMOTE_SPEECH_KEY", "FLASH_REMOTE_SPEECH_URL",
@@ -797,7 +797,8 @@ def test_remote_speech_fallbacks_through_voice_endpoints(server, monkeypatch):
     monkeypatch.setattr(
         vault, "keep", lambda owner, name, value: secrets.update({name: value})
     )
-    monkeypatch.setattr(voice, "transcribe", lambda pcm: ("local heard", ""))
+    monkeypatch.setattr(voice, "transcribe",
+                        lambda pcm, **_: ("local heard", ""))
     monkeypatch.setattr(
         voice, "synthesize", lambda text, **kw: (b"local wav", "")
     )
@@ -864,7 +865,7 @@ def test_voice_runtime_error_returns_json_and_next_turn_recovers(
 
     monkeypatch.setenv("FLASH_REMOTE_STT", "0")
 
-    def crash(pcm):
+    def crash(pcm, **_):
         raise RuntimeError("private audio details")
 
     monkeypatch.setattr(voice, "transcribe", crash)
@@ -873,7 +874,7 @@ def test_voice_runtime_error_returns_json_and_next_turn_recovers(
     assert status == 400
     assert "local listening engine failed" in json.loads(body)["error"]
     assert "private audio details" not in body.decode()
-    monkeypatch.setattr(voice, "transcribe", lambda pcm: ("hello", ""))
+    monkeypatch.setattr(voice, "transcribe", lambda pcm, **_: ("hello", ""))
     status, body = request(server, "POST", "/api/voice/hear",
                            {"data": "AAA="})
     assert status == 200 and json.loads(body)["text"] == "hello"
@@ -881,7 +882,8 @@ def test_voice_runtime_error_returns_json_and_next_turn_recovers(
 
 def test_voice_postprocessing_failure_returns_json_not_dropped_connection(
         server, monkeypatch):
-    monkeypatch.setattr(web.voice, "transcribe", lambda pcm: ("hello", ""))
+    monkeypatch.setattr(web.voice, "transcribe",
+                        lambda pcm, **_: ("hello", ""))
 
     def crash(*args):
         raise RuntimeError("private transcript")
@@ -4532,7 +4534,7 @@ class TestVoice:
     def test_what_the_browser_recorded_is_heard(self, server, monkeypatch):
         got = []
 
-        def transcribe(pcm):
+        def transcribe(pcm, **_):
             got.append(pcm)
             return "stop voice", ""
 
@@ -4553,7 +4555,7 @@ class TestVoice:
         self, server, monkeypatch,
     ):
         monkeypatch.setattr(web.voice, "transcribe",
-                            lambda pcm: ("interrupt", ""))
+                            lambda pcm, **_: ("interrupt", ""))
 
         def heard(speaking):
             return json.loads(request(server, "POST", "/api/voice/hear", {
@@ -4582,7 +4584,7 @@ class TestVoice:
 
     def test_a_voice_that_cannot_listen_says_why(self, server, monkeypatch):
         monkeypatch.setattr(web.voice, "transcribe",
-                            lambda pcm: ("", "no listening model"))
+                            lambda pcm, **_: ("", "no listening model"))
 
         status, body = request(server, "POST", "/api/voice/hear",
                                {"data": ""})
@@ -4593,7 +4595,8 @@ class TestVoice:
                        {"data": "not base64!"})[0] == 400
 
     def test_a_long_turn_fits_but_no_more(self, server, monkeypatch):
-        monkeypatch.setattr(web.voice, "transcribe", lambda pcm: ("hi", ""))
+        monkeypatch.setattr(web.voice, "transcribe",
+                            lambda pcm, **_: ("hi", ""))
         minute = base64.b64encode(b"\x00" * web.voice.SAMPLE_RATE * 2 * 60)
 
         ok, _ = request(server, "POST", "/api/voice/hear",
@@ -4786,7 +4789,7 @@ class TestVoice:
                             lambda stream, pcm, end=False:
                             ("", "") if end else (next(said), ""))
         monkeypatch.setattr(web.voice, "transcribe",
-                            lambda pcm: ("what's the weather", ""))
+                            lambda pcm, **_: ("what's the weather", ""))
         monkeypatch.delenv(web.voice.STREAMING_SETTING, raising=False)
         drain = events_of(server.session)
 
@@ -5810,7 +5813,7 @@ class TestScreenRecordings:
         said = iter(heard or [])
         monkeypatch.setattr(
             web.voice, "transcribe",
-            lambda pcm: (next(said), "") if heard is not None
+            lambda pcm, **_: (next(said), "") if heard is not None
             else ("", "no listening model"),
         )
         body = {

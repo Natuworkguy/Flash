@@ -31,7 +31,14 @@ from typing import Optional
 from urllib.error import URLError
 from urllib.request import Request, urlopen
 
-from . import apple_listen, onyx3, serif, siri, visuals
+from . import (
+    apple_listen,
+    onyx3,
+    realspeech,
+    serif,
+    siri,
+    visuals,
+)
 from .paths import MODELS_DIR
 
 
@@ -216,7 +223,7 @@ def piper_voice() -> str:
 # anything the user says over it. One for Flash's own voice mode, one for
 # calls with sparks.
 INTERRUPT_HOWS = ("word", "anything")
-INTERRUPT_SETTINGS = {"voice": ("VOICE_INTERRUPT", "word"),
+INTERRUPT_SETTINGS = {"voice": ("VOICE_INTERRUPT", "anything"),
                       "calls": ("CALL_INTERRUPT", "anything")}
 
 
@@ -1690,17 +1697,25 @@ def _parakeet_words(model, pcm: bytes) -> str:
         del mel, audio
         _parakeet_free()
     _parakeet_touch()
-    return " ".join(str(result.text or "").split())
+    return realspeech.Said.of(
+        " ".join(str(result.text or "").split()),
+        [t for s in getattr(result, "sentences", None) or []
+         for t in getattr(s, "tokens", None) or []])
 
 
 class ParakeetHearing:
     """Hearing, with Parakeet: the words so far are the stretch being
     said heard again as it grows, and each stretch is heard whole once
-    it is done."""
+    it is done. SPEECH_ONLY leaves out the stretches that were only a
+    noise (realspeech), for a conversation."""
+
+    speech_only = False
 
     def __init__(self, model, live: bool = True) -> None:
         self._model = model
         self._live = live
+        # The least sure of the stretches kept, for what is said of them.
+        self.sure: Optional[float] = None
         self._said: list[str] = []
         self._pcm = bytearray()
         self._partial = ""
@@ -1722,7 +1737,7 @@ class ParakeetHearing:
         if self._pcm and self._spoke:
             piece = self._partial if self._heard_whole() else \
                 _parakeet_text(self._model, bytes(self._pcm))
-            if piece:
+            if self._real(piece):
                 self._said.append(piece)
         self._pcm = bytearray()
         self._partial = ""
@@ -1730,6 +1745,17 @@ class ParakeetHearing:
         self._loud_upto = 0
         self._spoke = False
         self._quiet = 0.0
+
+    def _real(self, piece: str) -> bool:
+        """Whether PIECE, this stretch heard whole, was said by somebody."""
+
+        sure = getattr(piece, "sure", None)
+        if not piece or self.speech_only and realspeech.noise(
+                bytes(self._pcm), sure, piece):
+            return False
+        if sure is not None:
+            self.sure = min(sure, self.sure or 1.0)
+        return True
 
     def _heard_whole(self) -> bool:
         """Whether the words so far are the whole stretch's: heard after
@@ -1745,6 +1771,8 @@ class ParakeetHearing:
         if self._spoke and self._pcm and not self._heard_whole():
             self._partial = _parakeet_text(self._model, bytes(self._pcm))
             self._heard_upto = len(self._pcm)
+        if self._partial and not self._real(self._partial):
+            return " ".join(p for p in self._said if p).strip()
         return self.words()
 
     def _block(self, block: bytes) -> None:
@@ -2736,7 +2764,12 @@ def speak(text: str, speaker: str = "",
     interrupted = False
 
     try:
-        with _Barge(interrupt_how(kind), text) as barge, \
+        # In a terminal nothing takes Flash's own voice back out of what
+        # the microphone hears, so there it waits for the word until told
+        # otherwise.
+        how = interrupt_how(kind) if kind != "voice" or \
+            _setting("VOICE_INTERRUPT", "") else "word"
+        with _Barge(how, text) as barge, \
                 sounddevice.RawOutputStream(
             device=output_device(),
             samplerate=rate,
@@ -2836,19 +2869,29 @@ def _abort(stream) -> None:
 _models_lock = threading.Lock()
 
 
-def transcribe(pcm: bytes) -> tuple[str, str]:
+def transcribe(pcm: bytes, turn: bool = False) -> tuple[str, str]:
     """What was said in PCM: 16 kHz mono 16-bit audio, as the web page
     records it. Returns `(text, "")`, or `("", reason)` when the listening
-    model cannot be used."""
+    model cannot be used. TURN: said in a conversation, so what was only a
+    noise is nothing."""
 
     def finish(hearing):
         block = BLOCK_FRAMES * 2
+        own = isinstance(hearing, ParakeetHearing)
+        if own:
+            hearing.speech_only = turn
         try:
             for start in range(0, len(pcm) - len(pcm) % 2, block):
                 hearing.feed(pcm[start:start + block])
             text = hearing.final()
             # Apple's recognizer reports errors separately from valid silence.
             why = getattr(hearing, "error", "")
+            if turn and text and not own and realspeech.noise(pcm):
+                text = ""
+            if own and text:
+                said = realspeech.Said(text)
+                said.sure = hearing.sure
+                text = said
             return ("", why) if why else (text, "")
         except Exception:
             try:
@@ -2923,6 +2966,8 @@ def hear_live(stream: str, pcm: bytes, end: bool = False) -> tuple[str, str]:
         hearing, why = live_hearing()
         if hearing is None:
             return "", why
+        if isinstance(hearing, ParakeetHearing):
+            hearing.speech_only = True
         found = (now, hearing, threading.Lock())
         with _live_lock:
             while len(_live) >= LIVE_STREAMS:
@@ -3015,9 +3060,17 @@ def settle(stream: str) -> Optional[tuple[int, str]]:
     if text is None:
         if len(pcm) > SETTLE_SECONDS * SAMPLE_RATE * 2:
             return None
-        text, why = transcribe(pcm)
+        text, why = transcribe(pcm, turn=True)
         if why:
             return None
+    elif not text:
+        pass
+    elif not isinstance(hearing, ParakeetHearing):
+        if realspeech.noise(pcm):
+            text = ""
+    else:
+        text = realspeech.Said(text)
+        text.sure = hearing.sure
     now = time.monotonic()
     with _live_lock:
         for old in [k for k, v in _settled.items()
@@ -3517,10 +3570,10 @@ def voice_command(text: str, speaking: str = "", first: bool = False) -> dict:
     from . import music
 
     words = _words(text)
-    # "Pause the music" is for the music, not voice mode.
+    # "Pause the music" is for Flash to do, like anything else asked of
+    # it, and not for voice mode.
     wants = music.intent(text)
     return {
-        "music": wants,
         "exit": (is_dismissal(text) if first else is_exit_phrase(text))
         and not wants,
         "pause": " ".join(words) in PAUSE_PHRASES and not wants,

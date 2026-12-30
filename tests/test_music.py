@@ -25,7 +25,7 @@ def test_what_is_said_to_the_music(said, wanted):
 
 def test_pausing_the_music_is_not_pausing_voice_mode():
     heard = voice.voice_command("pause the music")
-    assert heard["music"] == "pause" and not heard["pause"]
+    assert "music" not in heard and not heard["pause"] and not heard["exit"]
     assert voice.voice_command("resume the music")["resume"] is False
     assert voice.voice_command("pause")["pause"] is True
 

@@ -6404,6 +6404,7 @@ let attached = [];         // what goes with the next message: { name, size, ima
 const canRecord = !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && window.isSecureContext);
 const chessCanRecord = canRecord || !!window.flashChessNative;
 const VOICE_RATE = 16000;        // what Vosk listens at
+const VOICE_TALKING = 0.17;  // seconds of a voice that make somebody talking
 const VOICE_LOUD = 500 / 32768;  // the terminal's threshold for speech
 const VOICE_PAUSE = 1.2;         // seconds of quiet that end a turn, before what was said says otherwise
 const VOICE_SETTLE = 0.25;       // seconds of quiet, and what was said so far is heard whole
@@ -6512,7 +6513,7 @@ function pref(key, fallback) { try { return localStorage.getItem("flash-" + key)
 // Settings the page once kept in each browser. Flash keeps them now, so
 // every page and /settings in the terminal share them; this browser keeps
 // a copy, for the moment before Flash answers.
-const SHARED_PREFS = ["theme", "look", "voice-look", "chess-style", "model-tree", "tree-bare", "hidden-models", "wake", "developer", "music-service", "music-out", "timer-jingle", "music-after", "voice-sounds", "head-room", "head-news", "onboarding"];
+const SHARED_PREFS = ["theme", "look", "voice-look", "chess-style", "model-tree", "tree-bare", "hidden-models", "wake", "developer", "music-service", "music-out", "timer-jingle", "music-after", "voice-sounds", "head-room", "head-news", "press-voice", "press-calls", "onboarding"];
 function savePref(key, value) {
   try { localStorage.setItem("flash-" + key, value); } catch (_) { /* per viewer only */ }
   const kept = info.page_prefs;
@@ -12636,7 +12637,7 @@ function interruptRow(kind, label, about) {
   const seg = row.querySelector(".seg");
   seg.setAttribute("aria-label", label);
   const mark = (how) => { for (const b of seg.children) { b.classList.toggle("on", b.dataset.how === how); b.setAttribute("aria-checked", b.dataset.how === how); } };
-  for (const [how, name] of [["word", "Say “interrupt”"], ["anything", "Anything you say"]]) {
+  for (const [how, name] of [["anything", "Anything you say"], ["word", "Say “interrupt”"]]) {
     const b = el("button", "");
     b.type = "button";
     b.textContent = name;
@@ -12650,7 +12651,7 @@ function interruptRow(kind, label, about) {
     };
     seg.appendChild(b);
   }
-  mark(info[key] || (kind === "voice" ? "word" : "anything"));
+  mark(info[key] || "anything");
   return row;
 }
 
@@ -13735,7 +13736,7 @@ function drawGeneral(body) {
 
   // Cutting in while a reply is read out: with the word, or by talking.
   // One for Flash's own voice mode, one for calls with sparks.
-  body.appendChild(interruptRow("voice", "Interrupting Flash", "How to cut Flash off while it talks in voice mode. Say “interrupt”, or just start talking and what you say is your next turn, as on a phone."));
+  body.appendChild(interruptRow("voice", "Interrupting Flash", "How to cut Flash off while it talks in voice mode. Just start talking: it stops, listens, and goes on if it was nothing. Or have it wait for the word “interrupt”."));
   // Whether sparks may call at all: on unless switched off.
   const callsRow = el("button", "setting-row spark-calls-row", `<span class="what"><b>Let sparks call me</b><span>A spark with something urgent can ring you, here, on your computer, in the terminal and on paired devices. Off, it never rings: it @mentions you in a message instead.</span></span><span class="switch" aria-hidden="true"></span>`);
   callsRow.type = "button";
@@ -13761,6 +13762,19 @@ function drawGeneral(body) {
   };
   body.appendChild(lookRow);
 
+  // Talking to it while it works: off unless wanted.
+  const alongRow = el("button", "setting-row voice-along-row", `<span class="what"><b>Talk to Flash while it works</b><span>What you say while it works on something joins the work, or is answered at once. Off, it listens again once it is answering you.</span></span><span class="switch" aria-hidden="true"></span>`);
+  alongRow.type = "button";
+  alongRow.setAttribute("role", "switch");
+  alongRow.setAttribute("aria-checked", String(!!info.voice_along));
+  alongRow.onclick = async () => {
+    const on = alongRow.getAttribute("aria-checked") !== "true";
+    alongRow.setAttribute("aria-checked", String(on));
+    try { info.voice_along = (await command("voice-along", on ? "on" : "off")).voice_along; }
+    catch (error) { alongRow.setAttribute("aria-checked", String(!on)); showFailure(error); }
+  };
+  body.appendChild(alongRow);
+
   // How soon it answers: the most of it is the model, so it is asked for
   // less first. And how long the last answers took, to look at or send.
   const quickTalkRow = el("button", "setting-row voice-quick-row", `<span class="what"><b>Quick answers in voice mode</b><span>Flash answers right away instead of thinking first, and asks for its bigger tools only when it needs them.</span></span><span class="switch" aria-hidden="true"></span>`);
@@ -13780,7 +13794,7 @@ function drawGeneral(body) {
   body.appendChild(timesRow);
 
   // The small sounds voice mode makes, and hearing them.
-  const soundsRow = el("button", "setting-row voice-sounds-row", `<span class="what"><b>Voice mode sounds</b><span>A soft note when Flash starts listening, has heard you, or takes in what you say while it works. Also the cues when playing chess.</span></span><span class="switch" aria-hidden="true"></span>`);
+  const soundsRow = el("button", "setting-row voice-sounds-row", `<span class="what"><b>Voice mode sounds</b><span>A soft note when Flash starts listening, has heard you, or takes in what you say. Also the cues when playing chess.</span></span><span class="switch" aria-hidden="true"></span>`);
   soundsRow.type = "button";
   soundsRow.setAttribute("role", "switch");
   soundsRow.setAttribute("aria-checked", voiceSounds());
@@ -27185,8 +27199,8 @@ function setVoice(state, hint) {
     setup: ["Getting voice ready", "Downloading the voice models, once."],
     listening: ["Listening", "Speak, then pause. Say “stop voice” to finish."],
     hearing: ["Catching that", ""],
-    thinking: ["Flash is working", pendingAsk() ? "It is asking you something on screen." : "Keep talking if you like. It takes in what you say."],
-    speaking: ["Speaking", "Say \u201cinterrupt\u201d, or tap the orb, to cut in."],
+    thinking: [voice.atWork ? "Flash is working" : "Thinking", pendingAsk() ? "It is asking you something on screen." : !voice.atWork ? "" : info && info.voice_along ? "Keep talking if you like. It takes in what you say." : "Tap the orb to stop it."],
+    speaking: voice.holding ? ["Listening", "Go ahead, Flash has stopped."] : ["Speaking", info && info.voice_interrupt === "word" ? "Say \u201cinterrupt\u201d, or tap the orb, to cut in." : "Just talk to cut in, or tap the orb."],
     paused: ["Paused", "Say \u201cresume\u201d, or tap the orb."],
     asking: ["Flash is asking", "Say \u201cyes\u201d or \u201cno\u201d."],
   }[state] || [state, ""];
@@ -27474,6 +27488,7 @@ async function startVoice(team = null, how = "button") {
   voice.filled = voice.acked = false;
   voice.waits = [];
   voice.missed = [];
+  Object.assign(voice, { holding: false, saying: null, falseHolds: 0, wary: 0, back: 0, backs: 0, outs: null, atWork: false });
   voice.saidUntil = 0;
   // The few words said at once: made now, which warms the voice up too,
   // so the first reply starts without the wait of loading it.
@@ -27800,6 +27815,7 @@ function endVoice() {
   if (voice.ctx && !voice.team) { const last = new AudioContext(); voiceSound("closed", last); setTimeout(() => last.close().catch(() => {}), 1500); }
   // Ended here, before the context closes, so the reading finishes and
   // takes its mark off what was being said.
+  voice.holding = false;
   if (voice.played) voice.played();
   unmarkSpoken();
   if (voice.turn) voice.turn.finish(null);
@@ -27851,6 +27867,8 @@ function listenOnce(opts = {}) {
       // How much of it was recorded at the last loud moment, when that
       // was, and, once it has been quiet a moment, all of it heard whole.
       loudTo: 0, loudAt: 0, began: 0, settling: -1, whole: null,
+      // Seconds of it with a voice in them, and whether that was told.
+      voiced: 0, told: false,
       finish: (pcm) => {
         if (voice.turn === turn) voice.turn = null;
         if (pcm) { pcm.whole = turn.whole; pcm.spokeUntil = turn.loudAt; pcm.began = turn.began; }
@@ -27885,6 +27903,47 @@ function toVoiceRate(samples, rate) {
   return out;
 }
 
+// Whether there is a voice in OUT, a piece at VOICE_RATE: it hums, at a
+// pitch a throat can make. A knock, a rustle or a fan does not. The same
+// as realspeech.py, for the moment it is needed at once.
+function hasVoice(out) {
+  const low = new Float32Array(Math.floor(out.length / 4));
+  let mean = 0;
+  for (let i = 0; i < low.length; i++) mean += low[i] = (out[i * 4] + out[i * 4 + 1] + out[i * 4 + 2] + out[i * 4 + 3]) / 4;
+  mean /= low.length || 1;
+  const size = Math.min(160, low.length - 54);
+  if (size < 60) return false;
+  let power = 0;
+  for (let i = 0; i < low.length; i++) low[i] -= mean;
+  for (let i = 0; i < size; i++) power += low[i] * low[i];
+  for (let lag = 10; lag < 54; lag++) {
+    let alike = 0, other = 0;
+    for (let i = 0; i < size; i++) { const b = low[i + lag]; alike += low[i] * b; other += b * b; }
+    if (alike > 0 && alike * alike > 0.36 * power * other) return true;
+  }
+  return false;
+}
+
+// How much of what Flash is saying comes back through the microphone, on
+// speakers: anything no louder than that is Flash itself. In headphones it
+// is next to nothing, so there the quietest word counts.
+function comingBack(rms) {
+  if (!voice.source || !voice.analyser || !voice.analyser.getFloatTimeDomainData) return 0;
+  const wave = voice.outWave || (voice.outWave = new Float32Array(voice.analyser.fftSize));
+  voice.analyser.getFloatTimeDomainData(wave);
+  let sum = 0;
+  for (let i = 0; i < wave.length; i++) sum += wave[i] * wave[i];
+  voice.outs = [...(voice.outs || []), Math.sqrt(sum / wave.length)].slice(-4);
+  const out = Math.max(...voice.outs);
+  if (out < 0.01) return 0;
+  const part = rms / out;
+  // Follows what is usual, quickly at first: their own words, over it, are
+  // too few to count for much.
+  voice.backs = (voice.backs || 0) + 1;
+  voice.back = voice.backs === 1 ? part : voice.back + Math.sign(part - voice.back) * voice.back * (voice.backs < 12 ? 0.2 : 0.03);
+  return voice.back * out * (voice.wary || 2.2);
+}
+
 // AGAIN: recorded a moment ago, between two turns, and heard now.
 function hearChunk(samples, again = null) {
   // Time stands still too, so nothing gives up on them meanwhile.
@@ -27892,7 +27951,7 @@ function hearChunk(samples, again = null) {
   let sum = 0;
   for (let i = 0; i < samples.length; i++) sum += samples[i] * samples[i];
   const rms = Math.sqrt(sum / samples.length);
-  if (voice.state === "listening" || voice.state === "asking" || voice.state === "thinking") voice.level = Math.min(1, rms * 12);
+  if (voice.state === "listening" || voice.state === "asking" || voice.state === "thinking" || voice.holding) voice.level = Math.min(1, rms * 12);
   const turn = voice.turn;
   if (!turn) {
     // Between turns, as what was said goes off to Flash: kept, a couple of
@@ -27913,7 +27972,7 @@ function hearChunk(samples, again = null) {
   // once and a rise only slowly, so talking never teaches it their voice.
   const room = voice.floor || VOICE_LOUD / 3;
   voice.floor = rms < room ? Math.max(rms, VOICE_LOUD / 20) : room * 1.002;
-  const loud = rms >= Math.max(turn.o.loud, room * 3, (voice.userLevel || 0) * 0.25);
+  const loud = rms >= Math.max(turn.o.loud, room * 3, (voice.userLevel || 0) * 0.25, turn.o.over ? comingBack(rms) : 0);
   if (loud) voice.userLevel = voice.userLevel ? voice.userLevel * 0.95 + rms * 0.05 : rms;
   // A "mm-hm" of Flash's own playing: neither their speech nor a pause.
   const backchanneling = again ? again.own : at < (voice.bcUntil || 0);
@@ -27927,6 +27986,9 @@ function hearChunk(samples, again = null) {
     if (!turn.heard) turn.began = at;
     turn.heard = true; turn.quiet = 0; turn.nodded = false;
     turn.loudTo = turn.parts.length; turn.loudAt = at; turn.whole = null;
+    if (hasVoice(out)) turn.voiced += step;
+    // Somebody is talking, not only something making a sound.
+    if (turn.o.talking && !turn.told && turn.voiced >= VOICE_TALKING) { turn.told = true; turn.o.talking(turn); }
   } else if (!backchanneling) turn.quiet += step;
   else if (loud) turn.under = at;
   const spoken = turn.heard ? turn.parts.length * out.length / VOICE_RATE : 0;
@@ -27945,7 +28007,12 @@ function hearChunk(samples, again = null) {
     const took = quickSay(lines[Math.floor(Math.random() * lines.length)], turn.o.spark || "", 0.45);
     if (took) voice.bcAt = Date.now();
   }
-  if (turn.heard && (turn.quiet >= pause || spoken >= turn.o.longest)) {
+  if (turn.heard && spoken > 2.5 && !turn.partial && turn.voiced < spoken * 0.05) {
+    // A sound that goes on with nobody in it, like a fan: the room is that
+    // loud now, and listening starts again above it.
+    voice.floor = Math.max(voice.floor, rms * 0.6);
+    dropTurn(turn);
+  } else if (turn.heard && (turn.quiet >= pause || spoken >= turn.o.longest)) {
     turn.finish(turnPcm(turn));
   } else if (!turn.heard && turn.elapsed >= turn.o.patience) turn.finish(null);
 }
@@ -27962,7 +28029,7 @@ function turnPcm(turn) {
 function dropTurn(turn) {
   const id = turn.id;
   Object.assign(turn, { parts: [], heard: false, quiet: 0, sent: 0, last: turn.elapsed, id: "", partial: "",
-    loudTo: 0, loudAt: 0, began: 0, settling: -1, whole: null, nodded: false, under: 0 });
+    loudTo: 0, loudAt: 0, began: 0, settling: -1, whole: null, nodded: false, under: 0, voiced: 0, told: false });
   voice.liveId = "";
   if (id && !turn.sending) endLiveId(id);
 }
@@ -28051,14 +28118,14 @@ async function speechApi(path, body) {
 // What was said, and what it asks of voice mode. SPEAKING is the line
 // Flash is reading out, so its own words coming back through the
 // microphone are not taken for an interruption. Null if it failed.
-async function hear(pcm, speaking = "") {
+async function hear(pcm, speaking = "", asked = false) {
   // The first words after "Hey Flash": "never mind" and the like end it there, with no chat made.
   const first = !!voice.firstTurn && !speaking;
   // The turn whose live words these replace, for every screen showing them.
   const id = voice.liveId || "";
   voice.liveId = "";
   try {
-    const ask = { speaking, first, id, lang: navigator.language || "en" };
+    const ask = { speaking, first, id, lang: navigator.language || "en", ...(asked ? { asked: true } : {}) };
     // Heard whole already, at the pause that ended it: only the rest of
     // the answer is asked for (who said it, what it asks of voice mode).
     let heard = pcm.whole && id ? await speechApi("/api/voice/hear", { ...ask, settled: pcm.whole.size }) : null;
@@ -28146,11 +28213,10 @@ async function voiceLoop() {
       setVoice("hearing");
       if (voice.how !== "wake") voiceSound("heard");
       voice.unheard = "";
-      heard = await hear(pcm);
+      heard = await hear(pcm, "", asked);
       if (!voice.on) return;
-      // Something was said, and no words came of it: told so, not left
-      // to wonder.
-      if (heard && !heard.text.trim() && !heard.alone && pcm.spokeUntil - pcm.began > 500) voice.unheard = "I heard you, but couldn\u2019t make out the words. Say it again?";
+      // A sound, and no words in it: said on screen, in case it was them.
+      if (heard && !heard.text.trim() && !heard.alone && pcm.spokeUntil - pcm.began > 500) voice.unheard = "That sounded like background noise. If it was you, say it again.";
       if (voice.timed) voice.timed.heard = performance.now();
       // Only the end of what Flash itself was saying, back through the
       // microphone.
@@ -28167,18 +28233,10 @@ async function voiceLoop() {
       if (!voice.on) return;
       if (how === "exit" || voice.endAfter) { endVoice(); toast("Voice mode off"); return; }
       if (how === "pause" && !(await pausedUntilResume())) return;
-      if (how && how.barge) carried = { text: how.barge, cut: how.cut || "", speaker: voice.bargeSpeaker || "" };
+      if (how && how.barge) carried = { text: how.barge, cut: how.cut || "", unsure: !!how.unsure, speaker: voice.bargeSpeaker || "" };
       continue;
     }
     if (heard.interpret && !voice.team) { await interpretLoop(heard.interpret); if (!voice.on) return; continue; }
-    // "Pause the music", "next song", "turn it down": done here, and a
-    // wake-word turn goes back to listening for the next "Hey Flash".
-    if (heard.music) {
-      await musicIntent(heard.music);
-      if (voice.how === "wake") { endVoice(); return; }
-      musicDuck(false);
-      continue;
-    }
     if (heard.exit) { endVoice(); toast("Voice mode off"); return; }
     const effect = voice.team ? null : spokenVoiceEffect(heard.text);
     if (effect !== null) {
@@ -28198,14 +28256,14 @@ async function voiceLoop() {
     const acked = !voice.team && heard.ack && ackFits() && quickSay(heard.ack) ? heard.ack : "";
     voice.acked = !!acked;
     if (acked && voice.timed) voice.timed.filled = performance.now();
-    voice.note = { mood: heard.mood || "", ack: acked, cut: heard.cut || "", speaker: heard.speaker || "", ...clockNote() };
+    voice.note = { mood: heard.mood || "", ack: acked, cut: heard.cut || "", speaker: heard.speaker || "", ...(heard.unsure ? { unsure: true } : {}), ...clockNote() };
     showSpeaker(heard.heard_as || "");
     setVoice("thinking");
     if (voice.team) {
       const how = await tcVoiceRound(heard.text);
       if (how === "exit") { endVoice(); toast("Voice mode off"); return; }
       if (how === "pause" && !(await pausedUntilResume())) return;
-      if (how && how.barge) carried = { text: how.barge, cut: how.cut || "", speaker: voice.bargeSpeaker || "" };
+      if (how && how.barge) carried = { text: how.barge, cut: how.cut || "", unsure: !!how.unsure, speaker: voice.bargeSpeaker || "" };
       continue;
     }
     // An extension in the middle may change what Flash is asked, answer
@@ -28234,8 +28292,17 @@ async function voiceLoop() {
     }
     if (how === "exit" || voice.endAfter) { endVoice(); toast("Voice mode off"); return; }
     if (how === "pause" && !(await pausedUntilResume())) return;
-    if (how && how.barge) carried = { text: how.barge, cut: how.cut || "", speaker: voice.bargeSpeaker || "" };
+    // "Hey Flash, pause the music", done: back to waiting for the next.
+    if (voice.how === "wake" && how === "done" && !voice.askedLast && playedMusic(current)) { endVoice(); return; }
+    if (how && how.barge) carried = { text: how.barge, cut: how.cut || "", unsure: !!how.unsure, speaker: voice.bargeSpeaker || "" };
   }
+}
+
+// Whether all the last turn in CHAT did was see to the music.
+function playedMusic(chat) {
+  const log = (chats.get(chat) || { log: [] }).log;
+  const last = log.slice(log.map((e) => e.type).lastIndexOf("user") + 1).filter((e) => e.type === "tool");
+  return last.length > 0 && last.every((e) => /^Music\(/.test(e.label || ""));
 }
 
 // How long this turn takes from the last word said (PCM's), part by part,
@@ -28294,18 +28361,21 @@ function wholeSentences(text, done, first) {
   return { lines: said, used };
 }
 
-// Talking while Flash works: the microphone stays open, and what is said
-// goes into the work going on in CHATID, is answered on the spot when it
-// is only a question, or stops it (livetalk.py decides). With the board
-// up it is drawn as it is said, like any other sentence. BUSY says that
-// they are talking, or being answered, so the reply waits its turn.
-// SINCE: when their turn ended, while none of the answer has been said.
-function listenAlong(chatId, since = 0) {
+// Listening before any of the answer is said. Right after their turn, they
+// may only have stopped for breath: what follows joins it. Once the answer
+// is being written, what they say stops it and is their next turn. While
+// Flash works (WORKING says so), and only with "Talk to Flash while it
+// works" on, it goes into the work, is answered on the spot when it is a
+// question, or stops it (livetalk.py). With the board up it is drawn as it
+// is said. BUSY says that they are talking, so the answer waits for them.
+// SINCE: when their turn ended.
+function listenAlong(chatId, since = 0, working = () => false) {
   let first = true;
   const along = { over: false, turn: null, hearing: false };
-  // Talking under a sound of Flash's own counts once that sound is over,
-  // so the answer waits that long to find out.
-  along.busy = () => along.hearing || !!(along.turn && voice.turn === along.turn && (along.turn.heard
+  // Somebody talking, not a sound in the room, which would hold it up for
+  // as long as it goes on. Talking under a sound of Flash's own counts
+  // once that sound is over, so the answer waits that long to find out.
+  along.busy = () => along.hearing || !!(along.turn && voice.turn === along.turn && ((along.turn.heard && along.turn.voiced >= VOICE_TALKING)
     || along.turn.under && performance.now() < (voice.bcUntil || 0) + 120));
   along.stop = () => { along.over = true; if (along.turn && voice.turn === along.turn) voice.turn.finish(null); };
   (async () => {
@@ -28321,9 +28391,11 @@ function listenAlong(chatId, since = 0) {
       // Straight after their turn, before a word of the answer: the rest
       // of what they were saying.
       const goOn = first && !!since && pcm.began - since < VOICE_GO_ON * 1000;
-      first = false;
+      const during = working();
       try {
-        const whole = await sayAlong(await hear(pcm), chatId, sayLine, goOn);
+        const heard = await hear(pcm);
+        if (heard && heard.text) first = false;
+        const whole = await sayAlong(heard, chatId, sayLine, goOn, during);
         if (whole && along.wentOn) await along.wentOn(whole, pcm);
       }
       finally { along.hearing = false; }
@@ -28336,25 +28408,39 @@ function listenAlong(chatId, since = 0) {
 // HEARD, said while Flash was at work in CHATID. SAY says a short answer
 // to it: at once, or, while a reply is being read out, after the sentence.
 // GO_ON: it may be the rest of their turn, cut in two by a breath: all of
-// it is given back once Flash has begun again on the whole.
-async function sayAlong(heard, chatId, say = sayLine, goOn = false) {
+// it is given back once Flash has begun again on the whole. DURING: Flash
+// is at work, rather than answering, and takes in what is said meanwhile.
+async function sayAlong(heard, chatId, say = sayLine, goOn = false, during = true) {
   if (!voice.on || !heard || !heard.text) return;
   if (heard.exit) { cutReading("exit"); return; }
   if (heard.pause) { cutReading("pause"); return; }
   if (heard.live) { showHeard(heard.text, true); voiceSound("taken"); return; }
-  if (heard.music) { await musicIntent(heard.music); return; }
+  if (heard.nod && !heard.alone) return;
   showHeard(heard.text, true);
+  const over = () => {
+    voice.barge = heard.text;
+    voice.bargeUnsure = !!heard.unsure;
+    voice.bargeSpeaker = heard.speaker || "";
+    cutReading("barge");
+  };
   let r;
   try {
     r = heard.alone ? await command("stop", "", chatId).then(() => ({ did: "stopped" }))
-      : await api("/api/voice/also", { chat: chatId, text: heard.text, voice_note: { speaker: heard.speaker || "", ...(goOn ? { mood: heard.mood || "", ...clockNote() } : {}) }, ...(goOn ? { go_on: true } : {}) });
+      : !goOn && !during ? { did: "talked-over" }
+        : await api("/api/voice/also", { chat: chatId, text: heard.text, voice_note: { speaker: heard.speaker || "", ...(goOn ? { mood: heard.mood || "", ...clockNote() } : {}) }, ...(goOn ? { go_on: true } : {}), ...(during ? {} : { only: "go-on" }) });
   } catch (error) { toast(error.message); return; }
   if (!voice.on) return;
+  if (r.did === "talked-over") { over(); return; }
   if (r.did === "went-on") { showHeard(r.text, true); return r.text; }
   if (r.did === "steer" || r.did === "queued") voiceSound("taken");
   // The work ended as they said it: it is what they say next.
-  else if (r.did === "idle") voice.next = { text: heard.text, speaker: heard.speaker || "", mood: heard.mood || "", heard_as: heard.heard_as || "" };
-  else if (r.did === "answer" && r.say) await say(r.say);
+  else if (r.did === "idle") over();
+  else if (r.did === "answer" && r.say) {
+    const state = voice.state;
+    if (say === sayLine) setVoice("speaking", "");
+    await say(r.say);
+    if (say === sayLine && voice.on && !voice.cut) setVoice(state);
+  }
 }
 
 // Voice mode's own small sounds (voicesounds.py), made by Flash: one as
@@ -28490,6 +28576,11 @@ async function speakAsItComes(text, acked = false, live = null) {
   const chatId = live ? live.chat : current;
   const from = live ? liveStart(live) : current === before ? startedAt : 0;
   const began = Date.now();
+  // At work, rather than answering: its last step used a tool, and none of
+  // the answer has come since.
+  const working = () => { const c = chats.get(chatId); const last = c && c.log.length > from ? c.log[c.log.length - 1] : null; return !!last && !c.partial && (last.type === "tool" || last.type === "assistant" && !last.text); };
+  const deaf = () => !info.voice_along && working();
+  { const c = chats.get(chatId); if (c) c.unmeant = -1; }
   let along = null, since = live ? 0 : timed ? timed.ended : performance.now();
   const asked = new Set();
   const queue = [];
@@ -28510,7 +28601,9 @@ async function speakAsItComes(text, acked = false, live = null) {
   // while one plays, so the next is ready when it ends.
   const gather = () => {
     const chat = chats.get(chatId);
-    const done = !!chat && !(chat.busy || chat.queued) && chat.log.length > from;
+    // Not meant for Flash after all, and taken back: nothing to say.
+    const unmeant = !!chat && chat.unmeant === from && !(chat.busy || chat.queued);
+    const done = unmeant || !!chat && !(chat.busy || chat.queued) && chat.log.length > from;
     // A reply that is all there is whole to its last word, though its
     // turn is still being put away.
     const raw = chat ? [...chat.log.slice(from).filter((e) => e.type === "assistant" && e.text).map((e) => `${e.text}\n`), chat.partial || ""].filter(Boolean).join("\n") : "";
@@ -28559,7 +28652,7 @@ async function speakAsItComes(text, acked = false, live = null) {
     if (voice.cut !== "barge") return voice.cut;
     // Talked over: it stops, as a person would, and listens. What they
     // said goes in once the turn is over, as a turn of its own.
-    const barge = { barge: voice.barge, cut: now };
+    const barge = { barge: voice.barge, cut: now, unsure: voice.bargeUnsure };
     const chat = chats.get(chatId);
     if (chat && (chat.busy || chat.queued) && chatId === current) {
       await command("stop").catch(() => {});
@@ -28633,8 +28726,9 @@ async function speakAsItComes(text, acked = false, live = null) {
         }
       }
       stopHearing();
-      if (voice.state !== "thinking") setVoice("thinking");
-      if (!along || (!along.turn && !along.hearing)) { along = listenAlong(chatId, said ? 0 : since); along.wentOn = wentOn; }
+      if (voice.state !== "thinking" || voice.atWork !== working()) { voice.atWork = working(); setVoice("thinking"); }
+      if (deaf()) { if (along) along.stop(); along = null; }
+      else if (!along || (!along.turn && !along.hearing)) { along = listenAlong(chatId, said ? 0 : since, working); along.wentOn = wentOn; }
       await new Promise((r) => setTimeout(r, 25));
     }
   } finally {
@@ -29538,12 +29632,26 @@ function headBack() {
 // The microphone turned off or on by pressing the headphones, which macOS tells the app that is listening.
 function pressedMute(off) {
   if (!voice.on || off === undefined) return;
+  const does = pressDoes();
+  if (does === "off") return;
+  if (does === "interrupt" && !voice.gptLive) {
+    // Not a mute: the microphone comes straight back on.
+    if (!off) return;
+    headTell("muted", { on: false });
+    if (["speaking", "thinking"].includes(voice.state)) tapVoice();
+    return;
+  }
   if (!sparkCall.on) { if (off !== !!voice.muted) muteVoice(off); return; }
   const mute = $("#spark-call .sc-mute");
   if ((mute.getAttribute("aria-pressed") === "true") !== off) mute.click();
 }
+// What pressing the headphones does while the microphone is on (Settings, General): in voice mode it mutes the
+// microphone, or stops Flash and lets them talk; on a spark call it mutes. Off, the press is left to whatever plays.
+// One press or two is picked for every app at once, in the headphones' own settings on the Mac.
+const pressDoes = () => (sparkCall.on ? pref("press-calls", "mute") : pref("press-voice", "mute"));
 // What the web has for the same: a page that uses the microphone is told of the press, and tells what it is set to.
 function pressToMute(on) {
+  on = on && pressDoes() !== "off";
   const session = navigator.mediaSession;
   if (session && session.setActionHandler && !headApp()) {
     try { session.setActionHandler("togglemicrophone", on ? () => pressedMute(!(sparkCall.on ? $("#spark-call .sc-mute").getAttribute("aria-pressed") === "true" : voice.muted)) : null); } catch (_) { /* a browser without it */ }
@@ -29554,7 +29662,7 @@ function pressToMute(on) {
 // A browser also holds a microphone off by itself (as it opens, as the sound moves to other headphones, for a call), so
 // one that comes straight back was no press. Flash's own app is told of a press by macOS itself (HeadLink).
 function followPresses() {
-  if (headApp()) return;
+  if (headApp() || pressDoes() === "off") return;
   for (const t of voice.stream ? voice.stream.getAudioTracks() : []) {
     let held = 0;
     t.onmute = () => {
@@ -29618,9 +29726,30 @@ async function headNews(chat, took) {
 
 // Settings, Voice. Only in Flash's app, which is what hears of the headphones.
 function headRows(body) {
+  if (!headApp() && !(navigator.mediaSession && "setMicrophoneActive" in navigator.mediaSession)) return;
+  pressRow(body, "press-voice", "Press your headphones in voice mode", "What a press on the stem or button does while Flash listens. Pick one press or two in System Settings, your headphones, Mute or Unmute.", [["mute", "Mute me"], ["interrupt", "Stop Flash"], ["off", "Nothing"]]);
+  pressRow(body, "press-calls", "Press your headphones on spark calls", "Mutes your microphone, and turns it back on, like the button on the call.", [["mute", "Mute me"], ["off", "Nothing"]]);
   if (!headApp()) return;
   headRow(body, "head-room", "Voices stay in place as you turn your head", "In headphones that sense it, Flash talks from in front of you, and each spark in a group call from its own seat. It needs sound in both ears: many headphones play flat while their own microphone is on, so let the Mac’s microphone listen (System Settings, Sound, Input).", headKeep);
   headRow(body, "head-news", "Tell me when long work is done", "Work that took over a minute, in a chat you aren’t looking at: Flash says so in your headphones.");
+}
+function pressRow(body, key, name, about, choices) {
+  const row = el("div", "setting-row static press-row", `<span class="what"><b></b><span></span></span><span class="side"><span class="seg" role="radiogroup"></span></span>`);
+  row.querySelector("b").textContent = name;
+  row.querySelector(".what span").textContent = about;
+  const seg = row.querySelector(".seg");
+  seg.setAttribute("aria-label", name);
+  const mark = () => { for (const b of seg.children) { const on = b.dataset.does === pref(key, "mute"); b.classList.toggle("on", on); b.setAttribute("aria-checked", String(on)); } };
+  for (const [does, label] of choices) {
+    const b = seg.appendChild(el("button", ""));
+    b.type = "button";
+    b.textContent = label;
+    b.dataset.does = does;
+    b.setAttribute("role", "radio");
+    b.onclick = () => { savePref(key, does); mark(); if (voice.on) pressToMute(true); };
+  }
+  mark();
+  body.appendChild(row);
 }
 function headRow(body, key, name, about, then = () => {}) {
   const row = el("button", "setting-row", `<span class="what"><b>${name}</b><span>${about}</span></span><span class="switch" aria-hidden="true"></span>`);
@@ -29981,14 +30110,9 @@ function placeOf(spark) {
 function playSpeech(audio, spark = "") {
   if (audio && audio.remote !== undefined) return playRemote(audio.remote);
   return new Promise((resolve) => {
-    const source = voice.ctx.createBufferSource();
-    source.buffer = audio;
-    // A spark's voice, where Flash has only the one: set higher or lower.
-    if (audio.detune) source.detune.value = audio.detune;
     // Through a level of its own, so being talked over fades it out
     // rather than cutting it off mid-sound.
     const level = voice.ctx.createGain();
-    source.connect(level);
     let out = level;
     const place = placeOf(spark);
     if (headStays() && voice.ctx.createPanner) {
@@ -30001,20 +30125,70 @@ function playSpeech(audio, spark = "") {
     }
     out.connect(voice.analyser);
     voice.fade = level;
+    const ctx = voice.ctx;
+    // What is being said, and how far it is: held while they talk, and
+    // gone on with from there when it was nothing after all.
+    const saying = { at: 0, from: 0, held: false, source: null };
     const ended = () => {
-      if (voice.source === source) voice.source = null;
+      if (saying.over) return;
+      saying.over = true;
+      if (voice.source === saying.source) voice.source = null;
       if (voice.played === ended) voice.played = null;
+      if (voice.saying === saying) voice.saying = null;
       // The last of it still in the room is nobody answering.
       voice.bcUntil = Math.max(voice.bcUntil || 0, performance.now() + 120);
       resolve();
     };
-    source.onended = ended;
+    saying.start = () => {
+      const source = saying.source = voice.source = ctx.createBufferSource();
+      source.buffer = audio;
+      // A spark's voice, where Flash has only the one: set higher or lower.
+      if (audio.detune) source.detune.value = audio.detune;
+      source.connect(level);
+      source.onended = () => { if (saying.source === source && !saying.held) ended(); };
+      level.gain.cancelScheduledValues?.(ctx.currentTime);
+      level.gain.value = 1;
+      saying.held = false;
+      saying.from = ctx.currentTime;
+      source.start(0, saying.at);
+    };
+    saying.hold = () => {
+      if (saying.held || saying.over) return;
+      saying.held = true;
+      const source = saying.source, now = ctx.currentTime;
+      saying.source = null;
+      voice.source = null;
+      if (!source) return;
+      saying.at += (now - saying.from) * 2 ** ((audio.detune || 0) / 1200);
+      try { level.gain.setValueAtTime(1, now); level.gain.linearRampToValueAtTime(0, now + 0.12); source.stop(now + 0.14); }
+      catch (_) { try { source.stop(); } catch (_e) { /* already over */ } }
+    };
+    // From a word or so before, as a person would.
+    saying.goOn = () => { if (saying.held && !saying.over) { saying.at = Math.max(0, saying.at - 0.35); saying.start(); } };
     // For ending voice mode: a context closed while this plays never
     // says it ended, and the reading would wait on it for good.
     voice.played = ended;
-    voice.source = source;
-    source.start();
+    voice.saying = saying;
+    if (voice.holding) saying.held = true;
+    else saying.start();
   });
+}
+
+// They have begun to talk while Flash was: it stops there, as a person
+// would, and listens. Not a word of it is lost: holdOff goes on from there
+// when it was only a cough, or somebody else.
+function holdOn() {
+  if (voice.holding || voice.speaker || !voice.on) return false;
+  voice.holding = true;
+  if (voice.saying) voice.saying.hold();
+  setVoice(voice.state);
+  return true;
+}
+function holdOff(goOn) {
+  if (!voice.holding) return;
+  voice.holding = false;
+  if (!voice.on) return;
+  if (goOn) { if (voice.saying) voice.saying.goOn(); setVoice(voice.state); }
 }
 
 async function sayLine(line) {
@@ -30024,6 +30198,9 @@ async function sayLine(line) {
 // Stops the reading for REASON: "tap", "interrupt", "pause" or "exit".
 function cutReading(reason) {
   voice.cut = reason;
+  voice.holding = false;
+  // Held already: it only has to end.
+  if (voice.saying && voice.saying.held) { voice.played(); return; }
   const source = voice.source;
   if (!source) return;
   // Trailing off over a moment, as a person stops when talked over;
@@ -30041,37 +30218,54 @@ function cutReading(reason) {
   try { source.stop(); } catch (_) { /* already over */ }
 }
 
-// While a reply is read out, keeps an ear open for the interrupt word,
-// "pause", or "stop voice". Only a louder sound counts as speech here, so
-// the reply itself, softened by the browser's echo cancelling, does not.
-// TAKE is given what is said over the reading without cutting it off, when
-// it takes the word "interrupt" to do that.
+// While a reply is read out, keeps an ear open. Set to anything (Settings,
+// General): the moment somebody talks, it stops where it is and listens.
+// What they said is what is heard next, as with a person; a cough, an
+// "okay", somebody else, or its own words coming back through the
+// microphone, and it goes on from there. Set to the word, only "interrupt"
+// (and "pause", and "stop voice") does. TAKE is then given what else is
+// said, without cutting it off.
 function listenForInterruptions(line, take = null) {
   let stopped = false;
+  const anything = () => (sparkCall.on ? info.call_interrupt !== "word" : info.voice_interrupt !== "word");
+  const talking = (turn) => {
+    // Stopped for nothing a few times running: it waits for words.
+    if (stopped || !anything() || (voice.falseHolds || 0) > 3 || !holdOn()) return;
+    // All of what they say now, like any other turn.
+    Object.assign(turn.o, { live: true, pause: VOICE_PAUSE, longest: VOICE_LONGEST });
+  };
   (async () => {
     while (!stopped && voice.on && voice.state === "speaking") {
-      const pcm = await listenOnce({ pause: 0.6, patience: Infinity, longest: 5, loud: VOICE_LOUD * 2.5 });
-      if (stopped || !pcm || !voice.on) return;
+      const pcm = await listenOnce({ over: true, talking, pause: 0.6, patience: Infinity, longest: 5, loud: VOICE_LOUD * (anything() ? 1.6 : 2.5) });
+      if (stopped || !pcm || !voice.on) { holdOff(true); return; }
+      const held = voice.holding;
       const heard = await hear(pcm, line());
-      if (stopped || !heard) continue;
+      if (stopped) { holdOff(true); return; }
+      const back = heard && heard.text && echoOf(heard.text, line());
+      if (!heard || !heard.text || heard.nod || back) {
+        if (held && !(heard && heard.nod)) {
+          voice.falseHolds = (voice.falseHolds || 0) + 1;
+          if (back) voice.wary = Math.min(6, (voice.wary || 2.2) * 1.4);
+        }
+        holdOff(true);
+        continue;
+      }
+      if (held) voice.falseHolds = 0;
       if (heard.exit) { cutReading("exit"); return; }
-      // Talked over (on a call, and in voice mode when set to, in
-      // Settings, Voice): anything said cuts the reading off and is what
-      // is heard next, as on a phone; its own words coming back through
-      // the microphone do not. Set to the word, only "interrupt" does.
-      const anything = sparkCall.on ? info.call_interrupt !== "word" : info.voice_interrupt === "anything";
-      if (anything && heard.text && !heard.alone && !echoOf(heard.text, line())) {
+      if (heard.pause && !sparkCall.on) { cutReading("pause"); return; }
+      if (heard.interrupt || heard.alone) { cutReading("interrupt"); return; }
+      if (anything()) {
         voice.barge = heard.text;
+        voice.bargeUnsure = !!heard.unsure;
         voice.bargeSpeaker = heard.speaker || "";
         cutReading("barge");
         return;
       }
-      if (heard.pause && !sparkCall.on) { cutReading("pause"); return; }
-      if (heard.interrupt) { cutReading("interrupt"); return; }
-      if (take && !anything && heard.text && heard.text.trim().split(/\s+/).length > 2 && !echoOf(heard.text, line())) await take(heard);
+      holdOff(true);
+      if (take && heard.text.trim().split(/\s+/).length > 2) await take(heard);
     }
   })();
-  return () => { stopped = true; if (voice.turn) voice.turn.finish(null); };
+  return () => { stopped = true; if (voice.turn) voice.turn.finish(null); holdOff(true); };
 }
 
 // Whether HEARD is only LINE, being said, heard back through the speakers.
@@ -30128,7 +30322,7 @@ function drawOrb() {
   if (!voice.on) return;
   const orb = $("#voice .voice-orb");
   let level = 0;
-  if (voice.state === "listening" || (voice.state === "thinking" && voice.turn && voice.turn.heard)) level = voice.level;
+  if (voice.state === "listening" || voice.holding || (voice.state === "thinking" && voice.turn && voice.turn.heard)) level = voice.level;
   else if (voice.state === "speaking" && voice.analyser) {
     const data = new Uint8Array(voice.analyser.fftSize);
     voice.analyser.getByteTimeDomainData(data);
@@ -30363,14 +30557,16 @@ const voiceLook = () => (pref("voice-look", "orb") === "companion" ? "companion"
 const drawVoiceLook = () => $("#voice").classList.toggle("companion", voiceLook() === "companion");
 drawVoiceLook();
 
-$("#voice .voice-orb").onclick = () => {
+function tapVoice() {
   if (voice.gptLive) { if (voice.muted) muteVoice(false); return; }
   if (headBack()) return;
   if (voice.state === "speaking") cutReading("tap");
+  else if (voice.state === "thinking" && !voice.team) { command("stop", "", current).catch(() => {}); cutReading("tap"); }
   else if (voice.state === "paused" && voice.tap) voice.tap();
   else if (voice.state === "listening" && voice.muted) muteVoice(false);
   else if (voice.state === "listening" && voice.turn && voice.turn.heard) voice.turn.quiet = VOICE_PAUSE;
-};
+}
+$("#voice .voice-orb").onclick = tapVoice;
 $("#voice .voice-mute").onclick = () => muteVoice();
 drawMute();
 $("#voice .voice-end").innerHTML = icon("x");
@@ -30508,18 +30704,6 @@ function musicDuck(on) {
   music.ducked = on;
   if (music.player.setVolume) music.player.setVolume(on ? Math.round(music.volume * 0.15) : music.volume);
   drawMusic();
-}
-
-// Said by voice: Flash's player when it has a song, else whatever app
-// plays music on this computer.
-async function musicIntent(said) {
-  musicDuck(false);
-  const step = 15;
-  const mine = { pause: "pause", resume: "resume", next: "next", louder: "volume", quieter: "volume" }[said];
-  const level = said === "louder" ? music.volume + step : music.volume - step;
-  // The player shows what changed: no note, unless it couldn't.
-  if (music.title && musicDo(mine, level)) return;
-  try { await command("music", said, null); refreshOwnMusic(); } catch (error) { showFailure(error); }
 }
 
 function onMusic(event) {
@@ -30998,7 +31182,9 @@ function apply(event) {
       // replaced, by what the version said, or by the edit about to run.
       chat.log = chat.log.slice(0, event.keep).concat(event.tail || []);
       chat.partial = ""; chat.thinking = "";
-      if (!(event.tail || []).length) chat.queued = true;
+      // Taken back as not meant for Flash: no other turn is on its way.
+      if (event.unmeant) { chat.unmeant = event.keep; chat.queued = false; }
+      else if (!(event.tail || []).length) chat.queued = true;
       renderChats();
       if (here) drawChat();
       return;
@@ -31238,6 +31424,8 @@ function showSharedPref(key, value) {
     if (isOpen($("#setup"))) drawSetup();
   } else if (key === "head-room") {
     headKeep();
+  } else if (key === "press-voice" || key === "press-calls") {
+    if (voice.on) pressToMute(true);
   } else if (key === "look") {
     look = readLook();
     applyLook();
@@ -32953,7 +33141,7 @@ async function chessVoiceTurn(mode) {
     chessCue("heard");
     mode.feedback = null;
     chessVoiceShow(mode, "Heard you. Transcribing your move…", "listening");
-    const heard = await speechApi("/api/voice/hear", { data: base64Of(new Uint8Array(pcm.buffer)), lang: "en" });
+    const heard = await speechApi("/api/voice/hear", { data: base64Of(new Uint8Array(pcm.buffer)), lang: "en", dictation: true });
     if (!chessVoiceCurrent(rec)) return;
     text = String(heard?.text || "").trim();
     const result = text ? chessSpokenMove(g, text) : { error: "No words transcribed." };
