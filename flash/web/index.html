@@ -3121,8 +3121,13 @@ body.voice-on #music-bar { margin-top: 8px; }
 .settings-alert-arrow:hover { filter: brightness(1.06); }
 .settings-alert-arrow .count { position: absolute; top: -4px; right: -4px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--surface); color: var(--text); border: 1px solid var(--border-strong); font-size: 11px; font-weight: 600; line-height: 16px; text-align: center; }
 .settings-alert-arrow .count[hidden] { display: none; }
+/* What it points to on the screen: the arrow sinks to the bottom edge and
+   shrinks away, and springs back up once that scrolls away again. It stays
+   above the edge as it goes, so the page gains no room to scroll into. */
+.settings-alert-arrow { transform-origin: 50% 100%; transition: translate 0.42s var(--spring), scale 0.42s var(--spring), opacity 0.2s var(--ease); }
+.settings-alert-dock.away .settings-alert-arrow { translate: 0 18px; scale: 0.4; opacity: 0; pointer-events: none; transition: translate 0.24s var(--ease), scale 0.24s var(--ease), opacity 0.18s var(--ease) 0.06s; }
 @keyframes alert-float { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-6px); } }
-@media (prefers-reduced-motion: reduce) { .settings-alert-arrow { animation: none; } .setting-row.needs-you.lit { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .settings-alert-arrow, .settings-alert-dock.away .settings-alert-arrow { animation: none; transition: none; } .setting-row.needs-you.lit { animation: none; } }
 .appearance { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; max-width: 620px; }
 .theme-card { display: flex; flex-direction: column; gap: 9px; text-align: left; color: var(--text-3); font-size: 13.5px; font-weight: 500; animation: rise-far 0.42s var(--ease) both; animation-delay: calc(var(--i, 0) * 0.05s); }
 .theme-card .preview { position: relative; aspect-ratio: 16 / 10; border-radius: 12px; border: 1px solid var(--border-strong); overflow: hidden; transition: box-shadow 0.2s, border-color 0.2s, transform 0.28s var(--spring); }
@@ -21774,6 +21779,15 @@ function drawAlertArrow(page = document.querySelector(".page.settings")) {
   aimAlertArrow();
 }
 
+// Out of the way while what it leads to is on the screen: dropped below the
+// bottom, not taken out, so it can pop back up, and no key or reader finds it.
+function alertArrowAway(dock, away) {
+  dock.classList.toggle("away", away);
+  dock.setAttribute("aria-hidden", away ? "true" : "false");
+  const b = dock.querySelector(".settings-alert-arrow");
+  if (b) b.tabIndex = away ? -1 : 0;
+}
+
 function tipAlertArrow(b, list) {
   const next = list[alertAt];
   const tip = list.length > 1 ? `${next.name} (${alertAt + 1} of ${list.length})` : next.name;
@@ -21806,7 +21820,8 @@ function aimAlertArrow() {
     const k = (alertAt + i) % list.length;
     if (!alertInView(list[k])) { at = k; break; }
   }
-  dock.hidden = at < 0;
+  dock.hidden = false;
+  alertArrowAway(dock, at < 0);
   if (at < 0) return;
   alertAt = at;
   tipAlertArrow(b, list);

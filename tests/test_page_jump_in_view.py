@@ -62,7 +62,12 @@ let alerts = [];
 const shownAlerts = () => alerts;
 let settingsTab = "general", alertAt = 0;
 const cls = new Set();
-const dock = { hidden: false };
+const dockCls = new Set();
+const dock = { hidden: false, attrs: {}, setAttribute(k, v) { this.attrs[k] = v; },
+  querySelector: () => arrow,
+  classList: { toggle: (c, on) => (on ? dockCls.add(c) : dockCls.delete(c)), contains: (c) => dockCls.has(c) } };
+// Gone from sight either way: taken out, or dropped below the bottom.
+const gone = () => dock.hidden || dockCls.has("away");
 const arrow = { dataset: {}, attrs: {}, setAttribute(k, v) { this.attrs[k] = v; },
   closest: () => dock, classList: { toggle: (c, on) => (on ? cls.add(c) : cls.delete(c)) } };
 const page = { classList: { contains: () => false }, querySelector: () => arrow };
@@ -71,6 +76,7 @@ const alert = (name, tab, at, height = 50) => ({ name, tab, find: () => (at === 
 """
 
 NAMES = [
+    "function alertArrowAway(",
     "function tipAlertArrow(",
     "function alertInView(",
     "function aimAlertArrow(",
@@ -80,15 +86,15 @@ NAMES = [
 def test_the_alert_arrow_goes_while_its_row_is_on_screen():
     said = run(SETTINGS, NAMES, """
 alerts = [alert("Update", "general", 200)];
-aimAlertArrow(); const inView = dock.hidden;
+aimAlertArrow(); const inView = gone();
 alerts = [alert("Update", "general", 900)];
-aimAlertArrow(); const below = dock.hidden, up1 = cls.has("up");
+aimAlertArrow(); const below = gone(), up1 = cls.has("up");
 alerts = [alert("Update", "general", -300)];
-aimAlertArrow(); const above = dock.hidden, up2 = cls.has("up");
+aimAlertArrow(); const above = gone(), up2 = cls.has("up");
 alerts = [alert("Update", "general", 580)];
-aimAlertArrow(); const cut = dock.hidden;
+aimAlertArrow(); const cut = gone();
 alerts = [alert("Update", "voice", 200)];
-aimAlertArrow(); const otherTab = dock.hidden;
+aimAlertArrow(); const otherTab = gone();
 console.log(JSON.stringify({ inView, below, up1, above, up2, cut, otherTab }));
 """)
     assert said == {"inView": True, "below": False, "up1": False,
@@ -103,7 +109,7 @@ def test_the_arrow_skips_a_row_already_in_view_for_the_next():
         """
 alerts = [alert("Update", "general", 100), alert("Voice", "general", 1200)];
 alertAt = 0; aimAlertArrow();
-console.log(JSON.stringify({ hidden: dock.hidden, at: alertAt, tip: arrow.dataset.tip }));
+console.log(JSON.stringify({ hidden: gone(), at: alertAt, tip: arrow.dataset.tip }));
 """,
     )
     assert said == {"hidden": False, "at": 1, "tip": "Voice (2 of 2)"}
@@ -112,9 +118,9 @@ console.log(JSON.stringify({ hidden: dock.hidden, at: alertAt, tip: arrow.datase
 def test_a_row_taller_than_the_screen_counts_once_it_fills_it():
     said = run(SETTINGS, NAMES, """
 alerts = [alert("Logs", "general", -100, 900)];
-aimAlertArrow(); const fills = dock.hidden;
+aimAlertArrow(); const fills = gone();
 alerts = [alert("Logs", "general", 300, 900)];
-aimAlertArrow(); const partly = dock.hidden;
+aimAlertArrow(); const partly = gone();
 console.log(JSON.stringify({ fills, partly }));
 """)
     assert said == {"fills": True, "partly": False}
@@ -135,10 +141,10 @@ const renderUpdates = () => { tall = 40; };
 
 def test_the_arrow_looks_at_the_update_row_after_it_is_drawn_again():
     said = run(UPDATING, NAMES + ["function onUpdate("], """
-aimAlertArrow(); const before = dock.hidden;
+aimAlertArrow(); const before = gone();
 info.update = { available: true, state: "updating" };
 onUpdate();
-console.log(JSON.stringify({ before, after: dock.hidden }));
+console.log(JSON.stringify({ before, after: gone() }));
 """)
     assert said == {"before": False, "after": True}
 
@@ -163,13 +169,40 @@ def test_a_size_change_with_no_scroll_hides_what_is_now_in_view():
     said = run(WATCHING, NAMES + ["function watchScrollButtons("], """
 let place = 900;
 alerts = [{ name: "Update", tab: "general", find: () => row(place, 50) }];
-aimAlertArrow(); const below = dock.hidden;
+aimAlertArrow(); const below = gone();
 watchScrollButtons(Watcher);
 place = 300; fire(); fire(); const queued = frames.length; flush();
-const settings = dock.hidden;
+const settings = gone();
 view = "chat"; jump.hidden = false; bottomInSight = true; fire(); flush();
 console.log(JSON.stringify({ below, queued, settings, jump: jump.hidden,
   watched: watched.length }));
 """)
     assert said == {"below": False, "queued": 1, "settings": True,
                     "jump": True, "watched": 2}
+
+
+def test_in_view_the_arrow_drops_away_and_comes_back_up():
+    said = run(SETTINGS, NAMES, """
+alerts = [alert("Update", "general", 200)];
+aimAlertArrow();
+const away = { kept: !dock.hidden, away: dockCls.has("away"), aria: dock.attrs["aria-hidden"], tab: arrow.tabIndex };
+alerts = [alert("Update", "general", 900)];
+aimAlertArrow();
+const back = { kept: !dock.hidden, away: dockCls.has("away"), aria: dock.attrs["aria-hidden"], tab: arrow.tabIndex };
+console.log(JSON.stringify({ away, back }));
+""")
+    assert said == {
+        "away": {"kept": True, "away": True, "aria": "true", "tab": -1},
+        "back": {"kept": True, "away": False, "aria": "false", "tab": 0},
+    }
+
+
+def test_the_arrow_pops_from_the_bottom_and_holds_still_for_reduced_motion():
+    page = PAGE.read_text(encoding="utf-8")
+    away = page[page.index(".settings-alert-dock.away .settings-alert-arrow {"):]
+    away = away[:away.index("}")]
+    assert "translate: 0 18px" in away and "scale: 0.4" in away
+    assert "opacity: 0" in away
+    calm = page[page.index("@media (prefers-reduced-motion: reduce) { .settings-alert-arrow"):]
+    calm = calm[:calm.index("\n")]
+    assert "transition: none" in calm and ".settings-alert-dock.away" in calm
