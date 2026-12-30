@@ -437,6 +437,19 @@ class TestState:
         assert full["status"]["model"] == "flash-test"
         assert full["seq"] == session.hub.seq
 
+    def test_each_spark_comes_with_its_look(self, tmp_path, monkeypatch):
+        # What the sidebar and the apps draw their small faces from.
+        from flash import sparks
+
+        monkeypatch.setattr(sparks, "sparks_dir", lambda: tmp_path)
+        spark = sparks.create("Scout", "Look.")
+        sparks.update(spark.id, shape="cat", wear="crown")
+
+        told = web.Session().state(lite=True)["sparks"][0]
+
+        assert (told["shape"], told["wear"]) == ("cat", "crown")
+        assert told["eyes"] == sparks.look_of(sparks.find(spark.id))["eyes"]
+
     def test_tokens_are_not_kept_but_replies_are(self):
         FakeClient.scripts = [[part("a"), part("b"), part(done=True)]]
         session = web.Session()

@@ -3539,6 +3539,7 @@ class Session:
                     "handle": s.handle,
                     "title": s.title,
                     "colour": s.colour,
+                    **sparks.look_of(s),
                     "status": s.status,
                     "paused": s.paused,
                     "waiting": s.waiting,
