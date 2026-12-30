@@ -416,7 +416,7 @@ def _conversations(since: float) -> Iterable[tuple[float, list]]:
     """Every kept chat, the page's and the terminal's, changed since
     SINCE: (when it changed, its messages)."""
 
-    from . import people, sessions, workspace
+    from . import health, people, sessions, workspace
 
     with contextlib.suppress(OSError):
         for chat in workspace.load_chats():

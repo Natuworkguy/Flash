@@ -17,11 +17,13 @@ from flash import (
     backups,
     briefing,
     context,
+    dreams,
     health,
     pastchats,
     people,
     progress,
     providers,
+    sessions,
     sparks,
     tools,
     web,
@@ -474,3 +476,22 @@ def test_recall_lets_a_chat_go_once_it_has_health_in_it():
     chat.health = True
     session.save(chat)
     assert not any(found[0] == chat.id for found in pastchats._chats())
+
+
+def test_neither_kept_nor_terminal_chats_with_it_are_dreamt_about():
+    sessions.folder().mkdir(parents=True, exist_ok=True)
+    plain = [{"role": "user", "content": "hello there"}]
+    asked = [{"role": "user", "content": "my steps?"},
+             {"role": "tool", "content": health.MARK + " " + SECRET}]
+    for name, messages in (("plain", plain), ("asked", asked)):
+        (sessions.folder() / f"{name}.json").write_text(
+            json.dumps({"updated": 50.0, "messages": messages}),
+            encoding="utf-8")
+    session = web.Session()
+    chat = session.new_chat()
+    chat.messages = [{"role": "user", "content": "from the page"}]
+    chat.log = [{"type": "user", "text": "from the page"}]
+    chat.health = True
+    session.save(chat)
+    found = [messages for _, messages in dreams._conversations(0)]
+    assert found == [plain]
