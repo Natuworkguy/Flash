@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import Any, Optional
 from urllib.parse import quote_plus, urlparse
 
-from .browserlive import Lens, View, Worker, fitted
+from .browserlive import FINE, Lens, View, Worker, fitted
 
 PAGE_EXTENSIONS = {".html", ".htm", ".xhtml", ".svg"}
 
@@ -323,7 +323,7 @@ def _waiting_on(page, since: float, asked: float) -> bool:
     if _session is None or _session.page is not page:
         return False
     return any(
-        e["ms"] is None and since <= e["started"] <= asked
+        e.get("ms", 0) is None and since <= e["started"] <= asked
         and e["type"] in ("document", "fetch", "xhr", "script", "stylesheet")
         for e in _session.network[-60:])
 
@@ -444,7 +444,7 @@ def installed_chromiums() -> list[Path]:
     return [path for _, _, path in sorted(found)]
 
 
-def launch_chromium(driver: Any) -> Any:
+def launch_chromium(driver: Any, **how: Any) -> Any:
     """A headless Chromium from DRIVER: Playwright's own, or when that
     one was never downloaded, another version it has, or Google Chrome.
     Raises Playwright's error for the first when none of them starts."""
@@ -452,7 +452,7 @@ def launch_chromium(driver: Any) -> Any:
     from playwright.sync_api import Error as PlaywrightError
 
     try:
-        return driver.chromium.launch()
+        return driver.chromium.launch(**how)
     except PlaywrightError as exc:
         if "playwright install" not in str(exc).lower() and \
                 "executable doesn't exist" not in str(exc).lower():
@@ -460,11 +460,12 @@ def launch_chromium(driver: Any) -> Any:
         first = exc
     for path in installed_chromiums():
         try:
-            return driver.chromium.launch(executable_path=str(path))
+            return driver.chromium.launch(executable_path=str(path),
+                                          **how)
         except PlaywrightError:
             continue
     try:
-        return driver.chromium.launch(channel="chrome")
+        return driver.chromium.launch(channel="chrome", **how)
     except PlaywrightError:
         raise first from None
 
@@ -537,13 +538,12 @@ _SCAN_JS = """
     id += 1;
     el.setAttribute('data-flash-id', String(id));
     const type = String(el.type || '').toLowerCase();
-    const secret = type === 'password';
+    const own = type === 'password' ? '' : el.value;
     const named = el.labels && el.labels[0] ? el.labels[0].innerText : '';
     const field = /^(input|textarea|select)$/i.test(el.tagName);
     const label = el.getAttribute('aria-label')
       || (field ? '' : (el.innerText || '').trim()) || named
-      || (field && !secret && /^(button|submit|reset)$/.test(type)
-        ? el.value : '')
+      || (/^(button|submit|reset)$/.test(type) && field ? own : '')
       || el.getAttribute('placeholder')
       || el.getAttribute('title')
       || el.getAttribute('name')
@@ -553,10 +553,11 @@ _SCAN_JS = """
     if (/^(checkbox|radio)$/.test(type)) holds = el.checked ? 'ticked' : '';
     else if (el.tagName === 'SELECT') {
       holds = el.selectedOptions[0] ? el.selectedOptions[0].text : '';
-    } else if (field && !secret
-        && !/^(button|submit|reset|file)$/.test(type)) holds = el.value;
-    else if (el.getAttribute('aria-checked') === 'true') holds = 'ticked';
-    else if (el.getAttribute('aria-selected') === 'true') holds = 'picked';
+    } else if (field && !/^(button|submit|reset|file)$/.test(type)) {
+      holds = own;
+    }
+    if (el.getAttribute('aria-checked') === 'true') holds = 'ticked';
+    if (el.getAttribute('aria-selected') === 'true') holds = 'picked';
     items.push({
       id: id,
       tag: el.tagName.toLowerCase(),
@@ -594,8 +595,9 @@ class _Session:
         self.mouse: Optional[tuple[float, float]] = None
         # The size the agent asked for, or None: as big as the panel.
         self.fixed: Optional[tuple[int, int]] = None
-        self.size: tuple[int, int, float] = (*PLAIN_SIZE, 1.0)
-        self.sizes: dict[int, tuple[int, int, float]] = {}
+        self.size: tuple[int, int, int, int] = (*PLAIN_SIZE, 0, 0)
+        self.sizes: dict[int, tuple[int, int, int, int]] = {}
+        self.panel: Optional[tuple[float, float]] = None
         # Each tab as the browser itself sees it, and the one whose
         # pictures are being sent.
         self.lenses: dict[int, Lens] = {}
@@ -738,7 +740,10 @@ def _launch(whose: tuple) -> tuple[Optional[_Session], str]:
         return None, f"Chromium would not start: {_first_line(exc)}"
 
     try:
-        browser = launch_chromium(driver)
+        # Drawn this fine, the picture of the page is as sharp as a good
+        # screen; the page is told only while somebody watches.
+        browser = launch_chromium(
+            driver, args=[f"--force-device-scale-factor={FINE}"])
     except PlaywrightError as exc:
         driver.stop()
         return None, _launch_reason(exc)
@@ -798,7 +803,7 @@ def open_page(url: str, *, width: Optional[int] = None,
     page = session.page
     since = time.monotonic()
     try:
-        _resize(session)
+        _resize(session, anew=True)
         if not fresh:
             _forget_kept(page)
         page.goto(url, wait_until="domcontentloaded",
@@ -2039,21 +2044,23 @@ def _tend() -> None:
         return
     page = session.page
     cast = session.cast
-    if cast is not None and (cast.page is not page or not view.watched()
-                             or cast.quality != _quality()):
+    if cast is not None and (cast.page is not page or not view.watched()):
         cast.off()
         cast = session.cast = None
         if not view.watched():
             _resize(session)
     if not view.watched():
         return
-    if cast is None:
+    panel = (view.panel["width"], view.panel["height"])
+    _resize(session, anew=session.panel not in (None, panel)
+            and not taken_by_agent())
+    shape = (_quality(), *session.size[2:])
+    if cast is None or cast.shape != shape:
         cast = session.lens(page)
-        _resize(session)
-        cast.on(_quality())
+        if cast.shape:
+            cast.off()
+        cast.on(shape)
         session.cast, session.news = cast, True
-    elif not taken_by_agent():
-        _resize(session)
     now = time.monotonic()
     if not cast.seen and now - cast.began > 0.15:
         cast.still()
@@ -2070,21 +2077,30 @@ def taken_by_agent() -> bool:
 
 
 def _quality() -> int:
-    panel = view.panel
-    return panel["quality"] if panel else 0
+    return view.panel["quality"] if view.panel else 0
 
 
-def _resize(session: "_Session") -> None:
-    """The page as big, and its picture as sharp, as where it is shown."""
+def _resize(session: "_Session", anew: bool = False) -> None:
+    """The page's picture as sharp as the screen it is shown on. ANEW: the
+    page itself as big as its panel too, which moves what is on it, so
+    only as one is opened, or as the panel is made another size."""
 
-    page = session.page
-    size = fitted(view.panel, session.fixed, session.size[:2])
-    if page is None or size == session.sizes.get(id(page)):
+    page, panel = session.page, view.panel
+    if page is None:
         return
-    width, height, scale = size
-    page.set_viewport_size({"width": width, "height": height})
-    session.lens(page).resize(width, height, scale)
-    session.sizes[id(page)] = session.size = size
+    fixed = session.fixed or (None if anew else session.size[:2])
+    size = fitted(panel, fixed, session.size[:2])
+    if anew and panel is None and view.last is not None:
+        size = (*fitted(view.last, fixed, PLAIN_SIZE)[:2], 0, 0)
+    session.size = size
+    session.panel = panel and (panel["width"], panel["height"])
+    was = session.sizes.get(id(page))
+    if was == size:
+        return
+    if was is None or was[:2] != size[:2] or bool(was[2]) != bool(size[2]):
+        page.set_viewport_size({"width": size[0], "height": size[1]})
+        session.lens(page).resize(*size[:2], FINE if size[2] else 1)
+    session.sizes[id(page)] = size
     session.news = True
 
 
@@ -2524,7 +2540,7 @@ def _downloaded(session: "_Session", download) -> None:
 
 
 def _viewport() -> dict:
-    width, height = _session.size[:2] if is_open() else (0, 0)
+    width, height = _session.size[:2] if is_open() else PLAIN_SIZE
     return {"width": width, "height": height}
 
 
@@ -2669,6 +2685,8 @@ def _user_act(kind: str, x: float = 0, y: float = 0, text: str = "",
             } for f in files[:20]])
     elif kind == "goto":
         session.loading[id(page)] = True
+        session.fixed = None
+        _resize(session, anew=True)
         page.goto(address(text, local), wait_until="commit",
                   timeout=NAVIGATION_TIMEOUT_MS)
     elif kind == "back":
@@ -2681,7 +2699,9 @@ def _user_act(kind: str, x: float = 0, y: float = 0, text: str = "",
         page.evaluate("window.stop()")
         session.loading[id(page)] = False
     elif kind == "newtab":
+        session.fixed = None
         _new_tab(session)
+        _resize(session, anew=True)
         if text:
             session.page.goto(address(text, local), wait_until="commit",
                               timeout=NAVIGATION_TIMEOUT_MS)

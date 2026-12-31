@@ -109,8 +109,9 @@ def panel(engine):
             lambda: browser._session.page.evaluate(code))()
 
     with sync_playwright() as driver:
-        assert not browser.open_page(here + "click.html", width=1280,
-                                     height=800, wait_ms=0)
+        sized = {} if hasattr(browser, "tabs") else {
+            "width": 1280, "height": 800}
+        assert not browser.open_page(here + "click.html", wait_ms=0, **sized)
         shot = folder / "shot.png"
         browser.snapshot(shot, full_page=False)
         kept = web.workspace.keep_file(str(shot))

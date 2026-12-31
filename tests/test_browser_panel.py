@@ -68,7 +68,7 @@ def _flash(tmp_path_factory):
         chat = None
         other = here + "/other.html"
 
-        def show(self, target="", width=1280, height=800):
+        def show(self, target="", width=None, height=None):
             """The agent opened TARGET: its browser and a card for it."""
 
             why = browser.open_page(
@@ -84,6 +84,10 @@ def _flash(tmp_path_factory):
                 "url": browser.where()[0], "title": "Form",
                 "note": "Opened"})
             return self.chat
+
+        @staticmethod
+        def taken():
+            return browser.taken(), browser.view.said
 
         @staticmethod
         def js(code):
@@ -110,11 +114,16 @@ def _driver():
 
 @pytest.fixture(name="page", params=["chromium", "webkit"])
 def _page(request, driver, flash):
+    from flash import browser
+
+    browser.take_control(False)
     engine = getattr(driver, request.param).launch()
     chat = flash.show()
     page = engine.new_page(viewport={"width": 1500, "height": 950})
     page.wrong = []
     page.on("pageerror", lambda e: page.wrong.append(e.stack or e.message))
+    page.on("response", lambda r: r.status >= 400 and print(
+        "ANSWER", r.status, r.url, r.request.post_data, r.text()[:300]))
     page.goto(flash.url)
     page.wait_for_function("typeof info === 'object' && !!info.model_titles"
                            " || !loading")
@@ -165,7 +174,13 @@ def take(page):
     """The page is theirs as soon as they press on it."""
 
     at(page, 900, 700)
-    page.wait_for_function("driving && driving.mine")
+    try:
+        page.wait_for_function("driving && driving.mine", timeout=8000)
+    except sync_api.Error:
+        print("STATE", page.evaluate("JSON.stringify([driving, live && "
+              "live.state, live && live.tries, document.activeElement"
+              ".className])"), flash.taken())
+        raise
 
 
 SAID = "Hello there, y n j k ? / it works"

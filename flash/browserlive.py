@@ -28,7 +28,9 @@ LISTEN_SECONDS = 0.25
 # the page as a phone would.
 LEAST_WIDTH = 960
 PHONE_WIDTH = 600
-MOST_SCALE = 3.0
+# How finely the page is drawn while it is watched, before it is brought
+# to the size of the screen it is shown on.
+FINE = 2
 # How well the picture is kept: hard to tell from the page on this
 # computer, a little lighter over a network.
 QUALITY_HERE = 90
@@ -141,6 +143,8 @@ class View:
         # What the last panel asked for: its size in the user's own
         # pixels, and how many of the screen's go into one.
         self.panel: Optional[dict] = None
+        # The last one there was, for a page opened before its panel is.
+        self.last: Optional[dict] = None
 
     def join(self, width: float, height: float, scale: float,
              here: bool) -> int:
@@ -151,7 +155,7 @@ class View:
                 "width": max(1.0, width), "height": max(1.0, height),
                 "scale": max(0.5, min(scale or 1.0, 4.0)),
                 "quality": QUALITY_HERE if here else QUALITY_AWAY}
-            self.panel = self._watchers[me]
+            self.panel = self.last = self._watchers[me]
         self.changed()
         return me
 
@@ -188,15 +192,14 @@ class View:
 
 
 def fitted(panel: Optional[dict], fixed: Optional[tuple[int, int]],
-           now: tuple[int, int]) -> tuple[int, int, float]:
-    """How big to draw the page for PANEL, and how many of the screen's
-    pixels to a pixel of the page, so the picture is as sharp as the
-    screen: the page's size FIXED when the agent asked for one, and as big
-    as NOW when nobody is watching."""
+           now: tuple[int, int]) -> tuple[int, int, int, int]:
+    """How big to draw the page for PANEL, and how big its picture: as many
+    pixels as the screen has there. The page's own size is FIXED when the
+    agent asked for one, and as it is NOW when nobody is watching, which
+    takes no picture."""
 
     if panel is None:
-        width, height = fixed or now
-        return width, height, 1.0
+        return (*(fixed or now), 0, 0)
     if fixed:
         width, height = fixed
         shown = min(panel["width"], panel["height"] * width / height)
@@ -206,8 +209,8 @@ def fitted(panel: Optional[dict], fixed: Optional[tuple[int, int]],
         if shown >= PHONE_WIDTH:
             width = max(LEAST_WIDTH, width)
         height = max(200, min(4000, round(width * panel["height"] / shown)))
-    scale = max(1.0, min(shown * panel["scale"] / width, MOST_SCALE))
-    return width, height, round(scale, 3)
+    wide = min(shown * panel["scale"], width * FINE)
+    return width, height, round(wide), round(wide * height / width)
 
 
 class Lens:
@@ -217,30 +220,32 @@ class Lens:
     def __init__(self, page, view: View) -> None:
         self.page = page
         self.view = view
-        self.quality = 0
+        self.shape: tuple = ()
         self.seen = 0
         self.began = 0.0
         self.cdp = page.context.new_cdp_session(page)
         self.cdp.on("Page.screencastFrame", self._drawn)
 
-    def on(self, quality: int) -> None:
-        """Pictures from now on, at QUALITY. A page that stands still may
-        send no first one: `still` takes it."""
+    def on(self, shape: tuple[int, int, int]) -> None:
+        """Pictures from now on: how good, how wide and how high, SHAPE
+        says. A page that stands still may send no first one: `still`
+        takes it."""
 
-        self.quality, self.seen = quality, 0
+        self.shape, self.seen = shape, 0
         self.cdp.send("Page.startScreencast", {
-            "format": "jpeg", "quality": quality, "everyNthFrame": 1})
+            "format": "jpeg", "quality": shape[0], "maxWidth": shape[1],
+            "maxHeight": shape[2], "everyNthFrame": 1})
         self.began = time.monotonic()
 
     def off(self) -> None:
-        self.quality = 0
+        self.shape = ()
         try:
             self.cdp.send("Page.stopScreencast")
         except Exception:  # noqa: BLE001, S110  (the page has gone)
             pass
 
     def _drawn(self, frame: dict) -> None:
-        if self.quality:
+        if self.shape:
             self.seen += 1
             self.view.show(base64.b64decode(frame["data"]))
         try:
@@ -252,12 +257,12 @@ class Lens:
     def still(self) -> None:
         self.seen += 1
         got = self.cdp.send("Page.captureScreenshot", {
-            "format": "jpeg", "quality": self.quality})
+            "format": "jpeg", "quality": self.shape[0]})
         self.view.show(base64.b64decode(got["data"]))
 
-    def resize(self, width: int, height: int, scale: float) -> None:
+    def resize(self, width: int, height: int, fine: int) -> None:
         self.cdp.send("Emulation.setDeviceMetricsOverride", {
-            "width": width, "height": height, "deviceScaleFactor": scale,
+            "width": width, "height": height, "deviceScaleFactor": fine,
             "mobile": False})
 
     def history(self) -> dict:
