@@ -428,7 +428,6 @@ def test_the_user_opens_the_browser_themselves(page, flash):
     page.wait_for_function("live.state.title === 'Other'")
     page.wait_for_selector(".browser-view.shown")
     page.keyboard.press(f"{MOD}+Shift+b")
-    page.wait_for_timeout(700)
+    page.wait_for_function("live.state.width > 1100")
     assert page.locator("main").is_hidden()
-    assert page.evaluate("live.state.width") > 1100
     page.keyboard.press(f"{MOD}+Shift+b")
