@@ -125,6 +125,9 @@ def panel(engine):
         return browser._on_browser_thread(
             lambda: browser._session.page.evaluate(code))()
 
+    remote_lens = browser._on_browser_thread(
+        lambda: browser._session.lens(browser._session.page))
+
     with sync_playwright() as driver:
         sized = {} if hasattr(browser, "tabs") else {
             "width": 1280, "height": 800}
@@ -190,20 +193,39 @@ def panel(engine):
         times = []
         for _ in range(12):
             asked = page.evaluate_handle("() => ({ is: until('wheel') })")
-            page.mouse.wheel(0, 30)
+            page.mouse.wheel(0, 70)
             times.append(page.evaluate("(a) => a.is", asked))
-            if times[-1] > 1000:
-                print("NO PICTURE", len(times), remote("window.scrollY"),
-                      page.evaluate("seen()"))
             page.wait_for_timeout(200)
         found["wheel to picture, ms"] = [round(statistics.median(times)),
                                          round(max(times))]
+        drawn, acts = [], []
+        lens = remote_lens()
+        was_acts = browser._user_act
+        lens.cdp.on("Page.screencastFrame",
+                    lambda f: drawn.append((time.monotonic(),
+                                            len(f["data"]) // 1024)))
+
+        def counted(kind, *more):
+            began = time.monotonic()
+            try:
+                return was_acts(kind, *more)
+            finally:
+                acts.append((began, time.monotonic() - began, more[5]))
+
+        browser._user_act = counted
         before = remote("window.frames_drawn")
         asked = page.evaluate_handle("() => ({ is: changes(2500) })")
         for _ in range(80):
             page.mouse.wheel(0, 30)
             page.wait_for_timeout(16)
         said = page.evaluate("(a) => a.is", asked)
+        browser._user_act = was_acts
+        print("SCROLL", len(acts), "acts in", round(acts[-1][0] - acts[0][0],
+              2), "s, longest", round(max(a[1] for a in acts), 3),
+              "frames", len(drawn), "in",
+              round(drawn[-1][0] - drawn[0][0], 2), "KB", drawn[-1][1],
+              "seen", len(said["at"]), "gaps", [round(1000 * (b[0] - a[0]))
+              for a, b in zip(drawn, drawn[1:])], [round(a[2]) for a in acts])
         found["scrolling, pictures a second"] = round(
             len(said["at"]) * 1000 / (said["at"][-1] - said["at"][0]), 1)
         found["page's own frames a second, scrolling"] = round(
