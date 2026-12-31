@@ -1,0 +1,51 @@
+// !$*UTF8*$!
+{
+  archiveVersion = 1;
+  objectVersion = 77;
+  rootObject = F1A500000000000000000001;
+  objects = {
+    F1A500000000000000000001 = {isa = PBXProject; buildConfigurationList = F1A500000000000000000009;
+      compatibilityVersion = "Xcode 16.0"; mainGroup = F1A500000000000000000003;
+      productRefGroup = F1A500000000000000000004; targets = (F1A500000000000000000002);
+      developmentRegion = en; knownRegions = (en, Base); };
+    F1A500000000000000000003 = {isa = PBXGroup; children = (F1A500000000000000000005, F1A500000000000000000004);
+      sourceTree = "<group>"; };
+    F1A500000000000000000004 = {isa = PBXGroup; children = (F1A500000000000000000006); name = Products;
+      sourceTree = "<group>"; };
+    F1A500000000000000000005 = {isa = PBXFileSystemSynchronizedRootGroup; path = Flash;
+      sourceTree = "<group>"; };
+    F1A500000000000000000006 = {isa = PBXFileReference; path = Flash.app;
+      explicitFileType = wrapper.application; includeInIndex = 0;
+      sourceTree = BUILT_PRODUCTS_DIR; };
+    F1A500000000000000000002 = {isa = PBXNativeTarget; name = Flash; productName = Flash;
+      buildConfigurationList = F1A50000000000000000000B;
+      buildPhases = (F1A500000000000000000007, F1A500000000000000000008); buildRules = ();
+      dependencies = (); fileSystemSynchronizedGroups = (F1A500000000000000000005);
+      productReference = F1A500000000000000000006;
+      productType = "com.apple.product-type.application"; };
+    F1A500000000000000000007 = {isa = PBXSourcesBuildPhase; files = ();
+      buildActionMask = 2147483647; runOnlyForDeploymentPostprocessing = 0; };
+    F1A500000000000000000008 = {isa = PBXFrameworksBuildPhase; files = ();
+      buildActionMask = 2147483647; runOnlyForDeploymentPostprocessing = 0; };
+    F1A500000000000000000009 = {isa = XCConfigurationList; defaultConfigurationName = Release;
+      buildConfigurations = (F1A50000000000000000000A); };
+    F1A50000000000000000000B = {isa = XCConfigurationList;
+      defaultConfigurationName = Release;
+      buildConfigurations = (F1A50000000000000000000C); };
+    F1A50000000000000000000A = {isa = XCBuildConfiguration; name = Release;
+      buildSettings = {SDKROOT = @SDK@; }; };
+    F1A50000000000000000000C = {isa = XCBuildConfiguration; name = Release;
+      buildSettings = {
+        PRODUCT_NAME = Flash;
+        PRODUCT_BUNDLE_IDENTIFIER = @BUNDLE@;
+        GENERATE_INFOPLIST_FILE = YES;
+        INFOPLIST_FILE = Info.plist;
+        INFOPLIST_KEY_CFBundleDisplayName = Flash;
+        INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+        TARGETED_DEVICE_FAMILY = "1,2";
+        IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+        SWIFT_VERSION = 5.0;
+        CODE_SIGNING_ALLOWED = NO;
+      }; };
+  };
+}

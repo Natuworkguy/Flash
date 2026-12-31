@@ -1,4 +1,4 @@
-name: Siri, tried
+name: Two apps, tried
 on:
   push:
     branches: [ siri-try ]
@@ -7,15 +7,17 @@ concurrency:
   cancel-in-progress: true
 jobs:
   look:
-    runs-on: xcode-27
-    timeout-minutes: 40
+    runs-on: ${{ matrix.machine }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        machine: [ xcode-27, macos-latest ]
     steps:
       - uses: actions/checkout@v4
-      - name: Flash.app with Siri, Xcode 27.3
-        run: DEVELOPER_DIR=/Applications/Xcode_27.3.app/Contents/Developer bash tests/siri/app.sh
-      - name: The phone, Xcode 27.3
-        run: DEVELOPER_DIR=/Applications/Xcode_27.3.app/Contents/Developer bash tests/siri/phone.sh
-      - name: The phone, Xcode 27.1
-        run: rm -rf tests/siri/phone/build; DEVELOPER_DIR=/Applications/Xcode_27.1.app/Contents/Developer bash tests/siri/phone.sh
-      - name: Flash.app with Siri, the Mac's own Xcode
-        run: bash tests/siri/app.sh
+      - run: python3 tests/two/try.py out
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: two-${{ matrix.machine }}
+          path: out
