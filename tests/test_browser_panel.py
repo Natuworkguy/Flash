@@ -62,7 +62,17 @@ def _flash(tmp_path_factory):
     threading.Thread(target=server.serve_forever,
                      kwargs={"poll_interval": 0.02}, daemon=True).start()
 
+    did = []
+    real = browser._user_act  # pylint: disable=W0212
+
+    def act(kind, *args, **kwargs):
+        did.append((round(time.time() % 1000, 2), kind, args[:4]))
+        return real(kind, *args, **kwargs)
+
+    browser._user_act = act
+
     class Flash:
+        done = did
         session = server.session
         url = server.url
         chat = None
@@ -121,6 +131,7 @@ def _page(request, driver, flash):
     chat = flash.show()
     page = engine.new_page(viewport={"width": 1500, "height": 950})
     page.wrong = []
+    page.set_default_timeout(8000)
     page.on("pageerror", lambda e: page.wrong.append(e.stack or e.message))
     page.on("response", lambda r: r.status >= 400 and print(
         "ANSWER", r.status, r.url, r.request.post_data, r.text()[:300]))
@@ -159,7 +170,15 @@ def field(flash, what):
     return flash.js(f"return document.querySelector('{what}').{part}")
 
 
-def value(flash, what, want, seconds=8):
+def told(flash, page):
+    print("TOLD", flash.taken(), flash.done[-14:], flash.js(
+        "return document.activeElement.outerHTML.slice(0, 60)"),
+        page.evaluate("JSON.stringify([driving, input.value, document."
+                      "activeElement.className, [...document.querySelectorAll"
+                      "('.toast')].map((t) => t.textContent)])"))
+
+
+def value(flash, what, want, seconds=5):
     until = time.time() + seconds
     while time.time() < until and field(flash, what) != want:
         time.sleep(0.1)
@@ -170,7 +189,7 @@ def message_box(page):
     return page.evaluate("input.value")
 
 
-def take(page):
+def take(page, flash):
     """The page is theirs as soon as they press on it."""
 
     at(page, 900, 700)
@@ -179,7 +198,7 @@ def take(page):
     except sync_api.Error:
         print("STATE", page.evaluate("JSON.stringify([driving, live && "
               "live.state, live && live.tries, document.activeElement"
-              ".className])"), flash.taken())
+              ".className])"), flash.taken(), flash.done[-12:])
         raise
 
 
@@ -189,15 +208,17 @@ SAID = "Hello there, y n j k ? / it works"
 @pytest.mark.parametrize("what, y", [("#one", 40), ("#two", 130),
                                      ("#three", 240)])
 def test_typing_stays_in_the_page(page, flash, what, y):
-    take(page)
+    take(page, flash)
     at(page, 100, y)
     page.keyboard.type(SAID, delay=15)
+    if value(flash, what, SAID) != SAID:
+        told(flash, page)
     assert value(flash, what, SAID) == SAID
     assert message_box(page) == ""
 
 
 def test_the_keys_that_edit(page, flash):
-    take(page)
+    take(page, flash)
     at(page, 100, 40)
     page.keyboard.type("one two threex")
     page.keyboard.press("Backspace")
@@ -227,7 +248,7 @@ def test_the_keys_that_edit(page, flash):
 
 
 def test_copy_cut_and_paste(page, flash):
-    take(page)
+    take(page, flash)
     at(page, 100, 40)
     page.keyboard.type("carried")
     value(flash, "#one", "carried")
@@ -254,7 +275,7 @@ def test_copy_cut_and_paste(page, flash):
 
 
 def test_the_address_bar(page, flash):
-    take(page)
+    take(page, flash)
     page.click(".browser-view .url")
     page.keyboard.type(flash.other)
     assert page.evaluate("document.activeElement.className") == "url"
@@ -276,7 +297,7 @@ def test_typing_elsewhere_is_a_message_as_before(page, flash):
     page.keyboard.type("hi")
     assert message_box(page) == "hi"
     page.evaluate("input.value = ''")
-    take(page)
+    take(page, flash)
     page.keyboard.type("q")
     assert message_box(page) == ""
     page.evaluate("handBack()")
@@ -298,7 +319,7 @@ def test_the_picture_is_as_sharp_as_the_screen(page, flash):
 
 
 def test_what_the_mouse_does_over_the_page(page, flash):
-    take(page)
+    take(page, flash)
     page.mouse.move(*spot(page, 100, 510))
     until = time.time() + 5
     while time.time() < until and flash.js(
@@ -327,7 +348,7 @@ def test_what_the_mouse_does_over_the_page(page, flash):
 
 
 def test_a_list_a_question_and_a_file(page, flash, tmp_path):
-    take(page)
+    take(page, flash)
     at(page, 100, 315)
     page.click(".menu .item:has-text('Large')")
     assert value(flash, "#four", "Large") == "Large"
@@ -350,7 +371,7 @@ def test_a_list_a_question_and_a_file(page, flash, tmp_path):
 
 
 def test_tabs_and_the_way_back(page, flash):
-    take(page)
+    take(page, flash)
     at(page, 60, 360)
     page.wait_for_function("(live.state.tabs || []).length === 2 && "
                            "live.state.title === 'Other'")
@@ -370,13 +391,13 @@ def test_tabs_and_the_way_back(page, flash):
 def test_a_message_gives_the_page_back(page, flash):
     from flash import browser
 
-    take(page)
+    take(page, flash)
     assert browser.taken()
     assert "using it" in browser.turn_began(flash.chat.id)
     assert not browser.taken()
     page.wait_for_function("!driving")
     # And a press takes it again.
-    take(page)
+    take(page, flash)
 
 
 def test_the_user_opens_the_browser_themselves(page, flash):

@@ -29,9 +29,9 @@ jobs:
         if: always() && matrix.engine != 'base'
       - run: |
           T="tests/test_agent_reports.py tests/test_doctor.py tests/test_knowledge.py tests/test_onyx3.py tests/test_page_chess_review.py tests/test_page_motion.py tests/test_page_team_cards.py tests/test_remoteagent.py tests/test_settings_panel.py tests/test_signin_browser.py tests/test_tools.py tests/test_web.py tests/test_browser.py"
-          pytest -q --maxfail=60 $T > /tmp/new.txt; grep -E "^FAILED|passed" /tmp/new.txt | sed 's/^/NEW /'
+          pytest -q --maxfail=60 $T > /tmp/new.txt || true; grep -E "^FAILED|passed" /tmp/new.txt | sed 's/^/NEW /' || true
           git fetch -q --depth 1 origin dev && git checkout -q FETCH_HEAD
-          pytest -q --maxfail=60 $T > /tmp/old.txt; grep -E "^FAILED|passed" /tmp/old.txt | sed 's/^/OLD /'
+          pytest -q --maxfail=60 $T > /tmp/old.txt || true; grep -E "^FAILED|passed" /tmp/old.txt | sed 's/^/OLD /' || true
           git checkout -q ${{ github.sha }}
         if: matrix.engine == 'base'
       - run: ruff check tests/test_browser_panel.py flash/browser.py; flake8 tests/test_browser_panel.py flash/browser.py
