@@ -27,14 +27,14 @@
       buildActionMask = 2147483647; runOnlyForDeploymentPostprocessing = 0; };
     F1A500000000000000000008 = {isa = PBXFrameworksBuildPhase; files = ();
       buildActionMask = 2147483647; runOnlyForDeploymentPostprocessing = 0; };
-    F1A500000000000000000009 = {isa = XCConfigurationList; defaultConfigurationName = Release;
+    F1A500000000000000000009 = {isa = XCConfigurationList; defaultConfigurationName = Debug;
       buildConfigurations = (F1A50000000000000000000A); };
     F1A50000000000000000000B = {isa = XCConfigurationList;
-      defaultConfigurationName = Release;
+      defaultConfigurationName = Debug;
       buildConfigurations = (F1A50000000000000000000C); };
-    F1A50000000000000000000A = {isa = XCBuildConfiguration; name = Release;
+    F1A50000000000000000000A = {isa = XCBuildConfiguration; name = Debug;
       buildSettings = {SDKROOT = @SDK@; }; };
-    F1A50000000000000000000C = {isa = XCBuildConfiguration; name = Release;
+    F1A50000000000000000000C = {isa = XCBuildConfiguration; name = Debug;
       buildSettings = {
         PRODUCT_NAME = Flash;
         PRODUCT_BUNDLE_IDENTIFIER = @BUNDLE@;

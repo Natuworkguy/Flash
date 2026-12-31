@@ -97,7 +97,7 @@ def registered(note):
 
 
 def alerts(name):
-    time.sleep(5)
+    time.sleep(4)
     run("screencapture", "-x", OUT / f"{name}.png", show=False)
     run("osascript", "-e", 'tell application "System Events" to tell process '
         '"CoreServicesUIAgent" to get value of every static text of every window')
@@ -113,6 +113,19 @@ def attempt(name, *argv):
     print("->", LOG.read_text().strip() if LOG.exists() else "the Mac app did NOT open",
           flush=True)
     time.sleep(3)
+
+
+def derived():
+    """The same build where Xcode itself keeps it."""
+    place = HOME / "Library/Developer/Xcode/DerivedData/Flash-abc"
+    phone(place)
+    time.sleep(45)
+    registered("in Xcode's own DerivedData, 45 s later")
+    run("mdfind", "kMDItemFSName == 'Flash.app'")
+    noindex = HOME / "fresh" / "build.noindex"
+    phone(noindex)
+    time.sleep(45)
+    registered("built in build.noindex, 45 s later")
 
 
 def main():
@@ -172,6 +185,7 @@ RunLoop.main.run(until: Date().addingTimeInterval(20)); print("no answer")
     run("mdfind", "kMDItemFSName == 'Flash.app'")
     attempt("11-link-noindex", "open", "flash://open")
     attempt("12-name-noindex", "open", "-a", "Flash")
+    derived()
     for sdk in ("iphonesimulator", "watchos"):
         try:
             other = phone(HOME / f"other-{sdk}", sdk, sdk)
