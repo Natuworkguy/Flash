@@ -19,6 +19,7 @@ import time
 from collections import deque
 from collections.abc import Callable
 from concurrent.futures import Future
+from inspect import signature
 from typing import Any, Optional
 
 # How long the thread listens before it looks around by itself.
@@ -256,11 +257,16 @@ class Lens:
         have been done: what is told next still comes after."""
 
         try:
+            send = self.cdp._impl_obj.send
+            # Newer ones ask for more than older ones: all of it may be None.
+            more = {name: None for name, one in signature(send).parameters
+                    .items() if name not in ("method", "params")
+                    and one.default is one.empty}
             task = self.cdp._loop.create_task(
-                self.cdp._impl_obj.send(method, params))
+                send(method=method, params=params, **more))
             task.add_done_callback(
                 lambda done: done.cancelled() or done.exception())
-        except AttributeError:  # a Playwright made otherwise
+        except (AttributeError, TypeError):  # a Playwright made otherwise
             self.cdp.send(method, params)
 
     def _drawn(self, frame: dict) -> None:

@@ -24,6 +24,7 @@ jobs:
           pip install -q -r requirements.txt pytest ruff flake8 bandit
           python -m playwright install --with-deps chromium webkit > /tmp/pw.log 2>&1 || tail -20 /tmp/pw.log
           mkdir -p out
+          python -c 'import inspect; from playwright._impl._cdp_session import CDPSession as C; print(inspect.getsource(C))'
       - run: pytest -q tests/test_browser_panel.py -k ${{ matrix.engine }}
         if: matrix.engine == 'chromium' || matrix.engine == 'webkit'
       - run: python tests/browser_bench.py ${{ matrix.engine }}
