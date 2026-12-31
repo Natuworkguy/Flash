@@ -27,10 +27,11 @@ PAGES = {
 <script>let n=0;(function go(){n++;document.body.style.background=
 n%2?'#ff0000':'#00ff00';window.frames_drawn=n;requestAnimationFrame(go)})()
 </script>""",
-    "long.html": STYLE + "<title>Long</title>" + "".join(
-        f"<div style='height:40px;background:{c}'>Line {n} of a long page "
-        "with words to read on it</div>"
-        for n in range(400) for c in ["#e02020" if n % 2 else "#20e020"]),
+    "long.html": STYLE + "<title>Long</title><style>p{margin:0;height:40px}"
+    "body{background:linear-gradient(#e02020,#2020e0 100px,#20e020 200px,"
+    "#e02020 300px) 0 0/100% 300px}</style>" + "".join(
+        f"<p>Line {n} of a long page with words to read on it"
+        for n in range(800)),
     "form.html": STYLE + """<title>Form</title><form onsubmit="document.title
 ='sent';document.body.innerHTML='<h1>Thanks '+this.name.value+'</h1>';
 return false"><p>Name <input name=name><p>Email <input name=email><p>Size
@@ -69,7 +70,7 @@ PROBE = """() => {
     g.drawImage(n, Math.floor(w * fx), Math.floor(h * fy), 1, 1, 0, 0, 1, 1);
     return [...g.getImageData(0, 0, 1, 1).data].slice(0, 3); };
   window.apart = (a, b) => Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1])
-    + Math.abs(a[2] - b[2]) > 90;
+    + Math.abs(a[2] - b[2]) > 40;
   window.changes = (ms) => new Promise((yes) => {
     const from = performance.now(), at = []; let last = seen(), n = 0;
     (function look() { const now = seen(); n++;
@@ -86,6 +87,21 @@ PROBE = """() => {
       else if (from && performance.now() - from > 5000) yes(5000);
       else requestAnimationFrame(look); })(); });
 }"""
+
+
+def show(path):
+    """A picture put into the log, for a machine nobody sits at."""
+
+    import base64
+    import io
+
+    from PIL import Image
+
+    picture = Image.open(path).convert("RGB")
+    picture.thumbnail((1300, 1300))
+    out = io.BytesIO()
+    picture.save(out, "JPEG", quality=70)
+    print("PICTURE", path, base64.b64encode(out.getvalue()).decode())
 
 
 def panel(engine):
@@ -173,14 +189,14 @@ def panel(engine):
         times = []
         for _ in range(12):
             asked = page.evaluate_handle("() => ({ is: until('wheel') })")
-            page.mouse.wheel(0, 40)
+            page.mouse.wheel(0, 30)
             times.append(page.evaluate("(a) => a.is", asked))
             page.wait_for_timeout(200)
         found["wheel to picture, ms"] = [round(statistics.median(times)),
                                          round(max(times))]
         asked = page.evaluate_handle("() => ({ is: changes(2500) })")
         for _ in range(80):
-            page.mouse.wheel(0, 40)
+            page.mouse.wheel(0, 30)
             page.wait_for_timeout(16)
         said = page.evaluate("(a) => a.is", asked)
         found["scrolling, pictures a second"] = round(
@@ -195,8 +211,17 @@ def panel(engine):
             page.wait_for_timeout(700)
         found["address to picture, ms"] = [round(t) for t in times]
         Path("out").mkdir(exist_ok=True)
+        go("form.html")
+        page.wait_for_timeout(500)
+        page.click(".browser-view [data-newtab]")
+        page.keyboard.type(here + "long.html")
+        page.keyboard.press("Enter")
+        page.mouse.move(400, 500)
+        page.wait_for_timeout(1200)
         page.screenshot(path=f"out/panel-{engine}.png")
         ui.close()
+        if os.environ.get("SHOW_IN_LOG"):
+            show(f"out/panel-{engine}.png")
     browser.take_control(False)
     browser.close_session()
     return found

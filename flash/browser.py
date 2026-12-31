@@ -598,6 +598,7 @@ class _Session:
         self.size: tuple[int, int, int, int] = (*PLAIN_SIZE, 0, 0)
         self.sizes: dict[int, tuple[int, int, int, int]] = {}
         self.panel: Optional[tuple[float, float]] = None
+        self.fine = 1
         # Each tab as the browser itself sees it, and the one whose
         # pictures are being sent.
         self.lenses: dict[int, Lens] = {}
@@ -742,13 +743,15 @@ def _launch(whose: tuple) -> tuple[Optional[_Session], str]:
     try:
         # Drawn this fine, the picture of the page is as sharp as a good
         # screen; the page is told only while somebody watches.
+        fine = 1 if view.last and view.last["scale"] <= 1 else FINE
         browser = launch_chromium(
-            driver, args=[f"--force-device-scale-factor={FINE}"])
+            driver, args=[f"--force-device-scale-factor={fine}"])
     except PlaywrightError as exc:
         driver.stop()
         return None, _launch_reason(exc)
 
     session = _Session(driver, browser, whose)
+    session.fine = fine
     try:
         context = session.context = browser.new_context(
             viewport={"width": PLAIN_SIZE[0], "height": PLAIN_SIZE[1]})
@@ -2099,7 +2102,8 @@ def _resize(session: "_Session", anew: bool = False) -> None:
         return
     if was is None or was[:2] != size[:2] or bool(was[2]) != bool(size[2]):
         page.set_viewport_size({"width": size[0], "height": size[1]})
-        session.lens(page).resize(*size[:2], FINE if size[2] else 1)
+        session.lens(page).resize(*size[:2],
+                                  session.fine if size[2] else 1)
     session.sizes[id(page)] = size
     session.news = True
 
