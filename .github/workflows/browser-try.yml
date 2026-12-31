@@ -1,0 +1,29 @@
+name: Browser, tried
+on:
+  push:
+    branches: [ browser-try ]
+jobs:
+  look:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      FLASH_BROWSER_TESTS: '1'
+      NO_COMMAND_CONFIRMATION: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: |
+          pip install -q -r requirements.txt pytest ruff flake8 bandit
+          python -m playwright install --with-deps chromium webkit > /tmp/pw.log 2>&1 || tail -20 /tmp/pw.log
+          mkdir -p out
+      - run: pytest -q -s tests/test_browser_panel.py
+      - run: ruff check tests/test_browser_panel.py flash/browser.py; flake8 tests/test_browser_panel.py flash/browser.py
+        if: always()
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: look
+          path: out
