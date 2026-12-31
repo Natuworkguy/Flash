@@ -420,7 +420,7 @@ WINDOW_SOURCE = Path(__file__).with_name("window.swift")
 # notifications Flash's timers and alarms ring with.
 WINDOW_FRAMEWORKS = ("Cocoa", "WebKit", "AVFoundation", "Speech",
                      "Contacts", "ApplicationServices", "UserNotifications",
-                     "CoreMotion", "CoreAudio")
+                     "CoreMotion", "CoreAudio", "CoreBluetooth")
 
 # What macOS shows when it asks whether Flash may do something. Everything
 # Flash runs is started by Flash.app, so macOS asks for Flash.app and keeps
@@ -466,9 +466,10 @@ USAGE = {
                                 "and keeps voices in their place in the "
                                 "room as you turn your head, and shows head "
                                 "direction in Connectors.",
-    "NSBluetoothAlwaysUsageDescription": "Flash connects your headphones and "
+    "NSBluetoothAlwaysUsageDescription": "Flash connects your headphones, "
                                          "changes their listening mode when "
-                                         "you ask.",
+                                         "you ask, and sees their case open "
+                                         "and close if you turn that on.",
 }
 
 # Flash.app's own signature. macOS keeps what Flash.app was allowed (Full

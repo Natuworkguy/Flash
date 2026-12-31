@@ -3393,7 +3393,7 @@ def _spark_events(key: str, extra: str) -> None:
     elif key:
         if not extra:
             warn("Usage: /sparks events <name> <email imessage "
-                 "mcp:<server> home:<device> | none>")
+                 "mcp:<server> home:<device> case:open | none>")
             return
         spark = sparks.update(
             key, events=() if extra.lower() == "none" else extra,

@@ -29,6 +29,11 @@ WORKS = {
                                 "the picture you show Flash."),
     "clear": ("Clear microphone", "On an iPhone with iOS 26, voice mode "
                                   "records you in studio quality."),
+    "lid": ("Case as a button", "Flash's own app on a Mac sees the case "
+                                "open and close, and does what you pick."),
+    "speaker": ("Case speaker", "Only Find My may play a sound on it. Ask "
+                                "Flash to ring your case and it opens Find "
+                                "My there."),
 }
 EVERY = [
     "Connect and disconnect them, see their battery and pick them for "
@@ -41,18 +46,21 @@ EVERY = [
 _HEAD = ("press", "place", "out")
 _NEW = _HEAD + ("camera", "clear")
 _ALL = ("noise", "adaptive") + _NEW
+_LID = ("lid",)
+_CASE = _LID + ("speaker",)
 
 # Name, the numbers it goes by, what works.
 MODELS: list[tuple[str, tuple[int, ...], tuple[str, ...]]] = [
-    ("AirPods 5, with either case", (0x2030, 0x2036), _ALL),
-    ("AirPods 4 with Active Noise Cancellation", (0x201B,), _ALL),
-    ("AirPods 4", (0x2019,), _NEW),
-    ("AirPods 3", (0x2013,), _HEAD),
-    ("AirPods 2", (0x200F,), ()),
-    ("AirPods 1", (0x2002,), ()),
-    ("AirPods Pro 3", (0x2027,), _ALL),
-    ("AirPods Pro 2", (0x2014, 0x2024), _ALL),
-    ("AirPods Pro 1", (0x200E,), ("noise",) + _HEAD),
+    ("AirPods 5 with Wireless Charging Case", (0x2030,), _ALL + _CASE),
+    ("AirPods 5", (0x2036,), _ALL + _LID),
+    ("AirPods 4 with Active Noise Cancellation", (0x201B,), _ALL + _CASE),
+    ("AirPods 4", (0x2019,), _NEW + _LID),
+    ("AirPods 3", (0x2013,), _HEAD + _LID),
+    ("AirPods 2", (0x200F,), _LID),
+    ("AirPods 1", (0x2002,), _LID),
+    ("AirPods Pro 3", (0x2027,), _ALL + _CASE),
+    ("AirPods Pro 2", (0x2014, 0x2024), _ALL + _CASE),
+    ("AirPods Pro 1", (0x200E,), ("noise",) + _HEAD + _LID),
     ("AirPods Max 2", (0x202D,), _ALL),
     ("AirPods Max 1", (0x200A, 0x201F), ("noise",) + _HEAD),
 ]
@@ -116,8 +124,11 @@ def listing() -> dict:
             "so they stay in the headphones' own settings: Conversation "
             "Awareness, Personalized Volume, Loud Sound Reduction, what a "
             "press or a swipe does, ear detection, their equalizer, their "
-            "name and Find My. An iPhone also tells apps neither their "
-            "battery nor the noise control mode they are on. On a Mac, "
+            "name and Find My. The button or the tap on the front of the "
+            "case is for pairing alone, and its speaker is Find My's: no "
+            "app hears the one or plays the other. An iPhone also tells "
+            "apps neither their battery, nor whether the case is open, nor "
+            "the noise control mode they are on. On a Mac, "
             "noise control is macOS's own switch, which Apple doesn't "
             "promise to keep open to apps."),
     }

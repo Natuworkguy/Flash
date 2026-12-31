@@ -13,10 +13,12 @@ from typing import Any
 
 from . import computer_headphones as here
 from . import device_headphones as on_devices
+from . import headphone_case
 from .computer_headphones import COMPUTER
 from .headphones import HeadphoneError
 
-ACTIONS = ("list", "set", "check", "connect", "disconnect")
+ACTIONS = ("list", "set", "check", "connect", "disconnect", "case",
+           "ring_case")
 
 SCHEMA: dict[str, Any] = {
     "type": "function",
@@ -35,7 +37,12 @@ SCHEMA: dict[str, Any] = {
             "treble, two devices at once, whatever is listed); connect or "
             "disconnect a pair on this computer; check asks the devices to "
             "look again, for when they say nothing yet or 'as it said N "
-            "min ago'. Always list first: only what is listed can change, "
+            "min ago'; case says when the headphones' charging case was "
+            "last seen near this computer, how full it is and whether its "
+            "lid is open; ring_case is for \"ring my case\" or \"I can't "
+            "find my AirPods case\": only Find My can play a sound on it, "
+            "so this opens Find My and says what to press. Always list "
+            "first: only what is listed can change, "
             "so never promise a control that isn't there. What the user "
             "asks for here can be changed back, so no yes is needed first. "
             "Noise control on this computer is macOS's own switch, which an "
@@ -43,7 +50,8 @@ SCHEMA: dict[str, Any] = {
             "on what the notes say. Apple has no official way for apps to "
             "change Conversation Awareness, Personalized Volume, Loud Sound "
             "Reduction, what a press does, ear detection or the name of "
-            "AirPods: say so, and that they are in the system's own "
+            "AirPods, and lets no app hear the button or the taps on their "
+            "case: say so, and that they are in the system's own "
             "settings."
         ),
         "parameters": {
@@ -158,6 +166,9 @@ def _listing(every: list[dict]) -> str:
             lines.append("Paired with this computer, not connected: "
                          + ", ".join(f"{o['name']} [{o['id']}]"
                                      for o in p["paired"]) + ".")
+    case = headphone_case.words() if every else ""
+    if case:
+        lines.append(f"Their case: {case}.")
     if not every:
         return ("No headphones anywhere Flash can see: none on this "
                 "computer, and no paired phone or watch has said it has "
@@ -234,6 +245,13 @@ def run(action: str = "list", device: str = "", headphones: str = "",
         return link(headphones, action == "connect")
     if action == "set":
         return change(device, headphones, control, value)
+    if action == "case":
+        return headphone_case.where()
+    if action == "ring_case":
+        try:
+            return headphone_case.ring()
+        except ValueError as exc:
+            raise ToolError(str(exc)) from None
     if action == "check":
         for place in on_devices.reports():
             on_devices.ask(place["device"], wait=6)
