@@ -4,12 +4,13 @@ on:
     branches: [ browser-try ]
 jobs:
   look:
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
-        engine: [ chromium, webkit, agent, base0, base1, base2, base3 ]
+        os: [ ubuntu-latest, macos-latest ]
+        engine: [ webkit ]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
     env:
       FLASH_BROWSER_TESTS: '1'
       SHOW_IN_LOG: '1'
@@ -21,31 +22,14 @@ jobs:
           python-version: '3.12'
           cache: pip
       - run: |
-          pip install -q -r requirements.txt pytest ruff flake8 bandit
-          python -m playwright install --with-deps chromium webkit > /tmp/pw.log 2>&1 || tail -20 /tmp/pw.log
-          mkdir -p out
-          pip list | grep -i playwright
-          bandit -r flash/browser.py flash/browserlive.py flash/web.py flash/tools.py tests/browser_bench.py tests/test_browser_live.py tests/test_browser_panel.py -ll -q | tail -30
-      - run: pytest -q tests/test_browser_panel.py tests/test_browser_live.py -k '${{ matrix.engine }} or browser_live'
-        if: matrix.engine == 'chromium' || matrix.engine == 'webkit'
-      - run: python tests/browser_bench.py ${{ matrix.engine }}
-        if: always() && !startsWith(matrix.engine, 'base')
-      - run: |
-          git fetch -q --depth 1 origin dev
-          E=${{ matrix.engine }}; N=${E#base}
-          T=$(ls tests/test_*.py | grep -v test_browser_panel | awk -v n=$N 'NR%4==n')
-          O=$(cd . && for t in $T; do git cat-file -e FETCH_HEAD:$t 2>/dev/null && echo $t; done || true)
-          git worktree add -q ../old FETCH_HEAD
-          (cd ../old && HOME=/tmp/oldhome PLAYWRIGHT_BROWSERS_PATH=/home/runner/.cache/ms-playwright timeout 420 python -m pytest -q -o faulthandler_timeout=100 --maxfail=60 $O > /tmp/old.txt 2>&1 || true) &
-          timeout 420 python -m pytest -q -o faulthandler_timeout=100 --maxfail=60 $T > /tmp/new.txt 2>&1 || true; wait
-          for w in old new; do grep -q passed /tmp/$w.txt || { echo "STUCK $w"; grep -nE 'File .*tests/|File .*flash/' /tmp/$w.txt | head -20; tail -c 600 /tmp/$w.txt; }; done
-          grep -E "^FAILED|passed" /tmp/new.txt | sed 's/^/NEW /' || true
-          grep -E "^FAILED|passed" /tmp/old.txt | sed 's/^/OLD /' || true
-        if: startsWith(matrix.engine, 'base')
-      - run: ruff check tests/test_browser_panel.py flash/browser.py; flake8 tests/test_browser_panel.py flash/browser.py
+          pip install -q -r requirements.txt pytest
+          python -m playwright install chromium webkit > /tmp/pw.log 2>&1 || tail -20 /tmp/pw.log
+          [ "$(uname)" = Linux ] && python -m playwright install-deps webkit chromium > /tmp/pw.log 2>&1 || true
+          mkdir -p out; sysctl -n machdep.cpu.brand_string || true
+      - run: PYTHONPATH=.:tests python tests/panel_try.py webkit
+      - run: PYTHONPATH=.:tests python tests/panel_try.py chromium
         if: always()
-      - uses: actions/upload-artifact@v4
+      - run: python tests/browser_bench.py webkit
         if: always()
-        with:
-          name: look-${{ matrix.engine }}
-          path: out
+      - run: pytest -q tests/test_browser_panel.py tests/test_browser_live.py
+        if: always() && matrix.os == 'macos-latest'
