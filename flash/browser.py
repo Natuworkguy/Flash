@@ -14,15 +14,17 @@ last action actually did.
 """
 
 import atexit
+import base64
 import json
 import os
 import re
 import sys
-import threading
 import time
 from pathlib import Path
 from typing import Any, Optional
-from urllib.parse import urlparse
+from urllib.parse import quote_plus, urlparse
+
+from .browserlive import Lens, View, Worker, fitted
 
 PAGE_EXTENSIONS = {".html", ".htm", ".xhtml", ".svg"}
 
@@ -122,16 +124,79 @@ _CURSOR_JS = """
   window.__flashCursor = (nx, ny) => {
     x = nx; y = ny; shown = true; make(); place();
   };
+  // While the user has the browser their own pointer shows, so this one
+  // stays away; the page says instead what their pointer should look like
+  // over it, and hands them the choices of a list it cannot draw.
+  const tell = (what) => {
+    if (window.__flashTell) window.__flashTell(what);
+  };
+  let user = false, look = '';
+  window.__flashUser = (on) => {
+    user = on; look = '';
+    if (on) { shown = false; place(); }
+  };
+  const overWords = (e) => {
+    for (const node of e.target.childNodes || []) {
+      if (node.nodeType !== 3 || !node.data.trim()) continue;
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      for (const r of range.getClientRects()) {
+        if (e.clientX >= r.left && e.clientX <= r.right
+            && e.clientY >= r.top && e.clientY <= r.bottom) return true;
+      }
+    }
+    return false;
+  };
+  const lookOver = (e) => {
+    if (!(e.target instanceof Element)) return 'default';
+    const style = getComputedStyle(e.target);
+    if (style.cursor !== 'auto') return style.cursor.split(',').pop().trim();
+    if (e.target.isContentEditable
+        || /^(input|textarea)$/i.test(e.target.tagName)) {
+      return /^(button|submit|reset|checkbox|radio|range|color|file|image)$/i
+        .test(e.target.type) ? 'default' : 'text';
+    }
+    return style.userSelect !== 'none' && overWords(e) ? 'text' : 'default';
+  };
   addEventListener('mousemove', (e) => {
+    if (user) {
+      const now = lookOver(e);
+      if (now !== look) { look = now; tell({cursor: now}); }
+      return;
+    }
     window.__flashCursor(e.clientX, e.clientY);
     if (window.__flashMoved) window.__flashMoved(e.clientX, e.clientY);
   }, true);
-  addEventListener('mousedown', () => { pressed = true; place(); }, true);
+  addEventListener('mousedown', (e) => {
+    pressed = true; place();
+    const list = user && e.target instanceof Element
+      && e.target.closest('select');
+    if (!list || list.multiple || list.size > 1 || list.disabled) return;
+    e.preventDefault();
+    list.focus();
+    window.__flashList = list;
+    tell({list: [...list.options].slice(0, 500).map((o) => ({
+      label: (o.label || o.text).slice(0, 200), off: o.disabled,
+      group: o.parentElement !== list ? o.parentElement.label || '' : '',
+    })), at: list.selectedIndex});
+  }, true);
+  window.__flashChoose = (at) => {
+    const list = window.__flashList;
+    if (!list || !list.options[at]) return;
+    list.selectedIndex = at;
+    for (const kind of ['input', 'change']) {
+      list.dispatchEvent(new Event(kind, {bubbles: true}));
+    }
+  };
   addEventListener('mouseup', () => { pressed = false; place(); }, true);
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', make);
   } else {
     make();
+  }
+  if (window.__flashTell) {
+    window.__flashTell({who: 1}).then((on) => { if (on) window.__flashUser(
+      true); }, () => {});
   }
 })();
 """
@@ -157,30 +222,110 @@ def _watch(page, problems: list[str]) -> None:
     page.on("pageerror", lambda exc: problems.append(f"page error: {exc}"))
 
 
+# The page is quiet once nothing on it has changed for this long, and the
+# longest one is waited for: a page with a clock on it never is.
+QUIET_MS = 100
+BRIEF_QUIET_MS = 30
+MOST_SETTLE_MS = 2500
+# Drawn on a canvas, a chart or a scene comes in without a word.
+CANVAS_MS = 700
+
+_QUIET_JS = """([quiet, most]) => new Promise((yes) => {
+  const from = performance.now();
+  const left = () => Math.max(0, most - (performance.now() - from));
+  const sleep = (ms) => new Promise((y) => setTimeout(y, ms));
+  let over = 0;
+  const settled = async () => {
+    if (over++) return;
+    watch.disconnect(); clearTimeout(timer); clearTimeout(end);
+    // Its own typefaces, and what is on its way in or out.
+    if (document.fonts) await Promise.race([document.fonts.ready,
+      sleep(Math.min(1000, left()))]);
+    const moving = document.getAnimations().filter((a) => {
+      const t = a.effect && a.effect.getComputedTiming();
+      return a.playState === 'running' && t && t.endTime < 3000;
+    });
+    if (moving.length) await Promise.race([
+      Promise.allSettled(moving.map((a) => a.finished)),
+      sleep(Math.min(1200, left()))]);
+    yes(!!document.querySelector('canvas'));
+  };
+  let timer = setTimeout(settled, quiet);
+  const end = setTimeout(settled, most);
+  const watch = new MutationObserver(() => {
+    clearTimeout(timer); timer = setTimeout(settled, quiet);
+  });
+  watch.observe(document, {subtree: true, childList: true,
+    characterData: true});
+})"""
+
+
 def _settle(
     page,
     wait_ms: int,
     idle_timeout: int = NAVIGATION_TIMEOUT_MS,
+    since: float = 0.0,
+    opened: bool = False,
+    quiet: int = QUIET_MS,
 ) -> None:
-    """Give fonts, layout, and any intro animation time to finish."""
+    """Wait until the page has done what was asked of it: loaded, if it
+    went somewhere; heard back from what it asked for because of it (the
+    requests made SINCE then, not the ones it makes all day); and stopped
+    changing. OPENED: it has only just been opened."""
 
-    # A page that keeps a socket open or ships no web fonts is still
-    # worth looking at, so neither wait is allowed to fail the capture.
-    try:
-        page.wait_for_load_state(
-            "networkidle",
-            timeout=idle_timeout,
-        )
-    except Exception:  # noqa: BLE001, S110
-        pass
+    until = time.monotonic() + MOST_SETTLE_MS / 1000 * (2 if opened else 1)
+    since = since or time.monotonic()
+    asked = 0.0
 
-    try:
-        page.evaluate("document.fonts && document.fonts.ready")
-    except Exception:  # noqa: BLE001, S110
-        pass
+    def left() -> int:
+        return max(0, int((until - time.monotonic()) * 1000))
+
+    # None of the waits may fail the look at the page: one that keeps a
+    # socket open or loads a picture for ever is worth looking at too.
+    for _ in range(6):
+        try:
+            page.wait_for_load_state(
+                "load", timeout=max(1, min(idle_timeout, left())))
+        except Exception:  # noqa: BLE001, S110
+            pass
+        try:
+            drawn = page.evaluate(_QUIET_JS, [quiet, max(1, left())])
+        except Exception:  # noqa: BLE001  (it went somewhere: once more)
+            drawn = False
+            if not left():
+                break
+            try:
+                page.wait_for_timeout(50)
+            except Exception:  # noqa: BLE001  (the page has closed)
+                return
+            continue
+        # Only what it asked for up to now: a page that asks for more all
+        # day is not waited for all day.
+        asked = asked or time.monotonic()
+        waited = False
+        while left() and _waiting_on(page, since, asked):
+            page.wait_for_timeout(20)
+            waited = True
+        # What that brought is given its moment too.
+        if not left() or not waited:
+            if drawn and opened and not wait_ms:
+                page.wait_for_timeout(CANVAS_MS)
+            break
 
     if wait_ms:
         page.wait_for_timeout(wait_ms)
+
+
+def _waiting_on(page, since: float, asked: float) -> bool:
+    """Whether the page still waits for something it asked for between
+    SINCE and ASKED."""
+
+    if _session is None or _session.page is not page:
+        return False
+    return any(
+        e["ms"] is None and since <= e["started"] <= asked
+        and e["type"] in ("document", "fetch", "xhr", "script", "stylesheet")
+        for e in _session.network[-60:])
 
 
 def capture(
@@ -229,10 +374,10 @@ def capture(
                     page.add_init_script(_CURSOR_JS)
                 page.goto(
                     url,
-                    wait_until="load",
+                    wait_until="domcontentloaded",
                     timeout=NAVIGATION_TIMEOUT_MS,
                 )
-                _settle(page, wait_ms)
+                _settle(page, wait_ms, opened=True)
                 if mouse is not None:
                     page.mouse.move(*mouse)
                     # Long enough for a hover's transition to show.
@@ -347,7 +492,7 @@ MOUSE_STEPS = 12
 
 # A page can carry hundreds of links. Enough of them to work with beats a
 # list the model has to wade through.
-MAX_ELEMENTS = 40
+MAX_ELEMENTS = 80
 
 NO_PAGE = "No page is open. Open one with the open_page tool first."
 
@@ -360,35 +505,69 @@ _SCAN_JS = """
   const wanted = [
     'a[href]', 'button', 'input', 'select', 'textarea', 'summary',
     '[role="button"]', '[role="link"]', '[role="tab"]', '[role="checkbox"]',
-    '[onclick]', '[contenteditable]',
+    '[role="menuitem"]', '[role="option"]', '[role="switch"]',
+    '[role="radio"]', '[role="combobox"]', '[onclick]',
+    '[contenteditable=""]', '[contenteditable="true"]',
   ].join(', ');
-  const all = document.querySelectorAll(wanted);
+  const found = [];
+  const look = (root) => {
+    for (const el of root.querySelectorAll('*')) {
+      if (el.shadowRoot) look(el.shadowRoot);
+      el.removeAttribute('data-flash-id');
+      if (!el.matches(wanted) || el.type === 'hidden') continue;
+      const box = el.getBoundingClientRect();
+      if (!box.width || !box.height) continue;
+      const style = window.getComputedStyle(el);
+      if (style.visibility === 'hidden' || style.display === 'none') continue;
+      found.push({el, off: box.bottom <= 0 ? 'above'
+        : box.top >= innerHeight ? 'below' : ''});
+    }
+  };
+  look(document);
+  // What is on the screen first; what is further down as far as there is
+  // room, still in the page's order.
+  const seen = found.filter((f) => !f.off).slice(0, limit);
+  const rest = found.filter((f) => f.off).slice(0, limit - seen.length);
+  const kept = new Set([...seen, ...rest]);
   const items = [];
   let id = 0;
-  for (const el of all) {
-    const box = el.getBoundingClientRect();
-    const style = window.getComputedStyle(el);
-    if (!box.width || !box.height) continue;
-    if (style.visibility === 'hidden' || style.display === 'none') continue;
+  for (const f of found) {
+    if (!kept.has(f)) continue;
+    const el = f.el;
     id += 1;
     el.setAttribute('data-flash-id', String(id));
+    const type = String(el.type || '').toLowerCase();
+    const secret = type === 'password';
+    const named = el.labels && el.labels[0] ? el.labels[0].innerText : '';
+    const field = /^(input|textarea|select)$/i.test(el.tagName);
     const label = el.getAttribute('aria-label')
-      || (el.innerText || '').trim()
-      || (String(el.type).toLowerCase() === 'password' ? '' : el.value)
+      || (field ? '' : (el.innerText || '').trim()) || named
+      || (field && !secret && /^(button|submit|reset)$/.test(type)
+        ? el.value : '')
       || el.getAttribute('placeholder')
       || el.getAttribute('title')
       || el.getAttribute('name')
+      || (el.querySelector && (el.querySelector('img[alt]') || {}).alt)
       || '';
+    let holds = '';
+    if (/^(checkbox|radio)$/.test(type)) holds = el.checked ? 'ticked' : '';
+    else if (el.tagName === 'SELECT') {
+      holds = el.selectedOptions[0] ? el.selectedOptions[0].text : '';
+    } else if (field && !secret
+        && !/^(button|submit|reset|file)$/.test(type)) holds = el.value;
+    else if (el.getAttribute('aria-checked') === 'true') holds = 'ticked';
+    else if (el.getAttribute('aria-selected') === 'true') holds = 'picked';
     items.push({
       id: id,
       tag: el.tagName.toLowerCase(),
       type: el.getAttribute('type') || '',
       label: String(label).replace(/\\s+/g, ' ').trim().slice(0, 60),
+      holds: String(holds).replace(/\\s+/g, ' ').trim().slice(0, 60),
       disabled: el.disabled === true,
+      off: f.off,
     });
-    if (items.length >= limit) break;
   }
-  return {items: items, total: all.length};
+  return {items: items, total: found.length};
 }
 """
 
@@ -400,21 +579,76 @@ class PageProblem(Exception):
 class _Session:
     """A Chromium that outlives the tool call which opened it."""
 
-    def __init__(self, driver, browser) -> None:
+    def __init__(self, driver, browser, whose: tuple = ()) -> None:
         self.driver = driver
         self.browser = browser
+        # Who it was opened for: another person, or a chat that keeps
+        # nothing, gets a browser of their own.
+        self.whose = whose
+        self.context: Any = None
         self.page: Any = None
+        self.pages: list = []
         self.problems: list[str] = []
         # Where the agent's pointer is, in the page's pixels, once it has
         # moved: drawn again on a page it navigated to.
         self.mouse: Optional[tuple[float, float]] = None
+        # The size the agent asked for, or None: as big as the panel.
+        self.fixed: Optional[tuple[int, int]] = None
+        self.size: tuple[int, int, float] = (*PLAIN_SIZE, 1.0)
+        self.sizes: dict[int, tuple[int, int, float]] = {}
+        # Each tab as the browser itself sees it, and the one whose
+        # pictures are being sent.
+        self.lenses: dict[int, Lens] = {}
+        self.cast: Optional[Lens] = None
+        # Where the user's own pointer last was.
+        self.at: Optional[tuple[float, float]] = None
+        # What there is to say of the page to whoever watches it.
+        self.news = True
+        self.looked = 0.0
+        self.loading: dict[int, bool] = {}
+        self.cursor = "default"
+        self.list: Optional[dict] = None
+        self.list_frame: Any = None
+        self.dialog: Any = None
+        self.chooser: Any = None
+        self.saved: list[dict] = []
+        self.titles: dict[int, str] = {}
+        self.forget()
+
+    def forget(self) -> None:
+        """Start counting again, for a page just opened."""
+
         # What the page has fetched, and everything it has logged, since
         # it opened: kept quietly, for the devtools tool to show when it
         # is asked. Each request by its number, for a closer look.
+        self.problems.clear()
         self.network: list[dict] = []
         self.requests: dict[int, Any] = {}
         self.console: list[dict] = []
         self.seq = 0
+
+    def add(self, page) -> None:
+        """A tab: one Flash or the user opened, or one a page did. It is
+        the one looked at from now on."""
+
+        if page in self.pages:
+            return
+        self.pages.append(page)
+        self.page = page
+        self.news = True
+        page.set_default_timeout(ACTION_TIMEOUT_MS)
+        _watch(page, self.problems)
+        _record(page, self)
+        _follow(page, self)
+
+    def closed(self, page) -> None:
+        if page in self.pages:
+            self.pages.remove(page)
+        for kept in (self.loading, self.titles, self.lenses, self.sizes):
+            kept.pop(id(page), None)
+        if self.page is page and self.pages:
+            self.page = self.pages[-1]
+        self.news = True
 
     def moved(self, x: float, y: float) -> None:
         self.mouse = (x, y)
@@ -442,7 +676,14 @@ class _Session:
 
         return seen
 
+    def lens(self, page) -> Lens:
+        found = self.lenses.get(id(page))
+        if found is None:
+            found = self.lenses[id(page)] = Lens(page, view)
+        return found
+
     def shut(self) -> None:
+        self.cast = None
         # Shutting down is best-effort: a browser that has already
         # crashed must not stop Flash from opening the next one.
         for stop in (self.browser.close, self.driver.stop):
@@ -467,8 +708,65 @@ def is_open() -> bool:
         return False
 
 
-def open_page(url: str, *, width: int, height: int, wait_ms: int) -> str:
-    """Open `url` in a browser that stays open for later interaction.
+PLAIN_SIZE = (1280, 800)
+# More tabs than this, and the oldest goes.
+MOST_TABS = 12
+
+
+def _whose() -> tuple:
+    """Who the browser is being opened for: what one person's is signed in
+    to is not for another, nor for a chat that is to leave nothing."""
+
+    from . import incognito, people, tools
+
+    chat = tools.current_owner() if incognito.running_now() else ""
+    return people.current() or people.OWNER, chat
+
+
+def _launch(whose: tuple) -> tuple[Optional[_Session], str]:
+    """A new browser with nothing open. `(session, why not)`."""
+
+    try:
+        from playwright.sync_api import Error as PlaywrightError
+        from playwright.sync_api import sync_playwright
+    except ImportError:
+        return None, PACKAGE_HINT
+
+    try:
+        driver = sync_playwright().start()
+    except Exception as exc:  # noqa: BLE001
+        return None, f"Chromium would not start: {_first_line(exc)}"
+
+    try:
+        browser = launch_chromium(driver)
+    except PlaywrightError as exc:
+        driver.stop()
+        return None, _launch_reason(exc)
+
+    session = _Session(driver, browser, whose)
+    try:
+        context = session.context = browser.new_context(
+            viewport={"width": PLAIN_SIZE[0], "height": PLAIN_SIZE[1]})
+        context.expose_function("__flashMoved", session.moved)
+        context.expose_binding(
+            "__flashTell",
+            lambda source, what: _page_told(session, source, what))
+        context.add_init_script(_CURSOR_JS)
+        context.on("page", session.add)
+        session.add(context.new_page())
+    except PlaywrightError as exc:
+        session.shut()
+        return None, _first_line(exc)
+    return session, ""
+
+
+def open_page(url: str, *, width: Optional[int] = None,
+              height: Optional[int] = None, wait_ms: int = 0,
+              whose: tuple = ()) -> str:
+    """Open `url` in a browser that stays open for later interaction, and
+    stays signed in from one page to the next. Without WIDTH and HEIGHT,
+    the page is as big as the panel it is watched in. WHOSE it is
+    (_whose) says when it has to be a browser of their own.
 
     Returns `""` once the page has loaded, or the reason it has not.
     """
@@ -477,44 +775,59 @@ def open_page(url: str, *, width: int, height: int, wait_ms: int) -> str:
 
     try:
         from playwright.sync_api import Error as PlaywrightError
-        from playwright.sync_api import sync_playwright
     except ImportError:
         return PACKAGE_HINT
 
-    # One page at a time: a second Chromium the model has forgotten about
-    # is a leak, not a feature.
-    close_session()
+    _control["acted"] = time.monotonic()
+    # One browser at a time: a second Chromium the model has forgotten
+    # about is a leak, not a feature.
+    if _session is not None and (_session.whose != whose or not is_open()):
+        close_session()
 
-    try:
-        driver = sync_playwright().start()
-    except Exception as exc:  # noqa: BLE001
-        return f"Chromium would not start: {_first_line(exc)}"
+    fresh = _session is None
+    if fresh:
+        session, why = _launch(whose)
+        if session is None:
+            return why
+    else:
+        session = _session
+        session.forget()
+    session.fixed = ((width or PLAIN_SIZE[0], height or PLAIN_SIZE[1])
+                     if width or height else None)
 
+    page = session.page
+    since = time.monotonic()
     try:
-        browser = launch_chromium(driver)
+        _resize(session)
+        if not fresh:
+            _forget_kept(page)
+        page.goto(url, wait_until="domcontentloaded",
+                  timeout=NAVIGATION_TIMEOUT_MS)
+        if not fresh and "#" in url:
+            # The same address but for its # goes nowhere by itself.
+            page.reload(wait_until="domcontentloaded",
+                        timeout=NAVIGATION_TIMEOUT_MS)
+        _session = session
+        _settle(page, wait_ms, since=since, opened=True)
     except PlaywrightError as exc:
-        driver.stop()
-        return _launch_reason(exc)
-
-    session = _Session(driver, browser)
-
-    try:
-        page = browser.new_page(viewport={"width": width, "height": height})
-        page.set_default_timeout(ACTION_TIMEOUT_MS)
-        session.page = page
-        _watch(page, session.problems)
-        _record(page, session)
-        page.expose_function("__flashMoved", session.moved)
-        page.add_init_script(_CURSOR_JS)
-        page.goto(url, wait_until="load", timeout=NAVIGATION_TIMEOUT_MS)
-        _settle(page, wait_ms)
-    except PlaywrightError as exc:
-        session.shut()
+        if fresh:
+            _session = None
+            session.shut()
         return _first_line(exc)
 
-    _session = session
-
     return ""
+
+
+def _forget_kept(page) -> None:
+    """Have the files the browser kept fetched again: the one just edited
+    may be among them. What it is signed in to stays."""
+
+    try:
+        cdp = page.context.new_cdp_session(page)
+        cdp.send("Network.clearBrowserCache")
+        cdp.detach()
+    except Exception:  # noqa: BLE001, S110
+        pass
 
 
 def interact(
@@ -523,8 +836,10 @@ def interact(
     selector: str = "",
     value: str = "",
     wait_ms: int = 0,
+    brief: bool = False,
 ) -> tuple[str, str]:
-    """Do one thing to the open page.
+    """Do one thing to the open page. BRIEF: something else is done to it
+    straight after, so it is given only as long as it needs.
 
     Returns `(note, "")` describing what happened, or `("", reason)` when
     nothing did.
@@ -545,16 +860,23 @@ def interact(
     from playwright.sync_api import Error as PlaywrightError
 
     page = _session.page
+    since = time.monotonic()
 
     try:
         note = handler(page, selector.strip(), value)
         # The action may have navigated or started a fetch, so let the
-        # page catch up before anyone photographs it.
-        _settle(page, wait_ms, ACTION_TIMEOUT_MS)
+        # page catch up before anyone photographs it. It may also have
+        # opened or closed a tab: the one looked at now is the one.
+        if not is_open():
+            raise PageProblem("That closed the page, and it was the last.")
+        page = _session.page
+        _settle(page, wait_ms, ACTION_TIMEOUT_MS, since=since,
+                quiet=BRIEF_QUIET_MS if brief else QUIET_MS)
     except (PageProblem, PlaywrightError) as exc:
         return "", _first_line(exc)
     finally:
-        _session.redraw_cursor()
+        if _session is not None:
+            _session.redraw_cursor()
 
     return note, ""
 
@@ -568,7 +890,8 @@ def snapshot(out: Path, *, full_page: bool) -> str:
     from playwright.sync_api import Error as PlaywrightError
 
     try:
-        _session.page.screenshot(path=str(out), full_page=full_page)
+        _session.page.screenshot(path=str(out), full_page=full_page,
+                                 scale="css")
     except PlaywrightError as exc:
         return _first_line(exc)
 
@@ -637,9 +960,19 @@ def close_session() -> bool:
     return True
 
 
-# Chromium runs in its own process, so leaving one behind would outlive
-# Flash itself.
-atexit.register(close_session)
+def _close_at_exit() -> None:
+    """Chromium runs in its own process, so leaving one behind would
+    outlive Flash itself."""
+
+    if _session is None:
+        return
+    try:
+        _worker.submit(_close_session).result(5)
+    except Exception:  # noqa: BLE001, S110
+        pass
+
+
+atexit.register(_close_at_exit)
 
 
 def _describe(item: dict) -> str:
@@ -654,8 +987,14 @@ def _describe(item: dict) -> str:
     if item.get("label"):
         line += ' "' + item["label"] + '"'
 
+    if item.get("holds"):
+        line += ' = "' + item["holds"] + '"'
+
     if item.get("disabled"):
         line += " (disabled)"
+
+    if item.get("off"):
+        line += f" ({item['off']}, off the screen)"
 
     return line
 
@@ -885,6 +1224,88 @@ def _act_reload(page, selector: str, value: str) -> str:
     return f"Reloaded {page.url}."
 
 
+def _act_hold(page, selector: str, value: str) -> str:
+    """Keep a key down for a while: a game, a slider, a page that asks."""
+
+    words = value.split()
+    key = words[0] if words else "Space"
+    try:
+        held = min(10000, max(1, int(float(words[1])))) if len(words) > 1 \
+            else 500
+    except ValueError:
+        held = 500
+    if selector:
+        _locate(page, selector).focus(timeout=ACTION_TIMEOUT_MS)
+    page.keyboard.down(key)
+    page.wait_for_timeout(held)
+    page.keyboard.up(key)
+
+    return f"Held {key} for {held} ms."
+
+
+# How much of a page's own words one look reads.
+MAX_READ = 6000
+
+_READ_JS = """() => {
+  const main = document.querySelector('main, [role="main"], article');
+  const all = (document.body || document.documentElement).innerText || '';
+  const some = main ? main.innerText || '' : '';
+  return some.length > 400 ? some : all;
+}"""
+
+
+def _act_read(page, selector: str, value: str) -> str:
+    """The words on the page, or in one part of it, from where the last
+    look left off when VALUE says."""
+
+    text = (_locate(page, selector).inner_text(timeout=ACTION_TIMEOUT_MS)
+            if selector else page.evaluate(_READ_JS))
+    text = re.sub(r"\n{3,}", "\n\n", _unsecret(str(text)).strip())
+    try:
+        start = max(0, int(float(value or 0)))
+    except ValueError:
+        start = 0
+    piece = text[start:start + MAX_READ]
+    if not piece:
+        return "There are no words there."
+    more = len(text) - start - len(piece)
+    return "The page says:\n" + piece + (
+        f"\n[{more} more characters: read again with value "
+        f"{start + len(piece)}]" if more > 0 else "")
+
+
+def _act_tab(page, selector: str, value: str) -> str:
+    """Look at another tab, by its number in the list."""
+
+    wanted = (value or selector).strip()
+    pages = _session.pages
+    if not wanted.isdigit() or not 1 <= int(wanted) <= len(pages):
+        raise PageProblem(
+            f"tab needs a number from 1 to {len(pages)}, in value.")
+    _session.page = pages[int(wanted) - 1]
+    _session.news = True
+
+    return f"Now on tab {wanted}: {_session.page.url}."
+
+
+def _act_close_tab(page, selector: str, value: str) -> str:
+    if len(_session.pages) < 2:
+        raise PageProblem("This is the only tab. close shuts the browser.")
+    page.close()
+
+    return f"Closed the tab. Back on {_session.page.url}."
+
+
+def tabs() -> list[str]:
+    """The open tabs, a line each, when there is more than one."""
+
+    if not is_open() or len(_session.pages) < 2:
+        return []
+    return [f"{n}. {_short_url(p.url)}"
+            + (" (the one you see)" if p is _session.page else "")
+            for n, p in enumerate(_session.pages, 1)]
+
+
 _ACTIONS = {
     "click": _act_click,
     "move": _act_move,
@@ -898,6 +1319,10 @@ _ACTIONS = {
     "eval": _act_eval,
     "back": _act_back,
     "reload": _act_reload,
+    "hold": _act_hold,
+    "read": _act_read,
+    "tab": _act_tab,
+    "close_tab": _act_close_tab,
 }
 
 # Everything the model may put in the action argument. `close` is handled
@@ -1596,21 +2021,106 @@ play = None  # made below, on the browser's thread
 # Playwright's objects answer only on the thread that made them, and the
 # page outlives the turn that opened it: the user can take it over from
 # the web page, on a thread of the server's. So every call that touches
-# the browser runs on this one thread, whoever asks.
-_worker: dict[str, Any] = {"pool": None, "ident": None}
+# the browser runs on this one thread, whoever asks; between them, while
+# somebody watches, the thread listens for the page's next picture.
+view = View()
 
 
-def _pool():
-    from concurrent.futures import ThreadPoolExecutor
+def _watched_page():
+    return _session.page if view.watched() and is_open() else None
 
-    if _worker["pool"] is None:
-        def mark() -> None:
-            _worker["ident"] = threading.get_ident()
 
-        _worker["pool"] = ThreadPoolExecutor(
-            max_workers=1, thread_name_prefix="flash-browser",
-            initializer=mark)
-    return _worker["pool"]
+def _tend() -> None:
+    """Between jobs: whoever watches gets the page as it is now."""
+
+    session = _session
+    if session is None or not is_open():
+        view.tell({"open": False})
+        return
+    page = session.page
+    cast = session.cast
+    if cast is not None and (cast.page is not page or not view.watched()
+                             or cast.quality != _quality()):
+        cast.off()
+        cast = session.cast = None
+        if not view.watched():
+            _resize(session)
+    if not view.watched():
+        return
+    if cast is None:
+        cast = session.lens(page)
+        _resize(session)
+        cast.on(_quality())
+        session.cast, session.news = cast, True
+    elif not taken_by_agent():
+        _resize(session)
+    now = time.monotonic()
+    if not cast.seen and now - cast.began > 0.15:
+        cast.still()
+    if session.news or now - session.looked > 1:
+        session.news, session.looked = False, now
+        _tell(session)
+
+
+def taken_by_agent() -> bool:
+    """Whether the agent is in the middle of something here: the page is
+    not made another size under it."""
+
+    return not taken() and time.monotonic() - _control["acted"] < 20
+
+
+def _quality() -> int:
+    panel = view.panel
+    return panel["quality"] if panel else 0
+
+
+def _resize(session: "_Session") -> None:
+    """The page as big, and its picture as sharp, as where it is shown."""
+
+    page = session.page
+    size = fitted(view.panel, session.fixed, session.size[:2])
+    if page is None or size == session.sizes.get(id(page)):
+        return
+    width, height, scale = size
+    page.set_viewport_size({"width": width, "height": height})
+    session.lens(page).resize(width, height, scale)
+    session.sizes[id(page)] = session.size = size
+    session.news = True
+
+
+def _tell(session: "_Session") -> None:
+    """Say what the page is, for the bar over its picture."""
+
+    tabs = []
+    for page in session.pages:
+        tabs.append({"id": id(page), "url": page.url, "title": "",
+                     "on": page is session.page,
+                     "loading": session.loading.get(id(page), False)})
+    here = session.lens(session.page).history()
+    for tab in tabs:
+        if tab["on"]:
+            tab["title"] = session.titles[tab["id"]] = here.get("title", "")
+        else:
+            tab["title"] = session.titles.get(tab["id"], "")
+    dialog = session.dialog
+    view.tell({
+        "open": True, "taken": taken(), "url": here.get("url", ""),
+        "title": here.get("title", ""), "back": here.get("back", False),
+        "forward": here.get("forward", False), "tabs": tabs,
+        "loading": session.loading.get(id(session.page), False),
+        "width": session.size[0], "height": session.size[1],
+        "cursor": session.cursor, "list": session.list,
+        "dialog": dialog and {
+            "kind": dialog.type, "text": dialog.message[:2000],
+            "value": dialog.default_value},
+        "files": session.chooser and {
+            "many": session.chooser.is_multiple()},
+        "saved": session.saved[-3:],
+    })
+
+
+_worker = Worker(_watched_page, _tend)
+view.changed = _worker.ring
 
 
 def _on_browser_thread(fn):
@@ -1618,15 +2128,9 @@ def _on_browser_thread(fn):
 
     @functools.wraps(fn)
     def run(*args, **kwargs):
-        if threading.get_ident() == _worker["ident"]:
+        if _worker.here():
             return fn(*args, **kwargs)
-        try:
-            return _pool().submit(fn, *args, **kwargs).result()
-        except RuntimeError as exc:
-            # Flash is exiting and the thread is gone: do it here.
-            if "shutdown" not in str(exc):
-                raise
-            return fn(*args, **kwargs)
+        return _worker.submit(fn, *args, **kwargs).result()
 
     return run
 
@@ -1804,14 +2308,15 @@ def _sign_in(saved_host: str, username: str, password: str,
         password_box.fill(password, timeout=ACTION_TIMEOUT_MS)
         typed.append("the password")
         before = _mark_sending(page)
+        since = time.monotonic()
         password_box.press("Enter", timeout=ACTION_TIMEOUT_MS)
-        _settle(page, wait_ms, ACTION_TIMEOUT_MS)
+        _settle(page, wait_ms, ACTION_TIMEOUT_MS, since=since)
         if not _was_sent(page, before):
             # Enter sent nothing: the form's own button does.
             button = _send_button(page, password_box)
             if button is not None:
                 button.click(timeout=ACTION_TIMEOUT_MS)
-                _settle(page, 0, ACTION_TIMEOUT_MS)
+                _settle(page, 0, ACTION_TIMEOUT_MS, since=since)
     except PlaywrightError as exc:
         raise PageProblem(_first_line(exc)) from exc
     finally:
@@ -1827,7 +2332,15 @@ def _sign_in(saved_host: str, username: str, password: str,
 
 # While the user has the browser, the agent's actions wait: each is told
 # so, and to look again once it is handed back.
-_control = {"taken": False, "since": 0.0}
+_control: dict[str, Any] = {
+    "taken": False, "since": 0.0, "chat": "", "acted": 0.0,
+    # The answer to a question the page has asked them, once they gave it.
+    "answer": None,
+    "quiet": False, "used": 0.0,
+}
+# How long the user leaves the page alone before it is not theirs any more,
+# when they never took it in so many words.
+LEFT_ALONE_SECONDS = 60
 # As much as one paste puts in.
 MAX_PASTE = 200_000
 TAKEN = ("The user has taken control of the browser. Do nothing to it "
@@ -1839,24 +2352,180 @@ def taken() -> bool:
     return bool(_control["taken"])
 
 
-def take_control(on: bool = True) -> dict:
-    """The user takes the browser (ON) or hands it back. Says where it
-    is."""
+def take_control(on: bool = True, chat: str = "",
+                 quiet: bool = False) -> dict:
+    """The user takes the browser (ON) or hands it back, from CHAT. Says
+    where it is. QUIET: they only pressed something on a page Flash was not
+    busy with, so it is Flash's again once they have left it alone."""
 
     if on and not is_open():
         raise PageProblem("There is no browser open to take over.")
     _control["taken"] = bool(on)
     _control["since"] = time.time() if on else 0.0
+    _control["chat"] = chat if on else ""
+    _control["quiet"], _control["used"] = quiet, time.monotonic()
+    _show_whose(bool(on))
     url, title = where()
     size = viewport()
     return {"taken": taken(), "url": url, "title": title, **size}
 
 
+def turn_began(chat: str) -> str:
+    """The user has asked for something in CHAT: the browser they had there
+    is Flash's again, with nothing to press. What to tell Flash of it: the
+    site it is at, and no word of the page's own."""
+
+    if not taken() or _control["chat"] != chat:
+        return ""
+    take_control(False)
+    parts = urlparse(where()[0])
+    if parts.scheme not in ("http", "https", "file"):
+        return ""
+    site = re.sub(r"[^\w.:-]", "", parts.netloc)[:100] or "a local file"
+    return ("The user has your browser open beside this chat and was just "
+            f"using it, at {site}. interact with action read or eval shows "
+            "you the page as they left it; what they ask may be about it.")
+
+
+def _show_whose(user: bool) -> None:
+    """The user's own pointer over the page, or the agent's."""
+
+    if not is_open():
+        return
+    _session.cursor, _session.list, _session.news = "default", None, True
+    if not user and _session.dialog is not None:
+        _control["answer"] = {"accept": False}
+    for frame in _session.page.frames:
+        try:
+            frame.evaluate(
+                "(on) => window.__flashUser && window.__flashUser(on)", user)
+        except Exception:  # noqa: BLE001  (a frame on its way out)
+            continue
+
+
+def _page_told(session: "_Session", source, what) -> bool:
+    """What the page says while the user has it: how their pointer looks
+    over it, or a list they opened. Whether they have it, when it asks."""
+
+    if not isinstance(what, dict) or not taken():
+        return False
+    if "cursor" in what:
+        session.cursor = str(what["cursor"])[:40]
+        session.news = True
+        _worker.ring()
+    elif "list" in what:
+        session.list = {"rows": what["list"], "at": what.get("at"),
+                        "n": time.time()}
+        session.list_frame = source["frame"]
+        session.news = True
+        _worker.ring()
+    return True
+
+
+def _follow(page, session: "_Session") -> None:
+    """Keep up with a tab: where it goes, what it asks, what it saves."""
+
+    def went(request) -> None:
+        try:
+            if request.is_navigation_request() \
+                    and request.frame == page.main_frame:
+                session.loading[id(page)] = session.news = True
+        except Exception:  # noqa: BLE001, S110  (its frame has gone)
+            pass
+
+    def arrived(*_: Any) -> None:
+        session.loading[id(page)] = False
+        session.news = True
+
+    def renewed(*_: Any) -> None:
+        session.news = True
+
+    page.on("request", went)
+    page.on("load", arrived)
+    page.on("domcontentloaded", renewed)
+    page.on("framenavigated", renewed)
+    page.on("requestfailed", lambda request: arrived()
+            if request.is_navigation_request() else None)
+    page.on("close", lambda *_: session.closed(page))
+    page.on("dialog", lambda dialog: _asked(page, session, dialog))
+    page.on("filechooser", lambda chooser: _wants_files(session, chooser))
+    page.on("download", lambda download: _downloaded(session, download))
+
+
+# How long a question on the page waits for the user.
+DIALOG_SECONDS = 300
+
+
+def _asked(page, session: "_Session", dialog) -> None:
+    """The page asks something and stands still until it is answered: by
+    the user while they have the browser, by a no otherwise, as before."""
+
+    if not taken():
+        if dialog.type == "beforeunload":
+            dialog.accept()
+            return
+        session.problems.append(
+            f"the page asked ({dialog.type}): {dialog.message[:300]} "
+            "(it was dismissed)")
+        dialog.dismiss()
+        return
+    _control["answer"] = None
+    session.dialog = dialog
+    _tell(session)
+    until = time.monotonic() + DIALOG_SECONDS
+    while _control["answer"] is None and time.monotonic() < until:
+        page.wait_for_timeout(30)
+    answer = _control["answer"] or {}
+    session.dialog, session.news = None, True
+    if answer.get("accept"):
+        dialog.accept(str(answer.get("text") or ""))
+    else:
+        dialog.dismiss()
+
+
+def answer_page(accept: bool, text: str = "") -> None:
+    """What the user said to the question on the page."""
+
+    _control["answer"] = {"accept": bool(accept), "text": text[:5000]}
+
+
+def _wants_files(session: "_Session", chooser) -> None:
+    if taken():
+        session.chooser, session.news = chooser, True
+
+
+def _downloads() -> Path:
+    folder = Path.home() / "Downloads"
+    return folder if folder.is_dir() else Path.home()
+
+
+def _downloaded(session: "_Session", download) -> None:
+    """Something the user pressed to download goes where they expect it."""
+
+    if not taken():
+        session.problems.append(
+            f"the page offered a download, {download.suggested_filename}, "
+            "which was not kept")
+        return
+    name = re.sub(r"[^\w. ()\[\]-]", "_",
+                  Path(download.suggested_filename).name).lstrip(".")
+    out = _downloads() / (name or "download")
+    n = 1
+    while out.exists():
+        n += 1
+        out = _downloads() / f"{Path(name).stem} ({n}){Path(name).suffix}"
+    try:
+        download.save_as(str(out))
+        session.saved.append({"name": out.name, "n": time.time()})
+    except Exception as exc:  # noqa: BLE001
+        session.saved.append({"name": out.name, "n": time.time(),
+                              "why": _first_line(exc)})
+    session.news = True
+
+
 def _viewport() -> dict:
-    page = _session.page if is_open() else None
-    size = getattr(page, "viewport_size", None) or {}
-    return {"width": int(size.get("width") or 0),
-            "height": int(size.get("height") or 0)}
+    width, height = _session.size[:2] if is_open() else (0, 0)
+    return {"width": width, "height": height}
 
 
 def _live_frame(quality: int = 60) -> bytes:
@@ -1865,7 +2534,8 @@ def _live_frame(quality: int = 60) -> bytes:
     if not is_open():
         return b""
     try:
-        return _session.page.screenshot(type="jpeg", quality=quality)
+        return _session.page.screenshot(type="jpeg", quality=quality,
+                                        scale="css")
     except Exception:  # noqa: BLE001
         return b""
 
@@ -1906,8 +2576,44 @@ def _user_key(key: str) -> str:
         "Mod+", "Meta+" if sys.platform == "darwin" else "Control+")
 
 
+def address(text: str, local: bool = True) -> str:
+    """What was typed into the address bar, as an address: a site's name
+    gets its https, this computer's its http, and words are looked up.
+    LOCAL: the files on this computer are theirs to look at too."""
+
+    text = text.strip()
+    if re.match(r"^(https?:|about:blank$)", text, re.I):
+        return text
+    if local and re.match(r"^(file|view-source):", text, re.I):
+        return text
+    if local and re.match(r"^(/|~/|[A-Za-z]:[\\/])", text):
+        found, _ = resolve_target(text)
+        if found:
+            return found
+    if re.match(r"^(localhost|127\.0\.0\.1|\[::1\]|0\.0\.0\.0"
+                r"|[\w-]+\.local|10\.[\d.]+|192\.168\.[\d.]+)(:\d+)?(/|$|\?)",
+                text, re.I) or re.match(r"^[\w.-]+:\d+(/|$)", text):
+        return "http://" + text
+    if not re.search(r"\s", text) and re.match(
+            r"^[^\s/?#]+\.[^\W\d_][\w-]+(:\d+)?([/?#]|$)", text):
+        return "https://" + text
+    return SEARCH + quote_plus(text)
+
+
+SEARCH = "https://duckduckgo.com/?q="
+BUTTONS = ("left", "middle", "right")
+
+
+def _point_at(session: "_Session", x: float, y: float) -> None:
+    if session.at != (x, y):
+        session.at = (x, y)
+        session.page.mouse.move(x, y)
+
+
 def _user_act(kind: str, x: float = 0, y: float = 0, text: str = "",
-              key: str = "", dx: float = 0, dy: float = 0) -> str:
+              key: str = "", dx: float = 0, dy: float = 0,
+              n: int = 1, button: str = "left",
+              files: Optional[list] = None, local: bool = True) -> str:
     """Something the user did to the page while it is theirs. Says where
     the page is, or for a copy or a cut, what was marked."""
 
@@ -1915,15 +2621,25 @@ def _user_act(kind: str, x: float = 0, y: float = 0, text: str = "",
         raise PageProblem("Take control of the browser first.")
     if not is_open():
         raise PageProblem(NO_PAGE)
-    page = _session.page
+    session, page = _session, _session.page
+    _control["used"] = time.monotonic()
+    button = button if button in BUTTONS else "left"
+    if kind in ("down", "key", "click", "scroll"):
+        session.list = None
     if kind == "click":
         page.mouse.click(x, y)
     elif kind == "dblclick":
         page.mouse.dblclick(x, y)
     elif kind == "move":
-        page.mouse.move(x, y)
+        _point_at(session, x, y)
+    elif kind == "down":
+        _point_at(session, x, y)
+        page.mouse.down(button=button, click_count=max(1, min(int(n), 3)))
+    elif kind == "up":
+        _point_at(session, x, y)
+        page.mouse.up(button=button, click_count=max(1, min(int(n), 3)))
     elif kind == "scroll":
-        page.mouse.move(x, y)
+        _point_at(session, x, y)
         page.mouse.wheel(dx, dy)
     elif kind == "type":
         page.keyboard.type(text[:2000])
@@ -1938,22 +2654,87 @@ def _user_act(kind: str, x: float = 0, y: float = 0, text: str = "",
         if marked and kind == "cut":
             page.keyboard.press(_user_key("Mod+x"))
         return marked
+    elif kind == "choose":
+        frame, session.list, session.list_frame = \
+            session.list_frame, None, None
+        if frame is not None:
+            frame.evaluate("(at) => window.__flashChoose(at)", int(n))
+    elif kind == "files":
+        chooser, session.chooser = session.chooser, None
+        if chooser is not None and files:
+            chooser.set_files([{
+                "name": str(f.get("name") or "file")[:200],
+                "mimeType": str(f.get("type") or "application/octet-stream"),
+                "buffer": base64.b64decode(str(f.get("data") or "")),
+            } for f in files[:20]])
     elif kind == "goto":
-        target = text.strip()
-        if not re.match(r"^https?://", target):
-            target = "https://" + target
-        page.goto(target, wait_until="load", timeout=NAVIGATION_TIMEOUT_MS)
+        session.loading[id(page)] = True
+        page.goto(address(text, local), wait_until="commit",
+                  timeout=NAVIGATION_TIMEOUT_MS)
     elif kind == "back":
-        page.go_back(timeout=NAVIGATION_TIMEOUT_MS)
+        page.go_back(wait_until="commit", timeout=NAVIGATION_TIMEOUT_MS)
     elif kind == "forward":
-        page.go_forward(timeout=NAVIGATION_TIMEOUT_MS)
+        page.go_forward(wait_until="commit", timeout=NAVIGATION_TIMEOUT_MS)
     elif kind == "reload":
-        page.reload(timeout=NAVIGATION_TIMEOUT_MS)
+        page.reload(wait_until="commit", timeout=NAVIGATION_TIMEOUT_MS)
+    elif kind == "stop":
+        page.evaluate("window.stop()")
+        session.loading[id(page)] = False
+    elif kind == "newtab":
+        _new_tab(session)
+        if text:
+            session.page.goto(address(text, local), wait_until="commit",
+                              timeout=NAVIGATION_TIMEOUT_MS)
+    elif kind in ("tab", "closetab"):
+        tab = next((p for p in session.pages if id(p) == int(n)), None)
+        if tab is not None and kind == "tab":
+            session.page = tab
+        elif tab is not None:
+            if len(session.pages) == 1:
+                _new_tab(session)
+            tab.close()
     elif kind == "where":
         pass
     else:
         raise PageProblem(f"Unknown action {kind!r}.")
-    return page.url
+    if kind not in ("move", "scroll"):
+        session.news = True
+    return session.page.url
+
+
+def _new_tab(session: "_Session") -> None:
+    if len(session.pages) >= MOST_TABS:
+        session.pages[0].close()
+    session.add(session.context.new_page())
+
+
+def _user_acts(acts: list[dict], local: bool = True) -> dict:
+    """What the user did, in order: what came of the last of it."""
+
+    said: dict[str, str] = {}
+    for act in acts[:200]:
+        kind = str(act.get("kind") or "")
+        got = _user_act(
+            kind, float(act.get("x") or 0), float(act.get("y") or 0),
+            str(act.get("text") or ""), str(act.get("key") or ""),
+            float(act.get("dx") or 0), float(act.get("dy") or 0),
+            int(act.get("n") or 0), str(act.get("button") or "left"),
+            act.get("files") if isinstance(act.get("files"), list) else None,
+            local)
+        said["text" if kind in ("copy", "cut") else "url"] = got
+    return said
+
+
+def _show_page(text: str, chat: str, whose: tuple,
+               local: bool = True) -> dict:
+    if not is_open():
+        why = open_page("about:blank", whose=whose)
+        if why:
+            raise PageProblem(why)
+    take_control(True, chat, quiet=True)
+    if text.strip():
+        _user_act("goto", text=address(text, local))
+    return {"url": _session.page.url}
 
 
 viewport = _on_browser_thread(_viewport)
@@ -1963,19 +2744,51 @@ live_running = _on_browser_thread(_live_running)
 game_card = _on_browser_thread(_game_card)
 live_frame = _on_browser_thread(_live_frame)
 user_act = _on_browser_thread(_user_act)
+user_acts = _on_browser_thread(_user_acts)
+_show_page = _on_browser_thread(_show_page)
+_show_whose = _on_browser_thread(_show_whose)
+
+
+def show_page(text: str, chat: str, local: bool = True) -> dict:
+    """The user opens the browser themselves, at TEXT, an address or words
+    to look up, or as it stands."""
+
+    from . import incognito, people
+
+    whose = (people.current() or people.OWNER,
+             chat if incognito.is_on(chat) else "")
+    return _show_page(text, chat, whose, local)
+
 
 _interact = interact
 
 
 def _interact_unless_taken(action: str, **kwargs) -> tuple[str, str]:
+    if taken() and _control["quiet"] and \
+            time.monotonic() - _control["used"] > LEFT_ALONE_SECONDS:
+        take_control(False)
     if taken():
         return "", TAKEN
-    return _interact(action, **kwargs)
+    _control["acted"] = time.monotonic()
+    try:
+        return _interact(action, **kwargs)
+    finally:
+        _control["acted"] = time.monotonic()
 
 
 interact = _interact_unless_taken
 
-for _name in ("open_page", "interact", "snapshot", "elements", "where",
+
+def _open_page_for_them(url: str, **kwargs) -> str:
+    # Asked on the thread that knows who it works for.
+    return _open_page(url, **{"whose": _whose(), **kwargs})
+
+
+_close_session = close_session
+_open_page = _on_browser_thread(open_page)
+open_page = _open_page_for_them
+
+for _name in ("interact", "tabs", "snapshot", "elements", "where",
               "close_session", "network", "request", "console",
               "run_script", "inspect"):
     globals()[_name] = _on_browser_thread(globals()[_name])

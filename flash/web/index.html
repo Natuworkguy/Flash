@@ -4839,34 +4839,72 @@ button.flow-node:hover { border-color: color-mix(in srgb, var(--c, var(--accent)
 .browser-card.device .info { gap: 3px; }
 .browser-card.device .step { margin-top: 5px; font-size: 13px; color: var(--text-2); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .browser-card.device .step:empty { display: none; }
-.browser-view.device .url { background: none; border-color: transparent; font: inherit; font-size: 13px; }
+.browser-view.device .browser-bar .url { background: none; border-color: transparent; font: inherit; font-size: 13px; }
 .browser-view.device .browser-shot { display: flex; align-items: flex-start; justify-content: center; padding: 20px; }
 .browser-view.device .browser-shot img { width: auto; max-width: 100%; max-height: 100%; border-radius: 26px; }
 .browser-view { position: absolute; inset: 0; display: flex; flex-direction: column; background: var(--code-bg); }
-.browser-bar { display: flex; align-items: center; gap: 4px; padding: 8px 10px; border-bottom: 1px solid var(--border); background: var(--surface); }
+.browser-tabs { display: flex; gap: 6px; padding: 8px 10px 0; background: var(--surface); overflow-x: auto; scrollbar-width: none; flex: none; }
+.browser-tabs[hidden] { display: none; }
+.browser-tab { flex: 0 1 190px; min-width: 70px; display: flex; align-items: center; gap: 2px; height: 30px; padding: 0 4px 0 0; border-radius: 9px; color: var(--text-3); font-size: 12.5px; }
+.browser-tab:hover { background: var(--hover); }
+.browser-tab.on { background: var(--bg); color: var(--text); box-shadow: inset 0 0 0 1px var(--border); }
+.browser-tab > button:first-child { flex: 1; min-width: 0; height: 100%; padding: 0 4px 0 11px; text-align: left; color: inherit; }
+.browser-tab span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.browser-tab .shut { flex: none; width: 20px; height: 20px; border-radius: 6px; display: grid; place-items: center; color: var(--text-3); }
+.browser-tab .shut:hover { background: var(--hover); color: var(--text); }
+.browser-tab .shut svg { width: 12px; height: 12px; }
+.browser-bar { position: relative; display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-bottom: 1px solid var(--border); background: var(--surface); flex: none; }
+.browser-nav { display: inline-flex; align-items: center; gap: 2px; flex: none; }
 .browser-bar .icon-btn { width: 30px; height: 30px; }
-.browser-bar [data-prev] svg { transform: scaleX(-1); }
-.browser-bar .icon-btn:disabled { opacity: 0.35; cursor: default; }
-.browser-bar .url { flex: 1; min-width: 0; margin-left: 4px; padding: 6px 12px; border-radius: 999px; background: var(--bg); border: 1px solid var(--border); font: 12.5px var(--mono); color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.browser-bar .live { display: inline-flex; align-items: center; gap: 6px; margin-left: 6px; font-size: 12px; font-weight: 600; color: var(--accent); }
+.browser-bar .icon-btn.on { background: var(--hover); color: var(--text); }
+.browser-view .icon-btn:disabled { opacity: 0.35; cursor: default; }
+.browser-bar .url { flex: 1; min-width: 60px; height: 32px; padding: 0 12px; border-radius: 999px; background: var(--bg); border: 1px solid var(--border); font: 12.5px var(--mono); color: var(--text-2); outline: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; transition: border-color 0.15s var(--ease); }
+.browser-bar .url:focus { border-color: var(--accent); color: var(--text); }
+.browser-bar .url::placeholder { color: var(--text-3); font-family: var(--sans); }
+.browser-bar .live { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; color: var(--accent); }
 .browser-bar .live[hidden] { display: none; }
-.browser-bar .take { margin-left: 6px; display: inline-flex; align-items: center; gap: 6px; flex: none; }
+.browser-bar .live::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); animation: pulse-dot 1.4s var(--ease) infinite; }
+.browser-bar .take { display: inline-flex; align-items: center; gap: 6px; flex: none; }
 .browser-bar .take svg { width: 14px; height: 14px; }
 .browser-bar .take[hidden] { display: none; }
-.browser-view.driving { outline: 0; }
+/* The page on its way: a line along the bar's foot. */
+.browser-bar::after { content: ""; position: absolute; left: 0; bottom: -1px; height: 2px; width: 34%; background: var(--accent); border-radius: 2px; opacity: 0; transition: opacity 0.2s var(--ease); }
+.browser-view.loading .browser-bar::after { opacity: 1; animation: browser-load 1.1s var(--ease) infinite; }
+@keyframes browser-load { from { transform: translateX(-100%); } to { transform: translateX(300%); } }
 .browser-view.driving .take { background: var(--accent); color: var(--accent-text, #fff); border-color: transparent; }
-.browser-view.driving .browser-shot { box-shadow: inset 0 0 0 2px var(--accent); }
-.browser-view.driving .browser-shot img { cursor: crosshair; }
-.browser-view.driving .url { color: var(--text); outline: 0; cursor: text; }
-.browser-view.driving .url:focus { border-color: var(--accent); }
+.browser-view.driving .browser-shot canvas { box-shadow: 0 0 0 2px var(--accent), var(--shadow); }
+.browser-ask { display: grid; gap: 10px; padding: 12px 14px; border-bottom: 1px solid var(--border); background: var(--surface); font-size: 13.5px; color: var(--text); flex: none; }
+.browser-ask[hidden] { display: none; }
+.browser-ask p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 30vh; overflow: auto; }
+.browser-ask .row { display: flex; gap: 8px; }
+.browser-ask .field { width: min(420px, 100%); height: 32px; padding: 0 10px; border-radius: 9px; border: 1px solid var(--border-strong); background: var(--bg); color: var(--text); font: 13.5px var(--sans); outline: 0; }
+.browser-ask .field:focus { border-color: var(--accent); }
 /* Where keys for the page are typed: there, but out of sight. */
 .browser-keys { position: absolute; left: 50%; bottom: 0; width: 1px; height: 1px; padding: 0; border: 0; opacity: 0; resize: none; pointer-events: none; font-size: 16px; }
-.browser-bar .live::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); animation: pulse-dot 1.4s var(--ease) infinite; }
-@keyframes pulse-dot { 50% { opacity: 0.35; } }
-.browser-shot { flex: 1; min-height: 0; overflow: auto; padding: 14px; }
+.browser-shot { position: relative; flex: 1; min-height: 0; overflow: auto; padding: 10px; }
 .browser-shot img { display: block; width: 100%; height: auto; border-radius: 8px; box-shadow: var(--shadow); background: #fff; }
-.browser-step { padding: 9px 14px; border-top: 1px solid var(--border); background: var(--surface); font-size: 13px; color: var(--text-2); }
-.browser-step:empty { display: none; }
+.browser-shot img[hidden], .browser-shot canvas[hidden], .browser-view.shown .browser-shot img { display: none; }
+.browser-view.shown .browser-shot { overflow: hidden; }
+.browser-shot canvas { display: block; max-width: 100%; max-height: 100%; border-radius: 8px; box-shadow: var(--shadow); background: #fff; margin: 0 auto; touch-action: none; -webkit-user-select: none; user-select: none; }
+.browser-spot { position: absolute; width: 1px; height: 1px; }
+.browser-blank { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 8px; color: var(--text-3); font-size: 13.5px; }
+.browser-blank[hidden] { display: none; }
+.browser-blank b { color: var(--text); font-weight: 600; font-size: 15px; }
+.browser-blank svg { width: 26px; height: 26px; margin-bottom: 4px; }
+.browser-foot { display: flex; align-items: center; gap: 12px; padding: 7px 14px 7px 8px; border-top: 1px solid var(--border); background: var(--surface); font-size: 13px; color: var(--text-2); flex: none; }
+.browser-foot[hidden], .browser-steps[hidden] { display: none; }
+.browser-steps { display: inline-flex; align-items: center; gap: 2px; flex: none; color: var(--text-3); font-variant-numeric: tabular-nums; }
+.browser-steps .icon-btn { width: 26px; height: 26px; }
+.browser-count { margin-left: 6px; }
+.browser-step { min-width: 0; padding: 4px 0 4px 6px; overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; }
+.browser-view.device :is(.browser-nav, .take) { display: none; }
+/* A page, or anything else in the panel, over the whole window. */
+@media (min-width: 801px) {
+  body.viewer-full #viewer.open { flex: 1 1 auto; width: auto; margin-left: 8px; }
+  body.viewer-full #viewer.open .pane { width: 100%; }
+  body.viewer-full:has(#viewer.open) main { display: none; }
+  body.viewer-full .viewer-resize { display: none; }
+}
 
 #viewer {
   flex: none; width: 0; overflow: hidden; position: relative;
@@ -8806,54 +8844,67 @@ function drawBrowserFrame(entry) {
 }
 
 // The panel shows frame AT of RUN, the newest when AT is left out, and
-// keeps up with new frames while it is on the newest.
+// keeps up with new frames while it is on the newest. The newest run's
+// browser is still open, so there the page itself shows, live, and is the
+// user's to click, type and scroll in. RUN "live" is that page with no
+// step of Flash's behind it: the browser as the user opened it.
 function openBrowser(run, at) {
-  const frames = browserFrames(run);
-  if (!frames.length) return;
+  const own = run === "live";
+  const frames = own ? [] : browserFrames(run);
+  if (!frames.length && !own) return;
   const i = Math.max(0, Math.min(frames.length - 1, at ?? frames.length - 1));
-  const frame = frames[i];
+  const frame = own ? { url: "", title: "Browser", note: "" } : frames[i];
   const viewer = $("#viewer");
   const already = viewer.classList.contains("open");
   if (openDoc && openDoc.onSelect) document.removeEventListener("selectionchange", openDoc.onSelect);
   openDoc = null;
-  viewing = lastViewed = { id: `browser:${run}`, kind: "browser", run, at: i, follow: i === frames.length - 1 };
-  $("#viewer-title").textContent = frame.title || hostOf(frame.url) || (frame.device ? "App" : "Browser");
-  $("#viewer-size").textContent = `${frame.device || "Flash's browser"} · step ${i + 1} of ${frames.length}`;
+  viewing = lastViewed = { id: `browser:${run}`, kind: "browser", run, at: i, follow: own || i === frames.length - 1 };
   $("#viewer-kind").innerHTML = icon(frame.device ? "phone" : "globe");
   $("#viewer-edit").hidden = true;
   $("#viewer-editing").hidden = true;
   const download = $("#viewer-download");
-  download.href = fileUrl(frame, true);
-  download.setAttribute("download", `${hostOf(frame.url) || (frame.device ? "app" : "browser")}-step-${i + 1}.png`);
-  $("#viewer-open").href = /^https?:/i.test(frame.url) ? frame.url : fileUrl(frame);
+  download.hidden = own;
+  if (!own) {
+    download.href = fileUrl(frame, true);
+    download.setAttribute("download", `${hostOf(frame.url) || (frame.device ? "app" : "browser")}-step-${i + 1}.png`);
+  }
   const body = $("#viewer-body");
-  let view = body.querySelector(`.browser-view[data-run="${CSS.escape(run)}"]`);
-  if (!view) {
+  let view = body.querySelector(".browser-view");
+  // One view for every page, so going from one to the next never blinks.
+  if (!view || view.classList.contains("device") !== !!frame.device) {
     dropModel();
     dropMidi();
+    dropLive();
     body.textContent = "";
-    view = body.appendChild(el("div", "browser-view", `<div class="browser-bar"><button type="button" class="icon-btn" data-prev aria-label="Previous step" data-tip="Previous step">${icon("chevRight")}</button><button type="button" class="icon-btn" data-next aria-label="Next step" data-tip="Next step">${icon("chevRight")}</button><input class="url" type="text" readonly aria-label="Address" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"><span class="live" hidden>Live</span><button type="button" class="btn small take" data-tip="Click, type and scroll in Flash's browser yourself; Flash waits">${icon("pointer")}<span>Take control</span></button></div><div class="browser-shot"><img alt=""></div><div class="browser-step"></div><textarea class="browser-keys" tabindex="-1" aria-label="Type in the page" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"></textarea>`));
-    view.dataset.run = run;
+    view = body.appendChild(browserView());
   }
+  view.dataset.run = run;
   view.classList.toggle("device", !!frame.device);
-  if (!driving || document.activeElement !== view.querySelector(".url")) view.querySelector(".url").value = frame.device || frame.url;
-  view.querySelector(".url").title = frame.device || frame.url;
-  const img = view.querySelector("img");
-  img.alt = `Step ${i + 1}: ${frame.note || frame.url}`;
-  img.src = fileUrl(frame);
-  view.querySelector(".browser-step").textContent = frame.note || "";
+  view.classList.toggle("own", own);
+  const img = view.querySelector(".browser-shot img");
+  img.hidden = own;
+  if (!own) {
+    img.alt = `Step ${i + 1}: ${frame.note || frame.url}`;
+    img.src = fileUrl(frame);
+  }
   const chat = chats.get(current);
-  view.querySelector(".live").hidden = !(viewing.follow && chat && chat.busy);
+  const busy = !!(chat && chat.busy);
+  view.classList.toggle("busy", busy);
+  view.querySelector(".live").hidden = !(viewing.follow && busy && !own);
   const prev = view.querySelector("[data-prev]"), next = view.querySelector("[data-next]");
   prev.disabled = i === 0;
   next.disabled = i === frames.length - 1;
   prev.onclick = () => openBrowser(run, i - 1);
   next.onclick = () => openBrowser(run, i + 1);
-  // Only the newest run's browser is still open to be taken over.
-  const newest = browserRuns().at(-1) === run;
-  const take = view.querySelector(".take");
-  take.hidden = !!frame.device || (!newest && !driving);
-  take.onclick = () => (driving ? handBack() : takeControl(view));
+  view.querySelector(".browser-steps").hidden = frames.length < 2;
+  view.querySelector(".browser-count").textContent = `Step ${i + 1} of ${frames.length}`;
+  view.querySelector(".browser-step").textContent = frame.note || "";
+  view.querySelector(".browser-foot").hidden = !frame.note && frames.length < 2;
+  view._frame = frame;
+  // Only the newest run's browser is still open.
+  const newest = own || (!frame.device && viewing.follow && browserRuns().at(-1) === run);
+  if (newest) goLive(view); else dropLive();
+  browserLabels(view);
   viewer.setAttribute("aria-hidden", "false");
   if (!already) {
     void viewer.offsetWidth;
@@ -8862,34 +8913,425 @@ function openBrowser(run, at) {
   markOpenCard();
 }
 
-// Taking over the agent's browser: the panel shows the page live, and a
-// click, a scroll or a key on it goes to the page. Flash waits until it
-// is handed back, then looks again.
+// The browser with nothing asked of Flash: as it was left, or a new one
+// with its address waiting to be typed. WHERE: go straight there.
+function openMyBrowser(where = "") {
+  const last = browserRuns().at(-1);
+  if (viewing && viewing.kind === "browser" && viewing.follow && live && !where) { live.view.querySelector(".url").focus(); return; }
+  openBrowser(last && !browserFrames(last).at(-1).device ? last : "live");
+  if (where) browserGoTo(where);
+  else setTimeout(() => { if (live && !live.state.open) live.view.querySelector(".url").focus(); }, 350);
+}
+
+function browserView() {
+  const button = (what, glyph, tip, more = "") => `<button type="button" class="icon-btn" data-${what} aria-label="${tip}" data-tip="${tip}"${more}>${icon(glyph)}</button>`;
+  const view = el("div", "browser-view", `<div class="browser-tabs" role="tablist" hidden></div>
+    <div class="browser-bar"><span class="browser-nav">${button("back", "chevLeft", "Back", " disabled")}${button("forward", "chevRight", "Forward", " disabled")}${button("reload", "retry", "Reload")}</span><input class="url" type="text" aria-label="Address" placeholder="Type an address, or words to look up" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="go"><span class="live" hidden>Live</span><button type="button" class="btn small take" data-tip="Flash waits while the page is yours">${icon("pointer")}<span>Take control</span></button><span class="browser-nav">${button("newtab", "plus", "New tab")}${button("full", "expand", "Full view", ` data-keys="${IS_MAC ? "⌘⇧B" : "Ctrl Shift B"}"`)}</span></div>
+    <div class="browser-ask" hidden></div>
+    <div class="browser-shot"><img alt=""><canvas hidden></canvas><div class="browser-blank" hidden>${icon("globe")}<b>Nothing is open yet</b><span>Type an address above.</span></div></div>
+    <div class="browser-foot" hidden><span class="browser-steps">${button("prev", "chevLeft", "Previous step")}${button("next", "chevRight", "Next step")}<span class="browser-count"></span></span><span class="browser-step"></span></div>
+    <textarea class="browser-keys" tabindex="-1" aria-label="Type in the page" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"></textarea>`);
+  const url = view.querySelector(".url"), keys = view.querySelector(".browser-keys");
+  const back = () => keys.focus({ preventScroll: true });
+  view.querySelector("[data-back]").onclick = () => { browserAct({ kind: "back" }); back(); };
+  view.querySelector("[data-forward]").onclick = () => { browserAct({ kind: "forward" }); back(); };
+  view.querySelector("[data-reload]").onclick = () => { browserAct({ kind: live && live.state.loading ? "stop" : "reload" }); back(); };
+  view.querySelector("[data-newtab]").onclick = () => browserNewTab();
+  view.querySelector("[data-full]").onclick = () => browserFull();
+  view.querySelector(".take").onclick = () => (driving ? handBack() : takeControl());
+  // The first press marks the whole address, to be typed over.
+  url.onfocus = () => url.select();
+  url.onmousedown = (e) => { if (document.activeElement !== url) { e.preventDefault(); url.focus(); } };
+  url.onkeydown = (e) => {
+    if (e.ctrlKey && e.altKey) return;
+    e.stopPropagation();
+    if (e.isComposing) return;
+    if (e.key === "Enter") { e.preventDefault(); if (url.value.trim()) browserGoTo(url.value.trim()); }
+    else if (e.key === "Escape") { e.preventDefault(); url.value = ""; browserLabels(view); back(); }
+    else if (browserOwnKeys(e, url)) e.preventDefault();
+  };
+  url.onblur = () => browserLabels(view);
+  browserKeys(keys, url);
+  browserPointer(view, keys);
+  return view;
+}
+
+// What the bar says: the page's own address, name and way back while it
+// is live, the step's otherwise.
+function browserLabels(view) {
+  const frame = view._frame || {}, state = live && live.view === view ? live.state : {};
+  const here = !!state.open;
+  const url = view.querySelector(".url");
+  const address = here ? (state.url === "about:blank" ? "" : state.url) : frame.device || frame.url || "";
+  if (document.activeElement !== url) url.value = address;
+  url.title = address;
+  url.readOnly = !(live && live.view === view);
+  $("#viewer-title").textContent = (here ? state.title || hostOf(state.url === "about:blank" ? "" : state.url) : frame.title || hostOf(frame.url)) || (frame.device ? "App" : "Browser");
+  $("#viewer-size").textContent = frame.device || "Flash's browser";
+  const out = $("#viewer-open");
+  out.hidden = !address && !frame.path && !frame.id;
+  out.href = /^https?:/i.test(address) ? address : frame.id ? fileUrl(frame) : "#";
+  view.querySelector("[data-back]").disabled = !state.back;
+  view.querySelector("[data-forward]").disabled = !state.forward;
+  const reload = view.querySelector("[data-reload]");
+  reload.disabled = !here;
+  if (reload.dataset.now !== String(!!state.loading)) {
+    reload.dataset.now = String(!!state.loading);
+    reload.innerHTML = icon(state.loading ? "x" : "retry");
+    reload.dataset.tip = state.loading ? "Stop" : "Reload";
+    reload.setAttribute("aria-label", reload.dataset.tip);
+  }
+  view.classList.toggle("loading", !!state.loading);
+  // While Flash is at work on it the page takes a yes to be the user's; at
+  // rest it simply is.
+  const take = view.querySelector(".take");
+  take.hidden = !here || !(view.classList.contains("busy") || (driving && driving.told));
+  take.querySelector("span").textContent = driving ? "Hand back" : "Take control";
+  view.classList.toggle("driving", !!driving && !take.hidden);
+  view.querySelector(".browser-blank").hidden = here || !view.classList.contains("own");
+  const tabs = view.querySelector(".browser-tabs"), rows = here ? state.tabs || [] : [];
+  tabs.hidden = rows.length < 2;
+  const drawn = JSON.stringify(rows);
+  if (tabs._drawn === drawn) return;
+  tabs._drawn = drawn;
+  tabs.textContent = "";
+  for (const row of tabs.hidden ? [] : rows) {
+    const tab = tabs.appendChild(el("div", `browser-tab${row.on ? " on" : ""}`, `<button type="button" role="tab" aria-selected="${!!row.on}"><span></span></button><button type="button" class="shut" aria-label="Close tab" data-tip="Close tab">${icon("x")}</button>`));
+    tab.querySelector("span").textContent = row.title || hostOf(row.url === "about:blank" ? "" : row.url) || "New tab";
+    tab.title = row.url;
+    tab.firstChild.onclick = () => { browserAct({ kind: "tab", n: row.id }); view.querySelector(".browser-keys").focus({ preventScroll: true }); };
+    tab.lastChild.onclick = () => browserAct({ kind: "closetab", n: row.id });
+  }
+}
+
+// The page itself, live: pictures of it come as it changes, one after
+// another down one connection, as big and as sharp as the panel, and are
+// drawn as they land. A picture that comes while one is being drawn takes
+// the place of the one waiting, so a slow line is late, never behind.
+let live = null;
+
+function goLive(view) {
+  if (live && live.view === view) return;
+  dropLive();
+  const canvas = view.querySelector(".browser-shot canvas");
+  const me = live = { view, canvas, pen: canvas.getContext("2d", { alpha: false }), state: {}, stop: null, over: false, waiting: null, drawing: false, tries: 0, size: "", seen: null };
+  me.watch = new ResizeObserver(() => { clearTimeout(me.sized); me.sized = setTimeout(() => { if (!me.over && me.size !== liveSize(me)) liveAgain(me); }, me.size ? 180 : 0); });
+  me.watch.observe(view.querySelector(".browser-shot"));
+}
+
+function dropLive() {
+  const was = live;
+  if (!was) return;
+  live = null;
+  was.over = true;
+  was.watch.disconnect();
+  clearTimeout(was.sized);
+  clearTimeout(was.later);
+  if (was.stop) was.stop.abort();
+  was.canvas.hidden = true;
+  was.view.classList.remove("shown");
+  browserAsks(was.view, {});
+}
+
+function liveSize(me) {
+  const box = me.view.querySelector(".browser-shot"), style = getComputedStyle(box);
+  const w = Math.round(box.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight));
+  const h = Math.round(box.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom));
+  return w > 40 && h > 40 ? `w=${w}&h=${h}&scale=${devicePixelRatio || 1}` : "";
+}
+
+async function liveAgain(me) {
+  if (me.stop) me.stop.abort();
+  clearTimeout(me.later);
+  const size = me.size = liveSize(me);
+  if (!size || me.over) return;
+  const stop = me.stop = new AbortController();
+  try {
+    const answer = await fetch(`/api/browser/live?${size}`, { credentials: "same-origin", cache: "no-store", signal: stop.signal });
+    if (!answer.ok) throw new Error(answer.statusText);
+    const reader = answer.body.getReader();
+    let held = new Uint8Array(0);
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      me.tries = 0;
+      if (held.length) { const both = new Uint8Array(held.length + value.length); both.set(held); both.set(value, held.length); held = both; } else held = value;
+      while (held.length >= 5) {
+        const long = new DataView(held.buffer, held.byteOffset).getUint32(1);
+        if (held.length < 5 + long) break;
+        const kind = held[0], part = held.slice(5, 5 + long);
+        held = held.subarray(5 + long);
+        if (stop.signal.aborted) return;
+        if (kind === 115) liveSaid(me, JSON.parse(new TextDecoder().decode(part)));
+        else { me.waiting = part; liveDraw(me); }
+      }
+    }
+  } catch (_) { /* tried again below */ }
+  if (me.over || stop.signal.aborted) return;
+  // Flash restarting, or the line gone: again, a little later each time.
+  me.later = setTimeout(() => liveAgain(me), Math.min(5000, 300 * 2 ** me.tries++));
+}
+
+async function liveDraw(me) {
+  if (me.drawing) return;
+  me.drawing = true;
+  while (me.waiting && !me.over) {
+    const part = me.waiting;
+    me.waiting = null;
+    try {
+      const picture = await createImageBitmap(new Blob([part], { type: "image/jpeg" }));
+      if (me.over) return;
+      const { canvas, pen } = me;
+      if (canvas.width !== picture.width || canvas.height !== picture.height) { canvas.width = picture.width; canvas.height = picture.height; }
+      pen.drawImage(picture, 0, 0);
+      picture.close();
+      if (canvas.hidden) { canvas.hidden = false; me.view.classList.add("shown"); }
+    } catch (_) { /* the next one will do */ }
+  }
+  me.drawing = false;
+}
+
+function liveSaid(me, state) {
+  const was = me.state;
+  me.state = state;
+  if (!state.open) { me.canvas.hidden = true; me.view.classList.remove("shown"); }
+  if (driving) {
+    if (state.taken) driving.mine = true;
+    // Handed back for them: a turn began, or the browser closed.
+    else if (driving.mine) { driving = null; }
+  }
+  const look = driving ? state.cursor : "";
+  me.canvas.style.cursor = look && CSS.supports("cursor", look) ? look : "";
+  const list = state.list;
+  if (driving && list && (!was.list || was.list.n !== list.n)) browserList(me, list);
+  for (const file of state.saved || []) {
+    if ((was.saved || state.saved).some((f) => f.n === file.n)) continue;
+    toast(file.why ? `Could not save ${file.name}: ${file.why}` : `Saved ${file.name} to Downloads`);
+  }
+  browserAsks(me.view, state);
+  browserLabels(me.view);
+}
+
+// A list on the page, which only a real window could drop down: its
+// choices in a menu of Flash's, where it was pressed.
+function browserList(me, list) {
+  const spot = me.view.querySelector(".browser-shot").appendChild(el("span", "browser-spot"));
+  const box = me.view.querySelector(".browser-shot").getBoundingClientRect(), at = me.seen || { x: box.left + 20, y: box.top + 20 };
+  spot.style.left = `${at.x - box.left}px`;
+  spot.style.top = `${at.y - box.top}px`;
+  const rows = [];
+  let group = "";
+  list.rows.forEach((row, n) => {
+    if (row.group && row.group !== group) rows.push({ header: true, html: `<span class="label">${esc(row.group)}</span>` });
+    group = row.group;
+    if (!row.off) rows.push({ html: `<span class="label">${esc(row.label) || "&nbsp;"}</span>`, current: n === list.at, n });
+  });
+  openMenu(spot, rows, (row) => { browserAct({ kind: "choose", n: row.n }); me.view.querySelector(".browser-keys").focus({ preventScroll: true }); }, "Nothing to choose", true);
+  spot.remove();
+}
+
+// What the page asks and waits for: a question it puts up, or a file.
+function browserAsks(view, state) {
+  const box = view.querySelector(".browser-ask");
+  const what = driving && (state.dialog || state.files) || null;
+  const key = JSON.stringify(what);
+  if (box._key === key) return;
+  box._key = key;
+  box.hidden = !what;
+  box.textContent = "";
+  if (!what) return;
+  if (state.dialog) {
+    const { kind, text, value } = state.dialog;
+    const leaving = kind === "beforeunload";
+    box.innerHTML = `<p></p>${kind === "prompt" ? '<input type="text" class="field" aria-label="Your answer">' : ""}<div class="row"><button type="button" class="btn small primary">${leaving ? "Leave" : "OK"}</button>${kind === "alert" ? "" : `<button type="button" class="btn small">${leaving ? "Stay" : "Cancel"}</button>`}</div>`;
+    box.querySelector("p").textContent = leaving ? "Leave this page? What you changed on it may not be saved." : text || "The page asks for your OK.";
+    const field = box.querySelector("input"), [yes, no] = box.querySelectorAll("button");
+    const say = (accept) => { box.hidden = true; api("/api/browser/answer", { accept, text: field ? field.value : "" }).catch(showFailure); view.querySelector(".browser-keys").focus({ preventScroll: true }); };
+    yes.onclick = () => say(true);
+    if (no) no.onclick = () => say(false);
+    if (field) field.value = value || "";
+    box.onkeydown = (e) => { e.stopPropagation(); if (e.key === "Enter") { e.preventDefault(); say(true); } else if (e.key === "Escape") { e.preventDefault(); say(false); } };
+    (field || yes).focus();
+    return;
+  }
+  box.innerHTML = `<p>The page wants ${state.files.many ? "files" : "a file"} from you.</p><div class="row"><button type="button" class="btn small primary">Choose</button><button type="button" class="btn small">Cancel</button></div>`;
+  const [choose, no] = box.querySelectorAll("button");
+  no.onclick = () => browserAct({ kind: "files", files: [] });
+  choose.onclick = () => {
+    const pick = el("input");
+    pick.type = "file";
+    pick.multiple = state.files.many;
+    pick.onchange = async () => {
+      const files = [...pick.files];
+      if (files.reduce((n, f) => n + f.size, 0) > 40e6) { toast("That is more than 40 MB: too much to hand to the page this way"); return; }
+      const read = (file) => new Promise((yes, bad) => { const r = new FileReader(); r.onload = () => yes({ name: file.name, type: file.type, data: String(r.result).split(",")[1] || "" }); r.onerror = bad; r.readAsDataURL(file); });
+      try { browserAct({ kind: "files", files: await Promise.all(files.map(read)) }); } catch (error) { showFailure(error); }
+    };
+    pick.click();
+  };
+}
+
+// The user at the page. While Flash is at work in this chat the page is
+// taken from it, and it waits; at rest it is just theirs, and a new message
+// gives it back. DRIVING is whoever has it here: null, or what they do on
+// its way there.
 let driving = null;
 
-// What the user does to the page goes there in the order it was done: one
-// ask at a time, and what comes meanwhile waits, letters typed in a row
-// and turns of the wheel joined into one.
-function browserAct(body) {
-  const d = driving;
-  if (!d) return Promise.resolve(null);
-  const last = d.waiting.at(-1);
-  if (last && last.body.kind === body.kind && body.kind === "type") last.body.text += body.text;
-  else if (last && last.body.kind === body.kind && body.kind === "scroll") Object.assign(last.body, { x: body.x, y: body.y, dx: last.body.dx + body.dx, dy: last.body.dy + body.dy });
-  else {
-    const one = { body: { ...body } };
-    one.done = new Promise((yes, no) => { one.yes = yes; one.no = no; });
-    d.waiting.push(one);
+function takeControl(quiet = false) {
+  if (driving || !live) return;
+  const me = driving = { told: !quiet, mine: false, waiting: [], sending: null };
+  me.ready = api("/api/browser/control", { on: true, chat: current, quiet }).catch((error) => {
+    if (driving === me) driving = null;
+    me.waiting = [];
+    if (live) browserLabels(live.view);
+    showFailure(error);
+  });
+  browserLabels(live.view);
+  live.view.querySelector(".browser-keys").focus({ preventScroll: true });
+  if (!quiet) toast("The browser is yours. Flash waits until you hand it back.");
+}
+
+async function handBack() {
+  const me = driving;
+  if (!me) return;
+  await me.sending;
+  if (driving !== me) return;
+  driving = null;
+  const view = live && live.view;
+  if (view) {
+    live.canvas.style.cursor = "";
+    browserLabels(view);
+    if (view.contains(document.activeElement)) document.activeElement.blur();
   }
-  const mine = d.waiting.at(-1).done;
-  if (!d.sending) d.sending = (async () => {
-    while (d.waiting.length) {
-      const one = d.waiting.shift();
-      try { one.yes(await api("/api/browser/act", one.body)); } catch (error) { one.no(error); }
+  try { await api("/api/browser/control", { on: false, chat: current }); if (me.told) toast("Handed back to Flash"); }
+  catch (error) { showFailure(error); }
+}
+
+// What the user does to the page goes there in the order it was done, all
+// that has gathered in one go: letters typed in a row, turns of the wheel
+// and moves of the mouse joined into one of each.
+function browserAct(act) {
+  if (!driving) {
+    if (!live || !live.state.open) return Promise.resolve(null);
+    takeControl(!live.view.classList.contains("busy"));
+  }
+  const me = driving, last = me.waiting.at(-1);
+  let one = null;
+  if (last && last.act.kind === act.kind) {
+    if (act.kind === "type") last.act.text += act.text;
+    else if (act.kind === "scroll") Object.assign(last.act, { x: act.x, y: act.y, dx: last.act.dx + act.dx, dy: last.act.dy + act.dy });
+    else if (act.kind === "move") Object.assign(last.act, act);
+    else one = { act };
+    if (!one) return last.done;
+  }
+  one = { act: { ...act } };
+  one.done = new Promise((yes) => { one.yes = yes; });
+  me.waiting.push(one);
+  if (!me.sending) me.sending = (async () => {
+    await me.ready;
+    while (me.waiting.length) {
+      // What a copy marked is the answer, so it ends its go.
+      const end = me.waiting.findIndex((w) => /^(copy|cut)$/.test(w.act.kind));
+      const now = me.waiting.splice(0, end < 0 ? 100 : end + 1);
+      let said = null;
+      try { said = await api("/api/browser/act", { acts: now.map((w) => w.act) }); }
+      catch (error) { if (driving === me) toast(error.message || String(error)); }
+      now.forEach((w) => w.yes(said));
     }
-    d.sending = null;
+    me.sending = null;
   })();
-  return mine;
+  return one.done;
+}
+
+async function browserGoTo(text) {
+  const view = live && live.view;
+  if (!view) return;
+  view.querySelector(".browser-keys").focus({ preventScroll: true });
+  if (live.state.open) { await browserAct({ kind: "goto", text }); return; }
+  // Nothing is open: a browser of its own for it.
+  const me = driving = { told: false, mine: false, waiting: [], sending: null, ready: null };
+  view.classList.add("loading");
+  me.ready = api("/api/browser/open", { text, chat: current }).catch((error) => { if (driving === me) driving = null; showFailure(error); }).finally(() => { if (live) browserLabels(live.view); });
+  await me.ready;
+}
+
+function browserNewTab() {
+  if (!live) return;
+  const url = live.view.querySelector(".url");
+  if (live.state.open) browserAct({ kind: "newtab" });
+  url.focus();
+  url.value = "";
+}
+
+// The page over the whole window, and back beside the chat.
+function browserFull(on = !document.body.classList.contains("viewer-full")) {
+  document.body.classList.toggle("viewer-full", on);
+  const button = document.querySelector(".browser-view [data-full]");
+  if (button) { button.dataset.tip = on ? "Beside the chat" : "Full view"; button.setAttribute("aria-label", button.dataset.tip); button.classList.toggle("on", on); }
+}
+
+// The mouse, as the page would have it: pressed, moved and let go, so what
+// is dragged, marked or hovered works. A finger scrolls, and a tap is a
+// press. What Flash does is only watched until the page is pressed.
+let browserHeld = null;
+addEventListener("mousemove", (e) => { if (browserHeld && driving) browserAct({ kind: "move", ...browserHeld.at(e) }); });
+addEventListener("mouseup", (e) => { const was = browserHeld; browserHeld = null; if (was && driving) browserAct({ kind: "up", ...was.at(e), ...was.how }); });
+function browserPointer(view, keys) {
+  const canvas = view.querySelector(".browser-shot canvas");
+  const at = (e) => {
+    const box = canvas.getBoundingClientRect(), state = live ? live.state : {};
+    return { x: Math.round(((e.clientX - box.left) / box.width) * (state.width || 1280) * 10) / 10, y: Math.round(((e.clientY - box.top) / box.height) * (state.height || 800) * 10) / 10 };
+  };
+  let touch = null;
+  canvas.onmousedown = (e) => {
+    e.preventDefault();
+    if (menuEl) closeMenu();
+    if (!live) return;
+    live.seen = { x: e.clientX, y: e.clientY };
+    const how = { button: ["left", "middle", "right"][e.button] || "left", n: e.detail || 1 };
+    browserHeld = { how, at };
+    browserAct({ kind: "down", ...at(e), ...how });
+    keys.focus({ preventScroll: true });
+  };
+  canvas.onmousemove = (e) => { if (!browserHeld && driving) browserAct({ kind: "move", ...at(e) }); };
+  canvas.oncontextmenu = (e) => e.preventDefault();
+  canvas.addEventListener("wheel", (e) => {
+    e.preventDefault();
+    // Watching Flash work is not taking the page from it.
+    if (!driving && view.classList.contains("busy")) return;
+    if (e.ctrlKey) return;
+    const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? canvas.clientHeight : 1;
+    const scale = live && live.state.width ? live.state.width / canvas.clientWidth : 1;
+    browserAct({ kind: "scroll", ...at(e), dx: e.deltaX * unit * scale, dy: e.deltaY * unit * scale });
+  }, { passive: false });
+  canvas.addEventListener("touchstart", (e) => { const t = e.touches[0]; touch = { x: t.clientX, y: t.clientY, far: false }; }, { passive: true });
+  canvas.addEventListener("touchmove", (e) => {
+    if (!touch || e.touches.length > 1) return;
+    e.preventDefault();
+    const t = e.touches[0], dx = touch.x - t.clientX, dy = touch.y - t.clientY;
+    if (!touch.far && Math.hypot(dx, dy) < 8) return;
+    if (!driving && view.classList.contains("busy")) return;
+    const scale = live && live.state.width ? live.state.width / canvas.clientWidth : 1;
+    browserAct({ kind: "scroll", ...at(t), dx: dx * scale, dy: dy * scale });
+    touch = { x: t.clientX, y: t.clientY, far: true };
+  }, { passive: false });
+}
+
+// Keys that are the browser's own wherever they are pressed in it. True
+// when E was one.
+function browserOwnKeys(e, url) {
+  const mod = IS_MAC ? e.metaKey : e.ctrlKey && !e.altKey;
+  if (!IS_MAC && e.altKey && !e.ctrlKey && /^Arrow(Left|Right)$/.test(e.key) && document.activeElement !== url) { browserAct({ kind: e.key === "ArrowLeft" ? "back" : "forward" }); return true; }
+  if (!mod) return false;
+  const key = e.key.toLowerCase();
+  if (e.shiftKey && key === "b") browserFull();
+  else if (e.shiftKey) return false;
+  else if (key === "l") { url.focus(); url.select(); }
+  else if (key === "r") browserAct({ kind: "reload" });
+  else if (key === "t") browserNewTab();
+  else if (key === "[" || key === "]") browserAct({ kind: key === "[" ? "back" : "forward" });
+  else return false;
+  return true;
 }
 
 // Keys for the page land in a text box of their own, kept out of sight, so
@@ -8898,37 +9340,35 @@ function browserAct(body) {
 // take them. Letters go as they are written; a key that writes nothing goes
 // by its name.
 const BROWSER_KEYS = /^(Backspace|Delete|Enter|Tab|Escape|Insert|Home|End|PageUp|PageDown|Arrow(Up|Down|Left|Right)|F\d{1,2})$/;
-function browserKeys(keys, act, url) {
-  const written = () => { const text = keys.value; keys.value = ""; if (text) act({ kind: "type", text }); };
-  keys.value = "";
+function browserKeys(keys, url) {
+  const written = () => { const text = keys.value; keys.value = ""; if (text) browserAct({ kind: "type", text }); };
   keys.oninput = (e) => { if (!e.isComposing) written(); };
   keys.oncompositionend = written;
-  keys.onpaste = (e) => { e.preventDefault(); const text = e.clipboardData.getData("text/plain"); if (text) act({ kind: "paste", text }); };
+  keys.onpaste = (e) => { e.preventDefault(); const text = e.clipboardData.getData("text/plain"); if (text) browserAct({ kind: "paste", text }); };
   keys.onkeydown = (e) => {
-    // Computer Use's stop keys and the restart are Flash's wherever they are pressed.
+    // Computer Use's stop keys and the restart are Flash's wherever they
+    // are pressed, and a menu that is open has its own.
     if (e.ctrlKey && e.altKey && (e.key === "Escape" || e.code === "KeyR")) return;
+    if (menuEl) return;
     e.stopPropagation();
     if (e.isComposing || e.keyCode === 229) return;
+    if (browserOwnKeys(e, url)) { e.preventDefault(); return; }
     const mod = IS_MAC ? e.metaKey : e.ctrlKey && !e.altKey;
     const plain = e.key.length === 1;
     if (mod && plain) {
       const key = e.key.toLowerCase();
       // Paste comes as the event above; the window's own keys stay the window's.
-      if (/^[vqwnth`]$/.test(key) || (IS_MAC && key === "m")) return;
+      if (/^[vqwnh`]$/.test(key) || (IS_MAC && key === "m")) return;
       e.preventDefault();
-      if (key === "l") { url.focus(); url.select(); }
-      else if (key === "c" || key === "x") browserCopy(act({ kind: key === "c" ? "copy" : "cut" }));
-      else if (key === "r") act({ kind: "reload" });
-      else if (key === "[" || key === "]") act({ kind: key === "[" ? "back" : "forward" });
-      else act({ kind: "key", key: `Mod+${e.shiftKey ? "Shift+" : ""}${key}` });
+      if (key === "c" || key === "x") browserCopy(browserAct({ kind: key === "c" ? "copy" : "cut" }));
+      else browserAct({ kind: "key", key: `Mod+${e.shiftKey ? "Shift+" : ""}${key}` });
       return;
     }
-    if (IS_MAC && e.ctrlKey && plain) { e.preventDefault(); act({ kind: "key", key: `Control+${e.key.toLowerCase()}` }); return; }
+    if (IS_MAC && e.ctrlKey && plain) { e.preventDefault(); browserAct({ kind: "key", key: `Control+${e.key.toLowerCase()}` }); return; }
     if (!BROWSER_KEYS.test(e.key)) return;
     e.preventDefault();
-    if (!IS_MAC && e.altKey && /^Arrow(Left|Right)$/.test(e.key)) { act({ kind: e.key === "ArrowLeft" ? "back" : "forward" }); return; }
     const held = [mod && "Mod", IS_MAC && e.ctrlKey && "Control", e.altKey && "Alt", e.shiftKey && "Shift"].filter(Boolean);
-    act({ kind: "key", key: [...held, e.key].join("+") });
+    browserAct({ kind: "key", key: [...held, e.key].join("+") });
   };
 }
 
@@ -8946,77 +9386,6 @@ async function browserCopy(asked) {
   } catch (_) {
     if (await text.catch(() => "")) toast("The browser blocked the clipboard");
   }
-}
-
-async function takeControl(view) {
-  let said;
-  try { said = await api("/api/browser/control", { on: true, chat: current }); }
-  catch (error) { showFailure(error); return; }
-  const img = view.querySelector("img");
-  const shot = view.querySelector(".browser-shot");
-  view.classList.add("driving");
-  view.querySelector(".take span").textContent = "Hand back";
-  const url = view.querySelector(".url");
-  const keys = view.querySelector(".browser-keys");
-  url.readOnly = false;
-  url.value = said.url;
-  driving = { view, size: { width: said.width, height: said.height }, stop: false, last: "", waiting: [], sending: null };
-  keys.focus({ preventScroll: true });
-  const act = (body) => browserAct(body).then((r) => { if (r && r.url && document.activeElement !== url) url.value = r.url; return r; }, (error) => toast(error.message || String(error)));
-  const at = (e) => {
-    const box = img.getBoundingClientRect();
-    return { x: ((e.clientX - box.left) / box.width) * driving.size.width, y: ((e.clientY - box.top) / box.height) * driving.size.height };
-  };
-  img.onclick = (e) => { if (driving) act({ kind: "click", ...at(e) }); keys.focus({ preventScroll: true }); };
-  img.ondblclick = (e) => { if (driving) act({ kind: "dblclick", ...at(e) }); };
-  shot.onwheel = (e) => { if (!driving) return; e.preventDefault(); act({ kind: "scroll", ...at(e), dx: e.deltaX, dy: e.deltaY }); };
-  browserKeys(keys, act, url);
-  // The first press marks the whole address, to be typed over.
-  url.onfocus = () => url.select();
-  url.onmousedown = (e) => { if (document.activeElement !== url) { e.preventDefault(); url.focus(); } };
-  url.onkeydown = (e) => {
-    e.stopPropagation();
-    if (e.isComposing) return;
-    if (e.key === "Enter") { e.preventDefault(); act({ kind: "goto", text: url.value.trim() }); keys.focus({ preventScroll: true }); }
-    else if (e.key === "Escape") { e.preventDefault(); act({ kind: "where" }).then((r) => { if (r) url.value = r.url; }); keys.focus({ preventScroll: true }); }
-  };
-  // The page, a few times a second, while it is theirs.
-  const tick = async () => {
-    if (!driving || driving.stop) return;
-    try {
-      const r = await fetch("/api/browser/frame", { credentials: "same-origin", cache: "no-store" });
-      if (r.ok) {
-        const blob = URL.createObjectURL(await r.blob());
-        if (driving.last) URL.revokeObjectURL(driving.last);
-        driving.last = blob;
-        img.src = blob;
-      }
-    } catch (_) { /* tried again next tick */ }
-    setTimeout(tick, 300);
-  };
-  tick();
-  toast("The browser is yours. Flash waits until you hand it back.");
-}
-
-async function handBack() {
-  if (!driving) return;
-  const { view, sending } = driving;
-  driving.stop = true;
-  driving = null;
-  view.classList.remove("driving");
-  view.querySelector(".take span").textContent = "Take control";
-  const url = view.querySelector(".url"), keys = view.querySelector(".browser-keys");
-  url.readOnly = true;
-  url.onfocus = url.onmousedown = url.onkeydown = null;
-  if (document.activeElement === url || document.activeElement === keys) document.activeElement.blur();
-  const img = view.querySelector("img");
-  img.onclick = img.ondblclick = null;
-  view.querySelector(".browser-shot").onwheel = null;
-  keys.onkeydown = keys.oninput = keys.onpaste = keys.oncopy = keys.oncut = keys.oncompositionend = null;
-  // What was typed last still lands.
-  await sending;
-  try { await api("/api/browser/control", { on: false, chat: current }); toast("Handed back to Flash"); }
-  catch (error) { showFailure(error); }
 }
 
 // A new frame, live: the panel follows it when it is on this run's
@@ -9046,9 +9415,12 @@ function openViewer(entry) {
   document.querySelectorAll("#viewer .viewer-ext").forEach((n) => n.remove());
   mendKind(entry);
   if (entry.kind === "browser") { openBrowser(entry.run, entry.at); return; }
+  if (driving) handBack();
+  dropLive();
   const viewer = $("#viewer");
   const already = viewer.classList.contains("open");
   viewing = lastViewed = entry;
+  $("#viewer-download").hidden = $("#viewer-open").hidden = false;
   $("#viewer-title").textContent = entry.name;
   $("#viewer-size").textContent = `${fileKind(entry)} · ${fileSize(entry.size)}`;
   $("#viewer-kind").innerHTML = icon({ pdf: "file", html: "globe", doc: "file", model: "cube", pcb: "chip", midi: "music" }[entry.kind] || "image");
@@ -11347,6 +11719,8 @@ function closeViewer() {
   if (!viewer.classList.contains("open")) return false;
   // Closed while the user drove the browser: it goes back to Flash.
   if (driving) handBack();
+  dropLive();
+  browserFull(false);
   viewer.classList.remove("open");
   viewer.setAttribute("aria-hidden", "true");
   viewing = null;
@@ -12281,7 +12655,7 @@ function drawChat() {
   const chatNow = chats.get(current);
   const files = chatNow ? chatNow.log.filter((e) => e.type === "file") : [];
   const stays = viewing && (viewing.kind === "browser"
-    ? chatNow && chatNow.log.some((e) => e.type === "browser" && e.run === viewing.run)
+    ? viewing.run === "live" || (chatNow && chatNow.log.some((e) => e.type === "browser" && e.run === viewing.run))
     : files.some((f) => f.id === viewing.id));
   if (viewing && !stays) closeViewer();
   lastViewed = files.length ? files[files.length - 1] : null;
@@ -35115,6 +35489,7 @@ function openPlus() {
   }
   if (canRecord) rows.push({ html: `${icon("users")}<span class="label">Record a meeting</span><span class="desc">Flash works along live, writes it up after</span>`, act: startMeeting });
   if (navigator.clipboard && navigator.clipboard.read) rows.push({ html: `${icon("copy")}<span class="label">Paste an image</span>`, act: pasteImage });
+  rows.push({ html: `${icon("globe")}<span class="label">Browser</span><span class="desc">beside the chat</span>`, act: () => openMyBrowser() });
   rows.push({ html: `${icon("edit")}<span class="label">Whiteboard</span><span class="desc">${current && board.chats.has(current) ? "open this chat's board" : "a board for this chat"}</span>`, act: () => boardOpen() });
   rows.push({ html: `${icon("branch")}<span class="label">Work in a worktree</span><span class="desc">a branch of its own, local only</span>`, act: () => openWorktrees($("#plus-btn")) });
   rows.push({ header: true, rule: true, html: "" });
@@ -38318,6 +38693,7 @@ const ACTIONS = [
   { label: "Worktrees for this chat", keys: "", slash: "/worktree", run: () => openWorktrees() },
   { label: "Search chats", keys: "Alt F", slash: "/search", run: () => openSearch() },
   { label: "Show or hide the file panel", keys: "Alt V", slash: "/file", run: toggleViewer },
+  { label: "Open the browser", keys: "Alt W", slash: "/browser", run: () => openMyBrowser() },
   { label: "New project", keys: "", slash: "/project", run: () => projectForm() },
   { label: "Merge projects", keys: "", slash: "/merge", run: () => mergeStart() },
   { label: "Toggle autonomous mode", keys: "Shift Tab", slash: "/auto", run: toggleAuto },
@@ -38435,6 +38811,7 @@ function runSlash(text) {
     return true;
   }
   if (word === "/compare") { clearInput(); startCompare(arg); return true; }
+  if (word === "/browser" && arg) { clearInput(); openMyBrowser(arg); return true; }
   if (word === "/review") { clearInput(); reviewChat(arg); return true; }
   if (word === "/debate") {
     clearInput();
@@ -38976,7 +39353,7 @@ const HELP = [
     [["Alt N"], "New chat"], [["Alt Shift N"], "New incognito chat"], [["Alt ↑", "Alt ↓"], "Previous or next chat"], [["Alt 1–9"], "Go to a chat"],
     [["Ctrl Alt Esc"], "Take the computer back from Computer Use"],
     [["Alt M"], "Switch model"], [["Alt H"], "Switch host"], [["Alt P"], "Projects"], [["Alt ,"], "Settings"],
-    [["Alt F"], "Search chats"], [["Alt V"], "Show or hide the file panel"],
+    [["Alt F"], "Search chats"], [["Alt V"], "Show or hide the file panel"], [["Alt W"], "Open the browser"],
     [["Alt R"], "Retry"], [["Alt E"], "Edit last message"],
     [["Alt C"], "Copy last reply"], [["Alt Shift C"], "Copy last code block"], [["Alt Z"], "Undo file changes"],
     [["Alt L"], "Clear chat"], [["Alt Shift D"], "Delete chat"], [["Alt T"], "Light or dark"],
@@ -39335,7 +39712,7 @@ window.addEventListener("keydown", (e) => {
     if (k === "KeyN" && pendingAsk()) { e.preventDefault(); answerPending("n"); return; }
     if (k === "KeyY") { e.preventDefault(); if (!answerPending("y")) toast("Nothing is waiting for an answer"); return; }
     if (/^Digit[1-9]$/.test(k)) { e.preventDefault(); const id = visibleChats()[+k.slice(5) - 1]; if (id) switchTo(id); return; }
-    const act = { KeyB: openBriefing, KeyV: toggleViewer, KeyN: newChat, KeyM: () => openModels(), KeyH: () => openModels(true), KeyP: showProjects, Comma: () => showSettings(), KeyF: () => openSearch(), KeyR: retry, KeyE: () => editLast(), KeyZ: undo, KeyL: clearChat, KeyT: toggleTheme, ArrowUp: () => stepChat(-1), ArrowDown: () => stepChat(1) }[k];
+    const act = { KeyB: openBriefing, KeyV: toggleViewer, KeyW: () => openMyBrowser(), KeyN: newChat, KeyM: () => openModels(), KeyH: () => openModels(true), KeyP: showProjects, Comma: () => showSettings(), KeyF: () => openSearch(), KeyR: retry, KeyE: () => editLast(), KeyZ: undo, KeyL: clearChat, KeyT: toggleTheme, ArrowUp: () => stepChat(-1), ArrowDown: () => stepChat(1) }[k];
     if (act) { e.preventDefault(); act(); return; }
   }
 

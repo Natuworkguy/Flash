@@ -23,15 +23,22 @@ if not os.environ.get("FLASH_BROWSER_TESTS"):
 MOD = "Meta" if sys.platform == "darwin" else "Control"
 
 FORM = """<!doctype html><title>Form</title>
-<style>body{margin:0;font:16px sans-serif}
-input,textarea,div,select{position:absolute;left:20px;width:400px}
+<style>body{margin:0;font:16px sans-serif;height:3000px}
+input,textarea,div,select,button,a{position:absolute;left:20px;width:400px}
 </style>
 <input id=one style="top:20px;height:40px">
 <textarea id=two style="top:90px;height:90px"></textarea>
 <div id=three contenteditable style="top:210px;height:60px;
 border:1px solid #888"></div>
-<script>window.keys=[];addEventListener('keydown',e=>keys.push(e.key))
-</script>"""
+<select id=four style="top:300px;height:30px"><option>Small<option>Medium
+<option>Large</select>
+<a id=five href=other.html target=_blank style="top:350px">Another tab</a>
+<button id=six style="top:390px;height:30px"
+onclick="this.textContent=confirm('Sure?')?'yes':'no'">Ask me</button>
+<input id=seven type=file style="top:440px;height:30px">
+<div id=eight style="top:490px;height:40px;background:#ddd">Over me</div>
+<a id=nine href=other.html style="top:560px">Here</a>
+<script>eight.onmouseenter=()=>eight.textContent='hovered'</script>"""
 
 
 class Quiet(SimpleHTTPRequestHandler):
@@ -116,18 +123,26 @@ def _page(request, driver, flash):
     page.wait_for_selector(".browser-card")
     page.click(".browser-card")
     page.wait_for_selector("#viewer.open .browser-view")
-    page.wait_for_timeout(700)
+    page.wait_for_selector(".browser-view.shown")
     yield page
+    page.screenshot(path=f"out/{request.node.name}.png".replace("/", "_")
+                    .replace("out_", "out/"))
     assert not page.wrong
     engine.close()
 
 
-def at(page, x, y):
+def spot(page, x, y):
     """Where the page being shown has X, Y, on Flash's own page."""
 
-    box = page.locator(".browser-shot img").bounding_box()
-    page.mouse.click(box["x"] + x * box["width"] / 1280,
-                     box["y"] + y * box["height"] / 800)
+    return page.evaluate("""([x, y]) => {
+      const box = document.querySelector('.browser-shot canvas')
+        .getBoundingClientRect();
+      return [box.left + x * box.width / live.state.width,
+              box.top + y * box.height / live.state.height]; }""", [x, y])
+
+
+def at(page, x, y):
+    page.mouse.click(*spot(page, x, y))
 
 
 def field(flash, what):
@@ -147,8 +162,10 @@ def message_box(page):
 
 
 def take(page):
-    page.click(".browser-view .take")
-    page.wait_for_function("!!driving")
+    """The page is theirs as soon as they press on it."""
+
+    at(page, 900, 700)
+    page.wait_for_function("driving && driving.mine")
 
 
 SAID = "Hello there, y n j k ? / it works"
@@ -247,8 +264,122 @@ def test_typing_elsewhere_is_a_message_as_before(page, flash):
     take(page)
     page.keyboard.type("q")
     assert message_box(page) == ""
-    page.click(".browser-view .take")
-    page.wait_for_function("!driving")
+    page.evaluate("handBack()")
+    page.wait_for_function("!driving && !live.state.taken")
     page.evaluate("document.activeElement.blur()")
     page.keyboard.type("back")
     assert message_box(page) == "back"
+
+
+def test_the_picture_is_as_sharp_as_the_screen(page, flash):
+    page.wait_for_timeout(500)
+    said = page.evaluate("""() => {
+      const canvas = document.querySelector('.browser-shot canvas');
+      const box = canvas.getBoundingClientRect();
+      return [canvas.width / (box.width * devicePixelRatio),
+              live.state.width, box.width]; }""")
+    assert 0.97 < said[0] < 1.03
+    assert flash.js("return innerWidth") == said[1]
+
+
+def test_what_the_mouse_does_over_the_page(page, flash):
+    take(page)
+    page.mouse.move(*spot(page, 100, 510))
+    until = time.time() + 5
+    while time.time() < until and flash.js(
+            "return eight.textContent") != "hovered":
+        time.sleep(0.1)
+    assert flash.js("return eight.textContent") == "hovered"
+    page.mouse.move(*spot(page, 60, 570))
+    page.wait_for_function("document.querySelector('.browser-shot canvas')"
+                           ".style.cursor === 'pointer'")
+    page.mouse.move(*spot(page, 60, 40))
+    page.wait_for_function("document.querySelector('.browser-shot canvas')"
+                           ".style.cursor === 'text'")
+    # Dragged over, words are marked; and a wheel scrolls.
+    at(page, 100, 40)
+    page.keyboard.type("mark these words")
+    value(flash, "#one", "mark these words")
+    page.mouse.move(*spot(page, 24, 40))
+    page.mouse.down()
+    page.mouse.move(*spot(page, 380, 40), steps=5)
+    page.mouse.up()
+    page.keyboard.type("gone")
+    assert value(flash, "#one", "gone") == "gone"
+    page.mouse.wheel(0, 300)
+    page.wait_for_timeout(500)
+    assert flash.js("return scrollY") > 100
+
+
+def test_a_list_a_question_and_a_file(page, flash, tmp_path):
+    take(page)
+    at(page, 100, 315)
+    page.click(".menu .item:has-text('Large')")
+    assert value(flash, "#four", "Large") == "Large"
+    at(page, 100, 405)
+    page.wait_for_selector(".browser-ask p:has-text('Sure?')")
+    page.click(".browser-ask .btn.primary")
+    page.wait_for_selector(".browser-ask", state="hidden")
+    assert flash.js("return six.textContent") == "yes"
+    at(page, 60, 455)
+    page.wait_for_selector(".browser-ask p:has-text('wants a file')")
+    kept = tmp_path / "notes.txt"
+    kept.write_text("hello", encoding="utf-8")
+    with page.expect_file_chooser() as chosen:
+        page.click(".browser-ask .btn.primary")
+    chosen.value.set_files(str(kept))
+    until = time.time() + 5
+    while time.time() < until and not flash.js("return seven.files.length"):
+        time.sleep(0.1)
+    assert flash.js("return seven.files[0].name") == "notes.txt"
+
+
+def test_tabs_and_the_way_back(page, flash):
+    take(page)
+    at(page, 60, 360)
+    page.wait_for_function("(live.state.tabs || []).length === 2 && "
+                           "live.state.title === 'Other'")
+    assert page.locator(".browser-tab").count() == 2
+    page.click(".browser-tab.on .shut")
+    page.wait_for_function("live.state.tabs.length === 1 && "
+                           "live.state.title === 'Form'")
+    page.wait_for_timeout(300)
+    at(page, 40, 570)
+    page.wait_for_function("live.state.title === 'Other' && live.state.back")
+    page.click("[data-back]")
+    page.wait_for_function("live.state.title === 'Form' && "
+                           "live.state.forward")
+    assert flash.js("return innerWidth") == page.evaluate("live.state.width")
+
+
+def test_a_message_gives_the_page_back(page, flash):
+    from flash import browser
+
+    take(page)
+    assert browser.taken()
+    assert "using it" in browser.turn_began(flash.chat.id)
+    assert not browser.taken()
+    page.wait_for_function("!driving")
+    # And a press takes it again.
+    take(page)
+
+
+def test_the_user_opens_the_browser_themselves(page, flash):
+    from flash import browser
+
+    page.click("#viewer-close")
+    browser.close_session()
+    page.evaluate("newChat()")
+    page.evaluate("document.activeElement.blur()")
+    page.keyboard.press("Alt+w")
+    page.wait_for_selector(".browser-blank:not([hidden])")
+    page.wait_for_function("document.activeElement.className === 'url'")
+    page.keyboard.type(flash.other)
+    page.keyboard.press("Enter")
+    page.wait_for_function("live.state.title === 'Other'")
+    page.wait_for_selector(".browser-view.shown")
+    page.keyboard.press(f"{MOD}+Shift+b")
+    page.wait_for_timeout(700)
+    assert page.locator("main").is_hidden()
+    assert page.evaluate("live.state.width") > 1200
+    page.keyboard.press(f"{MOD}+Shift+b")

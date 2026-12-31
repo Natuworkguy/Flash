@@ -62,8 +62,8 @@ PROBE = """() => {
   const c = document.createElement('canvas'); c.width = c.height = 1;
   const g = c.getContext('2d', { willReadFrequently: true });
   window.seen = (fx = 0.5, fy = 0.5) => {
-    const n = document.querySelector('.browser-shot canvas, '
-      + '.browser-shot img');
+    const n = document.querySelector('.browser-view.shown canvas')
+      || document.querySelector('.browser-shot img');
     const w = n.naturalWidth || n.width, h = n.naturalHeight || n.height;
     if (!w) return [0, 0, 0];
     g.drawImage(n, Math.floor(w * fx), Math.floor(h * fy), 1, 1, 0, 0, 1, 1);
@@ -127,7 +127,10 @@ def panel(engine):
         page.evaluate("(id) => switchTo(id)", chat.id)
         page.click(".browser-card")
         page.wait_for_timeout(1000)
-        if page.locator(".browser-view .take").is_visible():
+        if page.locator(".browser-view.shown").count():
+            box = page.locator(".browser-shot").bounding_box()
+            page.mouse.click(box["x"] + 300, box["y"] + 300)
+        elif page.locator(".browser-view .take").is_visible():
             page.click(".browser-view .take")
         page.evaluate(PROBE)
         page.wait_for_timeout(1500)
@@ -145,8 +148,8 @@ def panel(engine):
         found["click to picture, ms"] = [round(statistics.median(times)),
                                          round(max(times))]
         found["picture sharpness"] = page.evaluate("""() => {
-          const n = document.querySelector('.browser-shot canvas, '
-            + '.browser-shot img');
+          const n = document.querySelector('.browser-view.shown canvas')
+            || document.querySelector('.browser-shot img');
           const w = n.naturalWidth || n.width;
           const box = n.getBoundingClientRect();
           return { picture: w, on_screen: Math.round(box.width * 2),
@@ -232,6 +235,22 @@ def agent():
     timed("open a page that never goes quiet",
           lambda: tools.open_page(here + "busy.html"))
     timed("a click on it", do("click", "[name=ok]"))
+    if hasattr(browser, "tabs"):
+        def at_once(page):
+            return (lambda: tools.open_page(here + page),
+                    do(steps=[
+                        {"action": "fill", "selector": "[name=name]",
+                         "value": "Sam"},
+                        {"action": "fill", "selector": "[name=email]",
+                         "value": "sam@example.com"},
+                        {"action": "select", "selector": "[name=size]",
+                         "value": "Large"},
+                        {"action": "click", "selector": "[name=ok]"},
+                        {"action": "click", "selector": "Send"}]))
+        timed("the form in steps", *at_once("form.html"))
+        assert browser.where()[1] == "sent"
+        timed("the form in steps, never quiet", *at_once("busy.html"))
+        assert browser.where()[1] == "sent"
     timed("fill in and send a form", *form("form.html"))
     assert browser.where()[1] == "sent"
     timed("the same on a page that never goes quiet", *form("busy.html"))
