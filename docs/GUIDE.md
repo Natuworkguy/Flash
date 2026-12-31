@@ -445,6 +445,7 @@ python run.py
 - `/inbox` (or the bell at the top right of every page, with its count): Everything background work left for you, newest first: steps your sparks will not take without a yes, flows stopped at an approval, and the reports filed since you last looked. Approve or deny with one tap (a reason is optional and the spark hears it), open a report or put it away, or clear them all. It is laid out for a phone too, so open Flash on yours (`/web lan` or a tunnel) and answer from anywhere; with the page open in the background, a new ask is a notification.
 - `/setup`: The first-run checklist, again, in a popup: a model, your name and how you like answers, email, calendar, Flash on your phone, and where your files are, each ticked off as it is done and one click from where it is set up. It opens by itself on the first new chat until all six are done or you put it away, and while any are left, "Onboarding isn't finished" shows under the message box (the chat's and the team chat's) and opens it again. You don't have to finish it: Skip onboarding, in the popup or the × beside that line, puts all of it away for good on every browser and app of this Flash, and `/setup` still opens it, with Remind me again. At its top you pick where models run: Ollama, or a llama.cpp server (see [Running models with llama.cpp](#running-models-with-llamacpp)). When Ollama doesn't answer, it says "Ollama not detected".
 - `/history`: The time machine: every turn's file changes this session, and going back to before any of them.
+- `/browser`: Open Flash's browser beside the chat, in the browser UI; `/browser example.com` goes straight there.
 - `/compact`: Summarize the conversation to free up room. It works in the browser too, from the message box or the command palette.
 - `/review`: Review your uncommitted changes for bugs. `/review main`
   reviews what this branch adds to main, and `/review a..b` a range of
@@ -2051,7 +2052,7 @@ empty.
 
 A screenshot is a still picture, so for a page with buttons or a form the
 AI opens it with `open_page` and then drives it with `interact`, one
-action per call:
+action per call, or several at once as `steps`:
 
 ```prompt
 Open ~/Desktop/signup.html, fill in the form, submit it, and tell me why
@@ -2059,9 +2060,10 @@ the confirmation never shows up.
 ```
 
 The browser stays open between calls, so the page keeps its state while
-the AI works through a flow. `interact` takes an `action` (`click`,
-`fill`, `press`, `hover`, `select`, `scroll`, `wait`, `eval`, `back`,
-`reload`, `close`) and a `selector`, which can be the number Flash prints
+the AI works through a flow, and stays signed in from one page to the
+next. `interact` takes an `action` (`click`, `fill`, `press`, `hold`,
+`hover`, `select`, `scroll`, `wait`, `read`, `eval`, `tab`, `close_tab`,
+`back`, `reload`, `close`, and a few more for the mouse) and a `selector`, which can be the number Flash prints
 beside each element, a CSS selector, or the text on the element itself.
 Every call answers with where the page is now, what can be clicked or
 typed into next, and the JavaScript errors the page threw, with a
@@ -2069,11 +2071,18 @@ screenshot attached. The `eval` action runs JavaScript against the live
 page and returns the result, which is how the AI inspects state a picture
 cannot show.
 
-In the web UI the browser shows in the side panel as Flash works.
-**Take control** there makes it yours: the page plays live, and your
-clicks, scrolls and typing go to it (type an address into the bar to go
-somewhere). Flash waits while you have it, log in for it, say, or get
-past a cookie wall, and **Hand back** gives it back; Flash looks again
+In the web UI the browser shows in the side panel, live, as Flash works,
+and it is yours whenever Flash isn't using it: press `Alt W`, pick
+**Browser** in the + menu, or send `/browser`, with an address after it
+to go straight there. Click, scroll, type, copy and paste as in any
+browser. It has tabs, back, forward and reload, an address bar that also
+looks up words, lists and questions a page asks, files to choose, and a
+button that gives it the whole window. What a page downloads while you
+have it goes to your Downloads folder.
+
+While Flash is working, **Take control** makes it yours: Flash waits, so
+you can log in for it, say, or get past a cookie wall, and **Hand back**
+gives it back. Sending a message gives it back too, and Flash looks again
 before its next step.
 
 ### Real-time games
@@ -2497,6 +2506,7 @@ lists them all:
   delete it, when Flash stops, or after a day without a message.
 - `Alt F` searches every chat, titles and messages alike. Opening a
   result scrolls to the message that matched and highlights the words.
+- `Alt W` opens the browser, or closes it.
 - `Alt M` switches model, `Alt R` retries, `Alt E` edits your last
   message, and `Alt Z` undoes the last turn's file changes.
 - `Shift Tab` toggles autonomous mode, `Ctrl O` expands every tool

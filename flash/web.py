@@ -8386,6 +8386,8 @@ def _respond(
         else:
             prompt = ai._session_system_prompt(heard=chat.heard) \
                 + "\n\n" + WEB_PROMPT
+        if first:
+            prompt += _browser_back(chat.id)
         system = ai._message("system", _chat_prompt(chat, found, prompt))
         if first:
             checkpoint.start_turn(ai._turn_label(text))
@@ -14915,7 +14917,7 @@ class Handler(BaseHTTPRequestHandler):
             return more != "export" and rules_of_access.may_open_kept(file_id)
         if path.startswith("/api/device-screen/"):
             return rules_of_access.has_panel("devices")
-        if path == "/api/browser/frame":
+        if path.startswith("/api/browser/"):
             return session.browser_is_mine()
         return True
 
@@ -15365,9 +15367,11 @@ class Handler(BaseHTTPRequestHandler):
             if owner and self._at_this_computer() and self.server.session.lan:
                 self.server.session.pairing.announce(self.server.port, 60)
             self._json(phone_link(self.server, owner))
-        elif url.path == "/api/browser/frame" and \
+        elif url.path.startswith("/api/browser/") and \
                 not self.server.session.browser_is_mine():
             self._refuse()
+        elif url.path == "/api/browser/live":
+            self._browser_live(query)
         elif url.path == "/api/browser/frame":
             # The agent's browser as it is now, for the user watching or
             # driving it.
@@ -15847,22 +15851,24 @@ class Handler(BaseHTTPRequestHandler):
                     until=body.get("until") or ""),
             }
 
-        if path in ("/api/browser/control", "/api/browser/act") and \
+        if path.startswith("/api/browser/") and \
                 not session.browser_is_mine():
             raise ValueError("The agent's browser is at work for someone "
                              "else.")
 
         if path == "/api/browser/control":
-            # The user takes the agent's browser, or hands it back: the
-            # chat hears which, and where it was left.
+            # The user takes the agent's browser, or hands it back. A chat
+            # whose turn it stops hears which, and where it was left.
             from . import browser
 
+            chat_id = str(body.get("chat") or "")
             try:
-                said = browser.take_control(bool(body.get("on")))
+                said = browser.take_control(
+                    bool(body.get("on")), chat_id,
+                    quiet=bool(body.get("quiet")))
             except browser.PageProblem as exc:
                 raise ValueError(str(exc)) from None
-            chat_id = str(body.get("chat") or "")
-            if chat_id in session.chats:
+            if chat_id in session.chats and session.chat(chat_id).busy:
                 chat = session.chat(chat_id)
                 note = ("You took over Flash's browser. Flash waits until "
                         "you hand it back." if said["taken"] else
@@ -15870,21 +15876,43 @@ class Handler(BaseHTTPRequestHandler):
                 session.emit(chat, {"type": "note", "text": note})
             return said
 
-        if path == "/api/browser/act":
+        if path == "/api/browser/open":
+            # The user's own way in: the browser, at an address or at what
+            # they want to look up, theirs from the start.
             from . import browser
 
-            kind = str(body.get("kind") or "")
             try:
-                said = browser.user_act(
-                    kind,
-                    float(body.get("x") or 0), float(body.get("y") or 0),
-                    str(body.get("text") or ""), str(body.get("key") or ""),
-                    float(body.get("dx") or 0), float(body.get("dy") or 0))
+                return browser.show_page(
+                    str(body.get("text") or ""), str(body.get("chat") or ""),
+                    local=people.current() in (None, people.OWNER))
             except browser.PageProblem as exc:
                 raise ValueError(str(exc)) from None
             except Exception as exc:  # noqa: BLE001  (the page's own error)
                 raise ValueError(str(exc).splitlines()[0]) from None
-            return {"text" if kind in ("copy", "cut") else "url": said}
+
+        if path == "/api/browser/answer":
+            # A question on the page (alert, confirm, prompt): what waits
+            # for it holds the browser, so this goes past that.
+            from . import browser
+
+            browser.answer_page(bool(body.get("accept")),
+                                str(body.get("text") or ""))
+            return {}
+
+        if path == "/api/browser/act":
+            from . import browser
+
+            acts = body.get("acts")
+            if not isinstance(acts, list):
+                acts = [body]
+            try:
+                return browser.user_acts(
+                    [act for act in acts if isinstance(act, dict)],
+                    local=people.current() in (None, people.OWNER))
+            except browser.PageProblem as exc:
+                raise ValueError(str(exc)) from None
+            except Exception as exc:  # noqa: BLE001  (the page's own error)
+                raise ValueError(str(exc).splitlines()[0]) from None
 
         if path == "/api/debate-steer":
             session.steer_debate(str(body.get("id") or ""),
@@ -16394,6 +16422,57 @@ class Handler(BaseHTTPRequestHandler):
             "Content-Disposition": f'attachment; filename="{out.name}"',
         })
 
+    def _browser_live(self, query: dict) -> None:
+        """The agent's browser as it moves, for a panel of the size asked
+        for: each new picture (a JPEG) and what there is to say of the page
+        (JSON), one after another, each with a letter for which it is and
+        its length in four bytes before it."""
+
+        from . import browser
+
+        def asked(name: str, otherwise: float) -> float:
+            try:
+                return float(query.get(name, [""])[0])
+            except ValueError:
+                return otherwise
+
+        here = self.client_address[0] in ("127.0.0.1", "::1") and \
+            self.headers.get("Host", "").split(":")[0] in (
+                "127.0.0.1", "localhost")
+        me = browser.view.join(asked("w", 1280), asked("h", 800),
+                               asked("scale", 1), here)
+        self.send_response(HTTPStatus.OK)
+        self.send_header("Content-Type", "application/octet-stream")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Accel-Buffering", "no")
+        self.send_header("Connection", "keep-alive")
+        self.end_headers()
+        self.close_connection = True
+        picture, said = 0, 0
+        first = True
+        try:
+            self.connection.setsockopt(socket.IPPROTO_TCP,
+                                       socket.TCP_NODELAY, 1)
+            while not self.server.closing.is_set():
+                now, words = browser.view.wait(picture, said, 5)
+                if not self.server.session.browser_is_mine():
+                    break
+                out = b""
+                # Every few seconds even when nothing is new, so one who
+                # has gone is noticed.
+                if first or words[0] != said or now[0] == picture:
+                    told = json.dumps(words[1]).encode()
+                    out += b"s" + len(told).to_bytes(4, "big") + told
+                if now[0] != picture and now[1] and words[1].get("open"):
+                    out += b"p" + len(now[1]).to_bytes(4, "big") + now[1]
+                picture, said, first = now[0], words[0], False
+                self.wfile.write(out)
+                self.wfile.flush()
+        except OSError:
+            pass
+        finally:
+            browser.view.leave(me)
+
     def _events(self) -> None:
         """A Server-Sent Events stream of everything that happens."""
 
@@ -16446,6 +16525,20 @@ class Handler(BaseHTTPRequestHandler):
             hub.unsubscribe(queue)
             if self.browser and not self.server.closing.is_set():
                 hub.publish({"type": "browsers"})
+
+
+def _browser_back(chat_id: str) -> str:
+    """A turn begins in CHAT_ID: the browser its user was driving there is
+    Flash's again, and Flash is told that it is open."""
+
+    browser = sys.modules.get(f"{__package__}.browser")
+    if browser is None:
+        return ""
+    try:
+        said = browser.turn_began(chat_id)
+    except Exception:  # noqa: BLE001  (a browser on its way out)
+        return ""
+    return f"\n\n{said}" if said else ""
 
 
 def _for_device(event: dict, streams: dict, keep: str) -> Optional[dict]:

@@ -9167,6 +9167,10 @@ def _page_report(
     url, title = page_where()
     if url:
         lines.append(f"Page: {title or 'untitled'} - {url}")
+    tabs = page_devtools.tabs()
+    if tabs:
+        lines.append("Open tabs (action tab with a number looks at another):")
+        lines.extend(tabs)
 
     sees = model_sees_images(OLLAMA_HOST, MODEL_NAME)
     # The picture is for the model when it has eyes, and for the user
@@ -9228,21 +9232,24 @@ def _page_report(
 
 def open_page(
     target: str,
-    width: Any = DEFAULT_SCREENSHOT_WIDTH,
-    height: Any = DEFAULT_SCREENSHOT_HEIGHT,
-    wait_ms: Any = DEFAULT_SCREENSHOT_WAIT_MS,
+    width: Any = None,
+    height: Any = None,
+    wait_ms: Any = 0,
 ) -> str:
     """Open a page in a browser that stays open to be clicked through."""
 
+    # A size only when one is asked for: the page is otherwise as big as
+    # where the user watches it.
+    sized = any(side not in (None, "", 0) for side in (width, height))
     view_width = _clamp(width, MIN_SCREENSHOT_SIDE, MAX_SCREENSHOT_SIDE,
-                        DEFAULT_SCREENSHOT_WIDTH)
+                        DEFAULT_SCREENSHOT_WIDTH) if sized else None
     view_height = _clamp(height, MIN_SCREENSHOT_SIDE,
-                         MAX_SCREENSHOT_SIDE, DEFAULT_SCREENSHOT_HEIGHT)
-    settle_ms = _clamp(wait_ms, 0, MAX_SCREENSHOT_WAIT_MS,
-                       DEFAULT_SCREENSHOT_WAIT_MS)
+                         MAX_SCREENSHOT_SIDE, DEFAULT_SCREENSHOT_HEIGHT
+                         ) if sized else None
+    settle_ms = _clamp(wait_ms, 0, MAX_SCREENSHOT_WAIT_MS, 0)
 
-    shape = f"{view_width}x{view_height}"
-    tool_line(f"OpenPage({target}, {shape})")
+    shape = f", {view_width}x{view_height}" if sized else ""
+    tool_line(f"OpenPage({target}{shape})")
 
     # The demo game that ships with Flash, by name.
     if str(target).strip().lower() in GAMES:
@@ -9272,6 +9279,8 @@ def open_page(
         return result
 
     _new_browser_run()
+    size = page_devtools.viewport()
+    shape = f"{size['width']}x{size['height']}"
     headline = (
         f"Opened {url} at {shape}. The browser stays open, so use the "
         "interact tool to click, type, or run JavaScript on this page, "
@@ -9303,51 +9312,103 @@ def open_page(
     )
 
 
+MOST_STEPS = 20
+
+
+def _browser_steps(steps: Any) -> tuple[list[dict], str]:
+    """The steps the model gave for one go, or why they are no good."""
+
+    if isinstance(steps, str):
+        try:
+            steps = json.loads(steps)
+        except ValueError:
+            return [], "steps has to be a list of actions."
+    if not isinstance(steps, list) or not all(
+            isinstance(step, dict) and step.get("action") for step in steps):
+        return [], ("steps has to be a list, each with an action and the "
+                    "selector and value it needs.")
+    if len(steps) > MOST_STEPS:
+        return [], f"At most {MOST_STEPS} steps in one go."
+    if any(str(s["action"]).strip().lower() == "close" for s in steps[:-1]):
+        return [], "close can only be the last step."
+    return steps, ""
+
+
 def interact(
-    action: str,
+    action: str = "",
     selector: str = "",
     value: str = "",
     wait_ms: Any = 0,
     full_page: Any = False,
+    steps: Any = None,
 ) -> str:
-    """Act on the page the browser already has open."""
+    """Act on the page the browser already has open: one thing, or
+    several in a row with one look at the end."""
 
-    action = str(action).strip().lower()
-    selector = str(selector or "")
-    value = "" if value is None else str(value)
-
-    label = f"{action} {selector}".strip()
+    action = str(action or "").strip().lower()
+    if steps:
+        todo, why = _browser_steps(steps)
+        if action:
+            todo.insert(0, {"action": action, "selector": selector,
+                            "value": value})
+    else:
+        todo, why = [{"action": action, "selector": selector,
+                      "value": value}], ""
+        if not action:
+            why = "Say what to do: an action, or a list of steps."
+    names = [str(s["action"]).strip().lower() for s in todo]
+    label = (f"{len(todo)} steps: {', '.join(names)}" if len(todo) > 1
+             else f"{action or ''.join(names)} "
+                  f"{selector or (todo and todo[0].get('selector')) or ''}"
+             ).strip()
     tool_line(f"Interact({label})")
 
-    if action == "close":
-        result = (
-            "Closed the browser."
-            if close_session()
-            else "There was no browser open."
-        )
-        tool_result(result)
-        return result
-
-    if not page_is_open():
-        result = f"Error: {NO_PAGE}"
+    if why:
+        result = f"Error: {why}"
         tool_result(result, style=ERROR)
         return result
 
-    note, why = browser_interact(
-        action,
-        selector=selector,
-        value=value,
-        wait_ms=_clamp(wait_ms, 0, MAX_SCREENSHOT_WAIT_MS, 0),
-    )
+    said: list[str] = []
+    for n, step in enumerate(todo, 1):
+        doing = names[n - 1]
+        last = n == len(todo)
+        if doing == "close":
+            closed = ("Closed the browser." if close_session()
+                      else "There was no browser open.")
+            tool_result(closed)
+            return "\n".join([*said, closed])
 
-    if why:
-        # A failed action leaves the page as it was, so the model still
-        # needs to see it to work out what went wrong.
-        result = _page_report(f"That did not work: {why}")
-        tool_result(why, style=ERROR)
-        return result
+        if not page_is_open():
+            result = "\n".join([*said, f"Error: {NO_PAGE}"])
+            tool_result(result, style=ERROR)
+            return result
 
-    return _page_report(note, full_page=_truthy(full_page))
+        given = step.get("value")
+        note, why = browser_interact(
+            doing,
+            selector=str(step.get("selector") or ""),
+            value="" if given is None else str(given),
+            wait_ms=_clamp(wait_ms, 0, MAX_SCREENSHOT_WAIT_MS, 0)
+            if last else 0,
+            brief=not last,
+        )
+        if why:
+            # A failed action leaves the page as it was, so the model
+            # still needs to see it to work out what went wrong.
+            left = len(todo) - n
+            told = f"That did not work: {why}" if len(todo) == 1 else (
+                f"Step {n} ({doing}) did not work: {why}"
+                + (f" The {left} after it {'was' if left == 1 else 'were'} "
+                   "not done." if left else ""))
+            result = _page_report("\n".join([*said, told]))
+            tool_result(why, style=ERROR)
+            return result
+        said.append(f"{n}. {note}" if len(todo) > 1 else note)
+
+    return _page_report(
+        "\n".join(said), full_page=_truthy(full_page),
+        step=f"{len(todo)} steps" if len(todo) > 1
+        else said[0].split("\n")[0][:200])
 
 
 def sign_in(account: str = "", wait_ms: Any = 0) -> str:
@@ -12363,7 +12424,9 @@ tools: list[dict[str, Any]] = [
             "description": (
                 "Open a local .html file or a URL in a real browser that "
                 "stays open, so you can then click, type, and debug your "
-                "way through the page with the interact tool. The result "
+                "way through the page with the interact tool. It keeps "
+                "what it is signed in to from one page to the next. The "
+                "result "
                 "shows the page's address, a numbered list of everything "
                 "that can be clicked or typed into, and any JavaScript "
                 "errors it threw, with a screenshot attached. Use this "
@@ -12384,9 +12447,10 @@ tools: list[dict[str, Any]] = [
                     "width": {
                         "type": "integer",
                         "description": (
-                            "Viewport width in pixels. Defaults to "
-                            f"{DEFAULT_SCREENSHOT_WIDTH}. Use 375 to work "
-                            "through the page as a phone would show it."
+                            "Viewport width in pixels, only when the page "
+                            "has to be a certain size: 375 works through "
+                            "it as a phone would show it. Left out, the "
+                            "page is as big as where the user watches it."
                         ),
                         "minimum": MIN_SCREENSHOT_SIDE,
                         "maximum": MAX_SCREENSHOT_SIDE,
@@ -12394,8 +12458,8 @@ tools: list[dict[str, Any]] = [
                     "height": {
                         "type": "integer",
                         "description": (
-                            "Viewport height in pixels. Defaults to "
-                            f"{DEFAULT_SCREENSHOT_HEIGHT}."
+                            "Viewport height in pixels. Leave it out with "
+                            "width."
                         ),
                         "minimum": MIN_SCREENSHOT_SIDE,
                         "maximum": MAX_SCREENSHOT_SIDE,
@@ -12403,9 +12467,10 @@ tools: list[dict[str, Any]] = [
                     "wait_ms": {
                         "type": "integer",
                         "description": (
-                            "Milliseconds to let the page load before "
-                            "looking at it. Defaults to "
-                            f"{DEFAULT_SCREENSHOT_WAIT_MS}."
+                            "Extra milliseconds to wait before looking. "
+                            "The page is already waited for until it has "
+                            "loaded and stopped changing, so leave this "
+                            "out unless something on it comes late."
                         ),
                         "minimum": 0,
                         "maximum": MAX_SCREENSHOT_WAIT_MS,
@@ -12420,15 +12485,17 @@ tools: list[dict[str, Any]] = [
         "function": {
             "name": "interact",
             "description": (
-                "Do one thing to the page open_page opened, then look at "
+                "Act on the page open_page opened, then look at "
                 "the result: click a button, fill a field, press a key, "
                 "choose an option, scroll, wait for something to appear, "
                 "or run JavaScript against the live page. The mouse can "
                 "also move, click, and drag at points in the screenshot, "
                 "for what no selector names, such as a canvas or a map; "
                 "the pointer shows in each screenshot as an orange arrow. "
-                "The page keeps its state between calls, so work through a "
-                "flow one call at a time. Every call reports where the page "
+                "The page keeps its state between calls. When you know the "
+                "next few things to do, such as filling in a form and "
+                "sending it, give them all at once as steps: much quicker "
+                "than a call for each. Every call reports where the page "
                 "is now, its numbered elements, and the errors it threw, "
                 "with a screenshot attached, so this is how you debug what "
                 "a page actually does rather than what its source says."
@@ -12448,8 +12515,14 @@ tools: list[dict[str, Any]] = [
                             "'hover', 'select' (choose value in a "
                             "dropdown), 'scroll', 'wait', 'eval' (run the "
                             "JavaScript in value and return its result), "
+                            "'read' (the page's words, or a selector's; "
+                            "value is where to go on from), 'hold' (keep a "
+                            "key down, value \"ArrowRight 800\" for its "
+                            "milliseconds), 'tab' (look at another open "
+                            "tab, its number in value), 'close_tab', "
                             "'back', 'reload', or 'close' (shut the "
-                            "browser when you are done)."
+                            "browser when you are done). Leave it out "
+                            "with steps."
                         ),
                         "enum": list(ACTIONS),
                     },
@@ -12486,6 +12559,27 @@ tools: list[dict[str, Any]] = [
                         "minimum": 0,
                         "maximum": MAX_SCREENSHOT_WAIT_MS,
                     },
+                    "steps": {
+                        "type": "array",
+                        "description": (
+                            "Several actions to do in order, instead of "
+                            "action, selector and value: it stops at the "
+                            "first that fails and you look once at the "
+                            "end. Numbers from the last element list hold "
+                            "as long as the page only changes in place."
+                        ),
+                        "maxItems": MOST_STEPS,
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "action": {"type": "string",
+                                           "enum": list(ACTIONS)},
+                                "selector": {"type": "string"},
+                                "value": {"type": "string"},
+                            },
+                            "required": ["action"],
+                        },
+                    },
                     "full_page": {
                         "type": "boolean",
                         "description": (
@@ -12494,7 +12588,7 @@ tools: list[dict[str, Any]] = [
                         ),
                     },
                 },
-                "required": ["action"],
+                "required": [],
             },
         },
     },

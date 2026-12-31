@@ -3,7 +3,7 @@ name: debug-a-web-page
 description: Find out why a web page or web app misbehaves: errors, failed requests, layout bugs
 ---
 1. open_page the page (a file or a URL). Its result lists clickable elements and any JavaScript errors.
-2. Reproduce the bug with interact, one step at a time: click, fill, press, wait.
+2. Reproduce the bug with interact, one step at a time: click, fill, press, wait. Once you know the way there, give it all at once as steps.
 3. Look underneath with devtools:
    - console: everything logged, with errors and warnings
    - network: the requests made; failed_only for errors and 4xx/5xx; request N for one in full (headers and body)
@@ -24,6 +24,10 @@ open_page {"target": "http://localhost:3000"}
 
 ```
 interact {"action": "fill", "selector": "#email", "value": "a@example.com"}
+```
+
+```
+interact {"steps": [{"action": "fill", "selector": "#email", "value": "a@example.com"}, {"action": "click", "selector": "Sign up"}, {"action": "wait", "selector": ".done"}]}
 ```
 
 ```
