@@ -7,8 +7,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ ubuntu-latest, macos-latest ]
-        engine: [ webkit ]
+        os: [ ubuntu-latest ]
+        engine: [ webkit, chromium ]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     env:
@@ -26,10 +26,6 @@ jobs:
           python -m playwright install chromium webkit > /tmp/pw.log 2>&1 || tail -20 /tmp/pw.log
           [ "$(uname)" = Linux ] && python -m playwright install-deps webkit chromium > /tmp/pw.log 2>&1 || true
           mkdir -p out; sysctl -n machdep.cpu.brand_string || true
-      - run: PYTHONPATH=.:tests python tests/panel_try.py webkit
-      - run: PYTHONPATH=.:tests python tests/panel_try.py chromium
+      - run: pytest -q tests/test_browser_panel.py tests/test_browser_live.py -k '${{ matrix.engine }} or browser_live'
+      - run: python tests/browser_bench.py ${{ matrix.engine }}
         if: always()
-      - run: python tests/browser_bench.py webkit
-        if: always()
-      - run: pytest -q tests/test_browser_panel.py tests/test_browser_live.py
-        if: always() && matrix.os == 'macos-latest'

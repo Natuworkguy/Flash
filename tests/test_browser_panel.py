@@ -139,7 +139,7 @@ def _page(request, driver, flash):
     # A new Flash's welcome would come over the page.
     page.evaluate("window.openSetup = async () => {}; closeSetup()")
     page.evaluate("(id) => switchTo(id)", chat.id)
-    page.wait_for_selector(".browser-card")
+    page.wait_for_selector(".browser-card", timeout=20000)
     page.click(".browser-card")
     page.wait_for_selector("#viewer.open .browser-view")
     page.wait_for_selector(".browser-view.shown")

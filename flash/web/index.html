@@ -9096,6 +9096,8 @@ async function liveDraw(me) {
       pen.drawImage(picture, 0, 0);
       picture.close();
       if (canvas.hidden) { canvas.hidden = false; me.view.classList.add("shown"); }
+      // No more than the screen shows: the newest of what comes meanwhile.
+      await new Promise(requestAnimationFrame);
     } catch (_) { /* the next one will do */ }
   }
   me.drawing = false;
