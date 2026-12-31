@@ -4858,6 +4858,9 @@ button.flow-node:hover { border-color: color-mix(in srgb, var(--c, var(--accent)
 .browser-view.driving .browser-shot { box-shadow: inset 0 0 0 2px var(--accent); }
 .browser-view.driving .browser-shot img { cursor: crosshair; }
 .browser-view.driving .url { color: var(--text); outline: 0; cursor: text; }
+.browser-view.driving .url:focus { border-color: var(--accent); }
+/* Where keys for the page are typed: there, but out of sight. */
+.browser-keys { position: absolute; left: 50%; bottom: 0; width: 1px; height: 1px; padding: 0; border: 0; opacity: 0; resize: none; pointer-events: none; font-size: 16px; }
 .browser-bar .live::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); animation: pulse-dot 1.4s var(--ease) infinite; }
 @keyframes pulse-dot { 50% { opacity: 0.35; } }
 .browser-shot { flex: 1; min-height: 0; overflow: auto; padding: 14px; }
@@ -8829,11 +8832,11 @@ function openBrowser(run, at) {
     dropModel();
     dropMidi();
     body.textContent = "";
-    view = body.appendChild(el("div", "browser-view", `<div class="browser-bar"><button type="button" class="icon-btn" data-prev aria-label="Previous step" data-tip="Previous step">${icon("chevRight")}</button><button type="button" class="icon-btn" data-next aria-label="Next step" data-tip="Next step">${icon("chevRight")}</button><span class="url"></span><span class="live" hidden>Live</span><button type="button" class="btn small take" data-tip="Click, type and scroll in Flash's browser yourself; Flash waits">${icon("pointer")}<span>Take control</span></button></div><div class="browser-shot"><img alt=""></div><div class="browser-step"></div>`));
+    view = body.appendChild(el("div", "browser-view", `<div class="browser-bar"><button type="button" class="icon-btn" data-prev aria-label="Previous step" data-tip="Previous step">${icon("chevRight")}</button><button type="button" class="icon-btn" data-next aria-label="Next step" data-tip="Next step">${icon("chevRight")}</button><input class="url" type="text" readonly aria-label="Address" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"><span class="live" hidden>Live</span><button type="button" class="btn small take" data-tip="Click, type and scroll in Flash's browser yourself; Flash waits">${icon("pointer")}<span>Take control</span></button></div><div class="browser-shot"><img alt=""></div><div class="browser-step"></div><textarea class="browser-keys" tabindex="-1" aria-label="Type in the page" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"></textarea>`));
     view.dataset.run = run;
   }
   view.classList.toggle("device", !!frame.device);
-  view.querySelector(".url").textContent = frame.device || frame.url;
+  if (!driving || document.activeElement !== view.querySelector(".url")) view.querySelector(".url").value = frame.device || frame.url;
   view.querySelector(".url").title = frame.device || frame.url;
   const img = view.querySelector("img");
   img.alt = `Step ${i + 1}: ${frame.note || frame.url}`;
@@ -8864,6 +8867,87 @@ function openBrowser(run, at) {
 // is handed back, then looks again.
 let driving = null;
 
+// What the user does to the page goes there in the order it was done: one
+// ask at a time, and what comes meanwhile waits, letters typed in a row
+// and turns of the wheel joined into one.
+function browserAct(body) {
+  const d = driving;
+  if (!d) return Promise.resolve(null);
+  const last = d.waiting.at(-1);
+  if (last && last.body.kind === body.kind && body.kind === "type") last.body.text += body.text;
+  else if (last && last.body.kind === body.kind && body.kind === "scroll") Object.assign(last.body, { x: body.x, y: body.y, dx: last.body.dx + body.dx, dy: last.body.dy + body.dy });
+  else {
+    const one = { body: { ...body } };
+    one.done = new Promise((yes, no) => { one.yes = yes; one.no = no; });
+    d.waiting.push(one);
+  }
+  const mine = d.waiting.at(-1).done;
+  if (!d.sending) d.sending = (async () => {
+    while (d.waiting.length) {
+      const one = d.waiting.shift();
+      try { one.yes(await api("/api/browser/act", one.body)); } catch (error) { one.no(error); }
+    }
+    d.sending = null;
+  })();
+  return mine;
+}
+
+// Keys for the page land in a text box of their own, kept out of sight, so
+// what the system makes of them (accents, other alphabets, emoji, dictation,
+// a paste) arrives whole, and Flash's own shortcuts and message box never
+// take them. Letters go as they are written; a key that writes nothing goes
+// by its name.
+const BROWSER_KEYS = /^(Backspace|Delete|Enter|Tab|Escape|Insert|Home|End|PageUp|PageDown|Arrow(Up|Down|Left|Right)|F\d{1,2})$/;
+function browserKeys(keys, act, url) {
+  const written = () => { const text = keys.value; keys.value = ""; if (text) act({ kind: "type", text }); };
+  keys.value = "";
+  keys.oninput = (e) => { if (!e.isComposing) written(); };
+  keys.oncompositionend = written;
+  keys.onpaste = (e) => { e.preventDefault(); const text = e.clipboardData.getData("text/plain"); if (text) act({ kind: "paste", text }); };
+  keys.onkeydown = (e) => {
+    // Computer Use's stop keys and the restart are Flash's wherever they are pressed.
+    if (e.ctrlKey && e.altKey && (e.key === "Escape" || e.code === "KeyR")) return;
+    e.stopPropagation();
+    if (e.isComposing || e.keyCode === 229) return;
+    const mod = IS_MAC ? e.metaKey : e.ctrlKey && !e.altKey;
+    const plain = e.key.length === 1;
+    if (mod && plain) {
+      const key = e.key.toLowerCase();
+      // Paste comes as the event above; the window's own keys stay the window's.
+      if (/^[vqwnth`]$/.test(key) || (IS_MAC && key === "m")) return;
+      e.preventDefault();
+      if (key === "l") { url.focus(); url.select(); }
+      else if (key === "c" || key === "x") browserCopy(act({ kind: key === "c" ? "copy" : "cut" }));
+      else if (key === "r") act({ kind: "reload" });
+      else if (key === "[" || key === "]") act({ kind: key === "[" ? "back" : "forward" });
+      else act({ kind: "key", key: `Mod+${e.shiftKey ? "Shift+" : ""}${key}` });
+      return;
+    }
+    if (IS_MAC && e.ctrlKey && plain) { e.preventDefault(); act({ kind: "key", key: `Control+${e.key.toLowerCase()}` }); return; }
+    if (!BROWSER_KEYS.test(e.key)) return;
+    e.preventDefault();
+    if (!IS_MAC && e.altKey && /^Arrow(Left|Right)$/.test(e.key)) { act({ kind: e.key === "ArrowLeft" ? "back" : "forward" }); return; }
+    const held = [mod && "Mod", IS_MAC && e.ctrlKey && "Control", e.altKey && "Alt", e.shiftKey && "Shift"].filter(Boolean);
+    act({ kind: "key", key: [...held, e.key].join("+") });
+  };
+}
+
+// What is marked on the page onto this computer's clipboard. Safari and
+// the Mac app write it only while the key is down, so they are handed the
+// words still on their way.
+async function browserCopy(asked) {
+  const text = asked.then((r) => { if (!r || !r.text) throw new Error("nothing"); return r.text; });
+  text.catch(() => { /* nothing marked, nothing copied */ });
+  try {
+    if (typeof ClipboardItem === "function" && navigator.clipboard.write) {
+      try { await navigator.clipboard.write([new ClipboardItem({ "text/plain": text.then((t) => new Blob([t], { type: "text/plain" })) })]); return; } catch (_) { /* below */ }
+    }
+    await navigator.clipboard.writeText(await text);
+  } catch (_) {
+    if (await text.catch(() => "")) toast("The browser blocked the clipboard");
+  }
+}
+
 async function takeControl(view) {
   let said;
   try { said = await api("/api/browser/control", { on: true, chat: current }); }
@@ -8871,29 +8955,31 @@ async function takeControl(view) {
   const img = view.querySelector("img");
   const shot = view.querySelector(".browser-shot");
   view.classList.add("driving");
-  view.tabIndex = 0;
-  view.focus();
   view.querySelector(".take span").textContent = "Hand back";
   const url = view.querySelector(".url");
-  url.contentEditable = "plaintext-only";
-  url.textContent = said.url;
-  driving = { view, size: { width: said.width, height: said.height }, stop: false, last: "" };
-  const act = (body) => api("/api/browser/act", body).then((r) => { if (r.url && document.activeElement !== url) url.textContent = r.url; }, (error) => toast(error.message || String(error)));
+  const keys = view.querySelector(".browser-keys");
+  url.readOnly = false;
+  url.value = said.url;
+  driving = { view, size: { width: said.width, height: said.height }, stop: false, last: "", waiting: [], sending: null };
+  keys.focus({ preventScroll: true });
+  const act = (body) => browserAct(body).then((r) => { if (r && r.url && document.activeElement !== url) url.value = r.url; return r; }, (error) => toast(error.message || String(error)));
   const at = (e) => {
     const box = img.getBoundingClientRect();
     return { x: ((e.clientX - box.left) / box.width) * driving.size.width, y: ((e.clientY - box.top) / box.height) * driving.size.height };
   };
-  img.onclick = (e) => { if (driving) act({ kind: "click", ...at(e) }); view.focus(); };
+  img.onclick = (e) => { if (driving) act({ kind: "click", ...at(e) }); keys.focus({ preventScroll: true }); };
   img.ondblclick = (e) => { if (driving) act({ kind: "dblclick", ...at(e) }); };
   shot.onwheel = (e) => { if (!driving) return; e.preventDefault(); act({ kind: "scroll", ...at(e), dx: e.deltaX, dy: e.deltaY }); };
-  view.onkeydown = (e) => {
-    if (!driving || e.target === url) return;
-    if (e.metaKey || e.ctrlKey) return;
-    e.preventDefault();
-    if (e.key.length === 1) act({ kind: "type", text: e.key });
-    else act({ kind: "key", key: e.key });
+  browserKeys(keys, act, url);
+  // The first press marks the whole address, to be typed over.
+  url.onfocus = () => url.select();
+  url.onmousedown = (e) => { if (document.activeElement !== url) { e.preventDefault(); url.focus(); } };
+  url.onkeydown = (e) => {
+    e.stopPropagation();
+    if (e.isComposing) return;
+    if (e.key === "Enter") { e.preventDefault(); act({ kind: "goto", text: url.value.trim() }); keys.focus({ preventScroll: true }); }
+    else if (e.key === "Escape") { e.preventDefault(); act({ kind: "where" }).then((r) => { if (r) url.value = r.url; }); keys.focus({ preventScroll: true }); }
   };
-  url.onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); act({ kind: "goto", text: url.textContent.trim() }); view.focus(); } };
   // The page, a few times a second, while it is theirs.
   const tick = async () => {
     if (!driving || driving.stop) return;
@@ -8914,16 +9000,21 @@ async function takeControl(view) {
 
 async function handBack() {
   if (!driving) return;
-  const { view } = driving;
+  const { view, sending } = driving;
   driving.stop = true;
   driving = null;
   view.classList.remove("driving");
   view.querySelector(".take span").textContent = "Take control";
-  view.querySelector(".url").contentEditable = "false";
+  const url = view.querySelector(".url"), keys = view.querySelector(".browser-keys");
+  url.readOnly = true;
+  url.onfocus = url.onmousedown = url.onkeydown = null;
+  if (document.activeElement === url || document.activeElement === keys) document.activeElement.blur();
   const img = view.querySelector("img");
   img.onclick = img.ondblclick = null;
   view.querySelector(".browser-shot").onwheel = null;
-  view.onkeydown = null;
+  keys.onkeydown = keys.oninput = keys.onpaste = keys.oncopy = keys.oncut = keys.oncompositionend = null;
+  // What was typed last still lands.
+  await sending;
   try { await api("/api/browser/control", { on: false, chat: current }); toast("Handed back to Flash"); }
   catch (error) { showFailure(error); }
 }

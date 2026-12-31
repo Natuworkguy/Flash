@@ -15804,9 +15804,10 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/browser/act":
             from . import browser
 
+            kind = str(body.get("kind") or "")
             try:
-                url = browser.user_act(
-                    str(body.get("kind") or ""),
+                said = browser.user_act(
+                    kind,
                     float(body.get("x") or 0), float(body.get("y") or 0),
                     str(body.get("text") or ""), str(body.get("key") or ""),
                     float(body.get("dx") or 0), float(body.get("dy") or 0))
@@ -15814,7 +15815,7 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError(str(exc)) from None
             except Exception as exc:  # noqa: BLE001  (the page's own error)
                 raise ValueError(str(exc).splitlines()[0]) from None
-            return {"url": url}
+            return {"text" if kind in ("copy", "cut") else "url": said}
 
         if path == "/api/debate-steer":
             session.steer_debate(str(body.get("id") or ""),
