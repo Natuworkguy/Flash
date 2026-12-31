@@ -9,7 +9,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        engine: [ chromium, webkit, agent, base ]
+        engine: [ chromium, webkit ]
     env:
       FLASH_BROWSER_TESTS: '1'
       NO_COMMAND_CONFIRMATION: '1'

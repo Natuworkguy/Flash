@@ -145,11 +145,23 @@ def _page(request, driver, flash):
     page.click(".browser-card")
     page.wait_for_selector("#viewer.open .browser-view")
     page.wait_for_selector(".browser-view.shown")
+    still(page)
     yield page
     page.screenshot(path=f"out/{request.node.name}.png".replace("/", "_")
                     .replace("out_", "out/"))
     assert not page.wrong
     engine.close()
+
+
+def still(page):
+    """The panel slides in: pressed on the way, it would be missed."""
+
+    page.wait_for_function("""() => {
+      const now = document.querySelector('.browser-shot canvas')
+        .getBoundingClientRect().x;
+      const same = window.lastx === now;
+      window.lastx = now;
+      return same; }""", polling=250)
 
 
 def spot(page, x, y):
