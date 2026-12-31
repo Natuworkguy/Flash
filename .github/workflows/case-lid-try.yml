@@ -1,0 +1,21 @@
+name: Case lid try
+on:
+  push:
+    branches: [case-lid-try]
+jobs:
+  mac:
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: swiftc -O -target "$(uname -m)-apple-macos12.0" -o /tmp/flash-window flash/window.swift -framework Cocoa -framework WebKit -framework AVFoundation -framework Speech -framework Contacts -framework ApplicationServices -framework UserNotifications -framework CoreMotion -framework CoreAudio -framework CoreBluetooth
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install ruff flake8 bandit pytest -r requirements.txt && pip install -e ".[voice]"
+      - run: F="flash/headphone_case.py flash/headphones_tool.py flash/headphone_models.py flash/triggers.py flash/page_prefs.py flash/progress.py flash/launcher.py flash/sparks.py tests/test_case_lid.py tests/test_page_case.py tests/test_headphone_case.py tests/test_computer_headphones.py"; ruff check $F; flake8 $F; bandit -q -ll $F
+      - run: NO_COMMAND_CONFIRMATION=1 pytest -q 2>&1 | tail -80
