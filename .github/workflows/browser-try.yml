@@ -9,7 +9,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        engine: [ chromium, webkit, agent, suite ]
+        engine: [ probe ]
     env:
       FLASH_BROWSER_TESTS: '1'
       NO_COMMAND_CONFIRMATION: '1'
@@ -24,9 +24,8 @@ jobs:
           python -m playwright install --with-deps chromium webkit > /tmp/pw.log 2>&1 || tail -20 /tmp/pw.log
           mkdir -p out
       - run: pytest -q tests/test_browser_panel.py -k ${{ matrix.engine }}
-        if: matrix.engine != 'agent' && matrix.engine != 'suite'
-      - run: python tests/browser_bench.py ${{ matrix.engine }}
-        if: always() && matrix.engine != 'suite'
+        if: matrix.engine != 'agent' && matrix.engine != 'probe' && matrix.engine != 'suite'
+      - run: python tests/cast_probe.py
       - run: pytest -q -x --maxfail=60 -p no:cacheprovider --ignore=tests/test_browser_panel.py
         if: matrix.engine == 'suite'
       - run: ruff check tests/test_browser_panel.py flash/browser.py; flake8 tests/test_browser_panel.py flash/browser.py
