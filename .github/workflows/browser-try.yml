@@ -8,7 +8,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ macos-latest, ubuntu-latest ]
-        engine: [ webkit ]
+        engine: [ webkit, chromium ]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     env:

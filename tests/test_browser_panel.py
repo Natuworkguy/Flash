@@ -319,7 +319,9 @@ def test_typing_elsewhere_is_a_message_as_before(page, flash):
 
 
 def test_the_picture_is_as_sharp_as_the_screen(page, flash):
-    page.wait_for_timeout(500)
+    # Whichever picture is the newest: one as it moves, or the last look.
+    page.mouse.move(*spot(page, 300, 300))
+    page.wait_for_timeout(1500)
     said = page.evaluate("""() => {
       const canvas = document.querySelector('.browser-shot canvas');
       const box = canvas.getBoundingClientRect();
