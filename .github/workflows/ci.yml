@@ -115,7 +115,7 @@ jobs:
       - name: Build Install Flash.app
         run: installer/mac/build.sh dist
       - name: Compile the Flash app's window
-        run: swiftc -O -target "$(uname -m)-apple-macos12.0" -o /tmp/flash-window flash/window.swift -framework Cocoa -framework WebKit -framework AVFoundation -framework Speech -framework Contacts -framework ApplicationServices -framework UserNotifications -framework CoreMotion -framework CoreAudio
+        run: swiftc -O -target "$(uname -m)-apple-macos12.0" -o /tmp/flash-window flash/window.swift -framework Cocoa -framework WebKit -framework AVFoundation -framework Speech -framework Contacts -framework ApplicationServices -framework UserNotifications -framework CoreMotion -framework CoreAudio -framework CoreBluetooth
       - name: Compile the listening helper
         run: swiftc -O -o /tmp/flash-listen flash/apple_listen.swift
       - name: Compile the helper for Apple's models

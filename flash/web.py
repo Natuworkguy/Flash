@@ -6377,7 +6377,10 @@ WAIT_TOOL = {
                     "call:<name> (a call from that person), mcp:<server> "
                     "(a change in a connected MCP server), home:<device> "
                     "or home:<device>=<state> (a device at home changing, "
-                    "like home:mailbox=open). You are told what came in. "
+                    "like home:mailbox=open), case:open, case:away or "
+                    "case:snap (the case of the user's headphones opened, "
+                    "closed on both earbuds, or shut and opened again at "
+                    "once). You are told what came in. "
                     "Watching starts "
                     "now unless at or in_minutes is given."
                 )},
@@ -10788,6 +10791,30 @@ def command(session: Session, body: dict, browser: str = "",
             return system_headphones.any_status(again=arg == "again")
         except headphones.HeadphoneError as exc:
             raise ValueError(str(exc)) from exc
+
+    if name == "headphone-case":
+        # The headphones' case, as Flash's own app on the Mac sees it: which
+        # cases count, what it saw ("seen"), and music for a lid that plays
+        # and pauses it ("music").
+        from . import computer_headphones, headphone_case, headphones
+
+        if arg == "seen":
+            return headphone_case.seen(body)
+        if arg == "ring":
+            return {"said": headphone_case.find_my()}
+        if arg == "music":
+            from . import player
+
+            shown = player.now() or player.outside()
+            if not shown:
+                raise ValueError("Nothing is playing.")
+            try:
+                return {"said": computer_headphones.change(
+                    {"id": ""}, "playing", bool(shown.get("paused")))}
+            except headphones.HeadphoneError as exc:
+                raise ValueError(str(exc)) from None
+        return {"paired": headphone_case.paired(),
+                "said": headphone_case.words()}
 
     if name in ("headphones-places", "headphones-set", "headphones-link",
                 "headphones-supported", "headphones-shortcut"):

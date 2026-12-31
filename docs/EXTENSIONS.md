@@ -576,7 +576,7 @@ for each milestone, with the event as JSON on stdin:
 
 ```json
 "events": {"run": ["python", "./events.py"],
-           "on": ["turn-start", "plan", "ask", "turn-end", "mention"],
+           "on": ["turn-start", "plan", "ask", "turn-end", "mention", "case"],
            "timeout": 30}
 ```
 
@@ -592,6 +592,7 @@ shared by one turn's events), `source` (`terminal` or `web`), `chat`,
 | `ask` | `question`: what the turn is waiting on your yes or no for |
 | `turn-end` | `ok`, `summary` (the reply's first line), `error` (why not, if not ok) and `seconds` |
 | `mention` | a spark wrote `@user`, in its report or in its team's chat, whenever that is: `spark` (its id), `name`, `handle`, `colour`, `where` (`report` or `team`), `team` and `text` (the words around it). It is no turn's, so it carries only `event` and `at` besides. |
+| `case` | the case of the user's headphones, as Flash's own app on their Mac sees it, once they turn that on: `did` is `open`, `away` (closed with both earbuds in it) or `snap` (shut and opened again at once), and `both` and `battery` where it says them. It is no turn's either. |
 
 A quiet turn's events all carry `"quiet": true` too: a turn you watch
 happen as it goes, like Flash's move in a game on a board in the chat.

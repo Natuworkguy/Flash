@@ -360,7 +360,7 @@ WAIT_FOR_EVENTS_TOOL = {
                     "description": (
                         "What to wake for, space-separated: email, "
                         "imessage, mcp:<server>, home:<device> "
-                        "(home:<device>=<state>)."
+                        "(home:<device>=<state>) case:open."
                     ),
                 },
             },
@@ -5558,7 +5558,7 @@ def _waiting_for_events(spark: Spark):
             return f"Error: {exc}"
         if not events:
             return ("Error: say what to wait for: email, imessage, "
-                    "mcp:<server>, home:<device>.")
+                    "mcp:<server>, home:<device>, case:open.")
         before: list = []
 
         def freeze(found: Spark) -> None:
