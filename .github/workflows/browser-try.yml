@@ -6,6 +6,10 @@ jobs:
   look:
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [ chromium, webkit ]
     env:
       FLASH_BROWSER_TESTS: '1'
       NO_COMMAND_CONFIRMATION: '1'
@@ -19,11 +23,11 @@ jobs:
           pip install -q -r requirements.txt pytest ruff flake8 bandit
           python -m playwright install --with-deps chromium webkit > /tmp/pw.log 2>&1 || tail -20 /tmp/pw.log
           mkdir -p out
-      - run: pytest -q tests/test_browser_panel.py
+      - run: pytest -q tests/test_browser_panel.py -k ${{ matrix.engine }}
       - run: ruff check tests/test_browser_panel.py flash/browser.py; flake8 tests/test_browser_panel.py flash/browser.py
         if: always()
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: look
+          name: look-${{ matrix.engine }}
           path: out

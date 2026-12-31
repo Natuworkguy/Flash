@@ -8971,7 +8971,9 @@ async function takeControl(view) {
   img.ondblclick = (e) => { if (driving) act({ kind: "dblclick", ...at(e) }); };
   shot.onwheel = (e) => { if (!driving) return; e.preventDefault(); act({ kind: "scroll", ...at(e), dx: e.deltaX, dy: e.deltaY }); };
   browserKeys(keys, act, url);
+  // The first press marks the whole address, to be typed over.
   url.onfocus = () => url.select();
+  url.onmousedown = (e) => { if (document.activeElement !== url) { e.preventDefault(); url.focus(); } };
   url.onkeydown = (e) => {
     e.stopPropagation();
     if (e.isComposing) return;
@@ -9005,7 +9007,7 @@ async function handBack() {
   view.querySelector(".take span").textContent = "Take control";
   const url = view.querySelector(".url"), keys = view.querySelector(".browser-keys");
   url.readOnly = true;
-  url.onfocus = url.onkeydown = null;
+  url.onfocus = url.onmousedown = url.onkeydown = null;
   if (document.activeElement === url || document.activeElement === keys) document.activeElement.blur();
   const img = view.querySelector("img");
   img.onclick = img.ondblclick = null;
