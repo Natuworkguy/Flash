@@ -36,8 +36,9 @@ jobs:
           T=$(ls tests/test_*.py | grep -v test_browser_panel | awk -v n=$N 'NR%4==n')
           O=$(cd . && for t in $T; do git cat-file -e FETCH_HEAD:$t 2>/dev/null && echo $t; done || true)
           git worktree add -q ../old FETCH_HEAD
-          (cd ../old && HOME=/tmp/oldhome PLAYWRIGHT_BROWSERS_PATH=/home/runner/.cache/ms-playwright python -m pytest -q --maxfail=60 $O > /tmp/old.txt 2>&1 || true) &
-          python -m pytest -q --maxfail=60 $T > /tmp/new.txt 2>&1 || true; wait
+          (cd ../old && HOME=/tmp/oldhome PLAYWRIGHT_BROWSERS_PATH=/home/runner/.cache/ms-playwright timeout 420 python -m pytest -q -o faulthandler_timeout=100 --maxfail=60 $O > /tmp/old.txt 2>&1 || true) &
+          timeout 420 python -m pytest -q -o faulthandler_timeout=100 --maxfail=60 $T > /tmp/new.txt 2>&1 || true; wait
+          for w in old new; do grep -q passed /tmp/$w.txt || { echo "STUCK $w"; grep -nE 'File .*tests/|File .*flash/' /tmp/$w.txt | head -20; tail -c 600 /tmp/$w.txt; }; done
           grep -E "^FAILED|passed" /tmp/new.txt | sed 's/^/NEW /' || true
           grep -E "^FAILED|passed" /tmp/old.txt | sed 's/^/OLD /' || true
         if: startsWith(matrix.engine, 'base')
