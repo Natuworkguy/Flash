@@ -11,7 +11,6 @@ settings:
     SWIFT_VERSION: "5.0"
     SIRI_TOOLS_2730: SIRI_TOOLS
     SIRI_TOOLS_2740: SIRI_TOOLS
-    SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) $(SIRI_TOOLS_$(XCODE_VERSION_MINOR))"
 targets:
   Probe:
     type: application
@@ -22,6 +21,7 @@ targets:
       - path: ../../../flash/siri_actions.swift
     settings:
       base:
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) $(SIRI_TOOLS_$(XCODE_VERSION_MAJOR)) $(SIRI_TOOLS_$(XCODE_VERSION_MINOR))"
         PRODUCT_BUNDLE_IDENTIFIER: com.example.probe
         GENERATE_INFOPLIST_FILE: "YES"
         INFOPLIST_KEY_CFBundleDisplayName: Flash
