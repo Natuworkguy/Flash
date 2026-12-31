@@ -1,0 +1,15 @@
+name: Siri, tried
+on:
+  push:
+    branches: [ siri-try ]
+jobs:
+  look:
+    runs-on: ${{ matrix.machine }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        machine: [ xcode-27, macos-26 ]
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash tests/siri/look.sh
