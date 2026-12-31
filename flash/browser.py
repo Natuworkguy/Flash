@@ -2763,6 +2763,8 @@ def _user_acts(acts: list[dict], local: bool = True) -> dict:
             act.get("files") if isinstance(act.get("files"), list) else None,
             local)
         said["text" if kind in ("copy", "cut") else "url"] = got
+    if is_open():
+        _session.lens(_session.page).touched()
     return said
 
 

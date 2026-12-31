@@ -31,7 +31,8 @@ n%2?'#ff0000':'#00ff00';window.frames_drawn=n;requestAnimationFrame(go)})()
     "body{background:linear-gradient(#e02020,#2020e0 100px,#20e020 200px,"
     "#e02020 300px) 0 0/100% 300px}</style>" + "".join(
         f"<p>Line {n} of a long page with words to read on it"
-        for n in range(800)),
+        for n in range(800)) + """<script>window.frames_drawn=0;(function go()
+{window.frames_drawn++;requestAnimationFrame(go)})()</script>""",
     "form.html": STYLE + """<title>Form</title><form onsubmit="document.title
 ='sent';document.body.innerHTML='<h1>Thanks '+this.name.value+'</h1>';
 return false"><p>Name <input name=name><p>Email <input name=email><p>Size
@@ -194,6 +195,7 @@ def panel(engine):
             page.wait_for_timeout(200)
         found["wheel to picture, ms"] = [round(statistics.median(times)),
                                          round(max(times))]
+        before = remote("window.frames_drawn")
         asked = page.evaluate_handle("() => ({ is: changes(2500) })")
         for _ in range(80):
             page.mouse.wheel(0, 30)
@@ -201,6 +203,10 @@ def panel(engine):
         said = page.evaluate("(a) => a.is", asked)
         found["scrolling, pictures a second"] = round(
             len(said["at"]) / 2.5, 1)
+        found["page's own frames a second, scrolling"] = round(
+            (remote("window.frames_drawn") - before) / 2.5, 1)
+        found["panel's own frames a second, scrolling"] = round(
+            said["looks"] / 2.5, 1)
         times = []
         for name in ("move.html", "click.html", "long.html"):
             page.click(".browser-view .url")

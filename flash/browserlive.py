@@ -283,6 +283,11 @@ class Lens:
             self.newest = now
         self.view.show(base64.b64decode(frame["data"]))
 
+    def touched(self) -> None:
+        """Something was done to the page, so it may look different."""
+
+        self.newest, self.sure = time.monotonic(), False
+
     def unsure(self) -> bool:
         """Whether what is shown may not be the page as it stands."""
 
