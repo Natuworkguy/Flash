@@ -17,6 +17,7 @@ import atexit
 import json
 import os
 import re
+import sys
 import threading
 import time
 from pathlib import Path
@@ -1827,6 +1828,8 @@ def _sign_in(saved_host: str, username: str, password: str,
 # While the user has the browser, the agent's actions wait: each is told
 # so, and to look again once it is handed back.
 _control = {"taken": False, "since": 0.0}
+# As much as one paste puts in.
+MAX_PASTE = 200_000
 TAKEN = ("The user has taken control of the browser. Do nothing to it "
          "until they hand it back; then look again, as they may have "
          "changed the page.")
@@ -1867,9 +1870,46 @@ def _live_frame(quality: int = 60) -> bytes:
         return b""
 
 
+# What is marked in the page, wherever it is: in a box being typed in
+# (never one for a password), or anywhere else.
+_MARKED_JS = """() => {
+  let at = document.activeElement;
+  while (at && at.shadowRoot && at.shadowRoot.activeElement) {
+    at = at.shadowRoot.activeElement;
+  }
+  if (at && /^(input|textarea)$/i.test(at.tagName)) {
+    if (String(at.type).toLowerCase() === 'password') return '';
+    try {
+      return at.value.slice(at.selectionStart, at.selectionEnd);
+    } catch (e) { return ''; }
+  }
+  return String(getSelection() || '');
+}"""
+
+
+def _marked(page) -> str:
+    for frame in page.frames:
+        try:
+            text = frame.evaluate(_MARKED_JS)
+        except Exception:  # noqa: BLE001  (a frame on its way out)
+            text = ""
+        if text:
+            return str(text)
+    return ""
+
+
+def _user_key(key: str) -> str:
+    """KEY as the page's browser knows it: "Mod" is the key this
+    computer's shortcuts are made with, whatever the user's own has."""
+
+    return key[:40].replace(
+        "Mod+", "Meta+" if sys.platform == "darwin" else "Control+")
+
+
 def _user_act(kind: str, x: float = 0, y: float = 0, text: str = "",
               key: str = "", dx: float = 0, dy: float = 0) -> str:
-    """Something the user did to the page while it is theirs."""
+    """Something the user did to the page while it is theirs. Says where
+    the page is, or for a copy or a cut, what was marked."""
 
     if not taken():
         raise PageProblem("Take control of the browser first.")
@@ -1888,7 +1928,16 @@ def _user_act(kind: str, x: float = 0, y: float = 0, text: str = "",
     elif kind == "type":
         page.keyboard.type(text[:2000])
     elif kind == "key":
-        page.keyboard.press(key[:40])
+        page.keyboard.press(_user_key(key))
+    elif kind == "paste":
+        # Whole and at once, as a paste is: a line's end in it never
+        # sends a form.
+        page.keyboard.insert_text(text[:MAX_PASTE])
+    elif kind in ("copy", "cut"):
+        marked = _marked(page)
+        if marked and kind == "cut":
+            page.keyboard.press(_user_key("Mod+x"))
+        return marked
     elif kind == "goto":
         target = text.strip()
         if not re.match(r"^https?://", target):
@@ -1896,6 +1945,12 @@ def _user_act(kind: str, x: float = 0, y: float = 0, text: str = "",
         page.goto(target, wait_until="load", timeout=NAVIGATION_TIMEOUT_MS)
     elif kind == "back":
         page.go_back(timeout=NAVIGATION_TIMEOUT_MS)
+    elif kind == "forward":
+        page.go_forward(timeout=NAVIGATION_TIMEOUT_MS)
+    elif kind == "reload":
+        page.reload(timeout=NAVIGATION_TIMEOUT_MS)
+    elif kind == "where":
+        pass
     else:
         raise PageProblem(f"Unknown action {kind!r}.")
     return page.url

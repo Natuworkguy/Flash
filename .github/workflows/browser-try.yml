@@ -19,7 +19,7 @@ jobs:
           pip install -q -r requirements.txt pytest ruff flake8 bandit
           python -m playwright install --with-deps chromium webkit > /tmp/pw.log 2>&1 || tail -20 /tmp/pw.log
           mkdir -p out
-      - run: pytest -q -s tests/test_browser_panel.py
+      - run: pytest -q tests/test_browser_panel.py
       - run: ruff check tests/test_browser_panel.py flash/browser.py; flake8 tests/test_browser_panel.py flash/browser.py
         if: always()
       - uses: actions/upload-artifact@v4
