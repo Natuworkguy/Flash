@@ -38,6 +38,9 @@ LOOK_DEFAULT = {"palette": "flash", "accent": "", "font": "sans",
 
 _lock = threading.Lock()
 
+# What the headphones' case can do by itself (index.html, caseDoes).
+CASE_DOES = ("off", "voice", "stop", "music", "show")
+
 
 class PrefError(ValueError):
     """A key the page doesn't keep, or a value it can't use."""
@@ -130,6 +133,18 @@ def _timer_jingle(value: str) -> str:
         raise PrefError(str(error)) from None
 
 
+def _case_does(value: str) -> str:
+    """Something Flash does by itself, or "ask:" and the words it is sent."""
+
+    if value in CASE_DOES:
+        return value
+    said = " ".join(value[4:].split()) if value.startswith("ask:") else ""
+    if not said or len(said) > 500:
+        raise PrefError("The case can do: " + ", ".join(CASE_DOES)
+                        + ", or ask:<up to 500 characters>.")
+    return "ask:" + said
+
+
 # Each key the page keeps, by its own name, and how a value is checked.
 KEYS: dict[str, Callable[[str], str]] = {
     "theme": _one_of(*THEMES),
@@ -139,6 +154,14 @@ KEYS: dict[str, Callable[[str], str]] = {
     # Headphones: voices stay in place as the head turns; long work told.
     "head-room": _one_of("on", "off"),
     "head-news": _one_of("on", "off"),
+    # The headphones' case as a button: watched or not, how near it has to
+    # be, and what opening it, putting them away and snapping it shut and
+    # open again does.
+    "case-on": _one_of("on", "off"),
+    "case-near": _one_of("near", "room"),
+    "case-open": _case_does,
+    "case-away": _case_does,
+    "case-snap": _case_does,
     "press-voice": _one_of("mute", "interrupt", "off"),
     "press-calls": _one_of("mute", "off"),
     "chess-style": _one_of(*CHESS_STYLES),

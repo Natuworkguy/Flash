@@ -1,6 +1,7 @@
 """Sparks started by what happens: a new email, a new iMessage, a change
 in a connected MCP server (a new note in a notes app, say), a device at
-home changing (the mailbox opening, say).
+home changing (the mailbox opening, say), the case of the user's headphones
+opening or closing.
 
 A spark that checks for these on a schedule spends a shift, and its
 tokens, on every look, mostly to find nothing. With this on, the keeper
@@ -29,11 +30,16 @@ CALL = "call"
 # A device at home changing: home:<device>, or home:<device>=<state> for
 # one state only (home:mailbox=open). Spaces in a name are written _.
 HOME = "home:"
+# The case of the user's headphones: case:open, case:away (closed with both
+# earbuds in it) or case:snap (shut and opened again at once), as Flash's own
+# app on this Mac sees it (headphone_case.py).
+CASE = "case:"
 # How often each is looked at, in seconds: the mail server is asked over
 # the network, the others are on this computer. A call rings only for
 # half a minute or so. Home changes come from the live feed (homewatch),
 # so a look costs nothing; without it, Home Assistant is asked.
-EVERY = {EMAIL: 60.0, IMESSAGE: 15.0, MCP: 30.0, CALL: 5.0, HOME: 5.0}
+EVERY = {EMAIL: 60.0, IMESSAGE: 15.0, MCP: 30.0, CALL: 5.0, HOME: 5.0,
+         CASE: 1.0}
 # What a state asked for also takes: a door "open" is a sensor "on".
 STATE_WORDS = {
     "open": ("on", "open", "opening", "unlocked"),
@@ -61,12 +67,19 @@ def kinds() -> list[dict]:
     """What a spark can start on here, for the form: email, iMessages and
     incoming calls on a Mac, and each MCP server set up."""
 
-    from . import computer, connectors
+    from . import computer, connectors, headphone_case
 
     found = [{"event": EMAIL, "title": "A new email"}]
     if computer.system() == "mac":
         found.append({"event": IMESSAGE, "title": "A new iMessage"})
         found.append({"event": CALL, "title": "An incoming call"})
+    if headphone_case.last():
+        found += [
+            {"event": CASE + "open", "title": "Your headphones' case opening"},
+            {"event": CASE + "away", "title": "Putting your headphones away"},
+            {"event": CASE + "snap",
+             "title": "Snapping their case shut and open"},
+        ]
     for name in connectors.read_config():
         found.append({"event": MCP + name, "title": f"A change in {name}"})
     from . import smarthome
@@ -79,8 +92,11 @@ def kinds() -> list[dict]:
 def parse(events) -> list[str]:
     """EVENTS as a spark keeps them: email, imessage, call (call:<name>
     for one person's), mcp:<server> (mcp:<server>/<tool> to say which
-    tool to watch), or home:<device> (home:<device>=<state>), each once.
+    tool to watch), home:<device> (home:<device>=<state>), or case:open,
+    case:away or case:snap, each once.
     Raises ValueError for one it does not know."""
+
+    from . import headphone_case
 
     if isinstance(events, str):
         events = events.replace(",", " ").split()
@@ -101,11 +117,15 @@ def parse(events) -> list[str]:
             event.startswith(CALL + ":") and len(event) > len(CALL) + 1
         ) and not (
             event.startswith(HOME) and event[len(HOME):].split("=")[0]
+        ) and not (
+            event.startswith(CASE)
+            and event[len(CASE):] in headphone_case.EVENTS
         ):
             raise ValueError(
                 f"{event!r} is not something to start on. One of: email, "
-                "imessage, call (or call:<name>), mcp:<server>, or "
-                "home:<device> (home:<device>=<state>)."
+                "imessage, call (or call:<name>), mcp:<server>, "
+                "home:<device> (home:<device>=<state>), case:open, "
+                "case:away or case:snap."
             )
         if event not in found:
             found.append(event)
@@ -123,6 +143,10 @@ def words(event: str) -> str:
         return "a call from anyone"
     if event.startswith(CALL + ":"):
         return f"a call from {event[len(CALL) + 1:]}"
+    if event.startswith(CASE):
+        from . import headphone_case
+
+        return headphone_case.EVENTS.get(event[len(CASE):], event)
     if event.startswith(HOME):
         device, _, state = event[len(HOME):].partition("=")
         called = "the " + device.split(".")[-1].replace("_", " ")
@@ -155,7 +179,8 @@ class Watcher:
         for event in sorted(events):
             kind = event if event in EVERY else (
                 CALL if event.startswith(CALL + ":") else
-                HOME if event.startswith(HOME) else MCP)
+                HOME if event.startswith(HOME) else
+                CASE if event.startswith(CASE) else MCP)
             if event in self.looked and \
                     now - self.looked[event] < EVERY[kind]:
                 continue
@@ -181,7 +206,27 @@ class Watcher:
             return self._call(event)
         if event.startswith(HOME):
             return self._home(event)
+        if event.startswith(CASE):
+            return self._case(event)
         return self._mcp(event)
+
+    def _case(self, event: str) -> str:
+        """What the headphones' case did since the last look, if it is what
+        EVENT names. The first look only learns."""
+
+        from . import headphone_case
+
+        since, now = self.seen.get(event), time.time()
+        self.seen[event] = now
+        if not isinstance(since, float):
+            return ""
+        did = [m for m in headphone_case.moves(since)
+               if CASE + m["did"] == event]
+        if not did:
+            return ""
+        at = time.strftime("%H:%M", time.localtime(did[-1]["at"]))
+        return (f"This happened at {at}: {words(event)}. "
+                + headphone_case.where())
 
     def _home(self, event: str) -> str:
         """The device EVENT names, changed since the last look (to the

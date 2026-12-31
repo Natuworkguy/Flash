@@ -1648,6 +1648,10 @@ body.course-open { overflow: hidden; }
 .hp-work[aria-expanded="true"] { color: var(--text); border-color: var(--border-strong); }
 .hp-word { font-size: 13px; color: var(--text-2); }
 .hp-limits { margin: 24px 0; }
+.case-side { display: flex; flex-direction: column; align-items: stretch; gap: 8px; flex: none; width: 230px; max-width: 50%; }
+.setting-row .case-side select { width: 100%; max-width: none; margin: 0; }
+.case-ask { font: 13.5px var(--sans); color: var(--text); background: var(--bg); border: 1px solid var(--border-strong); border-radius: 9px; padding: 8px 12px; width: 100%; min-width: 0; }
+.case-ask[hidden] { display: none; }
 .headphone-mode { font: 13.5px var(--sans); color: var(--text); background: var(--bg); border: 1px solid var(--border-strong); border-radius: 9px; padding: 8px 32px 8px 12px; min-width: 130px; max-width: 100%; }
 .tool .diff { padding: 6px 0; }
 .tool .diff span { display: block; padding: 0 14px; }
@@ -6516,7 +6520,7 @@ function pref(key, fallback) { try { return localStorage.getItem("flash-" + key)
 // Settings the page once kept in each browser. Flash keeps them now, so
 // every page and /settings in the terminal share them; this browser keeps
 // a copy, for the moment before Flash answers.
-const SHARED_PREFS = ["theme", "look", "voice-look", "chess-style", "model-tree", "tree-bare", "hidden-models", "wake", "developer", "music-service", "music-out", "timer-jingle", "music-after", "voice-sounds", "head-room", "head-news", "press-voice", "press-calls", "onboarding"];
+const SHARED_PREFS = ["theme", "look", "voice-look", "chess-style", "model-tree", "tree-bare", "hidden-models", "wake", "developer", "music-service", "music-out", "timer-jingle", "music-after", "voice-sounds", "head-room", "head-news", "case-on", "case-near", "case-open", "case-away", "case-snap", "press-voice", "press-calls", "onboarding"];
 function savePref(key, value) {
   try { localStorage.setItem("flash-" + key, value); } catch (_) { /* per viewer only */ }
   const kept = info.page_prefs;
@@ -23850,6 +23854,7 @@ async function drawHeadphones(box, again = false) {
   const detailPanel = el("div", "headphone-details");
   const everywhere = el("div", "headphone-places");
   box.append(detailPanel, everywhere);
+  drawCase(box);
   drawHeadphonePlaces(everywhere);
   loadDetails = makeHeadphoneDetails(detailPanel, select, refresh, (mode, basic) => {
     if (basic?.modes) { found.modes = basic.modes; showModes(basic.modes); }
@@ -29689,6 +29694,8 @@ window.flashHead = (said) => {
   else if (said.what === "facing") { heads.facing = said.left; heads.wide = !!said.wide; headRoom(); }
   else if (said.what === "worn") headWorn(said.on);
   else if (said.what === "muted") pressedMute(said.on);
+  else if (said.what === "case") caseSaid(said);
+  else if (said.what === "case-state") { headCase.status = said.status; headCase.drawn?.(); }
 };
 // Resolves to whether headphones that can tell are in the ears and heard through. ASK: macOS may ask to allow it now.
 function headLook(ask = false) {
@@ -29738,6 +29745,131 @@ function pressedMute(off) {
 // microphone, or stops Flash and lets them talk; on a spark call it mutes. Off, the press is left to whatever plays.
 // One press or two is picked for every app at once, in the headphones' own settings on the Mac.
 const pressDoes = () => (sparkCall.on ? pref("press-calls", "mute") : pref("press-voice", "mute"));
+
+// The headphones' case as a button. Flash's own app on a Mac sees its lid (window.swift, CaseWatch), and three things
+// done with it can each be given something to do: snapping it shut and open again, putting both earbuds back and
+// closing it, and opening it. Neither the case's own button nor the taps on its front reach any app.
+const CASE_NEAR = { near: -65, room: -85 };
+const CASE_MOVES = [
+  ["snap", "Snap it shut and open again", "Within two seconds, with an earbud in it. Easy to do without looking, and hard to do by accident.", "voice"],
+  ["away", "Put both earbuds back and close it", "Closing it after taking them out does nothing.", "stop"],
+  ["open", "Open it", "Every time, so pick something you want that often.", "off"],
+];
+const CASE_DOES = [["off", "Nothing"], ["voice", "Start or end voice mode"], ["stop", "Stop talking"], ["music", "Play or pause music"], ["show", "Show Flash"], ["ask", "Ask Flash…"]];
+const headCase = { status: "", said: "", away: 0, drawn: null, asked: 0 };
+const caseDoes = (move) => pref(`case-${move}`, CASE_MOVES.find(([id]) => id === move)[3]);
+
+// Watching starts, stops or changes: ASK, macOS may ask to allow Bluetooth now.
+async function caseKeep(ask = false) {
+  if (!headApp()) return;
+  const asked = ++headCase.asked;
+  if (pref("case-on", "off") !== "on") { headTell("case", { on: false }); headCase.status = ""; headCase.drawn?.(); return; }
+  let found;
+  try { found = await command("headphone-case"); } catch (_) { return; }
+  if (asked !== headCase.asked) return;
+  headCase.said = found.said;
+  if (!found.paired.length) { headTell("case", { on: false }); headCase.status = "none"; headCase.drawn?.(); return; }
+  headTell("case", { on: true, ask, models: found.paired.map((one) => one.model), near: CASE_NEAR[pref("case-near", "near")] || CASE_NEAR.near });
+}
+
+function caseSaid(said) {
+  if (pref("case-on", "off") !== "on") return;
+  const { what: _, ...seen } = said;
+  command("headphone-case", "seen", null, seen).then(() => headCase.drawn && command("headphone-case")).then((found) => { if (found) { headCase.said = found.said; headCase.drawn?.(); } }).catch(() => { /* it acts all the same */ });
+  if (said.did === "opened") caseDo("open");
+  else if (said.did === "snapped") { clearTimeout(headCase.away); caseDo("snap"); }
+  else if (said.did === "closed" && said.both) {
+    clearTimeout(headCase.away);
+    // Closing it can be the first half of a snap: that is waited for, where a snap does anything.
+    if (caseDoes("snap") === "off") caseDo("away"); else headCase.away = setTimeout(() => caseDo("away"), 2200);
+  }
+}
+
+async function caseDo(move) {
+  const does = caseDoes(move);
+  try {
+    if (does === "voice") {
+      // Never hangs up on a spark, and never starts beside a recording.
+      if (sparkCall.on) return;
+      if (voice.on) endVoice(); else await startVoice();
+    } else if (does === "stop") {
+      if (sparkCall.on) return;
+      if (voice.on) endVoice();
+      stopReading();
+    } else if (does === "music") await command("headphone-case", "music");
+    else if (does === "show") headTell("show");
+    else if (does.startsWith("ask:")) {
+      const text = does.slice(4);
+      const { chat } = await command("new", "", null, { project: "", spark: "", model: "", incognito: false });
+      await api("/api/send", { chat, text, mode: "steer", files: [] });
+      toast(`Asked Flash: ${text.length > 60 ? `${text.slice(0, 60)}…` : text}`);
+    }
+  } catch (error) { toast(error.message || "That didn’t work"); }
+}
+
+// Settings, Connectors, Headphones. Only in Flash's own app, the one that can see a case.
+function drawCase(box) {
+  headCase.drawn = null;
+  if (!headApp()) return;
+  const part = box.appendChild(el("div", "headphone-case"));
+  const words = {
+    "": "Looking for your case…", on: "", none: "Pair your AirPods with this Mac first, in System Settings, Bluetooth.",
+    permission: "macOS hasn’t been asked to let Flash use Bluetooth. Turn this off and on again.",
+    denied: "macOS doesn’t let Flash use Bluetooth. Turn it on in System Settings, Privacy & Security, Bluetooth, then turn this off and on again.",
+    off: "Bluetooth is off on this Mac.", unsupported: "This Mac’s Bluetooth can’t see a case.",
+  };
+  const picker = (title, choices, value, then) => {
+    const pick = document.createElement("select");
+    pick.className = "headphone-mode"; pick.setAttribute("aria-label", title);
+    for (const [id, label] of choices) { const o = document.createElement("option"); o.value = id; o.textContent = label; pick.append(o); }
+    pick.value = value; pick.onchange = () => then(pick.value);
+    return pick;
+  };
+  const row = (title, about) => {
+    const r = el("div", "setting-row static"), what = el("span", "what"), name = el("b"), said = el("span"), side = el("span", "side");
+    name.textContent = title; said.textContent = about; what.append(name, said); r.append(what, side); part.append(r);
+    return side;
+  };
+  const draw = () => {
+    const on = pref("case-on", "off") === "on";
+    part.innerHTML = `<h2 class="settings-section settings-gap">Your AirPods case</h2>`;
+    const turn = el("button", "setting-row", `<span class="what"><b>Use the case as a button</b><span></span></span><span class="switch" aria-hidden="true"></span>`);
+    turn.type = "button"; turn.setAttribute("role", "switch"); turn.setAttribute("aria-checked", String(on));
+    const state = turn.querySelector(".what span");
+    state.textContent = "Flash sees your case open and close near this Mac, and does what you pick. macOS asks once to allow Bluetooth.";
+    turn.onclick = () => { savePref("case-on", on ? "off" : "on"); draw(); caseKeep(true); };
+    part.append(turn);
+    headCase.drawn = () => {
+      if (!part.isConnected) { headCase.drawn = null; return; }
+      if (pref("case-on", "off") !== "on") return;
+      state.textContent = words[headCase.status] || (headCase.said ? `Your case: ${headCase.said}.` : "Watching. Open your case near this Mac to check that Flash sees it.");
+    };
+    if (on) {
+      headCase.drawn();
+      for (const [move, title, about, usual] of CASE_MOVES) {
+        const key = `case-${move}`, does = pref(key, usual), side = row(title, about);
+        const own = el("input", "case-ask");
+        Object.assign(own, { type: "text", maxLength: 500, placeholder: "Read me what’s on today", value: does.startsWith("ask:") ? does.slice(4) : "", hidden: !does.startsWith("ask:") });
+        own.setAttribute("aria-label", `What to ask Flash: ${title}`);
+        own.onchange = () => { const text = own.value.replace(/\s+/g, " ").trim(); if (text) { savePref(key, `ask:${text}`); toast("Saved"); } };
+        side.classList.add("case-side");
+        side.append(picker(title, CASE_DOES, does.startsWith("ask:") ? "ask" : does, (id) => {
+          own.hidden = id !== "ask";
+          if (id === "ask") { own.focus(); own.onchange(); } else savePref(key, id);
+        }), own);
+      }
+      row("How near it has to be", "Within reach leaves out somebody else’s case across the room. Flash can’t tell two pairs of the same model apart.")
+        .append(picker("How near it has to be", [["near", "Within reach"], ["room", "In the room"]], pref("case-near", "near"), (id) => { savePref("case-near", id); caseKeep(); }));
+    }
+    const ring = el("button", "btn small", "Open Find My");
+    ring.type = "button";
+    ring.onclick = async () => { ring.disabled = true; try { toast((await command("headphone-case", "ring")).said); } catch (error) { showFailure(error); } ring.disabled = false; };
+    row("Ring the case", "Only Find My may play a sound on it, on a case with a speaker. You can ask Flash to ring it, too.").append(ring);
+  };
+  draw();
+  caseKeep();
+}
+
 // What the web has for the same: a page that uses the microphone is told of the press, and tells what it is set to.
 function pressToMute(on) {
   on = on && pressDoes() !== "off";
@@ -31448,6 +31580,7 @@ async function loadState() {
   order = state.chats.map((c) => c.id);
   info = state.status;
   takeSharedPrefs();
+  if (!headCase.asked) caseKeep();
   // A palette an extension brings is only known once the server says.
   if (!PALETTES.some((p) => p.id === look.palette)) applyLook();
   projects = state.projects || [];
@@ -31513,6 +31646,8 @@ function showSharedPref(key, value) {
     if (isOpen($("#setup"))) drawSetup();
   } else if (key === "head-room") {
     headKeep();
+  } else if (key === "case-on" || key === "case-near") {
+    caseKeep();
   } else if (key === "press-voice" || key === "press-calls") {
     if (voice.on) pressToMute(true);
   } else if (key === "look") {
