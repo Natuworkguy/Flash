@@ -599,6 +599,7 @@ class _Session:
         self.sizes: dict[int, tuple[int, int, int, int]] = {}
         self.panel: Optional[tuple[float, float]] = None
         self.fine = 1
+        self.held = False
         # Each tab as the browser itself sees it, and the one whose
         # pictures are being sent.
         self.lenses: dict[int, Lens] = {}
@@ -2065,7 +2066,7 @@ def _tend() -> None:
         cast.on(shape)
         session.cast, session.news = cast, True
     now = time.monotonic()
-    if not cast.seen and now - cast.began > 0.15:
+    if cast.unsure():
         cast.still()
     if session.news or now - session.looked > 1:
         session.news, session.looked = False, now
@@ -2413,6 +2414,7 @@ def _show_whose(user: bool) -> None:
     if not is_open():
         return
     _session.cursor, _session.list, _session.news = "default", None, True
+    _session.at, _session.held = None, False
     if not user and _session.dialog is not None:
         _control["answer"] = {"accept": False}
     for frame in _session.page.frames:
@@ -2630,6 +2632,16 @@ def _point_at(session: "_Session", x: float, y: float) -> None:
         session.page.mouse.move(x, y)
 
 
+def _mouse(session: "_Session", kind: str, x: float, y: float,
+           **more: float) -> None:
+    """The pointer over the page, or its wheel, with no wait for the page
+    to have dealt with it: they come faster than a page may answer."""
+
+    session.at = None
+    session.lens(session.page).post("Input.dispatchMouseEvent", {
+        "type": kind, "x": x, "y": y, "pointerType": "mouse", **more})
+
+
 def _user_act(kind: str, x: float = 0, y: float = 0, text: str = "",
               key: str = "", dx: float = 0, dy: float = 0,
               n: int = 1, button: str = "left",
@@ -2651,16 +2663,21 @@ def _user_act(kind: str, x: float = 0, y: float = 0, text: str = "",
     elif kind == "dblclick":
         page.mouse.dblclick(x, y)
     elif kind == "move":
-        _point_at(session, x, y)
+        # Something is held: it may be being dragged, which takes more.
+        if session.held:
+            _point_at(session, x, y)
+        else:
+            _mouse(session, "mouseMoved", x, y)
     elif kind == "down":
         _point_at(session, x, y)
+        session.held = True
         page.mouse.down(button=button, click_count=max(1, min(int(n), 3)))
     elif kind == "up":
         _point_at(session, x, y)
+        session.held = False
         page.mouse.up(button=button, click_count=max(1, min(int(n), 3)))
     elif kind == "scroll":
-        _point_at(session, x, y)
-        page.mouse.wheel(dx, dy)
+        _mouse(session, "mouseWheel", x, y, deltaX=dx, deltaY=dy)
     elif kind == "type":
         page.keyboard.type(text[:2000])
     elif kind == "key":

@@ -156,6 +156,7 @@ def _page(request, driver, flash):
 def still(page):
     """The panel slides in: pressed on the way, it would be missed."""
 
+    page.wait_for_timeout(700)
     page.wait_for_function("""() => {
       const now = document.querySelector('.browser-shot canvas')
         .getBoundingClientRect().x;

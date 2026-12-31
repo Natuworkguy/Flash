@@ -31,6 +31,9 @@ PHONE_WIDTH = 600
 # How finely the page is drawn while it is watched, before it is brought
 # to the size of the screen it is shown on.
 FINE = 2
+# The page has stood still this long: one more look, in case the last of its
+# pictures was one the browser let go.
+STILL_SECONDS = 0.3
 # How well the picture is kept: hard to tell from the page on this
 # computer, a little lighter over a network.
 QUALITY_HERE = 90
@@ -223,6 +226,10 @@ class Lens:
         self.shape: tuple = ()
         self.seen = 0
         self.began = 0.0
+        # When the newest picture came, and whether it has been looked at
+        # again since.
+        self.newest = 0.0
+        self.sure = True
         self.cdp = page.context.new_cdp_session(page)
         self.cdp.on("Page.screencastFrame", self._drawn)
 
@@ -244,20 +251,46 @@ class Lens:
         except Exception:  # noqa: BLE001, S110  (the page has gone)
             pass
 
-    def _drawn(self, frame: dict) -> None:
-        if self.shape:
-            self.seen += 1
-            self.view.show(base64.b64decode(frame["data"]))
+    def post(self, method: str, params: dict) -> None:
+        """Tell the browser something and go on, with no wait for it to
+        have been done: what is told next still comes after."""
+
         try:
-            self.cdp.send("Page.screencastFrameAck",
-                          {"sessionId": frame["sessionId"]})
-        except Exception:  # noqa: BLE001, S110  (the page has gone)
-            pass
+            task = self.cdp._loop.create_task(
+                self.cdp._impl_obj.send(method, params))
+            task.add_done_callback(
+                lambda done: done.cancelled() or done.exception())
+        except AttributeError:  # a Playwright made otherwise
+            self.cdp.send(method, params)
+
+    def _drawn(self, frame: dict) -> None:
+        # At once: with two unanswered the browser lets the next one go.
+        self.post("Page.screencastFrameAck",
+                  {"sessionId": frame["sessionId"]})
+        if not self.shape:
+            return
+        self.seen += 1
+        now = time.monotonic()
+        # A look makes the page send a picture too: that is no news.
+        self.sure = self.sure and now - self.newest < 0.2
+        if not self.sure:
+            self.newest = now
+        self.view.show(base64.b64decode(frame["data"]))
+
+    def unsure(self) -> bool:
+        """Whether what is shown may not be the page as it stands."""
+
+        now = time.monotonic()
+        return bool(self.shape) and (
+            not self.seen and now - self.began > 0.15
+            or not self.sure and now - self.newest > STILL_SECONDS)
 
     def still(self) -> None:
-        self.seen += 1
         got = self.cdp.send("Page.captureScreenshot", {
-            "format": "jpeg", "quality": self.shape[0]})
+            "format": "jpeg", "quality": self.shape[0],
+            "optimizeForSpeed": True})
+        self.seen += 1
+        self.newest, self.sure = time.monotonic(), True
         self.view.show(base64.b64decode(got["data"]))
 
     def resize(self, width: int, height: int, fine: int) -> None:

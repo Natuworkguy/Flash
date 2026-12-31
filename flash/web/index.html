@@ -9234,9 +9234,13 @@ function browserAct(act) {
       const end = me.waiting.findIndex((w) => /^(copy|cut)$/.test(w.act.kind));
       const now = me.waiting.splice(0, end < 0 ? 100 : end + 1);
       let said = null;
+      const from = performance.now(), light = now.every((w) => /^(move|scroll)$/.test(w.act.kind));
       try { said = await api("/api/browser/act", { acts: now.map((w) => w.act) }); }
       catch (error) { if (driving === me) toast(error.message || String(error)); }
       now.forEach((w) => w.yes(said));
+      // The mouse says more than a screen shows: no oftener than that.
+      const rest = 8 - (performance.now() - from);
+      if (light && rest > 0) await new Promise((yes) => setTimeout(yes, rest));
     }
     me.sending = null;
   })();
