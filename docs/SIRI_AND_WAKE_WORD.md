@@ -25,12 +25,35 @@ Flash listens for "Hey Flash" with Vosk, a general speech recognizer, held to a 
 - **A level-evener before the detector** (automatic gain control), and a simple voice-activity gate so nothing is scored in silence. That saves power and avoids false wakes on hiss.
 - **Not listening to itself.** While Flash is speaking, subtract its own output from the microphone, or at least raise the threshold.
 
-## Siri
+## Siri and Apple's apps
 
-- **"Hey Siri, ask Flash".** The most dependable wake word is Siri's own. A Shortcut named "Ask Flash" that dictates the question, sends it to Flash's local API, and speaks the answer would let "Hey Siri, ask Flash what's on my calendar" work on the Mac. With Flash reachable on the home network, it would work from an iPhone, an iPad, HomePod or an Apple Watch too. Flash can write the Shortcut file, sign it with macOS's own `shortcuts sign`, and open it to be imported in one click.
-- **More Shortcuts from the same idea.** "Start a Flash voice chat", "Flash, add a task", "Flash, read my briefing". Each is a Shortcut calling one Flash endpoint, so each gets its own Siri phrase.
-- **Siri's voices.** Already in: Siri's own voices speak Flash's replies on a Mac (`flash/siri.py`), through a small helper because `say` and AppleScript cannot reach them.
-- **Siri's hearing.** Already in: the "apple" listening model uses the speech recognition behind dictation and Siri, on the Mac itself where it can, with punctuation (`flash/apple_listen.py`).
-- **Answers in Siri's style.** Short, spoken-first replies when a question arrives through Siri, with the long version in the Flash chat to read later.
-- **Handing off.** "Hey Siri, continue on my Mac": a Shortcut that opens the same Flash chat on the Mac, where the answer has more room.
-- **The other way round.** macOS's `shortcuts` command lists and runs Shortcuts. Offering them to Flash as tools would let it use anything a Shortcut can do: HomeKit scenes, Focus modes, Reminders, Health logging.
+Flash is meant to sit inside what somebody already does with Siri, not beside it: one thing to ask, and each part done where it belongs.
+
+### Asking Flash through Siri
+
+`flash/siri_actions.swift` holds what Siri, Shortcuts and Spotlight can ask of Flash: ask it anything, check whether it is done, stop it, tell a spark, get the briefing, run a flow, control what it plays, open a chat. The same file is in the iPhone app and the watch app, so all three take the same words. Asked again within five minutes, it is the same chat. When Flash needs a yes or no on the way, Siri asks for it and hands it back, on an unlocked device only. Siri gives an action half a minute, so a long job ends with "You'll get a notification when it's done".
+
+- **On an iPhone with iOS 27.3 and Apple Intelligence**, Siri picks these by itself from what is said, in any words ("have Flash find the invoice I saved on Friday, then text it to Sam"). The app has to be built with Xcode 27.3 or later; a free developer account will do.
+- **On a watch, an older iPhone and a Mac**, they answer to phrases: "Hey Siri, ask Flash", "Is Flash done", "Stop Flash", "Get my Flash briefing".
+- **On a Mac** they are built into Flash.app when there is an Xcode: only Xcode makes the list of an app's actions that macOS reads (`_siri_build` in `flash/launcher.py`). Without one, or when Xcode won't, Flash.app is the window alone, as before, and Settings, General, Siri and Apple's apps says what is missing. What Xcode said is in `~/.flash/siri-build.log`.
+
+Spotlight finds chats by title and by the last thing Flash said in them. Private chats, archived ones and any about the user's health are left out (`chats-brief` in `flash/web.py`).
+
+### What Flash hands to Apple's apps
+
+- **Reminders.** "Remind me at 6 to call Sam" goes into Apple Reminders on a Mac, so it rings on the iPhone and watch too and Siri can move it or tick it off. Flash rings it itself only when Reminders won't take it, or when it is less than a minute and a half away. `FLASH_APPLE_REMINDERS=off` keeps them all in Flash.
+- **Timers** go to the Mac's Clock (`flash/sysclock.py`), and to the iPhone's own.
+- **Calendar.** The Calendar app, read and added to (`flash/calendars.py`).
+- **Shortcuts.** The user's own shortcuts are a tool Flash can use (`flash/mac_shortcuts.py`): scenes in the Home app, a Focus, a note, any app with Shortcuts actions. Each is asked about before its first run, and every time when it is handed words. `FLASH_SHORTCUTS=off` turns it off.
+- **Voices and hearing.** Siri's own voices can speak Flash's replies (`flash/siri.py`), and the "apple" listening model is the one behind dictation (`flash/apple_listen.py`).
+
+### Not talking over each other
+
+"Hey Siri, ask Flash about my flight" has Flash's name in it. Flash hears the few seconds again freely, and when the name comes after Siri's it stays asleep: Siri asks it (`_after_siri` in `flash/voice.py`). "Hey Flash" said after that still wakes it.
+
+### What Apple leaves to itself
+
+- No app can start Siri or hand it a request. Flash uses Apple's apps instead, and Shortcuts for the rest.
+- No app can replace Siri or answer to "Hey Siri" itself. The side button can start another assistant only in Japan.
+- Siri picks up a request that doesn't name Flash only while Flash is in front, has a Live Activity up, or was just used in the same conversation.
+- Siri picking an app's actions by itself isn't in the EU on an iPhone or iPad, nor in mainland China, nor on a watch.

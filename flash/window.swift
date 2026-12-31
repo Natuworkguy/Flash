@@ -136,6 +136,12 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         tellPage()
+        #if FLASH_SIRI
+        // Siri, Shortcuts and Spotlight ask Flash through this app (siri_mac.swift).
+        siri = MacSiri(running: launch.running) { [weak self] in self?.showChat($0) }
+        Siri.app = siri
+        SiriIndex.keepFresh()
+        #endif
         start()
         Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in self?.look() }
     }
@@ -438,6 +444,26 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
         let alert = NSAlert(); alert.messageText = "Flash can't start"; alert.informativeText = text
         alert.alertStyle = .critical; alert.runModal()
     }
+
+    #if FLASH_SIRI
+    var siri: MacSiri?
+
+    // A chat, picked in Spotlight or by Siri: the page opens it as it does one of its own links to a chat. This app may
+    // only just have been opened for it, so the page is given a while to be there.
+    func showChat(_ id: String, tries: Int = 40) {
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        guard let data = try? JSONSerialization.data(withJSONObject: [id]), let ids = String(data: data, encoding: .utf8)
+        else { return }
+        let js = "(() => { const id = \(ids)[0]; if (typeof chats === 'undefined' || !chats.has(id)) return false; "
+            + "const a = document.createElement('a'); a.dataset.openChat = id; document.body.appendChild(a); a.click(); "
+            + "a.remove(); return true; })()"
+        web.evaluateJavaScript(js) { [weak self] done, _ in
+            guard done as? Bool != true, tries > 0 else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { self?.showChat(id, tries: tries - 1) }
+        }
+    }
+    #endif
 
     // ----- flash:// links -----
     func application(_ app: NSApplication, open urls: [URL]) {

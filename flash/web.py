@@ -1420,6 +1420,32 @@ def arg_on(value: Any) -> bool:
     return str(value).strip().lower() in ("1", "true", "on", "yes")
 
 
+BRIEF_CHATS = 200
+BRIEF_CHARS = 2000
+
+
+def chats_brief(session: "Session") -> list[dict]:
+    """The chats whoever asks may see, newest first, each with its last
+    reply, to be found by."""
+
+    asks = {a.chat for a in list(session.asks.values())}
+    found = sorted((c for c in list(session.chats.values())
+                    if session.visible(c) and not c.archived
+                    and not c.incognito and not c.health and c.log),
+                   key=lambda c: c.updated, reverse=True)[:BRIEF_CHATS]
+    rows = []
+    for chat in found:
+        said = next((str(e.get("text") or "") for e in reversed(chat.log)
+                     if e.get("type") == "assistant"
+                     and str(e.get("text") or "").strip()), "")
+        rows.append({
+            "id": chat.id, "title": chat.title, "updated": chat.updated,
+            "busy": bool(chat.busy or chat.queued), "asks": chat.id in asks,
+            "reply": said.strip()[:BRIEF_CHARS],
+        })
+    return rows
+
+
 def visible_projects() -> list["workspace.Project"]:
     if people.own_folder_only():
         return []
@@ -10105,6 +10131,16 @@ def command(session: Session, body: dict, browser: str = "",
 
         return {**sysclock.make_mac_shortcut(), "status": sysclock.status()}
 
+    if name == "apple-apps":
+        # Settings, Siri and Apple's apps, on a Mac: what of Apple's Flash
+        # uses instead of its own, and what Siri can ask of Flash here.
+        from . import apple_apps
+
+        try:
+            return apple_apps.change(arg, str(body.get("value") or ""))
+        except apple_apps.AppleError as exc:
+            raise ValueError(str(exc)) from None
+
     if name == "jingles":
         # The jingles a timer can play, and the one that does.
         from . import jingles
@@ -11925,6 +11961,12 @@ def command(session: Session, body: dict, browser: str = "",
         # stays small: a watch asks for it again every second or two.
         return {"chat": small_view(session.chat(chat_id).summary())}
 
+    if name == "chats-brief":
+        # The newest chats, each with the last thing said in it: what an
+        # app shows the system it is on (its search, its assistant). None
+        # that is private, put away or about the user's health.
+        return {"chats": chats_brief(session)}
+
     if name == "browsers":
         return {"browsers": session.access.listing(
             browser, session.hub.owners(), only=_browsers_mine()
@@ -13339,7 +13381,7 @@ MEMBER_COMMANDS = {
     "chat-projects", "pin", "archive", "chat-export", "clear", "compact",
     "review", "retry", "edit", "version", "stop", "pending-mode",
     "pending-remove", "voice-status", "notifications", "chat-view",
-    "browsers", "sign-out", "page-prefs", "voice-times",
+    "browsers", "sign-out", "page-prefs", "voice-times", "chats-brief",
     "usage", "memory", "profile", "profile-save", "memory-preview",
     "memory-import", "memory-add",
     "memory-edit", "memory-forget", "context", "chat-json", "project-new",

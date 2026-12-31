@@ -2743,6 +2743,10 @@ body.page-projects #dock, body.page-settings #dock, body.page-tool #dock { displ
 .music-services .music-service-card { margin-bottom: 10px; }
 .jingle-row .side { gap: 8px; }
 .sysclock-box { margin-top: 12px; }
+.apple-box > .setting-row { margin-bottom: 12px; }
+.apple-buttons { margin: 0 0 12px; }
+.apple-cuts { display: flex; flex-wrap: wrap; gap: 8px; }
+.apple-cuts p { flex-basis: 100%; margin: 0; font-size: 13.5px; color: var(--text-2, var(--text)); }
 .sysclock-help { margin-top: 12px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 12px; }
 .sysclock-steps { margin: 0; padding-left: 20px; display: grid; gap: 6px; font-size: 13.5px; color: var(--text-2, var(--text)); }
 .jingle-row select { font: 13.5px var(--sans); color: var(--text); background: var(--bg); border: 1px solid var(--border-strong); border-radius: 9px; padding: 7px 10px; outline: 0; }
@@ -13996,6 +14000,8 @@ function drawGeneral(body) {
   body.insertAdjacentHTML("beforeend", `<h2 class="settings-section settings-gap">Timers and alarms</h2><div class="jingle-box"></div><div class="sysclock-box"></div>`);
   drawJingles(body.querySelector(".jingle-box"));
   drawSystemClock(body.querySelector(".sysclock-box"));
+  body.insertAdjacentHTML("beforeend", `<div class="apple-box"></div>`);
+  drawAppleApps(body.querySelector(".apple-box"));
   body.insertAdjacentHTML("beforeend", `<h2 class="settings-section settings-gap">Calls</h2>`);
   body.appendChild(monitorRow);
   body.appendChild(monitorDeviceRow);
@@ -23761,6 +23767,46 @@ async function drawMusicServices(box) {
 
 // The jingle a timer or alarm plays: one of Flash's own or a sound you add,
 // heard on this computer and on the watch, which taps your wrist too.
+// Siri and Apple's apps, on a Mac (apple_apps.py): what of Apple's Flash uses instead of its own, and whether Siri can
+// ask Flash here. Nothing on another computer.
+async function drawAppleApps(box, s) {
+  try { s = s || await command("apple-apps"); } catch { return; }
+  if (!box.isConnected || !s.mac) return;
+  box.innerHTML = `<h2 class="settings-section settings-gap">Siri and Apple's apps</h2>`;
+  const change = async (what, value) => {
+    try { drawAppleApps(box, await command("apple-apps", what, null, { value })); } catch (error) { showFailure(error); drawAppleApps(box); }
+  };
+  const row = (name, said, on, press) => {
+    const r = el(press ? "button" : "div", "setting-row", `<span class="what"><b></b><span></span></span>${press ? `<span class="switch" aria-hidden="true"></span>` : ""}`);
+    r.querySelector("b").textContent = name;
+    r.querySelector(".what span").textContent = said;
+    if (press) { r.type = "button"; r.setAttribute("role", "switch"); r.setAttribute("aria-checked", !!on); r.onclick = press; }
+    box.appendChild(r);
+    return r;
+  };
+  row("Siri", s.siri.on ? "Say “Hey Siri, ask Flash”. What Flash can do is in Shortcuts and Spotlight too." : `Siri can't ask Flash on this Mac yet. ${s.siri.why}`);
+  if (s.siri.can_build) {
+    const line = el("div", "buttons email-buttons apple-buttons", `<button type="button" class="btn">Build again</button>`);
+    const b = line.querySelector("button");
+    b.onclick = async () => { b.disabled = true; b.textContent = "Building…"; await change("build-siri"); };
+    box.appendChild(line);
+  }
+  row("Reminders", s.reminders ? "Reminders you ask Flash for go to Apple's Reminders, and ring on all your devices." : "Off: Flash keeps and rings its reminders itself.", s.reminders, () => change("reminders", s.reminders ? "off" : "on"));
+  row("Calendar", s.calendar ? "Flash reads the Calendar app and adds to it, asking you first." : "Off. macOS asks once to let Flash control Calendar.", s.calendar, () => change("calendar", s.calendar ? "off" : "on"));
+  const cuts = s.shortcuts;
+  row("Shortcuts", cuts.on ? "Flash can run the shortcuts you made for Siri. It asks before the first time it runs each one." : "Off: Flash doesn't run your shortcuts.", cuts.on, () => change("shortcuts", cuts.on ? "off" : "on"));
+  if (!cuts.on || !cuts.allowed.length) return;
+  const list = el("div", "apple-cuts", `<p>Run without asking</p>`);
+  for (const name of cuts.allowed) {
+    const chip = el("button", "btn small", `${esc(name)} ${icon("x")}`);
+    chip.type = "button";
+    chip.setAttribute("aria-label", `Ask again before running ${name}`);
+    chip.onclick = () => change("forget-shortcut", name);
+    list.appendChild(chip);
+  }
+  box.appendChild(list);
+}
+
 // Flash's timers set in this computer's own clock too (sysclock.py): the Mac's Clock through a shortcut, KDE's Clock,
 // a Linux system timer, or an alarm Windows rings. Alarms stay Flash's own.
 async function drawSystemClock(box) {

@@ -87,6 +87,10 @@ _ADD = (
     "{name:item 2 of argv, body:item 3 of argv}",
     'if item 4 of argv is not "" then',
     "set due date of r to b + (item 4 of argv as number)",
+    # What rings it: with only a due date, some versions just list it.
+    "try",
+    "set remind me date of r to b + (item 4 of argv as number)",
+    "end try",
     "end if",
     "return (name of l) & (character id 31) & (id of r)",
     "end tell",
@@ -98,6 +102,16 @@ _COMPLETE = (
     "set r to reminder id (item 1 of argv)",
     "set completed of r to true",
     "return name of r",
+    "end tell",
+    "end run",
+)
+_REMOVE = (
+    "on run argv",
+    'tell application "Reminders"',
+    "set r to reminder id (item 1 of argv)",
+    "set n to name of r",
+    "delete r",
+    "return n",
     "end tell",
     "end run",
 )
@@ -192,6 +206,12 @@ def complete(reminder_id: str) -> str:
     if not reminder_id:
         raise RemindersError("Give the reminder's id, from list.")
     return _run(_COMPLETE, reminder_id)
+
+
+def remove(reminder_id: str) -> str:
+    """Take back one Flash itself added (timers.py): its title."""
+
+    return _run(_REMOVE, str(reminder_id or "").strip())
 
 
 def describe(found: dict) -> str:
