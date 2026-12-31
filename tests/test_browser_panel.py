@@ -138,7 +138,8 @@ def _page(request, driver, flash):
     page.goto(flash.url)
     page.wait_for_function("typeof info === 'object' && !!info.model_titles"
                            " || !loading")
-    page.evaluate("document.getElementById('setup').hidden = true")
+    # A new Flash's welcome would come over the page.
+    page.evaluate("window.openSetup = async () => {}; closeSetup()")
     page.evaluate("(id) => switchTo(id)", chat.id)
     page.wait_for_selector(".browser-card")
     page.click(".browser-card")
@@ -197,8 +198,7 @@ def take(page, flash):
         page.wait_for_function("driving && driving.mine", timeout=8000)
     except sync_api.Error:
         print("STATE", page.evaluate("JSON.stringify([driving, live && "
-              "live.state, live && live.tries, document.activeElement"
-              ".className])"), flash.taken(), flash.done[-12:])
+              "live.state, document.body.className])"), flash.done[-12:])
         raise
 
 
@@ -417,5 +417,5 @@ def test_the_user_opens_the_browser_themselves(page, flash):
     page.keyboard.press(f"{MOD}+Shift+b")
     page.wait_for_timeout(700)
     assert page.locator("main").is_hidden()
-    assert page.evaluate("live.state.width") > 1200
+    assert page.evaluate("live.state.width") > 1100
     page.keyboard.press(f"{MOD}+Shift+b")

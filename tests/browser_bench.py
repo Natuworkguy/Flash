@@ -124,7 +124,8 @@ def panel(engine):
                            device_scale_factor=2)
         page.goto(server.url)
         page.wait_for_function("!loading")
-        page.evaluate("document.getElementById('setup').hidden = true")
+        # A new Flash's welcome would come over the page.
+        page.evaluate("window.openSetup = async () => {}; closeSetup()")
         page.evaluate("(id) => switchTo(id)", chat.id)
         page.click(".browser-card")
         page.wait_for_timeout(1000)
