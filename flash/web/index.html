@@ -2746,6 +2746,8 @@ body.page-projects #dock, body.page-settings #dock, body.page-tool #dock { displ
 .apple-box > .setting-row { margin-bottom: 12px; }
 .apple-buttons { margin: 0 0 12px; }
 .apple-cuts { display: flex; flex-wrap: wrap; gap: 8px; }
+.apple-cuts .btn { display: inline-flex; align-items: center; gap: 6px; }
+.apple-cuts .btn svg { width: 14px; height: 14px; }
 .apple-cuts p { flex-basis: 100%; margin: 0; font-size: 13.5px; color: var(--text-2, var(--text)); }
 .sysclock-help { margin-top: 12px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 12px; }
 .sysclock-steps { margin: 0; padding-left: 20px; display: grid; gap: 6px; font-size: 13.5px; color: var(--text-2, var(--text)); }
@@ -23770,11 +23772,11 @@ async function drawMusicServices(box) {
 // Siri and Apple's apps, on a Mac (apple_apps.py): what of Apple's Flash uses instead of its own, and whether Siri can
 // ask Flash here. Nothing on another computer.
 async function drawAppleApps(box, s) {
-  try { s = s || await command("apple-apps"); } catch { return; }
+  try { s = s || await command("siri-and-apple"); } catch { return; }
   if (!box.isConnected || !s.mac) return;
   box.innerHTML = `<h2 class="settings-section settings-gap">Siri and Apple's apps</h2>`;
   const change = async (what, value) => {
-    try { drawAppleApps(box, await command("apple-apps", what, null, { value })); } catch (error) { showFailure(error); drawAppleApps(box); }
+    try { drawAppleApps(box, await command("siri-and-apple", what, null, { value })); } catch (error) { showFailure(error); drawAppleApps(box); }
   };
   const row = (name, said, on, press) => {
     const r = el(press ? "button" : "div", "setting-row", `<span class="what"><b></b><span></span></span>${press ? `<span class="switch" aria-hidden="true"></span>` : ""}`);
@@ -23798,7 +23800,7 @@ async function drawAppleApps(box, s) {
   if (!cuts.on || !cuts.allowed.length) return;
   const list = el("div", "apple-cuts", `<p>Run without asking</p>`);
   for (const name of cuts.allowed) {
-    const chip = el("button", "btn small", `${esc(name)} ${icon("x")}`);
+    const chip = el("button", "btn small", `${esc(name)}${icon("x")}`);
     chip.type = "button";
     chip.setAttribute("aria-label", `Ask again before running ${name}`);
     chip.onclick = () => change("forget-shortcut", name);

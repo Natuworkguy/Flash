@@ -10131,7 +10131,7 @@ def command(session: Session, body: dict, browser: str = "",
 
         return {**sysclock.make_mac_shortcut(), "status": sysclock.status()}
 
-    if name == "apple-apps":
+    if name == "siri-and-apple":
         # Settings, Siri and Apple's apps, on a Mac: what of Apple's Flash
         # uses instead of its own, and what Siri can ask of Flash here.
         from . import apple_apps

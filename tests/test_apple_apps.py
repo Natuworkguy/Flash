@@ -309,3 +309,11 @@ def test_the_chats_an_app_may_show_leave_out_what_is_private():
     assert [(r["title"], r["asks"]) for r in rows] == [
         ("Budget", True), ("Old", False)]
     assert rows[0]["reply"] == "About Budget."
+
+
+def test_settings_reach_it_by_a_name_of_its_own(monkeypatch):
+    monkeypatch.setattr(apple_apps, "change",
+                        lambda what, value: {"asked": (what, value)})
+    said = web.command(web.Session(), {
+        "name": "siri-and-apple", "arg": "reminders", "value": "off"})
+    assert said == {"asked": ("reminders", "off")}

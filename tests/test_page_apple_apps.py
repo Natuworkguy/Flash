@@ -67,8 +67,8 @@ def test_each_of_apples_apps_has_its_switch_and_changes():
         "Siri", "Reminders", "Calendar", "Shortcuts"]
     assert [r[1] for r in said["first"][1:]] == ["true", "false", "true"]
     assert said["then"][1] == ["Reminders", "false"]
-    assert ["apple-apps", "reminders", "off"] in said["asked"]
-    assert ["apple-apps", "forget-shortcut", "Good Night"] in said["asked"]
+    assert ["siri-and-apple", "reminders", "off"] in said["asked"]
+    assert ["siri-and-apple", "forget-shortcut", "Good Night"] in said["asked"]
     assert said["cuts"] == 0
 
 
