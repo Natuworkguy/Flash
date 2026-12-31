@@ -4895,7 +4895,7 @@ button.flow-node:hover { border-color: color-mix(in srgb, var(--c, var(--accent)
 .browser-shot img { display: block; width: 100%; height: auto; border-radius: 8px; box-shadow: var(--shadow); background: #fff; }
 .browser-shot img[hidden], .browser-shot canvas[hidden], .browser-view.shown .browser-shot img { display: none; }
 .browser-view.shown .browser-shot { overflow: hidden; }
-.browser-shot canvas { display: block; max-width: 100%; max-height: 100%; border-radius: 8px; box-shadow: var(--shadow); background: #fff; margin: 0 auto; touch-action: none; -webkit-user-select: none; user-select: none; }
+.browser-shot canvas { display: block; max-width: 100%; max-height: 100%; border-radius: 8px; box-shadow: var(--shadow); background: #fff; margin: 0 auto; will-change: transform; touch-action: none; -webkit-user-select: none; user-select: none; }
 .browser-spot { position: absolute; width: 1px; height: 1px; }
 .browser-blank { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 8px; color: var(--text-3); font-size: 13.5px; }
 .browser-blank[hidden] { display: none; }
