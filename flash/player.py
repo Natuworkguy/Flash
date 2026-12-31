@@ -54,6 +54,8 @@ APPS = {"apple_music": "Music", "spotify": "Spotify",
         "deezer": "Deezer", "pandora": "Pandora"}
 # The ones Flash can pause and play by script; the rest by the media keys.
 SCRIPTED = ("apple_music", "spotify")
+# What a Mac calls them, for whoever is told which app plays.
+BUNDLES = {"apple_music": "com.apple.Music", "spotify": "com.spotify.client"}
 
 # Set by the web server as it starts: how to signal a device, and the
 # paired devices that play music ({id, name, label, desk, seen, ext}).
@@ -470,6 +472,18 @@ def _cover(title: str, artist: str) -> str:
     return ""
 
 
+def _by(service: str = "", name: str = "", ident: str = "") -> dict:
+    """Whose song it is, for anything that shows it: Flash itself, or the
+    app of SERVICE (or the one NAMEd, IDENT its id on this Mac)."""
+
+    if not service and not name:
+        return {"own": True, "player": "Flash", "player_id": ""}
+    from .music import NAMES
+
+    return {"own": False, "player": name or NAMES.get(service, service),
+            "player_id": ident or BUNDLES.get(service, "")}
+
+
 def outside() -> dict:
     """A song Music or Spotify plays itself on this Mac, with the fields
     now() has (out "app", app its service), so the page can show and
@@ -488,6 +502,7 @@ def outside() -> dict:
         if not t["paused"]:
             _put_away.pop(service, None)
         return {"title": t["title"], "app": service, "out": "app",
+                **_by(service),
                 "where": f"{NAMES.get(service, service)} on this Mac",
                 "device": "", "paused": t["paused"], "held": False,
                 "waking": "", "starting": False, "live": False,
@@ -542,6 +557,7 @@ def elsewhere() -> dict:
     duration = float(t.get("duration") or 0)
     art = _cover(t["title"], str(t.get("artist") or ""))
     return {"title": t["title"], "app": ELSEWHERE, "out": "app",
+            **_by(name=app, ident=str(t.get("bundle") or "")),
             "where": f"{app} on this Mac", "source": app,
             "device": "", "paused": paused, "held": False,
             "waking": "", "starting": False, "live": False,
@@ -1383,6 +1399,7 @@ def now() -> dict:
         if song:
             # An app's sound on a device: the song the app says it plays.
             return {"title": song["title"], "where": _where(),
+                    **_by(_now["from_app"]),
                     "out": _now.get("out", ""),
                     "device": _now.get("device", ""),
                     "paused": bool(_now.get("paused")) or song["paused"],
@@ -1397,6 +1414,7 @@ def now() -> dict:
         length = float(_now.get("duration") or 0)
         live = bool(_now.get("live"))
         return {"title": _now.get("title", ""), "where": _where(),
+                **_by(_now.get("from_app", "")),
                 "out": _now.get("out", ""),
                 "device": _now.get("device", ""),
                 "paused": bool(_now.get("paused")),

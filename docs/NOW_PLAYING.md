@@ -22,6 +22,8 @@ as one event:
 
 | Field | Meaning |
 | --- | --- |
+| `own` | true when Flash itself plays it; false when the song is another app's |
+| `player`, `player_id` | the app playing it, a name to show ("Flash", a music app's, a browser's), and its bundle id on the Mac, empty for Flash or when it isn't known |
 | `title`, `artist` | the song and who made it (`artist` may be empty) |
 | `art` | an https address of its cover, or empty |
 | `position`, `duration` | seconds in, and its length (0 when unknown or live) |
@@ -33,6 +35,13 @@ as one event:
 | `out`, `device` | `computer`, `device` (`device` is its id), `airplay`, or `app`: a music app on the Mac playing it itself (`app` names it) |
 | `live` | a station with no start or end |
 | `can_seek`, `has_next`, `has_previous` | which controls to offer |
+
+Name `player` as what plays, never Flash for every song: `own` false is a
+song somebody started in another app, which Flash only shows and drives.
+With `out` `app`, that app plays it on the computer Flash runs on, so an app
+on that same computer that already sees what plays there should leave it out
+and show it once, as the computer reports it. A Flash from before these
+fields sends neither: there, `out` `app` alone says it is another app's.
 
 An empty `now` means nothing plays: put the player away.
 

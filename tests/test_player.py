@@ -710,3 +710,53 @@ def test_liked_songs_play_by_a_short_name(monkeypatch):
     liked.remove("ode")
     assert [s["title"] for s in liked.songs()] == [
         "Scenes from a Midnight Movie"]
+
+
+def test_now_says_whose_song_it_is(bot, monkeypatch):
+    # Flash's own, on a device.
+    player.play({"title": "Song", "src": "/m/song.mp3"}, "device")
+    shown = player.now()
+    assert (shown["own"], shown["player"], shown["player_id"]) == (
+        True, "Flash", "")
+    # An app's sound sent on to a device is still that app's song.
+    track = {"title": "Ode", "artist": "The Band", "album": "", "art": "",
+             "duration": 200.0, "position": 1.0, "paused": False,
+             "volume": 40}
+    player._now["from_app"] = "spotify"
+    for found in (track, {}):  # the app says its song, or doesn't
+        monkeypatch.setattr(player, "app_track", lambda s, f=found: f
+                            if s == "spotify" else {})
+        shown = player.now()
+        assert shown["out"] == "device"
+        assert (shown["own"], shown["player"], shown["player_id"]) == (
+            False, "Spotify", "com.spotify.client")
+    player._now.clear()
+
+
+def test_another_apps_song_is_never_said_to_be_flashs(monkeypatch):
+    from flash import playing_site, system_playing
+
+    monkeypatch.setattr(player, "_on_mac", lambda: True)
+    monkeypatch.setattr(player, "_cover", lambda t, a: "")
+    monkeypatch.setattr(player, "app_pids", lambda s: [])
+    monkeypatch.setattr(playing_site, "is_music", lambda t: True)
+    monkeypatch.setattr(player, "app_track", lambda s: {
+        "title": "Ode", "artist": "", "album": "", "art": "",
+        "duration": 200.0, "position": 1.0, "paused": False, "volume": 40}
+        if s == "apple_music" else {})
+    player._now.clear()
+    told = []
+    monkeypatch.setattr(player, "publish", told.append)
+    player._announce()
+    now = told[-1]["now"]
+    assert now["out"] == "app" and now["own"] is False
+    assert now["player"] == "Apple Music"
+    assert now["player_id"] == "com.apple.Music"
+    # Any other app, as the Mac names it.
+    monkeypatch.setattr(player, "app_track", lambda s: {})
+    monkeypatch.setattr(system_playing, "now", lambda: {
+        "title": "Tune", "app": "Radio", "bundle": "org.example.radio",
+        "playing": True, "pid": 9})
+    now = player.outside()
+    assert (now["own"], now["player"], now["player_id"]) == (
+        False, "Radio", "org.example.radio")
