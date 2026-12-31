@@ -133,8 +133,6 @@ def _page(request, driver, flash):
     page.wrong = []
     page.set_default_timeout(8000)
     page.on("pageerror", lambda e: page.wrong.append(e.stack or e.message))
-    page.on("response", lambda r: r.status >= 400 and print(
-        "ANSWER", r.status, r.url, r.request.post_data, r.text()[:300]))
     page.goto(flash.url)
     page.wait_for_function("typeof info === 'object' && !!info.model_titles"
                            " || !loading")

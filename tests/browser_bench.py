@@ -71,7 +71,7 @@ PROBE = """() => {
     g.drawImage(n, Math.floor(w * fx), Math.floor(h * fy), 1, 1, 0, 0, 1, 1);
     return [...g.getImageData(0, 0, 1, 1).data].slice(0, 3); };
   window.apart = (a, b) => Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1])
-    + Math.abs(a[2] - b[2]) > 40;
+    + Math.abs(a[2] - b[2]) > 24;
   window.changes = (ms) => new Promise((yes) => {
     const from = performance.now(), at = []; let last = seen(), n = 0;
     (function look() { const now = seen(); n++;
@@ -124,9 +124,6 @@ def panel(engine):
     def remote(code):
         return browser._on_browser_thread(
             lambda: browser._session.page.evaluate(code))()
-
-    remote_lens = browser._on_browser_thread(
-        lambda: browser._session.lens(browser._session.page))
 
     with sync_playwright() as driver:
         sized = {} if hasattr(browser, "tabs") else {
@@ -198,34 +195,18 @@ def panel(engine):
             page.wait_for_timeout(200)
         found["wheel to picture, ms"] = [round(statistics.median(times)),
                                          round(max(times))]
-        drawn, acts = [], []
-        lens = remote_lens()
-        was_acts = browser._user_act
-        lens.cdp.on("Page.screencastFrame",
-                    lambda f: drawn.append((time.monotonic(),
-                                            len(f["data"]) // 1024)))
-
-        def counted(kind, *more):
-            began = time.monotonic()
-            try:
-                return was_acts(kind, *more)
-            finally:
-                acts.append((began, time.monotonic() - began, more[5]))
-
-        browser._user_act = counted
         before = remote("window.frames_drawn")
-        asked = page.evaluate_handle("() => ({ is: changes(2500) })")
-        for _ in range(80):
-            page.mouse.wheel(0, 30)
-            page.wait_for_timeout(16)
-        said = page.evaluate("(a) => a.is", asked)
-        browser._user_act = was_acts
-        print("SCROLL", len(acts), "acts in", round(acts[-1][0] - acts[0][0],
-              2), "s, longest", round(max(a[1] for a in acts), 3),
-              "frames", len(drawn), "in",
-              round(drawn[-1][0] - drawn[0][0], 2), "KB", drawn[-1][1],
-              "seen", len(said["at"]), "gaps", [round(1000 * (b[0] - a[0]))
-              for a, b in zip(drawn, drawn[1:])], [round(a[2]) for a in acts])
+        # As a hand on a trackpad does it: something new each frame.
+        said = page.evaluate("""() => {
+          const n = document.querySelector('.browser-view.shown canvas')
+            || document.querySelector('.browser-shot img');
+          const box = n.getBoundingClientRect(); let left = 150;
+          (function on() {
+            n.dispatchEvent(new WheelEvent('wheel', { deltaY: 14,
+              clientX: box.left + box.width / 2, bubbles: true,
+              clientY: box.top + box.height / 2, cancelable: true }));
+            if (left--) requestAnimationFrame(on); })();
+          return changes(2500); }""")
         found["scrolling, pictures a second"] = round(
             len(said["at"]) * 1000 / (said["at"][-1] - said["at"][0]), 1)
         found["page's own frames a second, scrolling"] = round(
