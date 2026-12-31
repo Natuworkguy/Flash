@@ -151,11 +151,14 @@ def test_the_list_says_what_works_on_each_model():
     said = models.listing()
     assert said["title"] == "Supported headphones and earbuds"
     pods = {m["name"]: m["works"] for m in said["groups"][0]["models"]}
-    assert len(pods) == 11
+    assert len(pods) == 12
     assert "Noise control" not in pods["AirPods 4"]
     assert "Adaptive" not in pods["AirPods Pro 1"]
-    assert "Adaptive" in pods["AirPods 5, with either case"]
-    assert pods["AirPods 2"] == []
+    assert "Adaptive" in pods["AirPods 5"]
+    assert pods["AirPods 2"] == ["Case as a button"]
+    ringing = [n for n, works in pods.items() if "Case speaker" in works]
+    assert "AirPods 5 with Wireless Charging Case" in ringing
+    assert "AirPods 5" not in ringing
     names = [m["name"] for m in models.noise_modes(models.APPLE, 0x200A)]
     assert names == ["Noise Cancellation", "Transparency", "Off"]
     assert models.noise_modes(models.APPLE, 0x2019) == []

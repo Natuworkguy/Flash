@@ -420,7 +420,7 @@ WINDOW_SOURCE = Path(__file__).with_name("window.swift")
 # notifications Flash's timers and alarms ring with.
 WINDOW_FRAMEWORKS = ("Cocoa", "WebKit", "AVFoundation", "Speech",
                      "Contacts", "ApplicationServices", "UserNotifications",
-                     "CoreMotion", "CoreAudio")
+                     "CoreMotion", "CoreAudio", "CoreBluetooth")
 
 # What macOS shows when it asks whether Flash may do something. Everything
 # Flash runs is started by Flash.app, so macOS asks for Flash.app and keeps
@@ -466,9 +466,10 @@ USAGE = {
                                 "and keeps voices in their place in the "
                                 "room as you turn your head, and shows head "
                                 "direction in Connectors.",
-    "NSBluetoothAlwaysUsageDescription": "Flash connects your headphones and "
+    "NSBluetoothAlwaysUsageDescription": "Flash connects your headphones, "
                                          "changes their listening mode when "
-                                         "you ask.",
+                                         "you ask, and sees their case open "
+                                         "and close if you turn that on.",
 }
 
 # Flash.app's own signature. macOS keeps what Flash.app was allowed (Full
@@ -586,6 +587,167 @@ def _swiftc() -> Optional[str]:
     return (done.stdout.strip() or None) if done.returncode == 0 else None
 
 
+# Siri, Shortcuts and Spotlight know an app by a list of its actions that
+# only Xcode makes, as it builds the app. So where there is an Xcode, Flash.app
+# is built by it, from the window and these; elsewhere it is the window alone.
+SIRI_SOURCES = (Path(__file__).with_name("siri_actions.swift"),
+                Path(__file__).with_name("siri_mac.swift"))
+SIRI_MACOS = 14
+ACTIONS = "Metadata.appintents"
+
+
+def _macos() -> int:
+    """This Mac's macOS, by its first number; 0 when it can't be told."""
+
+    first = platform.mac_ver()[0].split(".")[0]
+    return int(first) if first.isdigit() else 0
+
+
+def _xcode() -> Optional[Path]:
+    """The developer folder of an Xcode (not the Command Line Tools), the
+    one chosen on this Mac first."""
+
+    if _host() != "mac":
+        return None
+    chosen = ""
+    try:
+        chosen = subprocess.run(  # nosec B603 B607 -- a fixed tool
+            ["xcode-select", "-p"], capture_output=True, text=True,
+            encoding="utf-8", errors="replace", timeout=30,
+            check=False).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        pass
+    apps = sorted(Path("/Applications").glob("Xcode*.app"), reverse=True)
+    for folder in (*([Path(chosen)] if chosen else []),
+                   *(a / "Contents" / "Developer" for a in apps)):
+        if (folder / "usr" / "bin" / "xcodebuild").exists():
+            return folder
+    return None
+
+
+def _xcode_project() -> str:
+    """Flash.app as Xcode reads it: one app, of every Swift file in the
+    folder Flash beside the project."""
+
+    ids = {k: f"F1A5{n:020X}" for n, k in enumerate((
+        "project", "target", "main", "products", "files", "app",
+        "sources", "frameworks", "configs", "release", "app_configs",
+        "app_release"), 1)}
+    arch = "arm64" if platform.machine() == "arm64" else "x86_64"
+    text = """// !$*UTF8*$!
+{
+  archiveVersion = 1;
+  objectVersion = 77;
+  rootObject = @project@;
+  objects = {
+    @project@ = {isa = PBXProject; buildConfigurationList = @configs@;
+      compatibilityVersion = "Xcode 16.0"; mainGroup = @main@;
+      productRefGroup = @products@; targets = (@target@);
+      developmentRegion = en; knownRegions = (en, Base); };
+    @main@ = {isa = PBXGroup; children = (@files@, @products@);
+      sourceTree = "<group>"; };
+    @products@ = {isa = PBXGroup; children = (@app@); name = Products;
+      sourceTree = "<group>"; };
+    @files@ = {isa = PBXFileSystemSynchronizedRootGroup; path = Flash;
+      sourceTree = "<group>"; };
+    @app@ = {isa = PBXFileReference; path = Flash.app;
+      explicitFileType = wrapper.application; includeInIndex = 0;
+      sourceTree = BUILT_PRODUCTS_DIR; };
+    @target@ = {isa = PBXNativeTarget; name = Flash; productName = Flash;
+      buildConfigurationList = @app_configs@;
+      buildPhases = (@sources@, @frameworks@); buildRules = ();
+      dependencies = (); fileSystemSynchronizedGroups = (@files@);
+      productReference = @app@;
+      productType = "com.apple.product-type.application"; };
+    @sources@ = {isa = PBXSourcesBuildPhase; files = ();
+      buildActionMask = 2147483647; runOnlyForDeploymentPostprocessing = 0; };
+    @frameworks@ = {isa = PBXFrameworksBuildPhase; files = ();
+      buildActionMask = 2147483647; runOnlyForDeploymentPostprocessing = 0; };
+    @configs@ = {isa = XCConfigurationList; defaultConfigurationName = Release;
+      buildConfigurations = (@release@); };
+    @app_configs@ = {isa = XCConfigurationList;
+      defaultConfigurationName = Release;
+      buildConfigurations = (@app_release@); };
+    @release@ = {isa = XCBuildConfiguration; name = Release;
+      buildSettings = {SDKROOT = macosx; }; };
+    @app_release@ = {isa = XCBuildConfiguration; name = Release;
+      buildSettings = {
+        PRODUCT_NAME = Flash;
+        PRODUCT_BUNDLE_IDENTIFIER = app.flash.open;
+        GENERATE_INFOPLIST_FILE = YES;
+        INFOPLIST_KEY_CFBundleDisplayName = Flash;
+        MACOSX_DEPLOYMENT_TARGET = 14.0;
+        ARCHS = @ARCH@;
+        SWIFT_VERSION = 5.0;
+        SWIFT_COMPILATION_MODE = wholemodule;
+        SWIFT_OPTIMIZATION_LEVEL = "-O";
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS = FLASH_SIRI;
+        CODE_SIGNING_ALLOWED = NO;
+        ENABLE_HARDENED_RUNTIME = NO;
+        ENABLE_APP_SANDBOX = NO;
+      }; };
+  };
+}
+"""
+    for name, put in (*ids.items(), ("ARCH", arch)):
+        text = text.replace(f"@{name}@", put)
+    return text
+
+
+def _siri_build(work: Path, xcode: Path) -> Path:
+    """Flash.app built by XCODE in WORK, with its list of actions for Siri.
+    Only its program and that list are used."""
+
+    source = work / "Flash"
+    source.mkdir(parents=True)
+    shutil.copyfile(WINDOW_SOURCE, source / "main.swift")
+    for one in SIRI_SOURCES:
+        shutil.copyfile(one, source / one.name)
+    project = work / "Flash.xcodeproj"
+    project.mkdir()
+    (project / "project.pbxproj").write_text(_xcode_project(),
+                                             encoding="utf-8")
+    built = work / "built"
+    done = subprocess.run(  # nosec B603 -- Apple's tool, Flash's own source
+        [str(xcode / "usr" / "bin" / "xcodebuild"), "-project", str(project),
+         "-target", NAME, "-configuration", "Release", "build",
+         f"SYMROOT={built}", f"OBJROOT={work / 'between'}"],
+        capture_output=True, text=True, encoding="utf-8", errors="replace",
+        timeout=900, check=False,
+        env={**os.environ, "DEVELOPER_DIR": str(xcode)})
+    app = built / "Release" / f"{NAME}.app" / "Contents"
+    if done.returncode or not (app / "Resources" / ACTIONS).is_dir():
+        said = [line for line in (done.stdout + done.stderr).splitlines()
+                if "error" in line.lower()]
+        raise ShortcutError("Xcode would not build Flash.app for Siri: "
+                            + ("\n".join(said)[-1500:] or "no reason given"))
+    return app
+
+
+def siri_status() -> dict:
+    """Whether Siri, Shortcuts and Spotlight know Flash.app on this Mac,
+    and what is missing when they don't, for Settings."""
+
+    app = place()
+    ready = (app / "Contents" / "Resources" / ACTIONS).is_dir()
+    if ready:
+        why = ""
+    elif _macos() < SIRI_MACOS:
+        why = f"It takes macOS {SIRI_MACOS} or later."
+    elif _xcode() is None:
+        why = ("It takes Xcode, free in the App Store: only Xcode can tell "
+               "Siri what an app does. Install it, open it once, then "
+               "start Flash again.")
+    elif not app.exists():
+        why = "Flash.app isn't made yet: run flash --shortcut."
+    else:
+        why = ("Xcode didn't build it. Open Xcode once so it can finish "
+               "setting up, then press Build again.")
+    return {"on": ready, "why": why, "can_build": not ready
+            and app.exists() and _macos() >= SIRI_MACOS
+            and _xcode() is not None}
+
+
 def _window_stamp(base: list[str]) -> str:
     """What the window app is made from: its source and the command it runs."""
 
@@ -594,7 +756,35 @@ def _window_stamp(base: list[str]) -> str:
     return hashlib.sha256(
         WINDOW_SOURCE.read_bytes() + json.dumps(base).encode()
         + json.dumps(USAGE, sort_keys=True).encode()
+        # Siri's part, and whether there is an Xcode to build it with: one
+        # that is put in later makes the app again too.
+        + (b"".join(f.read_bytes() for f in SIRI_SOURCES)
+           if _macos() >= SIRI_MACOS and _xcode() is not None else b"")
     ).hexdigest()
+
+
+def _with_siri(work: Path, contents: Path) -> bool:
+    """The window with Siri's part, built by Xcode into CONTENTS. False
+    where that can't be, with why kept in ~/.flash/siri-build.log: the
+    window is then built without it, as ever."""
+
+    log = FLASH_DIR / "siri-build.log"
+    xcode = _xcode() if _macos() >= SIRI_MACOS else None
+    if xcode is None:
+        return False
+    try:
+        built = _siri_build(work, xcode)
+        shutil.copytree(built / "Resources" / ACTIONS,
+                        contents / "Resources" / ACTIONS)
+        shutil.copyfile(built / "MacOS" / NAME, contents / "MacOS" / NAME)
+        (contents / "MacOS" / NAME).chmod(0o755)
+    except (ShortcutError, OSError, subprocess.SubprocessError) as exc:
+        shutil.rmtree(contents / "Resources" / ACTIONS, ignore_errors=True)
+        (contents / "MacOS" / NAME).unlink(missing_ok=True)
+        log.write_text(str(exc), encoding="utf-8")
+        return False
+    log.unlink(missing_ok=True)
+    return True
 
 
 def _window_app(target: Path, base: list[str], swiftc: str) -> None:
@@ -609,18 +799,19 @@ def _window_app(target: Path, base: list[str], swiftc: str) -> None:
     contents = work / f"{NAME}.app" / "Contents"
     (contents / "MacOS").mkdir(parents=True)
     (contents / "Resources").mkdir()
-    arch = "arm64" if platform.machine() == "arm64" else "x86_64"
-    done = subprocess.run(  # nosec B603 -- a fixed tool, on Flash's own source
-        [swiftc, "-O", "-target", f"{arch}-apple-macos12.0",
-         *[a for f in WINDOW_FRAMEWORKS for a in ("-framework", f)],
-         str(WINDOW_SOURCE), "-o", str(contents / "MacOS" / NAME)],
-        capture_output=True, text=True,
-        encoding="utf-8", errors="replace", timeout=600, check=False)
-    if done.returncode:
-        raise ShortcutError(
-            "Swift would not build Flash's window: "
-            + (done.stderr.strip()[-600:] or "no reason given")
-        )
+    if not _with_siri(work / "siri", contents):
+        arch = "arm64" if platform.machine() == "arm64" else "x86_64"
+        done = subprocess.run(  # nosec B603 -- a fixed tool, Flash's source
+            [swiftc, "-O", "-target", f"{arch}-apple-macos12.0",
+             *[a for f in WINDOW_FRAMEWORKS for a in ("-framework", f)],
+             str(WINDOW_SOURCE), "-o", str(contents / "MacOS" / NAME)],
+            capture_output=True, text=True,
+            encoding="utf-8", errors="replace", timeout=600, check=False)
+        if done.returncode:
+            raise ShortcutError(
+                "Swift would not build Flash's window: "
+                + (done.stderr.strip()[-600:] or "no reason given")
+            )
     (contents / "Resources" / "launch.json").write_text(json.dumps({
         "command": [*base, *OPEN], "log": str(FLASH_DIR / "launcher.log"),
         "status": str(FLASH_DIR / "launcher.status"),
@@ -634,7 +825,8 @@ def _window_app(target: Path, base: list[str], swiftc: str) -> None:
             "CFBundleIdentifier": "app.flash.open",
             "CFBundleIconFile": "Flash", "CFBundlePackageType": "APPL",
             "CFBundleShortVersionString": "1.0", "CFBundleVersion": "1",
-            "LSMinimumSystemVersion": "12.0",
+            "LSMinimumSystemVersion": f"{SIRI_MACOS}.0" if (
+                contents / "Resources" / ACTIONS).is_dir() else "12.0",
             "NSHighResolutionCapable": True,
             **USAGE,
             "CFBundleURLTypes": [{"CFBundleURLName": "Flash link",

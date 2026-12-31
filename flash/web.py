@@ -1420,6 +1420,32 @@ def arg_on(value: Any) -> bool:
     return str(value).strip().lower() in ("1", "true", "on", "yes")
 
 
+BRIEF_CHATS = 200
+BRIEF_CHARS = 2000
+
+
+def chats_brief(session: "Session") -> list[dict]:
+    """The chats whoever asks may see, newest first, each with its last
+    reply, to be found by."""
+
+    asks = {a.chat for a in list(session.asks.values())}
+    found = sorted((c for c in list(session.chats.values())
+                    if session.visible(c) and not c.archived
+                    and not c.incognito and not c.health and c.log),
+                   key=lambda c: c.updated, reverse=True)[:BRIEF_CHATS]
+    rows = []
+    for chat in found:
+        said = next((str(e.get("text") or "") for e in reversed(chat.log)
+                     if e.get("type") == "assistant"
+                     and str(e.get("text") or "").strip()), "")
+        rows.append({
+            "id": chat.id, "title": chat.title, "updated": chat.updated,
+            "busy": bool(chat.busy or chat.queued), "asks": chat.id in asks,
+            "reply": said.strip()[:BRIEF_CHARS],
+        })
+    return rows
+
+
 def visible_projects() -> list["workspace.Project"]:
     if people.own_folder_only():
         return []
@@ -6377,7 +6403,10 @@ WAIT_TOOL = {
                     "call:<name> (a call from that person), mcp:<server> "
                     "(a change in a connected MCP server), home:<device> "
                     "or home:<device>=<state> (a device at home changing, "
-                    "like home:mailbox=open). You are told what came in. "
+                    "like home:mailbox=open), case:open, case:away or "
+                    "case:snap (the case of the user's headphones opened, "
+                    "closed on both earbuds, or shut and opened again at "
+                    "once). You are told what came in. "
                     "Watching starts "
                     "now unless at or in_minutes is given."
                 )},
@@ -10104,6 +10133,16 @@ def command(session: Session, body: dict, browser: str = "",
 
         return {**sysclock.make_mac_shortcut(), "status": sysclock.status()}
 
+    if name == "siri-and-apple":
+        # Settings, Siri and Apple's apps, on a Mac: what of Apple's Flash
+        # uses instead of its own, and what Siri can ask of Flash here.
+        from . import apple_apps
+
+        try:
+            return apple_apps.change(arg, str(body.get("value") or ""))
+        except apple_apps.AppleError as exc:
+            raise ValueError(str(exc)) from None
+
     if name == "jingles":
         # The jingles a timer can play, and the one that does.
         from . import jingles
@@ -10790,6 +10829,30 @@ def command(session: Session, body: dict, browser: str = "",
             return system_headphones.any_status(again=arg == "again")
         except headphones.HeadphoneError as exc:
             raise ValueError(str(exc)) from exc
+
+    if name == "headphone-case":
+        # The headphones' case, as Flash's own app on the Mac sees it: which
+        # cases count, what it saw ("seen"), and music for a lid that plays
+        # and pauses it ("music").
+        from . import computer_headphones, headphone_case, headphones
+
+        if arg == "seen":
+            return headphone_case.seen(body)
+        if arg == "ring":
+            return {"said": headphone_case.find_my()}
+        if arg == "music":
+            from . import player
+
+            shown = player.now() or player.outside()
+            if not shown:
+                raise ValueError("Nothing is playing.")
+            try:
+                return {"said": computer_headphones.change(
+                    {"id": ""}, "playing", bool(shown.get("paused")))}
+            except headphones.HeadphoneError as exc:
+                raise ValueError(str(exc)) from None
+        return {"paired": headphone_case.paired(),
+                "said": headphone_case.words()}
 
     if name in ("headphones-places", "headphones-set", "headphones-link",
                 "headphones-supported", "headphones-shortcut"):
@@ -11899,6 +11962,12 @@ def command(session: Session, body: dict, browser: str = "",
         # screen shows (no tool output, no pictures), so a long chat
         # stays small: a watch asks for it again every second or two.
         return {"chat": small_view(session.chat(chat_id).summary())}
+
+    if name == "chats-brief":
+        # The newest chats, each with the last thing said in it: what an
+        # app shows the system it is on (its search, its assistant). None
+        # that is private, put away or about the user's health.
+        return {"chats": chats_brief(session)}
 
     if name == "browsers":
         return {"browsers": session.access.listing(
@@ -13314,7 +13383,7 @@ MEMBER_COMMANDS = {
     "chat-projects", "pin", "archive", "chat-export", "clear", "compact",
     "review", "retry", "edit", "version", "stop", "pending-mode",
     "pending-remove", "voice-status", "notifications", "chat-view",
-    "browsers", "sign-out", "page-prefs", "voice-times",
+    "browsers", "sign-out", "page-prefs", "voice-times", "chats-brief",
     "usage", "memory", "profile", "profile-save", "memory-preview",
     "memory-import", "memory-add",
     "memory-edit", "memory-forget", "context", "chat-json", "project-new",

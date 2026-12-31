@@ -3233,7 +3233,7 @@ def available_tools() -> list[dict[str, Any]]:
     user has allowed it, and only what they have not switched off of
     it, so a model is not offered tools that can only fail."""
 
-    from . import health, smarthome
+    from . import health, mac_shortcuts, smarthome
 
     home = smarthome.connected()
     return (
@@ -3245,6 +3245,7 @@ def available_tools() -> list[dict[str, Any]]:
         + ([PHONE_TOOL if ultra_auto() else HANG_UP_TOOL]
            if computer.system() == "mac" else [])
         + (REMINDERS_TOOLS if computer.system() == "mac" else [])
+        + mac_shortcuts.offered()
         + (PRINT_TOOLS if computer.system() == "mac" or _can_print()
            else [])
         + (LOCATION_TOOLS if location.current() else [])
@@ -5189,11 +5190,15 @@ TIMER_TOOLS: list[dict[str, Any]] = [
         "function": {
             "name": "remind_me",
             "description": (
-                "Remind the user at a time: Flash itself notifies them "
-                "then, on the desktop and in the briefing, even after a "
-                "restart. add with text and when (an exact local time like "
-                "2026-11-03T18:00, or 'in 20m', 'in 2h', 'in 1d'); list; "
-                "cancel by id. Not Apple Reminders: use reminders for those."
+                "Remind the user at a time, even after a restart. On a Mac "
+                "it goes into Apple Reminders, so it rings on their iPhone "
+                "and watch too and Siri knows of it; elsewhere, or when "
+                "that is off, Flash itself notifies them on the desktop and "
+                "in the briefing. add with text and when (an exact local "
+                "time like 2026-11-03T18:00, or 'in 20m', 'in 2h', 'in "
+                "1d'); list; cancel by id. What they already had in Apple "
+                "Reminders, a list by name, or one with no time: use "
+                "reminders."
             ),
             "parameters": {
                 "type": "object",
@@ -5580,6 +5585,46 @@ def remind_me_tool(**args: Any) -> str:
     tool_line(f"RemindMe({args.get('action', 'list')})")
     result = timers.tool(**args)
     tool_result(result)
+    return result
+
+
+def shortcuts_tool(action: str = "list", name: str = "",
+                   **given: Any) -> str:
+    """The user's own shortcuts on this Mac (mac_shortcuts.py)."""
+
+    from . import mac_shortcuts
+
+    # "input" is a builtin's name, so it comes in as given.
+    words = str(given.get("input") or "")
+    action = str(action or "list").strip().lower()
+    tool_line(f"Shortcuts({action} {name}".strip() + ")")
+    if not (mac_shortcuts.enabled() and mac_shortcuts.usable()):
+        result = ("Error: shortcuts are only on a Mac, with Shortcuts on in "
+                  "Settings, General, Siri and Apple's apps.")
+        tool_result(result, style=ERROR)
+        return result
+    try:
+        if action == "list":
+            result = mac_shortcuts.listing(name)
+        elif action == "run":
+            found = mac_shortcuts.find(name)
+            question = mac_shortcuts.question(found, words)
+            if question:
+                if not _user_allows(question):
+                    return ("The user said no to running it. Do not run it "
+                            "again.")
+                if not words:
+                    mac_shortcuts.allow(found)
+            result = mac_shortcuts.run(found, words)
+            result = f"Ran {found!r}." + (f" It gave back:\n{result}"
+                                          if result else "")
+        else:
+            result = "Error: action is list or run."
+    except mac_shortcuts.ShortcutsError as exc:
+        result = f"Error: {exc}"
+        tool_result(result, style=ERROR)
+        return result
+    tool_result(result.splitlines()[0][:120])
     return result
 
 
@@ -14084,7 +14129,12 @@ tools: list[dict[str, Any]] = [
                             "server, like mcp:notes for a new note), "
                             "home:<device> or home:<device>=<state> (a "
                             "device at home changing, like "
-                            "home:mailbox=open; _ for spaces). Use it "
+                            "home:mailbox=open; _ for spaces), case:open, "
+                            "case:away or case:snap (the case of the "
+                            "user's headphones opened, closed on both "
+                            "earbuds, or shut and opened again at once, "
+                            "as Flash's own app on their Mac sees it). "
+                            "Use it "
                             "for \"when I get an email...\", \"when I "
                             "add a note...\" or \"when the mailbox "
                             "opens...\", with every \"on call\" so "
@@ -14697,6 +14747,7 @@ FUNCTIONS = {
     "print": print_tool,
     "list_printers": list_printers,
     "reminders": reminders_tool,
+    "shortcuts": shortcuts_tool,
     "user_location": user_location_tool,
     "remind_me": remind_me_tool,
     "clock": clock_tool,

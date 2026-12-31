@@ -19,6 +19,7 @@ import ApplicationServices
 import UserNotifications
 import PDFKit
 import CoreAudio
+import CoreBluetooth
 import CoreMotion
 
 struct Launch: Decodable { let command: [String]; let log: String; let status: String; let running: String }
@@ -70,6 +71,13 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
     }
 
     lazy var head = HeadLink { [weak self] told in
+        guard let self, let data = try? JSONSerialization.data(withJSONObject: told),
+              let text = String(data: data, encoding: .utf8) else { return }
+        self.web.evaluateJavaScript("window.flashHead && window.flashHead(\(text))", completionHandler: nil)
+    }
+
+    // The headphones' case, on the same way to the page.
+    lazy var lid = CaseWatch { [weak self] told in
         guard let self, let data = try? JSONSerialization.data(withJSONObject: told),
               let text = String(data: data, encoding: .utf8) else { return }
         self.web.evaluateJavaScript("window.flashHead && window.flashHead(\(text))", completionHandler: nil)
@@ -128,6 +136,12 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         tellPage()
+        #if FLASH_SIRI
+        // Siri, Shortcuts and Spotlight ask Flash through this app (siri_mac.swift).
+        siri = MacSiri(running: launch.running) { [weak self] in self?.showChat($0) }
+        Siri.app = siri
+        SiriIndex.keepFresh()
+        #endif
         start()
         Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in self?.look() }
     }
@@ -262,6 +276,14 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
                 guard window.isVisible, !window.isMiniaturized, !NSApp.isHidden else {
                     head.stopPreview(); return
                 }
+            }
+            // The case is watched for this computer's own Flash alone.
+            if asked["do"] as? String == "case" {
+                if isFlash(message.frameInfo.securityOrigin) { lid.take(asked) }
+                return
+            }
+            if asked["do"] as? String == "show" {
+                window.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true); return
             }
             head.take(asked); return
         }
@@ -422,6 +444,26 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
         let alert = NSAlert(); alert.messageText = "Flash can't start"; alert.informativeText = text
         alert.alertStyle = .critical; alert.runModal()
     }
+
+    #if FLASH_SIRI
+    var siri: MacSiri?
+
+    // A chat, picked in Spotlight or by Siri: the page opens it as it does one of its own links to a chat. This app may
+    // only just have been opened for it, so the page is given a while to be there.
+    func showChat(_ id: String, tries: Int = 40) {
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        guard let data = try? JSONSerialization.data(withJSONObject: [id]), let ids = String(data: data, encoding: .utf8)
+        else { return }
+        let js = "(() => { const id = \(ids)[0]; if (typeof chats === 'undefined' || !chats.has(id)) return false; "
+            + "const a = document.createElement('a'); a.dataset.openChat = id; document.body.appendChild(a); a.click(); "
+            + "a.remove(); return true; })()"
+        web.evaluateJavaScript(js) { [weak self] done, _ in
+            guard done as? Bool != true, tries > 0 else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { self?.showChat(id, tries: tries - 1) }
+        }
+    }
+    #endif
 
     // ----- flash:// links -----
     func application(_ app: NSApplication, open urls: [URL]) {
@@ -1366,6 +1408,188 @@ extension HeadLink: CMHeadphoneMotionManagerDelegate {
     }
 }
 #endif
+
+// ----- The headphones' case -----
+// Neither the button of a case nor its speaker is open to apps, but its lid can be seen: earbuds in an open case say so
+// over Bluetooth, to anyone near, which is how a phone shows its card. The page asks for it with {do: "case", on,
+// models (the paired earbuds' product numbers), near (the weakest signal that counts, in dBm), ask (macOS may ask to
+// allow Bluetooth now)} and is told {what: "case-state", status: "on" | "permission" | "denied" | "off" |
+// "unsupported"} and {what: "case", did: "opened" | "closed" | "snapped" | "seen", ...}. Nothing is connected to, and
+// nothing is sent.
+
+// case-watch: tests/test_case_lid.py runs from here to its end on its own.
+// One broadcast from earbuds: the public part of it. Their address changes and the rest is encrypted, so it can say
+// which model it is, not whose.
+struct CaseNote: Equatable {
+    let model: Int
+    let closed: Bool        // the lid
+    let opens: Int          // counts how often it was opened, 0 to 7 and round again
+    let inside: Bool        // the earbud that says this is in the case: only then does it know the lid
+    let both: Bool          // both are in the case
+    let left: Int?, right: Int?, battery: Int?      // percent, in tens
+    let charging: Bool      // the case
+
+    init?(_ bytes: [UInt8]) {
+        // The maker's number, "earbuds nearby", its length, and paired: one that is being paired is laid out otherwise.
+        guard bytes.count >= 12, bytes[0] == 0x4C, bytes[1] == 0x00, bytes[2] == 0x07, bytes[3] == 0x19,
+              bytes[4] == 0x01 else { return nil }
+        func percent(_ tenths: UInt8) -> Int? { tenths > 10 ? nil : Int(tenths) * 10 }
+        let state = bytes[7], buds = bytes[8], lid = bytes[10]
+        model = Int(bytes[5]) | Int(bytes[6]) << 8
+        inside = state & 0x40 != 0
+        both = state & 0x04 != 0
+        let leftSays = state & 0x20 != 0
+        left = percent(leftSays ? buds & 0x0F : buds >> 4)
+        right = percent(leftSays ? buds >> 4 : buds & 0x0F)
+        battery = percent(bytes[9] & 0x0F)
+        charging = bytes[9] & 0x40 != 0
+        closed = lid & 0x08 != 0
+        opens = Int(lid & 0x07)
+    }
+}
+
+// What the lid did, from one broadcast after another. A closed case falls silent, and a broadcast can be missed, so the
+// count of openings is read as well as the lid.
+struct LidSense {
+    enum Move: String { case opened, closed, snapped }
+    static let snap = 2.0           // shut and open again this fast is done on purpose
+    static let quiet = 2.0          // the one heard has gone this long before another is heard instead
+
+    private var who = ""
+    private var heardAt = -Double.infinity
+    private var closed: Bool?
+    private var closedAt = -Double.infinity
+    private var opens = 0
+
+    // WHO is where the broadcast came from, AT when in seconds. FIRST: watching has only just begun, so a lid that is
+    // open was open before.
+    mutating func take(_ note: CaseNote, from sender: String, at: Double, first: Bool = false) -> Move? {
+        guard note.inside else { return nil }
+        // Two earbuds, or two cases, can disagree for a moment: one is followed at a time.
+        if sender != who && at - heardAt < Self.quiet { return nil }
+        let same = sender == who
+        let gone = at - heardAt
+        who = sender
+        heardAt = at
+        let was = closed, count = opens
+        closed = note.closed
+        opens = note.opens
+        if note.closed {
+            guard was == false else { return nil }
+            closedAt = at
+            return .closed
+        }
+        switch was {
+        case nil: return first ? nil : .opened
+        case true?: return at - closedAt <= Self.snap ? .snapped : .opened
+        case false?:
+            guard count != note.opens else { return nil }
+            // It was closed without a word of it.
+            return same && gone <= Self.snap ? .snapped : .opened
+        }
+    }
+}
+// case-watch ends
+
+final class CaseWatch: NSObject, CBCentralManagerDelegate {
+    private let say: ([String: Any]) -> Void
+    private let line = DispatchQueue(label: "app.flash.case")
+    private var central: CBCentralManager?
+    private var awake: NSObjectProtocol?
+    private var on = false                  // these on the main queue, the rest on the line
+    private var models: Set<Int> = []
+    private var near = -65
+    private var sense = LidSense()
+    private var began = Date()
+    private var told = Date.distantPast
+    private var last: CaseNote?
+
+    init(say: @escaping ([String: Any]) -> Void) { self.say = say }
+
+    func take(_ asked: [String: Any]) {
+        guard asked["on"] as? Bool == true else { stop(); return }
+        let models = Set((asked["models"] as? [Int] ?? []).prefix(40))
+        let near = min(-30, max(-100, asked["near"] as? Int ?? -65))
+        line.async { self.models = models; self.near = near }
+        if on, let central {
+            tell(central.state)
+            return
+        }
+        switch CBCentralManager.authorization {
+        case .denied, .restricted: status("denied"); return
+        case .notDetermined where asked["ask"] as? Bool != true: status("permission"); return
+        default: break
+        }
+        on = true
+        line.async { self.sense = LidSense(); self.last = nil; self.began = Date() }
+        // Behind other windows macOS would slow Flash down, and miss the lid.
+        awake = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep,
+                                                      reason: "Watching for the headphones' case")
+        central = CBCentralManager(delegate: self, queue: line,
+                                   options: [CBCentralManagerOptionShowPowerAlertKey: false])
+    }
+
+    func stop() {
+        guard on else { return }
+        on = false
+        central?.delegate = nil
+        central?.stopScan()
+        central = nil
+        if let awake { ProcessInfo.processInfo.endActivity(awake) }
+        awake = nil
+    }
+
+    private func status(_ what: String) { say(["what": "case-state", "status": what]) }
+
+    private func tell(_ state: CBManagerState) {
+        switch state {
+        case .poweredOn: status("on")
+        case .poweredOff: status("off")
+        case .unauthorized: status("denied")
+        case .unsupported: status("unsupported")
+        default: break                      // it says more in a moment
+        }
+    }
+
+    func centralManagerDidUpdateState(_ central: CBCentralManager) {
+        let state = central.state
+        if state == .poweredOn {
+            began = Date()
+            central.scanForPeripherals(withServices: nil, options: [CBCentralManagerScanOptionAllowDuplicatesKey: true])
+        }
+        DispatchQueue.main.async {
+            guard self.central === central else { return }
+            // Turned down as macOS asked: asked for again later, it starts afresh.
+            if state == .unauthorized { self.stop() }
+            self.tell(state)
+        }
+    }
+
+    func centralManager(_ central: CBCentralManager, didDiscover peripheral: CBPeripheral,
+                        advertisementData: [String: Any], rssi: NSNumber) {
+        guard let data = advertisementData[CBAdvertisementDataManufacturerDataKey] as? Data,
+              let note = CaseNote([UInt8](data)), models.contains(note.model) else { return }
+        let signal = rssi.intValue
+        guard signal < 0, signal >= near else { return }
+        let now = Date()
+        let move = sense.take(note, from: peripheral.identifier.uuidString, at: now.timeIntervalSinceReferenceDate,
+                              first: now.timeIntervalSince(began) < 3)
+        // Its battery and how near it is, now and then as well.
+        guard note.inside, move != nil || note != last && now.timeIntervalSince(told) > 5
+                || now.timeIntervalSince(told) > 30 else { return }
+        last = note
+        told = now
+        var said: [String: Any] = ["what": "case", "did": move?.rawValue ?? "seen", "lid": note.closed ? "closed" : "open",
+                                   "both": note.both, "charging": note.charging, "model": note.model, "signal": signal]
+        said["battery"] = note.battery
+        said["left"] = note.left
+        said["right"] = note.right
+        DispatchQueue.main.async {
+            guard self.central === central else { return }
+            self.say(said)
+        }
+    }
+}
 
 let app = NSApplication.shared
 let delegate = App()

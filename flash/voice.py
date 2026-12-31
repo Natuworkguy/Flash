@@ -3122,6 +3122,8 @@ WAKE_CONFIRM_SECONDS = 3.5
 _wake_audio: dict[str, bytearray] = {}
 # How close a word heard freely must sound to the name ("flesh" for "flash").
 WAKE_NAME_LIKENESS = 0.75
+# How close a word has to sound to Siri's name: series, syria and serie are.
+SIRI_LIKENESS = 0.6
 
 
 # At this sensitivity and above, the phrase wakes Flash as soon as it is
@@ -3225,11 +3227,32 @@ def _woke_surely(result: str, sensitivity: int) -> bool:
     return not sure or min(sure) >= wake_confidence(sensitivity)
 
 
+def _after_siri(heard: list[str]) -> list[str]:
+    """HEARD without what was said to Siri: "hey Siri, ask Flash" is for
+    Siri, which asks Flash itself, so the name in it wakes nothing here.
+    Only a greeting said again after it starts afresh. The listening model
+    doesn't always know Siri's name, so what sounds like it counts, where
+    it is said as one: first, or straight after a greeting."""
+
+    for at, word in enumerate(heard):
+        if word in wake_words():
+            continue
+        if at and heard[at - 1] not in WAKE_GREETINGS:
+            continue
+        if difflib.SequenceMatcher(None, "siri", word).ratio() \
+                < SIRI_LIKENESS:
+            continue
+        rest = heard[at + 1:]
+        again = [n for n, w in enumerate(rest) if w in WAKE_GREETINGS]
+        return heard[:at] + (_after_siri(rest[again[0]:]) if again else [])
+    return heard
+
+
 def _name_heard(said: str, phrases: list[str]) -> bool:
     """Whether SAID, heard freely, holds a wake phrase's name: each of its
     words other than a greeting, or something that sounds close to it."""
 
-    heard = re.sub(r"[^a-z ]", " ", said.lower()).split()
+    heard = _after_siri(re.sub(r"[^a-z ]", " ", said.lower()).split())
     for phrase in phrases:
         names = [w for w in phrase.split() if w not in WAKE_GREETINGS] \
             or phrase.split()
@@ -3239,10 +3262,9 @@ def _name_heard(said: str, phrases: list[str]) -> bool:
     return False
 
 
-def _confirm_wake(audio: bytes) -> bool:
-    """AUDIO heard again with every word the model knows: whether the
-    wake word's name is in it. A model that cannot hear freely is taken
-    at its word."""
+def _hear_freely(audio: bytes) -> Optional[str]:
+    """AUDIO heard again with every word the model knows, or None from a
+    model that cannot hear freely."""
 
     try:
         import vosk
@@ -3251,10 +3273,18 @@ def _confirm_wake(audio: bytes) -> bool:
             model = _load_listener()
         free = vosk.KaldiRecognizer(model, SAMPLE_RATE)
         free.AcceptWaveform(audio)
-        said = _result_text(free.FinalResult(), "text")
+        return _result_text(free.FinalResult(), "text")
     except Exception:  # noqa: BLE001
-        return True
-    return _name_heard(said, wake_phrases())
+        return None
+
+
+def _said_to_siri(said: str) -> bool:
+    """Whether SAID was to Siri, with the wake word's name only in what
+    Siri was asked."""
+
+    heard = re.sub(r"[^a-z ]", " ", said.lower()).split()
+    return _after_siri(heard) != heard and not _name_heard(
+        said, wake_phrases())
 
 
 def _wake_whose(audio: bytes) -> str:
@@ -3363,9 +3393,14 @@ def hear_wake(stream: str, pcm: bytes, end: bool = False) -> tuple[bool, str]:
     if woke or half_heard or own == "tight":
         whose = _wake_whose(recent)
     if not woke and half_heard and whose == "owner":
-        woke = True
-    elif woke and own != "tight" and not _confirm_wake(recent):
-        woke = own == "loose" or whose == "owner"
+        woke = not _said_to_siri(_hear_freely(recent) or "")
+    elif woke and own != "tight":
+        # A model that cannot hear freely is taken at its word.
+        said = _hear_freely(recent)
+        if said is not None and not _name_heard(said, phrases):
+            # "Hey Siri, ask Flash" is Siri's, whoever says it.
+            woke = (own == "loose" or whose == "owner") \
+                and not _said_to_siri(said)
     elif not woke and own == "tight":
         woke = True
     # A voice Flash does not know (a TV, a video, a caller) wakes nothing.

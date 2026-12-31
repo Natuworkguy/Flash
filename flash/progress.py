@@ -35,6 +35,11 @@ in its team's chat, whenever it happens, a turn or not (see pings.py):
      "team": "t1", "text": "@user the deploy needs your sign-off",
      "at": 1760100000.0}
 
+"case" is the user's headphones' case, as Flash's own app on their Mac
+sees it (headphone_case.py): "did" is "open", "away" (closed with both
+earbuds in it) or "snap" (shut and opened again at once), with "both" and
+"battery" where it says them. It is no turn's either.
+
 Only the turn the user is waiting on is reported: a turn is followed on
 the thread it runs on, so a sub-agent's or a spark's work, on threads of
 their own, is not. Events go out one at a time, in order, from a thread
@@ -52,7 +57,7 @@ import time
 import uuid
 from typing import Any, Optional
 
-EVENTS = ("turn-start", "plan", "ask", "turn-end", "mention")
+EVENTS = ("turn-start", "plan", "ask", "turn-end", "mention", "case")
 
 QUEUE_SIZE = 64
 SUMMARY_CHARS = 280

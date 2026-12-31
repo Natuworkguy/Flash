@@ -74,6 +74,15 @@ def a_plain_mac(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def apples_apps_left_alone(monkeypatch):
+    """Run on a Mac, tests add nothing to its Reminders and are offered
+    none of its shortcuts: their own tests turn those on, with stand-ins."""
+
+    monkeypatch.setenv("FLASH_APPLE_REMINDERS", "off")
+    monkeypatch.setenv("FLASH_SHORTCUTS", "off")
+
+
+@pytest.fixture(autouse=True)
 def settings_go_back():
     """A setting a test changes through Flash goes into os.environ too:
     it ends with the test, not in the next one."""

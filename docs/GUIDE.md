@@ -1420,6 +1420,31 @@ readings, not a compass heading; motion may drift and is cleared when the
 headphones disconnect. The preview only displays motion locally: no gesture
 actions, microphone, approvals or model calls are connected to it.
 
+**Your AirPods case is a button** once **Settings → Connectors → Headphones →
+Use the case as a button** is on, in Flash's own app on a Mac. Flash sees the
+lid open and close over Bluetooth, near the Mac, connected or not, and does
+what you pick for each:
+
+- **Snap it shut and open again** within two seconds: starts voice mode, or
+  ends it.
+- **Put both earbuds back and close it:** Flash stops talking. Closing the
+  case after taking them out does nothing.
+- **Open it:** nothing, until you pick something.
+
+Each can start or end voice mode, stop Flash talking, play or pause music,
+show Flash, or ask it something in your own words. An earbud has to be in the
+case: they say what the lid does, the case itself doesn't. **How near it has to
+be** leaves out cases further off, but two pairs of the same model close
+together can't be told apart. A spark can start on it too (`/sparks events
+<name> case:open`, `case:away` or `case:snap`), and so can a wait you ask for
+in a chat.
+
+The button on the back of a case, or the double tap on the front of a newer
+one, is for pairing, and no app hears it. **The speaker** in a case is Find
+My's alone: ask Flash to "ring my AirPods case" and it opens Find My, where
+Play Sound does it. On an iPhone, iOS tells no app that the case opened;
+Shortcuts can start "Talk to Flash" when your AirPods connect.
+
 Noise control on AirPods and other headphones macOS controls itself is the
 same switch as under Sound in the menu bar, and Flash shows the mode they are
 on. It counts a change only once the headphones are on the new mode. Off may

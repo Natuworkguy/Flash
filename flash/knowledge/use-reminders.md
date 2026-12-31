@@ -8,6 +8,7 @@ description: List, add or tick off the user's Apple Reminders on their Mac
 - reminders lists names the lists.
 - Adding and completing ask the user yes or no every time, even in autonomous mode; only UltraAuto skips it. A no means do not try again.
 - Only on a Mac, through AppleScript: macOS asks once to let Flash control Reminders (System Settings > Privacy & Security > Automation). If it says no, tell the user where to turn it on.
+- For "remind me at 6 to ...", use remind_me: on a Mac it puts it in Apple Reminders too, without asking again (see remind-the-user-later). This tool is for the lists themselves: what is in them, one with no time, one for a list by name.
 - get_date first, so "tomorrow at 9" becomes an exact time. Events with a start and end belong in the calendar instead (see manage-the-calendar).
 
 Example:
