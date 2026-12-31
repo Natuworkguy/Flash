@@ -12,4 +12,4 @@ jobs:
         machine: [ xcode-27, macos-26 ]
     steps:
       - uses: actions/checkout@v4
-      - run: bash tests/siri/look.sh
+      - run: bash tests/siri/check.sh
