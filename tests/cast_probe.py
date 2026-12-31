@@ -28,20 +28,22 @@ def run(p, name, launch=None, ctx=None, metrics=None, cast=None, pre=None):
         b.close()
     except Exception as e:
         print("PROBE", name, "failed", str(e)[:300])
-M = {"width": 960, "height": 600, "deviceScaleFactor": 1.5, "mobile": False}
+M = {"width": 1280, "height": 800, "deviceScaleFactor": 1.5, "mobile": False}
+F = {"args": ["--force-device-scale-factor=2"]}
+def shots(p, name, metrics):
+    b = p.chromium.launch(**F)
+    c = b.new_context(viewport={"width": 1280, "height": 800}); page = c.new_page(); page.goto(PAGE)
+    cdp = c.new_cdp_session(page)
+    if metrics: cdp.send("Emulation.setDeviceMetricsOverride", metrics)
+    for how in ("css", "device"):
+        t = time.time(); im = Image.open(io.BytesIO(page.screenshot(scale=how))); print("PROBE", name, how, im.size, round((time.time() - t) * 1000), "ms")
+    page.mouse.move(640, 400); print("PROBE mouse", page.evaluate("new Promise(y => { addEventListener('mousemove', e => y([e.clientX, e.clientY])); setTimeout(() => y('none'), 1500); })") if False else "")
+    b.close()
 with sync_playwright() as p:
-    run(p, "plain")
-    run(p, "dsf1.5", metrics=M)
-    run(p, "dsf1.5 max", metrics=M, cast={"maxWidth": 1440, "maxHeight": 900})
-    run(p, "context dsf2", ctx={"viewport": {"width": 960, "height": 600}, "device_scale_factor": 2})
-    run(p, "context dsf2 max", ctx={"viewport": {"width": 960, "height": 600}, "device_scale_factor": 2}, cast={"maxWidth": 1920, "maxHeight": 1200})
-    run(p, "scale param", metrics={**M, "deviceScaleFactor": 1, "scale": 1.5})
-    run(p, "scale+dsf", metrics={**M, "scale": 1.5})
-    run(p, "flag2 dsf0", launch={"args": ["--force-device-scale-factor=1.5"]}, metrics={**M, "deviceScaleFactor": 0})
-    run(p, "flag2 noviewport", launch={"args": ["--force-device-scale-factor=1.5", "--window-size=960,600"]}, ctx={"no_viewport": True})
-    run(p, "flag2 dsf1.5", launch={"args": ["--force-device-scale-factor=1.5"]}, metrics=M)
-    run(p, "visible size", metrics=M, pre=[("Emulation.setVisibleSize", {"width": 1440, "height": 900})])
-    for ch in ("chromium", "chrome"):
-        run(p, ch + " new headless", launch={"channel": ch}, metrics=M)
-        run(p, ch + " new flag", launch={"channel": ch, "args": ["--force-device-scale-factor=1.5"]}, metrics={**M, "deviceScaleFactor": 0})
-        run(p, ch + " new flag dsf", launch={"channel": ch, "args": ["--force-device-scale-factor=1.5"]}, metrics=M)
+    for d in (1, 1.5, 2):
+        run(p, f"flag2 dsf{d}", launch=F, metrics={**M, "deviceScaleFactor": d})
+        run(p, f"flag2 dsf{d} max1430", launch=F, metrics={**M, "deviceScaleFactor": d}, cast={"maxWidth": 1430, "maxHeight": 894})
+        shots(p, f"shot flag2 dsf{d}", {**M, "deviceScaleFactor": d})
+    shots(p, "shot flag2 none", None)
+    run(p, "1x", metrics={**M, "deviceScaleFactor": 1})
+    run(p, "flag2 q80", launch=F, metrics={**M, "deviceScaleFactor": 2}, cast={"quality": 80})

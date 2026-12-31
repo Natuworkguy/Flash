@@ -9,7 +9,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        engine: [ probe ]
+        engine: [ probe, base ]
     env:
       FLASH_BROWSER_TESTS: '1'
       NO_COMMAND_CONFIRMATION: '1'
@@ -26,9 +26,14 @@ jobs:
       - run: pytest -q tests/test_browser_panel.py -k ${{ matrix.engine }}
         if: matrix.engine != 'agent' && matrix.engine != 'probe' && matrix.engine != 'suite'
       - run: python tests/cast_probe.py
+        if: matrix.engine == 'probe'
+      - run: |
+          git fetch -q --depth 1 origin dev && git checkout -q FETCH_HEAD
+          pytest -q --maxfail=60 tests/test_agent_reports.py tests/test_doctor.py tests/test_knowledge.py tests/test_onyx3.py tests/test_page_chess_review.py tests/test_page_motion.py tests/test_page_team_cards.py tests/test_remoteagent.py tests/test_settings_panel.py tests/test_signin_browser.py tests/test_tools.py tests/test_web.py
+        if: matrix.engine == 'base'
       - run: pytest -q -x --maxfail=60 -p no:cacheprovider --ignore=tests/test_browser_panel.py
         if: matrix.engine == 'suite'
-      - run: ruff check tests/test_browser_panel.py flash/browser.py; flake8 tests/test_browser_panel.py flash/browser.py
+      - run: git checkout -q ${{ github.sha }}; ruff check tests/test_browser_panel.py flash/browser.py; flake8 tests/test_browser_panel.py flash/browser.py
         if: always()
       - uses: actions/upload-artifact@v4
         if: always()
