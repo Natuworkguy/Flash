@@ -2,14 +2,20 @@ name: Siri, tried
 on:
   push:
     branches: [ siri-try ]
+concurrency:
+  group: siri-try
+  cancel-in-progress: true
 jobs:
   look:
-    runs-on: ${{ matrix.machine }}
+    runs-on: xcode-27
     timeout-minutes: 40
-    strategy:
-      fail-fast: false
-      matrix:
-        machine: [ xcode-27, macos-26 ]
     steps:
       - uses: actions/checkout@v4
-      - run: bash tests/siri/check.sh
+      - name: Flash.app with Siri, Xcode 27.3
+        run: DEVELOPER_DIR=/Applications/Xcode_27.3.app/Contents/Developer bash tests/siri/app.sh
+      - name: The phone, Xcode 27.3
+        run: DEVELOPER_DIR=/Applications/Xcode_27.3.app/Contents/Developer bash tests/siri/phone.sh
+      - name: The phone, Xcode 27.1
+        run: rm -rf tests/siri/phone/build; DEVELOPER_DIR=/Applications/Xcode_27.1.app/Contents/Developer bash tests/siri/phone.sh
+      - name: Flash.app with Siri, the Mac's own Xcode
+        run: bash tests/siri/app.sh

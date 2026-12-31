@@ -1,16 +1,18 @@
-// What Siri, Shortcuts and Spotlight can ask of Flash, on an iPhone, an iPad and a Mac.
+// What Siri, Shortcuts and Spotlight can ask of Flash, on an iPhone, an iPad, a Mac and an Apple Watch.
 //
-// The same file is in Flash (flash/siri_actions.swift, built into Flash.app) and in its iPhone app, so every device
-// takes the same words: keep the two alike. The app it is in says how Flash is reached (SiriFlash).
+// The same file is in Flash (flash/siri_actions.swift, built into Flash.app) and in its iPhone and watch apps, so every
+// device takes the same words: keep them alike. The app it is in says how Flash is reached (SiriFlash).
 //
 // From iOS and macOS 27.3, Siri picks these by itself from what somebody says, however they say it (tools, below):
-// nobody has to know a phrase, or whether a thing is Siri's to do or Flash's. Before that they answer to the phrases
-// each app lists, and are actions in Shortcuts.
+// nobody has to know a phrase, or whether a thing is Siri's to do or Flash's. Before that, and on a watch, they answer
+// to the phrases each app lists, and are actions in Shortcuts.
 
 import AppIntents
-import CoreSpotlight
 import CoreTransferable
 import Foundation
+#if !os(watchOS)
+import CoreSpotlight
+#endif
 
 // How Flash is reached ------------------------------------------------------------------------------------------------
 
@@ -224,6 +226,7 @@ struct ChatQuery: EntityStringQuery {
     }
 }
 
+#if !os(watchOS)
 @available(iOS 18.0, macOS 15.0, *)
 extension ChatEntity: IndexedEntity {
     var attributeSet: CSSearchableItemAttributeSet {
@@ -274,6 +277,8 @@ enum SiriIndex {
         try? await CSSearchableIndex(name: name).deleteAllSearchableItems()
     }
 }
+
+#endif
 
 /// One of the user's sparks: the helpers that work for them on Flash, each with a name of its own.
 struct SparkEntity: AppEntity {
@@ -405,9 +410,14 @@ struct CheckFlashIntent: AppIntent {
         var value = said.joined(separator: " ")
         let last = Siri.lastChat()
         if !last.isEmpty, !chats.contains(where: { $0.id == last && ($0.working || $0.needsYou) }),
-           let turn = try? await flash.siriTurn(last), !turn.reply.isEmpty {
-            said.append(Siri.spoken(turn.reply))
-            value += (value.isEmpty ? "" : "\n") + turn.reply
+           let turn = try? await flash.siriTurn(last) {
+            // Not among the chats, or it has moved on since they were listed.
+            let how = !turn.ask.isEmpty ? "Flash needs a yes or no from you. It's waiting in the app."
+                : turn.working ? "Flash is still on what you asked." : Siri.spoken(turn.reply)
+            if !how.isEmpty {
+                said.append(how)
+                value += (value.isEmpty ? "" : "\n") + (turn.ask.isEmpty && !turn.working ? turn.reply : how)
+            }
         }
         if said.isEmpty { said = ["Flash isn't working on anything."]; value = said[0] }
         return .result(value: value, dialog: IntentDialog(stringLiteral: said.joined(separator: " ")))
@@ -439,8 +449,16 @@ struct StopFlashIntent: AppIntent {
         let flash = try await Siri.flash()
         let works = try await flash.siriChats().filter { $0.working || $0.needsYou }
         let last = Siri.lastChat()
-        let which = chat.map { given in works.first { $0.id == given.id } }
-            ?? works.first { $0.id == last } ?? (works.count == 1 ? works[0] : nil)
+        let which: SiriChat?
+        if let chat {
+            which = works.first { $0.id == chat.id }
+        } else {
+            which = works.first { $0.id == last } ?? (works.count == 1 ? works[0] : nil)
+            if which?.id != last, !last.isEmpty, let turn = try? await flash.siriTurn(last), turn.working {
+                try await flash.siriStop(last)
+                return .result(dialog: "Stopped.")
+            }
+        }
         guard let which else {
             return .result(dialog: works.isEmpty ? "Flash isn't working on anything."
                            : "Flash is working on \(CheckFlashIntent.list(works)). Say which one to stop.")

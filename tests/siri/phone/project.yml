@@ -1,0 +1,28 @@
+name: Probe
+options:
+  deploymentTarget:
+    iOS: "17.0"
+  fileTypes:
+    skillsbundle:
+      file: true
+      buildPhase: resources
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    SIRI_TOOLS_2730: SIRI_TOOLS
+    SIRI_TOOLS_2740: SIRI_TOOLS
+    SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) $(SIRI_TOOLS_$(XCODE_VERSION_MINOR))"
+targets:
+  Probe:
+    type: application
+    platform: iOS
+    sources:
+      - path: App
+      - path: Skills.skillsbundle
+      - path: ../../../flash/siri_actions.swift
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.example.probe
+        GENERATE_INFOPLIST_FILE: "YES"
+        INFOPLIST_KEY_CFBundleDisplayName: Flash
+        INFOPLIST_KEY_UILaunchScreen_Generation: "YES"
