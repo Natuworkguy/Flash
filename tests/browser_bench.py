@@ -192,6 +192,9 @@ def panel(engine):
             asked = page.evaluate_handle("() => ({ is: until('wheel') })")
             page.mouse.wheel(0, 30)
             times.append(page.evaluate("(a) => a.is", asked))
+            if times[-1] > 1000:
+                print("NO PICTURE", len(times), remote("window.scrollY"),
+                      page.evaluate("seen()"))
             page.wait_for_timeout(200)
         found["wheel to picture, ms"] = [round(statistics.median(times)),
                                          round(max(times))]
@@ -202,7 +205,7 @@ def panel(engine):
             page.wait_for_timeout(16)
         said = page.evaluate("(a) => a.is", asked)
         found["scrolling, pictures a second"] = round(
-            len(said["at"]) / 2.5, 1)
+            len(said["at"]) * 1000 / (said["at"][-1] - said["at"][0]), 1)
         found["page's own frames a second, scrolling"] = round(
             (remote("window.frames_drawn") - before) / 2.5, 1)
         found["panel's own frames a second, scrolling"] = round(

@@ -258,10 +258,9 @@ class Lens:
 
         try:
             send = self.cdp._impl_obj.send
-            # Newer ones ask for more than older ones: all of it may be None.
-            more = {name: None for name, one in signature(send).parameters
-                    .items() if name not in ("method", "params")
-                    and one.default is one.empty}
+            # Newer ones ask for a timeout too; None is as long as it takes.
+            more = {name: None for name in signature(send).parameters
+                    if name == "timeout"}
             task = self.cdp._loop.create_task(
                 send(method=method, params=params, **more))
             task.add_done_callback(
