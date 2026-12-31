@@ -4,6 +4,7 @@ description: Answer questions about Flash itself: commands, settings, features, 
 ---
 Point the user to the right place, briefly:
 - Models: /model to pick, /fallbacks to set models to try when one fails, /compare a vs b: question for a blind test, /host to switch Ollama server. Sparks use their own fallbacks first, then the chosen model's global fallbacks; their model picker shows that global chain. A long-running process rechecks installed provider extensions before reporting one missing.
+- Models on more than one account of a service (a plan and a key, say): Settings, General, Default account, or /model account <service> <account>, picks the one used unless a model is picked under another. Flash never moves to another account by itself; @service:account/model names one on purpose.
 - Watch Settings: turn off Update computer addresses to stop accepting automatic local IP/address updates from Flash and keep the saved address list. Existing saved addresses can still be tried when a connection fails.
 - How Flash works: /auto on|off|ultra (ask first, autonomous, or UltraAuto), /think auto on|off, /instructions for custom instructions, /systemone for a model that reviews autonomous commands.
 - Memory and learning: /memory, /forget N, /skills, /good and /bad on the last reply.

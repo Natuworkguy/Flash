@@ -196,6 +196,19 @@ def _describe(model) -> str:
     )
 
 
+def _provided(name: str) -> str:
+    """Where a provider's model comes from, in words: its account, when
+    its service has more than one."""
+
+    from . import modelaccounts  # deferred: it reads the extensions
+
+    account = modelaccounts.account_of(name)
+    if account is None:
+        return f"from the @{providers.split(name)[0]} provider"
+    detail = f", {account['detail']}" if account["detail"] else ""
+    return f"{account['label']} account{detail}"
+
+
 def installed_models(
     client,
     current: str = "",
@@ -215,14 +228,17 @@ def installed_models(
     if listing is None:
         return None
 
-    active = full_name(current) if current else ""
+    from . import modelaccounts  # deferred: it reads the extensions
+
+    active = full_name(modelaccounts.shown(current)) if current else ""
+    pinned = modelaccounts.one_each(list(pinned))
     order = {full_name(name): i for i, name in enumerate(pinned)}
     rows = [
         Model(
             full_name(model.model),
             # A provider's model has no size or family to tell: where it
             # comes from is what there is to say.
-            f"from the @{providers.split(model.model)[0]} provider"
+            _provided(model.model)
             if providers.routed(model.model) else _describe(model),
             "" if providers.routed(model.model)
             else human_size(model.size or 0),

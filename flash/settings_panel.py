@@ -460,6 +460,31 @@ def _follow_scene(panel: Panel, on: bool) -> Any:
                      or "flash")
 
 
+def _model_accounts(panel: Panel) -> list[Setting]:
+    """A choice for each service with more than one account."""
+
+    rows = []
+    for one in panel.read("model-account").get("groups") or []:
+        group = str(one.get("group"))
+        found = [(str(a["provider"]), str(a["label"]))
+                 for a in one.get("accounts") or []]
+        if not one.get("here"):
+            found.append((str(one.get("default")),
+                          f"{one.get('label')} (not connected)"))
+        rows.append(Setting(
+            f"general.model-account.{_slug(group)}", f"@{group}",
+            "Used by every chat, spark and preset that doesn't name "
+            "another account.", kind="choice",
+            choices=[("", "No default"), *found],
+            read=lambda p, g=group: next(
+                (str(s.get("default") or "") for s in p.read(
+                    "model-account").get("groups") or []
+                 if s.get("group") == g), ""),
+            write=lambda p, v, g=group: p.run("model-account", g,
+                                              account=v)))
+    return rows
+
+
 def _hidden_read(panel: Panel) -> str:
     try:
         found = json.loads(_prefs(panel).get("hidden-models") or "[]")
@@ -1278,6 +1303,7 @@ GENERAL = Page("general", "General", [
                                          str(v).strip() or "off"),
                 locked=_server_only),
     ]),
+    Section("Default account", rows=_model_accounts),
     Section("Model picker", [
         _pref_switch("general.model-tree", "Extensions' models as a tree",
                      "Each extension's models under its own name.",

@@ -305,6 +305,10 @@ python run.py
 - `/model fit`: How much this computer can run quickly (its memory, its
   graphics card's), and whether each of your models fits, is tight, or
   is too big. The web UI's model menu marks the tight and too big ones.
+- `/model account <service> <account>`: The account a service's models
+  run on by default, when extensions reach it through more than one.
+  `/model account` lists them, `none` takes the default off. See
+  [Default account](#default-account).
 - `/fallbacks model > another > a third`: When a model fails before it
   answers (its host is down, its provider errors, it is not there),
   Flash tries the next, then the next, then gives up; a note says so.
@@ -645,6 +649,34 @@ this computer. Those still wait for your yes, with the reason:
 
 Pick it from the mode button by the message box or with `/auto careful`. It errs on the side of asking: a command that only
 mentions one of those, in a commit message say, asks too.
+
+### Default account
+
+When you reach a service through more than one account, say your own plan
+and a key that is billed by use, pick the one to use by default: Settings
+> General > Default account, the account menu in the model menu ("Use
+Personal by default"), or `/model account example personal`.
+
+Everything that doesn't say an account then runs on that one: new chats
+and those you have, sparks, sub-agents, presets, fallbacks and models
+named by hand, whichever account they were set up on before. To use
+another account for one of them, pick a model under that account; its name
+says so, as in `@example:key/large`. The model button's badge shows the
+account in use, and the menu says when a chat is not on your default one.
+
+Flash never moves to another account by itself:
+
+- A model your default account doesn't have is refused, with the name to
+  pick to run it on the account that has it. When you change the default,
+  Flash says what was set up on such a model.
+- Signed out or out of usage, the default account's error is shown and
+  nothing is sent to the others. If you want one as a fallback, add it
+  under that account; a note says each time it answers.
+- Auto and `@fast` only pick models on default accounts, unless you name
+  others for Auto yourself.
+
+An account may name a model without its version ("large" for whichever is
+current). It stands for every version of that model on the others.
 
 ### Model routing
 

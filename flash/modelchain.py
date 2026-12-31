@@ -57,11 +57,18 @@ def fallbacks(model: str) -> list[str]:
     """What to try, in order, when MODEL fails: its own chain, or the
     one for every model. Never MODEL itself, nor one twice."""
 
+    from . import modelaccounts  # deferred: it reads the extensions
+
     chains = all_fallbacks()
-    chain = chains.get(model) or chains.get(ANY) or []
+    # Kept under the name it was set for, which may say no account while
+    # MODEL does.
+    chain = chains.get(model) or next(
+        (c for m, c in chains.items() if modelaccounts.same(m, model)),
+        None) or chains.get(ANY) or []
+    here = modelaccounts.shown(model)
     out: list[str] = []
-    for name in chain:
-        if name != model and name not in out and not is_auto(name):
+    for name in modelaccounts.one_each(chain):
+        if name != here and not is_auto(name):
             out.append(name)
     return out[:MOST_FALLBACKS]
 
@@ -118,8 +125,13 @@ def auto_models(host: str, default: str = "") -> list[str]:
     named = [m.strip() for m in os.getenv(AUTO_SETTING, "").split(",")
              if m.strip() and not is_auto(m)]
     if not named:
-        named = [m for m in workspace.favorite_models(host)
-                 if not is_auto(m)]
+        from . import modelaccounts  # deferred: it reads the extensions
+
+        # Pinned on an account that is not the default: there to be
+        # picked by hand, not by Auto.
+        named = [m for m in modelaccounts.one_each(
+                     workspace.favorite_models(host))
+                 if not is_auto(m) and not modelaccounts.elsewhere(m)]
     if default and not is_auto(default) and default not in named:
         named.append(default)
     return named[:MOST_AUTO]
@@ -213,5 +225,8 @@ def notes(client: Any) -> list[str]:
         elif note.get("kind") == "fallback":
             gone = ", ".join(f"{name} ({why})"
                              for name, why in note.get("failed", []))
-            out.append(f"{gone} failed, so **{note['model']}** answered.")
+            said = f"{gone} failed" if gone else \
+                f"{note.get('asked')} has been failing"
+            where = f", {note['account']}" if note.get("account") else ""
+            out.append(f"{said}, so **{note['model']}** answered{where}.")
     return out

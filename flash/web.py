@@ -99,6 +99,7 @@ from . import (
     maintenance,
     meeting,
     memory,
+    modelaccounts,
     modelchain,
     onyx3,
     page_prefs,
@@ -1317,7 +1318,8 @@ class Chat:
             "updated": self.updated,
             "pinned": self.pinned,
             "archived": self.archived,
-            "model": self.model,
+            # By the account it runs on (modelaccounts.py).
+            "model": modelaccounts.shown(self.model),
             "mode": self.mode,
             "worktree": self.worktree,
             "incognito": self.incognito,
@@ -1642,7 +1644,8 @@ def chat_model(chat: Optional[Chat]) -> str:
 
     from . import ai  # deferred: ai imports half of Flash
 
-    return (chat.model if chat is not None else "") or ai.Config.model or ""
+    return modelaccounts.shown(
+        (chat.model if chat is not None else "") or ai.Config.model or "")
 
 
 @dataclass
@@ -6493,9 +6496,11 @@ SWITCH_MODEL_TOOL = {
             "Carry on this chat on another model, from your next step: when "
             "the user asks (\"switch to X, write the code, then go back to Y "
             "and do the rest\"), or a part of the work wants one. Say the "
-            "model by its name as the model menu shows it. The user is asked "
-            "first unless UltraAuto is on. Switch back the same way when that "
-            "part is done, if they asked you to."
+            "model by its name as the model menu shows it: a name alone is on "
+            "the user's default account, and \"@service:account/model\" on "
+            "another one, only when they ask for that account. The user is "
+            "asked first unless UltraAuto is on. Switch back the same way "
+            "when that part is done, if they asked you to."
         ),
         "parameters": {
             "type": "object",
@@ -6526,7 +6531,8 @@ def find_model(asked: str, listed: list[str]) -> str:
     if not want:
         return ""
     keys = {
-        name: _model_key(name.split(":")[0].split("/")[-1].removeprefix("@"))
+        name: _model_key(name.rpartition("/")[2].split(":")[0]
+                         .removeprefix("@"))
         for name in listed
     }
     for name, key in keys.items():
@@ -6545,7 +6551,15 @@ def switch_model(session: "Session", chat: Chat, args: dict, ai_mod) -> str:
     if not asked:
         return "Error: say the model."
     listed = list_models(ai_mod) or []
+    if asked.startswith("@"):
+        # Said whole: on the account it names, or the default one.
+        asked = modelaccounts.shown(asked)
     model = find_model(asked, listed)
+    try:
+        # Said by its name alone, a model is on the default account.
+        model = modelaccounts.picked(model, asked)
+    except modelaccounts.NotOnAccount as exc:
+        return f"Error: {exc.error}"
     if not model:
         shown = ", ".join(listed[:20]) or "none could be listed"
         return f"Error: no model called {asked!r} here. The models: {shown}."
@@ -8914,7 +8928,7 @@ def status(ai) -> dict:
     )
     return {
         "version": __version__,
-        "model": ai.Config.model or "",
+        "model": modelaccounts.shown(ai.Config.model or ""),
         # Extensions' slash commands, for the box to offer and run.
         "ext_commands": [
             {"slash": f"/{c.name}", "label": c.description or e.name,
@@ -9126,6 +9140,12 @@ def _provider_models_only() -> list[str]:
         return sorted(providers.every_model())
     except Exception:  # noqa: BLE001  (a broken extension lists nothing)
         return []
+
+
+def _favorites(host: str) -> list[str]:
+    """HOST's pinned models, on the accounts they run on."""
+
+    return modelaccounts.one_each(workspace.favorite_models(host))
 
 
 def list_models(ai) -> Optional[list[str]]:
@@ -10694,7 +10714,8 @@ def command(session: Session, body: dict, browser: str = "",
     if name == "fallbacks":
         # Every model's fallbacks, and ARG's, or the default's.
         model = arg.strip() or ai.Config.model or ""
-        return {"chains": modelchain.all_fallbacks(), "model": model,
+        return {"chains": modelchain.all_fallbacks(),
+                "model": modelaccounts.shown(model),
                 "chain": modelchain.fallbacks(model),
                 "auto": modelchain.auto_models(ai.Config.host,
                                                ai.Config.model or "")}
@@ -10743,7 +10764,8 @@ def command(session: Session, body: dict, browser: str = "",
         chat.model = arg.strip()
         session.save(chat)
         session.hub.publish({"type": "chats", "chat": chat.id})
-        return {"model": chat.model, "default": ai.Config.model or ""}
+        return {"model": modelaccounts.shown(chat.model),
+                "default": modelaccounts.shown(ai.Config.model or "")}
 
     if name == "chat-mode":
         # This chat's own permission mode, for it alone; "" goes back to
@@ -12694,20 +12716,21 @@ def command(session: Session, body: dict, browser: str = "",
         if body.get("source") == "extensions":
             # The extensions' and the Mac's own, at once, without waiting
             # on the host: the menu shows these while the host is asked.
-            return {"model": ai.Config.model or "",
+            return {"model": modelaccounts.shown(ai.Config.model or ""),
                     "models": _provider_models_only(), "partial": True,
                     "loading": providers.loading(),
                     "notes": providers.notes(),
                     "problems": providers.problems(),
                     "accounts": providers.accounts(),
-                    "favorites": workspace.favorite_models(ai.Config.host)}
+                    "favorites": _favorites(ai.Config.host)}
         models = list_models(ai)
         from . import hardware
 
         # A host that doesn't answer in time still leaves the extensions'
         # and the Mac's own models to pick from: only its own are missing.
         shown = models if models is not None else _provider_models_only()
-        return {"model": ai.Config.model or "", "models": shown,
+        return {"model": modelaccounts.shown(ai.Config.model or ""),
+                "models": shown,
                 # The ones that would not run quickly here, and why.
                 "fits": {m: hardware.fit(MODEL_SIZES.get(m, 0))
                          for m in shown
@@ -12726,13 +12749,40 @@ def command(session: Session, body: dict, browser: str = "",
                 # Providers that are accounts of one service, for the
                 # pickers' account badge (providers.accounts()).
                 "accounts": providers.accounts(),
-                "favorites": workspace.favorite_models(ai.Config.host),
+                "favorites": _favorites(ai.Config.host),
                 **_spark_default(models)}
 
     if name == "model-pin":
-        return {"favorites": workspace.pin_model(
+        if body.get("on") is False:
+            # Pinned by a name that says no account, perhaps: whichever
+            # one shows as this model goes.
+            for kept in workspace.favorite_models(ai.Config.host):
+                if modelaccounts.same(kept, arg):
+                    workspace.pin_model(ai.Config.host, kept, False)
+        workspace.pin_model(
             ai.Config.host, arg, body.get("on") is not False,
-        )}
+        )
+        return {"favorites": _favorites(ai.Config.host)}
+
+    if name == "model-account":
+        # The account a service's models run on unless a name says
+        # another: ARG is the service, "account" the one to make the
+        # default ("" for none). No ARG: only how it stands.
+        if arg:
+            try:
+                modelaccounts.set_default(arg, str(body.get("account") or ""))
+            except ValueError as exc:
+                raise ValueError(str(exc)) from None
+            ai.forget_model_facts()
+            session.hub.publish({"type": "status"})
+            session.hub.publish({"type": "sparks"})
+            session.hub.publish({"type": "chats"})
+        # With each, what is set up on a model its default account does
+        # not have.
+        return {"groups": [{**g, "missing": modelaccounts.missing(g["group"])
+                            if g["default"] and g["here"] else []}
+                           for g in modelaccounts.groups()],
+                "accounts": providers.accounts()}
 
     if name == "hosts":
         return {"hosts": workspace.hosts_with_health(ai.Config.host),

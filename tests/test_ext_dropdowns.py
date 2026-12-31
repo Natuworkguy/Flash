@@ -106,6 +106,7 @@ let menuEl = null, menuRows = [], menuPick = null, menuSel = -1;
 const closeMenu = () => { menuEl = null; };
 let model = "@think/big";
 const chatModel = () => model;
+const plainModel = (m) => String(m || "");
 const info = { extension_ui: [{ name: "think", dropdowns: [
   { id: "effort", label: "Effort", icon: "gauge", style: "slider",
     when_model: "@think/", help: "How hard it thinks.", value: "medium",

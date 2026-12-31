@@ -11,7 +11,7 @@ import re
 import threading
 from typing import Any
 
-from . import people, providers, remoteagent, servers
+from . import modelaccounts, people, providers, remoteagent, servers
 
 COMMANDS = {"delegation-catalog", "delegation-start",
             "delegation-status", "delegation-stop"}
@@ -31,17 +31,21 @@ def _key(value: str) -> str:
 
 
 def choose_model(asked: str, listed: list[str]) -> str:
-    """Require a unique match; never guess between accounts/providers."""
+    """Require a unique match; never guess between providers. Of a
+    service's accounts, a name that says none means the default one."""
     asked = str(asked).strip()
     names = sorted(set(str(n) for n in listed if n))
+    if asked.startswith("@") and asked not in names:
+        settled = modelaccounts.shown(asked)
+        asked = settled if settled in names else asked
     exact = [n for n in names if n.casefold() == asked.casefold()]
     if len(exact) == 1:
         return exact[0]
     key = _key(asked)
     namesakes = [n for n in names if key and key in (
         _key(n), _key(n.split("/")[-1].removesuffix(":latest")))]
-    matches = namesakes or [n for n in names if key and
-                            key in _key(n.split("/")[-1])]
+    matches = _on_account(asked, namesakes or [
+        n for n in names if key and key in _key(n.split("/")[-1])])
     if len(matches) == 1:
         return matches[0]
     if matches:
@@ -49,6 +53,25 @@ def choose_model(asked: str, listed: list[str]) -> str:
                          + ", ".join(matches[:20]))
     raise ValueError(f"No connected model called {asked!r}. Available: "
                      + (", ".join(names[:30]) or "none"))
+
+
+def _on_account(asked: str, matches: list[str]) -> list[str]:
+    """MATCHES on the accounts they run on when ASKED says none, each
+    once. ValueError when the default account has none of them."""
+
+    found: list[str] = []
+    why = ""
+    for name in matches:
+        try:
+            on = modelaccounts.picked(name, asked)
+        except modelaccounts.NotOnAccount as exc:
+            why = str(exc.error)
+            continue
+        if on not in found:
+            found.append(on)
+    if why and not found:
+        raise ValueError(why)
+    return found
 
 
 def eligible_names(names: list[str]) -> list[str]:

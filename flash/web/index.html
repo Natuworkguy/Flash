@@ -5311,6 +5311,10 @@ body.resizing-viewer iframe { pointer-events: none; }
   display: inline-flex; align-items: center; gap: 4px; flex: none;
 }
 .menu .account-badge { margin-left: auto; }
+/* On an account that isn't its service's default one. */
+.model-pick .account-badge.aside { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 45%, transparent); background: color-mix(in srgb, var(--warn) 12%, transparent); }
+.accounts-rows { display: grid; gap: 12px; }
+.accounts-rows .accounts-gone { display: block; margin-top: 6px; color: var(--warn); }
 .menu .item.account-provider .account-badge svg { width: 12px; height: 12px; transform: none; }
 .menu .item.account-choice { padding-left: 42px; font-size: 13px; }
 .menu .item.account-provider .picked { display: block; margin-left: 0; }
@@ -5494,7 +5498,7 @@ body.resizing-viewer iframe { pointer-events: none; }
 #tunnel-pill.settled:not([hidden]) + #wake-pill.settled { padding-left: 0; }
 @keyframes tunnel-drop { from { opacity: 0; transform: translateY(-160%); } 60% { opacity: 1; } }
 .wake-sense-row .side, .call-silence-row .side { gap: 10px; }
-.voice-look-row select, .chess-style-row select, .music-row select, .call-monitor-device-row select, .call-user-mic-row select, .call-greeting-row select { font: 13.5px var(--sans); color: var(--text); background: var(--bg); border: 1px solid var(--border-strong); border-radius: 9px; padding: 7px 10px; outline: 0; }
+.voice-look-row select, .accounts-rows select, .chess-style-row select, .music-row select, .call-monitor-device-row select, .call-user-mic-row select, .call-greeting-row select { font: 13.5px var(--sans); color: var(--text); background: var(--bg); border: 1px solid var(--border-strong); border-radius: 9px; padding: 7px 10px; outline: 0; }
 .call-monitor-device-row select:disabled { opacity: .5; cursor: default; }
 .wake-sense-row input[type=range], .call-silence-row input[type=range] { width: 160px; accent-color: var(--accent); }
 .wake-sense-row output, .call-silence-row output { width: 26px; text-align: right; font-size: 13px; color: var(--text-3); font-variant-numeric: tabular-nums; }
@@ -6425,7 +6429,7 @@ async function api(path, body) {
   return data;
 }
 const command = (name, arg, chat = current, extra = {}) => api("/api/command", { name, arg, chat, ...extra })
-  .then((r) => { if (name === "model" && r && r.accounts) learnAccounts(r.accounts); return r; });
+  .then((r) => { if ((name === "model" || name === "model-account") && r && r.accounts) learnAccounts(r.accounts); return r; });
 
 // ---------------------------------------------------------------------------
 // State
@@ -14489,6 +14493,10 @@ function drawGeneral(body) {
   body.insertAdjacentHTML("beforeend", `<div class="tunnel-box"></div>`);
   renderTunnel(body.querySelector(".tunnel-box"));
 
+  // The account each service's models run on by default. Only there once a service has more than one.
+  body.insertAdjacentHTML("beforeend", `<div class="accounts-box" hidden><h2 class="settings-section settings-gap">Default account</h2><p class="settings-sub">For a service you reach through more than one account. Chats, sparks, presets and fallbacks use this one unless you pick another for them, and Flash never moves to another by itself.</p><div class="accounts-rows"></div></div>`);
+  drawModelAccounts(body.querySelector(".accounts-box"));
+
   // The model picker: extensions' models as a tree, and models hidden from it. Kept for this browser.
   body.insertAdjacentHTML("beforeend", `<h2 class="settings-section settings-gap">Model picker</h2><p class="settings-sub">How the model menu at the top of a chat lists your models. A hidden model stays installed and can still be picked from Show hidden at the end of the menu.</p><div class="picker-box"></div>`);
   const pickerBox = body.querySelector(".picker-box");
@@ -14520,7 +14528,8 @@ function drawGeneral(body) {
     const hidden = hiddenModels();
     sub.textContent = list.length ? `${hidden.length} of ${list.length} hidden. Turn a model off to hide it.` : "This host has no models to list.";
     for (const m of list) {
-      const shown = !hidden.some((h) => sameModel(h, m));
+      const same = (h) => sameModel(plainModel(h), plainModel(m));
+      const shown = !hidden.some(same);
       const row = ul.appendChild(el("li"));
       const b = row.appendChild(el("button", "setting-row picker-model", `<span class="what">${modelParts(m)}</span><span class="switch" aria-hidden="true"></span>`));
       const note = modelNotes[m] || {};
@@ -14532,7 +14541,7 @@ function drawGeneral(body) {
       b.onclick = () => {
         const now = hiddenModels();
         const isOn = b.getAttribute("aria-checked") === "true";
-        saveHiddenModels(isOn ? [...now, m] : now.filter((h) => !sameModel(h, m)));
+        saveHiddenModels(isOn ? [...now, m] : now.filter((h) => !same(h)));
         drawHide(list);
       };
     }
@@ -32635,7 +32644,7 @@ function renderModelButtons() {
   const account = modelAccount(full);
   askAccountsOnce(full);
   const html = `<span class="name">${local ? "" : `<span class="host">${esc(info.host_name)} · </span>`}${esc(full === "auto" ? "Auto" : shortModel(full) || "No model")}</span>` +
-    (account ? `<span class="account-badge">${esc(account.label)}</span>` : "") +
+    (account ? `<span class="account-badge${accountAside(full) ? " aside" : ""}">${esc(account.label)}</span>` : "") +
     (info.system_one && info.system_one_model ? `<span class="s1">${esc(shortModel(info.system_one_model))}</span>` : "") + icon("chevDown");
   // The name slides in when it changes, not on every redraw.
   const shown = `${info.host_name || ""}|${full}`;
@@ -32647,7 +32656,7 @@ function renderModelButtons() {
       b.drawnHtml = html;
     }
     b.dataset.shown = shown;
-    b.dataset.tip = full ? `Switch model · ${full}` + (info.system_one && info.system_one_model ? ` · System One ${info.system_one_model}` : "") : "Switch model";
+    b.dataset.tip = full ? `Switch model · ${full}` + (accountAside(full) ? ` · on ${account.label}, not your default ${accountAside(full).label}` : "") + (info.system_one && info.system_one_model ? ` · System One ${info.system_one_model}` : "") : "Switch model";
   }
 }
 
@@ -36774,7 +36783,9 @@ function learnAccounts(accounts) {
   if (!accounts || typeof accounts !== "object") return;
   const next = Object.entries(accounts)
     .filter(([provider, a]) => provider && a && a.group && a.label)
-    .map(([provider, a]) => ({ provider, group: String(a.group), label: String(a.label), detail: String(a.detail || "") }));
+    .map(([provider, a]) => ({ provider, group: String(a.group), label: String(a.label), detail: String(a.detail || ""),
+      // Once a group has a default account: the provider this one runs on, and whether it is that account.
+      route: String(a.route || provider), default: a.default === undefined ? null : !!a.default }));
   const changed = JSON.stringify(next) !== JSON.stringify(MODEL_ACCOUNTS);
   MODEL_ACCOUNTS = next;
   accountsLearned = true;
@@ -36807,7 +36818,60 @@ function accountVariants(group, list) {
 }
 function accountForPicker(variants, using, chosen) {
   return variants.find((a) => a.provider === chosen) ||
-    variants.find((a) => a.provider === providerOf(using)) || variants[0];
+    variants.find((a) => a.provider === providerOf(using)) || variants.find((a) => a.default) || variants[0];
+}
+// Settings, Default account: a row for each service, and its accounts to choose from.
+async function drawModelAccounts(box, groups = null) {
+  if (!groups) try { groups = (await command("model-account", "", null)).groups; } catch (_) { groups = []; }
+  const rows = box.querySelector(".accounts-rows");
+  rows.textContent = "";
+  box.hidden = !groups.length;
+  for (const g of groups) {
+    const chosen = g.accounts.find((a) => a.default);
+    const about = !g.here ? `${g.label} isn't connected now, so its models wait for it.` : chosen ? chosen.detail : "Each model runs on the account it was picked on.";
+    // What stands still until another model is picked for it.
+    const gone = (g.missing || []).map((m) => `<span class="accounts-gone">${esc(m.model)} isn't on ${esc(g.label)}: pick another model for ${esc(m.used_by)}.</span>`).join("");
+    const row = rows.appendChild(el("div", "setting-row static", `<span class="what"><b>@${esc(g.group)}</b><span>${esc(about)}</span>${gone}</span><span class="side"></span>`));
+    const pick = row.querySelector(".side").appendChild(el("select"));
+    pick.setAttribute("aria-label", `Default account for @${g.group}`);
+    const add = (value, label) => { const o = pick.appendChild(el("option")); o.value = value; o.textContent = label; };
+    add("", "No default");
+    for (const a of g.accounts) add(a.provider, a.label);
+    if (!g.here) add(g.default, `${g.label} (not connected)`);
+    pick.value = g.default;
+    pick.onchange = async () => {
+      pick.disabled = true;
+      const r = await setAccountDefault(g.group, pick.value);
+      if (box.isConnected) drawModelAccounts(box, r ? r.groups : null);
+    };
+  }
+}
+// A model by the provider it runs on, whatever its name says of the account.
+function plainModel(m) {
+  const a = modelAccount(m);
+  return a ? `@${a.route}/${String(m).slice(String(m).indexOf("/") + 1)}` : String(m || "");
+}
+// The default account of the service M is on, when M is on another one: null when it isn't, or there is no default.
+function accountAside(m) {
+  const a = modelAccount(m);
+  return a && a.default === false ? MODEL_ACCOUNTS.find((v) => v.group === a.group && v.default) || null : null;
+}
+// The account a service's models run on unless a name says another. What is set up on a model it doesn't have is said.
+async function setAccountDefault(group, account) {
+  let r;
+  try { r = await command("model-account", group, null, { account }); } catch (error) { showFailure(error); return null; }
+  accountBrowsed = new Map();
+  accountMenu = "";
+  globalChains.clear();
+  const now = r.groups.find((g) => g.group === group);
+  const gone = (now && now.missing) || [];
+  if (gone.length) toast(`**${gone[0].model}** isn't on ${now.label}. Pick another model for ${gone[0].used_by}.`);
+  else toast(account && now ? `@${group} runs on **${now.label}** unless you pick another account` : `@${group} has no default account`);
+  await command("model").then((m) => {
+    models = m.models || []; favorites = m.favorites || []; modelNotes = m.notes || {}; info.model = m.model || info.model;
+  }, () => {});
+  renderInfo();
+  return r;
 }
 function accountModelLabel(m) {
   const a = modelAccount(m);
@@ -37576,7 +37640,7 @@ function drawModelMenu(focusHosts, keepSelection) {
       const every = models.filter((m) => m === using || m === info.model || !(systemOne.judge_only || []).includes(m));
       // Hidden ones (Settings, Model picker) left out, but never the one in use or the default.
       const hidden = hiddenModels();
-      const isHidden = (m) => hidden.some((h) => sameModel(h, m)) && m !== using && !sameModel(m, info.model);
+      const isHidden = (m) => hidden.some((h) => sameModel(plainModel(h), plainModel(m))) && m !== using && !sameModel(m, info.model);
       const chatty = showHiddenModels ? every : every.filter((m) => !isHidden(m));
       const hiddenCount = every.filter(isHidden).length;
       // Pinned ones first, the first pinned first, with a line under them.
@@ -37612,10 +37676,17 @@ function drawModelMenu(focusHosts, keepSelection) {
           accountLabel: `@${group}, ${selected.label} account`, keep: true,
           cls: "section open tree-branch account-provider",
           html: `<span>@${esc(group)}</span><span class="account-badge" data-tip="Choose which account’s models to show">${esc(selected.label)}${variants.length > 1 ? icon("chevDown") : ""}</span><span class="picked">${visible.length}</span>` });
-        if (expanded) for (const a of variants) rows.push({
-          accountChoice: a, keep: true, cls: "account-choice", current: a.provider === selected.provider,
-          html: `<span class="stack"><span class="label">${esc(a.label)}</span><span class="sub">${esc(a.detail)}</span></span>`
-        });
+        if (expanded) {
+          for (const a of variants) rows.push({
+            accountChoice: a, keep: true, cls: "account-choice", current: a.provider === selected.provider,
+            html: `<span class="stack"><span class="label">${esc(a.label)}</span><span class="sub">${esc(a.detail)}</span></span>${a.default ? '<span class="default-tag">Default</span>' : ""}`
+          });
+          // The one being looked at, for everything that names no account.
+          if (!selected.default) rows.push({ accountDefault: selected, keep: true, cls: "add account-choice",
+            html: `${icon("check")}<span class="label">Use <b>${esc(selected.label)}</b> by default</span>` });
+        }
+        const aside = modelAccount(using)?.group === group && accountAside(using);
+        if (aside) rows.push({ header: true, html: `<span class="menu-note">This chat is on ${esc(modelAccount(using).label)}, not your default, ${esc(aside.label)}.</span>` });
         if (variants.length > 1 && accountBrowsed.has(group) && modelAccount(using)?.group === group && providerOf(using) !== selected.provider) {
           rows.push({ header: true, html: '<span class="menu-note">Pick a model below to switch accounts.</span>' });
         }
@@ -37708,6 +37779,10 @@ async function pickModelRow(row) {
   if (row.accountGroup) {
     accountMenu = accountMenu === row.accountGroup ? "" : row.accountGroup;
     drawModelMenu(false, true);
+    return;
+  }
+  if (row.accountDefault) {
+    if (await setAccountDefault(row.accountDefault.group, row.accountDefault.route) && menuEl && menuEl.dataset.kind === "models") drawModelMenu(false, true);
     return;
   }
   if (row.accountChoice) {
@@ -38241,7 +38316,7 @@ function renderExtUI() {
 function renderExtStatus() {
   const line = $(".fine .ext-status");
   // A line meant for some models only (an account balance for @claude/ models) shows while this chat uses one.
-  const model = String(chatModel() || "").toLowerCase();
+  const model = plainModel(chatModel()).toLowerCase();
   const shown = (info.extension_status || []).filter((s) => s.text && (!s.when_model || model.startsWith(String(s.when_model).toLowerCase())));
   line.hidden = !shown.length;
   line.textContent = shown.map((s) => s.text).join(" · ");
@@ -38258,7 +38333,7 @@ function renderExtStatus() {
 const extDropKey = (d) => `${d.ext}/${d.id}`;
 
 function extDropsShown() {
-  const model = String(chatModel() || "").toLowerCase();
+  const model = plainModel(chatModel()).toLowerCase();
   return extUI().flatMap((e) => (e.dropdowns || []).map((d) => ({ ...d, ext: e.name })))
     .filter((d) => (d.options || []).length && (!d.when_model || model.startsWith(String(d.when_model).toLowerCase())));
 }

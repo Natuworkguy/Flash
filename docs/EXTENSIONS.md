@@ -1250,10 +1250,22 @@ accounts (say a plan and a key billed by use), give each an `account`:
 (up to 24 characters) is the account's short name, and `detail` is one
 line about it. Every model picker, on the page and on paired devices,
 then shows the group once with the account as a small badge, and an
-account menu that only filters the list. The model picked is still the
-provider's own `@example-plan/model`, so looking at another account
+account menu that only filters the list, so looking at another account
 never moves a chat onto it. The `model` command's answer carries these
-as `accounts`, by provider name.
+as `accounts`, by what stands before the slash in the models' names.
+
+The user can make one account of a group the default (Settings, General,
+Default account; the `model-account` command). From then on a name that
+says no account, `@example/model` or `@example-plan/model`, runs on the
+default one, and `models` lists those of the other accounts as
+`@example:label/model`: that account, on purpose. Send back the name you
+were given and the right account is used. In `accounts`, each entry then
+also has `default` (whether it is that account) and `route` (its
+provider). Your provider is only ever asked for its own models, by the
+names it listed. Models are matched between accounts by name, however a
+version is written, and a name without a version stands for every version
+of it. Flash never moves a model to another account by itself, so answer
+a request your account can't take with an error that says why.
 
 Flash runs the program once per request, with a JSON request on stdin,
 and reads JSON from stdout. There are two requests.

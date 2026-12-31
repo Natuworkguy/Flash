@@ -63,7 +63,8 @@ from .theme import (
 # Single source of truth for both the completion dropdown and /help.
 COMMANDS = [
     ("/model", "pick from the models here, /model <name> to switch, "
-               "/model pin or unpin [name] to keep one at the top"),
+               "/model pin or unpin [name] to keep one at the top, "
+               "/model account for the account a service runs on by default"),
     ("/btw", "a side question, even while Flash works, without interrupting"),
     ("/compare", "two models answer blind, you pick the better: /compare a "
                  "vs b: question; /compare board for the tally"),
@@ -463,6 +464,10 @@ class SlashCommandCompleter(Completer):
                 if typed and word.startswith(typed.lower()):
                     yield Completion(word, start_position=-len(typed),
                                      display_meta="keep a model at the top")
+            if typed and "account".startswith(typed.lower()):
+                yield Completion("account", start_position=-len(typed),
+                                 display_meta="the account a service runs "
+                                 "on by default")
             if "auto".startswith(typed.lower()):
                 yield Completion("auto", start_position=-len(typed),
                                  display_meta="System One picks one for "

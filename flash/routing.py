@@ -135,7 +135,7 @@ def _clean_preset(given: dict) -> dict:
     model = str(given.get("model") or "").strip()
     if not model:
         raise ValueError("A preset needs a model.")
-    if model.startswith("@"):
+    if is_preset(model):  # an extension's "@name/model" is not one
         raise ValueError("A preset's model cannot be another preset.")
     out: dict[str, Any] = {"model": model}
     fallbacks = [str(m).strip() for m in given.get("fallbacks") or []
@@ -209,14 +209,18 @@ def preset_model(model: Any) -> str:
 
 def fastest(default: str = "") -> str:
     """The model that has given the most words a second, of those measured
-    enough times and not resting after failures."""
+    enough times and not resting after failures. One measured on an
+    account that is not its service's default is not picked for it."""
+
+    from . import modelaccounts  # deferred: it reads the extensions
 
     best, speed = "", 0.0
     now = time.time()
     for name, held in _load_health().items():
         rate = float(held.get("tok_s") or 0)
         if held.get("samples", 0) >= FAST_SAMPLES and rate > speed \
-                and float(held.get("rest_until") or 0) <= now:
+                and float(held.get("rest_until") or 0) <= now \
+                and modelaccounts.settled(name) == name:
             best, speed = name, rate
     return best or default
 
@@ -356,10 +360,14 @@ def order(chain: list[str]) -> list[str]:
 
     if not health_on() or len(chain) < 2:
         return chain
+    from . import modelaccounts  # deferred: it reads the extensions
+
     now = time.time()
+    # Kept by the provider a model ran on, however its name says it.
+    kept = {m: modelaccounts.plain(m) for m in chain}
     with _lock:
-        awake = [m for m in chain if not resting(m, now)]
-        tired = [m for m in chain if resting(m, now)]
+        awake = [m for m in chain if not resting(kept[m], now)]
+        tired = [m for m in chain if resting(kept[m], now)]
     return awake + tired
 
 
@@ -510,6 +518,9 @@ def record(model: str, started: float, *, ok: bool, answer: Any = None,
            cached_hit: bool = False, words: int = 0) -> dict:
     """How one call went: kept for health, the log and traces."""
 
+    from . import modelaccounts  # deferred: it reads the extensions
+
+    model = modelaccounts.plain(model)
     ended = time.time()
     took = max(0.0, time.monotonic() - started)
     usage = _usage(answer) if answer is not None else {}

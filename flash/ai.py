@@ -45,6 +45,7 @@ from . import (
     loaders,
     loop,
     memory,
+    modelaccounts,
     pings,
     plan,
     progress,
@@ -466,6 +467,13 @@ def forget_model_facts() -> None:
     _num_ctx_notices.clear()
 
 
+def _model_shown() -> str:
+    """The model in use, by the account it runs on: a name that says no
+    account is on its service's default one (modelaccounts.py)."""
+
+    return modelaccounts.shown(Config.model or "")
+
+
 def _short_path(path: Path) -> str:
     """A path the way a shell prompt writes it, with $HOME as ~."""
 
@@ -536,7 +544,7 @@ def _banner_lines(update_version: Optional[str] = None) -> list:
     fields.append("  /help", style=ACCENT)
     fields.append(" for commands\n", style=DIM)
     for label, value in (
-        ("model", str(Config.model or "(unset)")),
+        ("model", _model_shown() or "(unset)"),
         ("host", _short_host(Config.host)),
         ("cwd", _short_path(Path.cwd())),
     ):
@@ -792,7 +800,7 @@ def _leave(messages: list, conversation: bool, started: float) -> None:
     )
     said = [f"{asked} message{'' if asked == 1 else 's'}", length]
     if Config.model:
-        said.append(Config.model)
+        said.append(_model_shown())
     line = Text("● ", style=ACCENT)
     line.append("Bye.", style="bold")
     if asked:
@@ -1872,7 +1880,7 @@ def _status_text(messages: list[dict]) -> str:
     that change what happens without being asked again.
     """
 
-    parts = [str(Config.model or "no model")]
+    parts = [_model_shown() or "no model"]
 
     if Config.host != OLLAMA_HOST_DEFAULT:
         parts.append(_short_host(Config.host))
@@ -1990,7 +1998,7 @@ def _render_done(turn: Turn) -> None:
 def _note_showcase(turn: Turn, tools: int) -> None:
     """Count the reply toward /stats."""
 
-    showcase.record(Config.host, Config.model or "", turn.tokens, tools)
+    showcase.record(Config.host, _model_shown(), turn.tokens, tools)
 
 
 def _activity_command(arg: str) -> None:
@@ -3685,7 +3693,8 @@ def _spark_models_list() -> None:
         body.append(f"\n{name}\n", style="bold")
         for spark in mates:
             body.append(f"  {spark.name:<18}", style=ACCENT)
-            body.append(f"{spark.model or 'Flash' + chr(39) + 's model'}\n",
+            shown = modelaccounts.shown(spark.model)
+            body.append(f"{shown or 'Flash' + chr(39) + 's model'}\n",
                         style="" if spark.model else DIM)
     body.append(
         "\n  /sparks model all <model>, /sparks model ada, grace <model>, "
@@ -5631,6 +5640,43 @@ def _model_fit(client) -> None:
         if said:
             line.append(f"  {said}", style=style[said])
         console.print(line)
+
+
+def _model_account(arg: str) -> None:
+    """/model account: the services with more than one account, and the
+    one each runs on by default; /model account acme personal sets it,
+    and /model account acme none leaves it to each model's name."""
+
+    group, _, account = arg.partition(" ")
+    if group and account.strip():
+        try:
+            modelaccounts.set_default(group, account)
+        except ValueError as exc:
+            warn(str(exc))
+            return
+        forget_model_facts()
+        for gone in modelaccounts.missing(group.lstrip("@").lower()):
+            warn(f"{gone['model']} is not on that account, so "
+                 f"{gone['used_by']} can't run until another is picked.")
+    found = modelaccounts.groups()
+    if not found:
+        console.print(Text("No service here has more than one account.",
+                           style=DIM))
+        return
+    for service in found:
+        line = Text(f"  @{service['group']}", style=f"bold {ACCENT}")
+        line.append("  " + (f"{service['label']} by default"
+                            if service["default"] else "no default account")
+                    + ("" if service["here"] else ", not connected now"))
+        console.print(line)
+        for one in service["accounts"]:
+            console.print(Text(
+                f"    {one['label']}: {one['detail']}"
+                + ("" if one["default"] or not service["default"] else
+                   f"  @{service['group']}:{one['word']}/<model> uses it"),
+                style=DIM))
+    console.print(Text("  /model account <service> <account> sets the "
+                       "default; none takes it off.", style=DIM))
 
 
 def _fallbacks_command(arg: str) -> None:
@@ -8532,6 +8578,10 @@ def _main() -> None:
                     _model_fit(client)
                     continue
 
+                if action.lower() in ("account", "accounts"):
+                    _model_account(named.strip())
+                    continue
+
                 from . import modelchain
 
                 if arg and modelchain.is_auto(arg):
@@ -8561,13 +8611,20 @@ def _main() -> None:
                 if arg:
                     set_config_var("MODEL", arg)
                     client = _client()
+                    try:
+                        # On the account it runs on; one its default
+                        # account does not have says so now, not later.
+                        said = modelaccounts.settle(arg)
+                    except modelaccounts.NotOnAccount as exc:
+                        said = arg
+                        warn(str(exc.error))
                     console.print(
-                        Text(f"Model set to {arg}.", style=DIM)
+                        Text(f"Model set to {said}.", style=DIM)
                     )
                 else:
                     info = Text()
                     info.append("model: ", style=DIM)
-                    info.append(str(Config.model or "(unset)"))
+                    info.append(_model_shown() or "(unset)")
                     info.append("\nhost:  ", style=DIM)
                     info.append(Config.host)
                     console.print(info)

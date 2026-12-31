@@ -44,6 +44,7 @@ from . import (
     checkins,
     cron,
     loop,
+    modelaccounts,
     paths,
     pings,
     presence,
@@ -774,6 +775,8 @@ class Spark:
         data["answering"] = self.answering
         data["waiting"] = self.waiting
         data["model_used"] = model_of(self)
+        data["model"] = modelaccounts.shown(self.model)
+        data["fallbacks"] = modelaccounts.one_each(self.fallbacks or [])
         # What waits, as the user sees it: not the conversation behind it.
         data["pending"] = {
             k: self.pending[k] for k in ("label", "detail", "tool", "at")
@@ -2706,7 +2709,7 @@ def fallbacks_for_model(model: str, limit: int = 6) -> list[str]:
     no model runs on Flash's, so it counts for whatever model Flash is
     on. Never MODEL itself, nor one twice."""
 
-    model = str(model or "").strip()
+    model = modelaccounts.shown(model)
     if not model:
         return []
     out: list[str] = []
@@ -2739,7 +2742,9 @@ def model_of(spark: Spark, flash: str = "") -> str:
 
     from . import tools as flash_tools  # deferred: avoids a module cycle
 
-    return spark.model or flash or flash_tools.MODEL_NAME or ""
+    # By the account it runs on, when its service has more than one.
+    return modelaccounts.shown(
+        spark.model or flash or flash_tools.MODEL_NAME or "")
 
 
 def _model_name(model) -> str:

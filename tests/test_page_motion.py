@@ -111,6 +111,7 @@ const renderExtStatus = () => {};
 const renderExtDrops = () => {};
 const askAccountsOnce = () => {};
 const modelAccount = () => null;
+const accountAside = () => null;
 let writes = 0;
 const classes = new Set();
 const classList = {

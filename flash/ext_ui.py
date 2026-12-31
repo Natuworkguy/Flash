@@ -949,7 +949,9 @@ def status_model(name: str) -> str:
 
 
 def model_matches(when_model: str, model: str) -> bool:
-    return not when_model or str(model or "").lower().startswith(
+    from . import modelaccounts  # deferred: it reads the extensions
+
+    return not when_model or modelaccounts.plain(model).lower().startswith(
         when_model.lower())
 
 

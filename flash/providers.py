@@ -71,10 +71,18 @@ def routed(model: Any) -> bool:
 
 
 def split(model: str) -> tuple[str, str]:
-    """@provider/model as (provider, model). ResponseError if it is not
-    shaped like one."""
+    """@provider/model as (provider, model), on the account it runs on
+    (modelaccounts.py). ResponseError if it is not shaped like one, or
+    names a model its account does not have."""
 
-    provider, slash, name = str(model)[len(PREFIX):].partition("/")
+    from . import modelaccounts  # deferred: it reads this module
+
+    model = str(model)
+    if model.partition("/")[2]:
+        provider, name = modelaccounts.route(model)
+        if provider:
+            return provider, name
+    provider, slash, name = model[len(PREFIX):].partition("/")
     if not provider or not slash or not name:
         raise ResponseError(
             f"{model!r} is not a provider model: name one as "
@@ -85,6 +93,16 @@ def split(model: str) -> tuple[str, str]:
 
 def name_of(provider: str, model: str) -> str:
     return f"{PREFIX}{provider}/{model}"
+
+
+def _listed_as(provider: str) -> str:
+    """What stands before the slash where PROVIDER's models are listed:
+    its name, or the account by its label when that is not the default
+    one of its service (modelaccounts.py)."""
+
+    from . import modelaccounts  # deferred: it reads this module
+
+    return modelaccounts.listed_as(provider)
 
 
 def _all() -> list:
@@ -464,7 +482,7 @@ def every_model() -> list[str]:
         for f in found:
             if not lists[f.name] and f.name not in _asking:
                 lists[f.name] = provider_models(f.name, wait=False)
-    return [name_of(f.name,
+    return [name_of(_listed_as(f.name),
                     str(e["name"])) for f in found for e in lists[f.name]]
 
 
@@ -481,10 +499,12 @@ def completion_models(names: list[str]) -> set[str]:
 
     available = {f.name for ext, f in _all()
                  if ext is None or not people.own_folder_only()}
+    from . import modelaccounts
+
     wanted: dict[str, set[str]] = {}
     for full in names:
         if routed(full):
-            provider, _, model = full[1:].partition("/")
+            provider, _, model = modelaccounts.plain(full)[1:].partition("/")
             if provider in available and model:
                 wanted.setdefault(provider, set()).add(model)
     result = set()
@@ -495,7 +515,7 @@ def completion_models(names: list[str]) -> set[str]:
                 continue
             capabilities = entry.get("capabilities") or DEFAULT_CAPABILITIES
             if isinstance(capabilities, list) and "completion" in capabilities:
-                result.add(name_of(provider, name))
+                result.add(name_of(_listed_as(provider), name))
     return result
 
 
@@ -508,26 +528,36 @@ def notes() -> dict[str, dict]:
     with _models_lock:
         kept = {name: listed for name, (_, listed) in _models.items()}
     for provider, listed in kept.items():
+        shown = _listed_as(provider)
         for entry in listed:
             note = {k: entry[k] for k in ("platform", "available", "why",
                                           "label") if k in entry}
             if note:
-                found[name_of(provider, str(entry.get("name")))] = note
+                found[name_of(shown, str(entry.get("name")))] = note
     return found
 
 
-def accounts() -> dict[str, dict]:
+def declared_accounts() -> dict[str, dict]:
     """Each provider that says which account of a service it reaches, by
-    its name: {"group", "label", "detail"}. Pickers show a group's
-    providers as one, with the account as a badge; the model's own name
-    (@provider/model) is still what is picked and sent."""
+    its name: {"group", "label", "detail"}."""
 
     try:
-        found = _all()
+        found = extensions.providers()
     except Exception:  # noqa: BLE001  (a broken extension lists nothing)
         return {}
     return {f.name: dict(f.account) for _, f in found
             if getattr(f, "account", None)}
+
+
+def accounts() -> dict[str, dict]:
+    """The accounts, by what stands before the slash in the names of
+    their models as they are listed. Pickers show a group's accounts as
+    one, with the account as a badge, and send back the name they were
+    given: that is what says which account was picked."""
+
+    from . import modelaccounts  # deferred: it reads this module
+
+    return modelaccounts.for_pickers()
 
 
 def problems() -> dict[str, str]:
@@ -535,7 +565,7 @@ def problems() -> dict[str, str]:
     whose last try failed: the menu says so beside its models, or in
     their place."""
 
-    return dict(_failed)
+    return {_listed_as(name): why for name, why in _failed.items()}
 
 
 def loading() -> list[dict]:
@@ -544,9 +574,10 @@ def loading() -> list[dict]:
     again over a list already shown."""
 
     with _models_lock:
-        return [{"provider": name,
-                 "first": not (_models.get(name) or (0, []))[1]}
-                for name in sorted(_asking)]
+        asking = [(name, not (_models.get(name) or (0, []))[1])
+                  for name in sorted(_asking)]
+    return [{"provider": _listed_as(name), "first": first}
+            for name, first in asking]
 
 
 def _same_name(provider: str, name: str) -> str:
@@ -862,6 +893,20 @@ class Client:
 
         return self._one(model, **kwargs)
 
+    @staticmethod
+    def _say_stayed(exc: BaseException, model: str) -> None:
+        """Say with EXC that MODEL, on the default account of its service,
+        was not tried on another."""
+
+        from . import modelaccounts
+
+        if not isinstance(exc, ResponseError) or isinstance(
+                exc, modelaccounts.NotOnAccount):
+            return
+        said = modelaccounts.stayed(model)
+        if said and said not in str(exc.error):
+            exc.error = str(exc.error).rstrip() + said
+
     def _asked(self, model: str, **kwargs):
         """MODEL's answer, asked again when the call breaks on the way (the
         server or the connection dropped it): only that one call, never
@@ -884,7 +929,7 @@ class Client:
                 time.sleep(call_wait(attempt))
 
     def chat(self, *args, **kwargs):
-        from . import modelchain  # deferred: it reads the workspace
+        from . import modelaccounts, modelchain  # deferred: the workspace
 
         kwargs = {**dict(zip(("model", "messages", "tools", "stream",
                               "think"), args)), **kwargs}
@@ -902,6 +947,10 @@ class Client:
         model, how = modelchain.resolve(
             self._host, model, kwargs.get("messages"),
             default=os.getenv("MODEL", ""))
+        # Where it runs, when its service has more than one account. One
+        # the default account cannot run is asked for as written, and
+        # says why; its fallbacks still get their turn.
+        model = modelaccounts.settled(model)
         if how:
             self._notes.append({"kind": "auto", "model": model, "how": how})
         chain = [model]
@@ -912,10 +961,14 @@ class Client:
         if not own:
             try:
                 from . import sparks  # deferred: sparks imports this
-                sparked = sparks.fallbacks_for_model(model)
+                # Never onto another account for that: only a fallback of
+                # its own takes a chat to one it was not put on.
+                sparked = [m for m in sparks.fallbacks_for_model(model)
+                           if not modelaccounts.moved(model, m)]
             except Exception:  # noqa: BLE001 -- never in the way
                 sparked = []
         for name in (*own, *modelchain.fallbacks(model), *sparked):
+            name = modelaccounts.settled(name)
             if name and name not in chain:
                 chain.append(name)
         held = self._turn_held(kwargs.get("messages"))
@@ -965,19 +1018,27 @@ class Client:
                                    error=_why(exc), stream=stream,
                                    tools=tools)
                 if len(chain) == 1 and not took_over:
+                    self._say_stayed(exc, name)
                     raise
                 failed.append((name, _why(exc)))
                 last = exc
                 continue
-            if failed:
+            # On another account than the chat's: always said, also when
+            # the first was only passed over for failing before.
+            where = modelaccounts.moved(model, name)
+            if failed or (where and not took_over):
                 self._notes.append({"kind": "fallback", "model": name,
-                                    "failed": failed})
+                                    "failed": failed, "asked": model,
+                                    **({"account": where} if where else {})})
             if name != model:
                 held[model] = name
             return answer
         raise ResponseError(
             "Every model failed: " + "; ".join(
-                f"{name} ({why})" for name, why in failed),
+                f"{name} ({why})" for name, why in failed)
+            + ("." + modelaccounts.stayed(model) if all(
+                not modelaccounts.moved(model, n) for n, _ in failed)
+               and modelaccounts.stayed(model) else ""),
             getattr(last, "status_code", -1),
         )
 
