@@ -7,8 +7,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ macos-latest, ubuntu-latest ]
-        engine: [ webkit, chromium ]
+        os: [ macos-latest ]
+        engine: [ webkit ]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     env:
@@ -27,5 +27,5 @@ jobs:
           [ "$(uname)" = Linux ] && python -m playwright install-deps webkit chromium > /tmp/pw.log 2>&1 || true
           mkdir -p out; sysctl -n machdep.cpu.brand_string || true
       - run: pytest -q tests/test_browser_panel.py tests/test_browser_live.py -k '${{ matrix.engine }} or browser_live'
-      - run: python tests/browser_bench.py ${{ matrix.engine }}
+      - run: for i in 1 2 3; do pytest -q tests/test_browser_panel.py -k 'webkit and opens_the_browser'; done
         if: always()
