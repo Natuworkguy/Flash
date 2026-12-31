@@ -9095,7 +9095,7 @@ async function liveDraw(me) {
       // The last look at a page that stands still comes finer than the
       // screen shows: brought to its size here, as the others already are.
       const room = new URLSearchParams(me.size), by = Math.min(room.get("w") / picture.width, room.get("h") / picture.height) * room.get("scale");
-      const less = by < 0.97 ? by : 1, wide = Math.round(picture.width * less), high = Math.round(picture.height * less);
+      const less = by > 0 && by < 0.97 ? by : 1, wide = Math.round(picture.width * less), high = Math.round(picture.height * less);
       if (canvas.width !== wide || canvas.height !== high) { canvas.width = wide; canvas.height = high; pen.imageSmoothingQuality = "high"; }
       pen.drawImage(picture, 0, 0, wide, high);
       picture.close();
