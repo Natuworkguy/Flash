@@ -102,6 +102,7 @@ Requirements:
 | `VOICE_INTERRUPT_WORD` | No | `interrupt` | - | Word that stops a reply being read aloud when you say it over the top. Matched as a whole word; "stop talking" and "be quiet" always work as well. |
 | `VOICE_INTERRUPT` | No | `anything` | `word` | How a reply in voice mode is cut off: `anything` stops it as soon as you talk over it and takes what you said as your next turn, `word` waits for the interrupt word (a terminal always does, unless this is set to `anything`). Settings, General, Interrupting Flash. |
 | `VOICE_ALONG` | No | `0` | `1` | `1` lets you talk to Flash while it works in voice mode: a change joins the work, a question is answered at once. Settings, General, Talk to Flash while it works. |
+| `FLASH_PLAYER` | No | `all` | `off` | What the player shows, on the page and in paired apps: `all` (every song, other apps' too on a Mac), `own` (only what Flash plays itself) or `off` (no player; music still plays). Settings, Connectors, Music, Show the player. |
 | `QUICK_WRITE` | No | `0` | - | `1` has a key you hold type what you say into whatever app you are in. Usually set with Write in any app by voice in Settings. |
 | `QUICK_WRITE_TIDY` | No | `1` | - | `0` types what you dictate word for word, ums included. Usually set with Tidy what I dictate in Settings. |
 | `CALL_INTERRUPT` | No | `anything` | `word` | The same for calls with sparks: talk over the spark (`anything`), or say the interrupt word (`word`). Settings, General, Interrupting on spark calls. |

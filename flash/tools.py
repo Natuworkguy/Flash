@@ -9872,7 +9872,7 @@ def play_music(query: str = "", service: str = "",
     tool_line(f"Music({action} {query or ''}{where})".replace(" )", ")"))
     try:
         if action in ("find", "now", "like", "unlike", "liked", "loop",
-                      "after"):
+                      "after", "player"):
             result = _music_more(action, str(query or "").strip(), service)
         elif action == "speakers":
             names = [o["label"] for o in player.outputs() if o["id"]]
@@ -10009,9 +10009,23 @@ def play_music(query: str = "", service: str = "",
 
 
 def _music_more(action: str, query: str, service: str) -> str:
-    """play_music's find, now, like, unlike, liked and after (loop)."""
+    """play_music's find, now, like, unlike, liked, after (loop) and
+    player."""
 
     from . import computer, liked, page_prefs, player
+
+    if action == "player":
+        from . import people
+
+        if people.enabled() and not people.is_admin():
+            raise ValueError("Only the owner of this Flash changes what its "
+                             "player shows.")
+        player.set_shows(query.lower())
+        return {"all": "The player shows every song now.",
+                "own": "The player shows only what Flash plays now.",
+                "off": "The player is off. Music still plays; the player "
+                "comes back in Settings, Connectors, Music, or when asked "
+                "for."}[query.lower()]
 
     if action == "find":
         if not query:
@@ -12657,7 +12671,10 @@ tools: list[dict[str, Any]] = [
                 "like (query, or what plays), unlike, liked (their liked "
                 "songs: play finds one by its whole or a short name), "
                 "loop (each song again), after (query next, loop or stop: "
-                "what comes when a song ends; next is the default)."
+                "what comes when a song ends; next is the default), player "
+                "(query off hides the now-playing card everywhere, own "
+                "keeps it to what Flash plays, all shows every app's songs; "
+                "only when they ask about the player, never to stop music)."
             ),
             "parameters": {
                 "type": "object",
@@ -12677,7 +12694,8 @@ tools: list[dict[str, Any]] = [
                                "enum": ["play", "pause", "resume", "stop",
                                         "next", "previous", "volume", "move",
                                         "speakers", "find", "now", "like",
-                                        "unlike", "liked", "loop", "after"]},
+                                        "unlike", "liked", "loop", "after",
+                                        "player"]},
                     "device": {"type": "string", "description": (
                         "Where: a paired device's name, computer, an AirPlay "
                         "speaker or a Home Assistant speaker. Empty: the "

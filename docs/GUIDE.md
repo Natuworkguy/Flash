@@ -267,6 +267,14 @@ python run.py
   computer" carries on from the same place. Anything said to Flash Bot
   plays on Flash Bot; Play music on, in Settings, sets where it goes
   otherwise.
+- **The player**: the card at the top of the page shows what plays, a song
+  in another app on a Mac too. Its **…** menu, or Show the player in
+  Settings > Connectors > Music, keeps it to what Flash plays itself, or
+  turns it off here and in every paired app (`FLASH_PLAYER`). Off, music
+  still plays: ask Flash to pause, skip or stop it, or use the keyboard's
+  media keys. Flash then looks at what other apps play only when you ask,
+  so voice mode no longer pauses for their songs. The small YouTube player
+  above the message box stays while it plays, as the sound comes from it.
 - `/calendar`: What is on for the next week (`/calendar 30` for a
   month), from every calendar Flash reads: its own, iCal feeds
   (`/calendar feed add Work <address>`: Google Calendar gives each

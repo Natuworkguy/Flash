@@ -22,6 +22,11 @@ AirPlay speakers this computer reaches: none is built in. "Move it to the
 kitchen" carries on from where it was. A device that can't hear while it
 plays holds the music when spoken to, and lets it go when the talk is
 over; a pause you asked for stays paused.
+
+The player that shows what plays can be turned off, or kept to what Flash
+plays itself (FLASH_PLAYER; Settings, Connectors, Music). Then nothing
+looks at what other apps play but a request to: music still plays, and
+stops when it is asked to.
 """
 
 from __future__ import annotations
@@ -54,6 +59,10 @@ APPS = {"apple_music": "Music", "spotify": "Spotify",
         "deezer": "Deezer", "pandora": "Pandora"}
 # The ones Flash can pause and play by script; the rest by the media keys.
 SCRIPTED = ("apple_music", "spotify")
+# What the player shows: every song ("all"), only what Flash plays itself
+# ("own"), or nothing, anywhere ("off").
+SHOWS_SETTING = "FLASH_PLAYER"
+SHOWS = ("all", "own", "off")
 # What a Mac calls them, for whoever is told which app plays.
 BUNDLES = {"apple_music": "com.apple.Music", "spotify": "com.spotify.client"}
 
@@ -516,6 +525,47 @@ def outside() -> dict:
     return elsewhere()
 
 
+def shows() -> str:
+    """What the player shows, one of SHOWS."""
+
+    found = (os.environ.get(SHOWS_SETTING) or "").strip().lower()
+    return found if found in SHOWS else "all"
+
+
+def outside_shown() -> dict:
+    """outside(), for a player to show: {}, with no app looked at, unless
+    the player shows other apps' songs."""
+
+    return outside() if shows() == "all" else {}
+
+
+def news(mine: Optional[dict] = None) -> dict:
+    """What a player is told (docs/NOW_PLAYING.md): the song to show, what
+    the player shows at all, and, shown or not, whether Flash itself plays
+    something ("playing", "paused" or ""). MINE is now(), when it is known."""
+
+    if mine is None:
+        mine = now()
+    level = shows()
+    return {"now": {} if level == "off" else mine or outside_shown(),
+            "shows": level,
+            "own_state": "" if not mine else
+            "paused" if mine.get("paused") else "playing"}
+
+
+def set_shows(level: str) -> dict:
+    """Show LEVEL (one of SHOWS) from now on, told to everyone who shows
+    the player. What plays goes on playing."""
+
+    if level not in SHOWS:
+        raise PlayerError("The player shows all, own or off.")
+    from . import ai
+
+    ai.set_config_var(SHOWS_SETTING, level)
+    _announce()
+    return news()
+
+
 # What the Mac's own Now Playing shows when neither scripted app has a
 # song: any other app, or a tab in any browser (system_playing.py).
 ELSEWHERE = "elsewhere"
@@ -679,7 +729,7 @@ def watch_apps() -> None:
                 if busy:
                     last = None
                     continue
-                t = app_track(mine) if mine else outside()
+                t = app_track(mine) if mine else outside_shown()
                 key = (mine, t.get("title"), t.get("paused"), t.get("app"))
                 if last is not None and key != last:
                     _announce(bool(mine))
@@ -1312,7 +1362,7 @@ def _tell(why: str) -> None:
     _note(_now.get("title", ""), why)
     if publish is not None:
         with contextlib.suppress(Exception):
-            publish({"type": "now-playing", "now": now(), "error": why})
+            publish({"type": "now-playing", **news(), "error": why})
 
 
 def play(found: dict, out: str, device: str = "",
@@ -1530,13 +1580,13 @@ def _announce(to_device: bool = False) -> None:
 
         with contextlib.suppress(Exception):
             nowplaying.show(shown)  # Control Center, and the media keys
-    news: dict[str, Any] = {"type": "now-playing", "now": shown or outside()}
+    told: dict[str, Any] = {"type": "now-playing", **news(shown)}
     if not shown:
         why = failure(time.time() - 3)
         if why:
-            news["error"] = why
+            told["error"] = why
     with contextlib.suppress(Exception):
-        publish(news)
+        publish(told)
     if to_device or shown.get("out") == "device":
         # Played elsewhere now (or stopped): the robot puts its player away.
         mine = shown if shown.get("out") == "device" else {}

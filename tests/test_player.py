@@ -760,3 +760,95 @@ def test_another_apps_song_is_never_said_to_be_flashs(monkeypatch):
     now = player.outside()
     assert (now["own"], now["player"], now["player_id"]) == (
         False, "Radio", "org.example.radio")
+
+
+@pytest.fixture
+def showing(monkeypatch, tmp_path):
+    """What the player shows, kept in a file of the test's own, with an
+    app on the Mac playing a song; every look at that app is counted."""
+
+    from flash import ai
+
+    monkeypatch.setattr(ai, "ENV_PATH", tmp_path / ".env")
+    monkeypatch.setenv(player.SHOWS_SETTING, "")
+    monkeypatch.setattr(player, "_on_mac", lambda: True)
+    looks = []
+    monkeypatch.setattr(player, "app_track", lambda s: looks.append(s) or ({
+        "title": "Ode", "artist": "", "album": "", "art": "",
+        "duration": 200.0, "position": 1.0, "paused": False, "volume": 40}
+        if s == "apple_music" else {}))
+    return looks
+
+
+def test_the_player_can_be_turned_off_and_music_still_plays(
+        bot, showing, monkeypatch):
+    told = []
+    monkeypatch.setattr(player, "publish", told.append)
+    player.play({"title": "Song", "src": "/m/song.mp3"}, "device")
+    assert told[-2]["now"]["title"] == "Song"
+    assert told[-2]["shows"] == "all" and told[-2]["own_state"] == "playing"
+    showing.clear()
+    said = player.set_shows("off")
+    assert said == {"now": {}, "shows": "off", "own_state": "playing"}
+    news = [e for e in told if e.get("type") == "now-playing"]
+    assert news[-1]["now"] == {} and news[-1]["shows"] == "off"
+    # It plays on, the device it plays on still shows it, and it stops when
+    # asked to.
+    assert player.playing()
+    assert told[-1]["signal"] == "music-state"
+    assert told[-1]["data"]["title"] == "Song"
+    assert tools.play_music(action="pause") == "Paused."
+    assert player.news()["own_state"] == "paused"
+    assert tools.play_music(action="stop") == "Stopped."
+    assert player.news() == {"now": {}, "shows": "off", "own_state": ""}
+    # And no other app was looked at for any of it.
+    assert not showing
+    assert player.set_shows("all")["now"]["title"] == "Ode"
+
+
+def test_the_player_can_show_only_what_flash_plays(bot, showing):
+    player.set_shows("own")
+    assert player.news() == {"now": {}, "shows": "own", "own_state": ""}
+    assert not showing
+    player.play({"title": "Song", "src": "/m/song.mp3"}, "device")
+    assert player.news()["now"]["title"] == "Song"
+    player.control("stop")
+    assert player.news()["now"] == {} and not showing
+    # Asked for, an app's song is still named.
+    assert "Ode" in tools.play_music(action="now")
+    with pytest.raises(player.PlayerError):
+        player.set_shows("some")
+
+
+def test_asked_in_a_chat_the_player_goes_away(bot, showing, monkeypatch):
+    from flash import people
+
+    assert "off" in tools.play_music("off", action="player")
+    assert player.shows() == "off"
+    monkeypatch.setattr(people, "enabled", lambda: True)
+    monkeypatch.setattr(people, "is_admin", lambda: False)
+    assert "Only the owner" in tools.play_music("all", action="player")
+    assert player.shows() == "off"
+
+
+def test_every_paired_app_hears_what_the_player_shows(
+        bot, showing, tmp_path, monkeypatch):
+    from flash import settings_panel, web
+
+    monkeypatch.setattr(web.workspace, "store", lambda: tmp_path)
+    session = web.Session()
+    monkeypatch.setattr(player, "watch_apps", lambda: None)
+
+    def ask(name, arg=""):
+        return web.command(session, {"name": name, "arg": arg})
+    assert ask("music-now")["now"]["title"] == "Ode"
+    assert ask("player-shows", "off")["now"] == {}
+    assert ask("music-now") == {"now": {}, "shows": "off", "own_state": ""}
+    assert ask("player-shows")["shows"] == "off"
+    with pytest.raises(ValueError):
+        ask("player-shows", "sometimes")
+    # The same setting in /settings and on the phone.
+    panel = settings_panel.Panel(settings_panel._Here(session, True))
+    settings_panel.apply(panel, "connectors", "connectors.player-shows",
+                         "own")
+    assert player.shows() == "own"

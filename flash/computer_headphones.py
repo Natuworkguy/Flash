@@ -107,7 +107,7 @@ def _playing() -> list[dict]:
 
     from . import player
 
-    shown = player.now() or player.outside()
+    shown = player.now() or player.outside_shown()
     if not shown or shown.get("app") == player.ELSEWHERE:
         return []
     out = [_toggle("playing", "Music playing", not shown.get("paused"))]

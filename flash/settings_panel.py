@@ -1959,6 +1959,15 @@ CONNECTORS = Page("connectors", "Connectors", [
         Setting("connectors.music", "Flash's player", kind="info",
                 read=lambda p: p.read("music-outputs").get("ready") or
                 "Ready. Plays on Flash Bot, this computer and AirPlay."),
+        Setting("connectors.player-shows", "Show the player",
+                "The song and its controls, on Flash's page and in paired "
+                "apps. Off, music still plays, and stops when you ask. "
+                "Flash watches other apps' songs only while every song "
+                "shows.", kind="choice",
+                choices=[("all", "Every song that plays"),
+                         ("own", "Only what Flash plays"), ("off", "Off")],
+                read=lambda p: p.read("player-shows").get("shows") or "all",
+                write=lambda p, v: p.run("player-shows", str(v))),
         _pref("connectors.music-service", "Music service",
               "Where songs come from when you don't say: Automatic is "
               "Apple Music on a Mac and YouTube Music elsewhere.",

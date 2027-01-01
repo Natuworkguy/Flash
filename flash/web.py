@@ -10565,8 +10565,19 @@ def command(session: Session, body: dict, browser: str = "",
         from . import player as own_player
 
         own_player.watch_apps()  # a song changing in Music or Spotify
-        return {"now": (own_player.now() if own_player.playing() else {})
-                or own_player.outside()}
+        return own_player.news()
+
+    if name == "player-shows":
+        # Settings, Connectors, Music, and the player's own menu: every
+        # song, only what Flash plays itself, or no player at all.
+        from . import player as own_player
+
+        if not arg:
+            return own_player.news()
+        try:
+            return own_player.set_shows(arg)
+        except own_player.PlayerError as exc:
+            raise ValueError(str(exc)) from None
 
     if name == "music-player":
         # The page's controls for what Flash plays itself: pause, resume,
@@ -10584,7 +10595,7 @@ def command(session: Session, body: dict, browser: str = "",
                 return {"said": liked.add(shown["title"],
                                           shown.get("artist", ""),
                                           own_player.playing_id()),
-                        "now": shown}
+                        **own_player.news()}
             if not own_player.playing():
                 # Music or Spotify playing it itself: its own controls,
                 # or its sound sent on to a device.
@@ -10600,9 +10611,7 @@ def command(session: Session, body: dict, browser: str = "",
                 else:
                     said = own_player.app_control(
                         arg, float(body.get("value") or 0))
-                return {"said": said, "now": (own_player.now() if
-                                              own_player.playing() else {})
-                        or own_player.outside()}
+                return {"said": said, **own_player.news()}
             if arg == "move":
                 target = _music_target(str(body.get("output") or ""))
                 if target is None:
@@ -10615,8 +10624,7 @@ def command(session: Session, body: dict, browser: str = "",
                 raise ValueError(f"Unknown music control {arg!r}.")
         except own_player.PlayerError as exc:
             raise ValueError(str(exc)) from None
-        return {"said": said, "now": (own_player.now()
-                if own_player.playing() else {}) or own_player.outside()}
+        return {"said": said, **own_player.news()}
 
     if name == "music":
         from . import player as own_player

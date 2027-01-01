@@ -10,13 +10,23 @@ Flash's own page does. Every request carries the paired device's key in the
 Ask once when the app opens:
 
     POST /api/command  {"name": "music-now"}
-    -> {"now": {...}}     ({} when nothing plays)
+    -> {"now": {...}, "shows": "all", "own_state": "playing"}
+       ("now" is {} when nothing plays, or nothing is to be shown)
 
 Then keep it current from the event stream, `GET /api/events`. Every change
 (a new song, pause, play, seek, volume, moved somewhere else, stopped) comes
 as one event:
 
-    {"type": "now-playing", "now": {...}}
+    {"type": "now-playing", "now": {...}, "shows": "all", "own_state": "playing"}
+
+`shows` is what the user lets a player show: `all` (every song), `own`
+(only what Flash plays itself) or `off` (no player anywhere). It is applied
+before `now` is sent, so an app that puts its player away on an empty `now`
+follows it with nothing more to do; read `shows` to say why there is none.
+`own_state` is `playing` or `paused` while Flash itself plays something,
+shown or not, else empty: use it to keep a microphone from hearing the song,
+or to answer "pause the music", when `now` is empty. A Flash from before
+these fields sends neither, and shows every song.
 
 `now` holds:
 
@@ -77,6 +87,18 @@ same place (`next`), the same one again (`loop`) or nothing (`stop`), as the
 `"arg": "like"` keeps what plays in the user's liked songs, which a spoken
 "play" then finds by its whole name or a short one.
 
+## Turning the player off
+
+    POST /api/command  {"name": "player-shows"}               reads it
+    POST /api/command  {"name": "player-shows", "arg": "off"}  all, own or off
+
+The answer is what `music-now` gives, and everyone who shows the player
+hears the change as a `now-playing` event. What plays goes on playing, the
+controls below still work, and a device that plays the music keeps its own
+screen for it (`music-state`). Unless `shows` is `all`, Flash looks at what
+other apps play only when the user asks it to pause, skip or name it. The
+user finds it in Settings, Connectors, Music, and in the player's own menu.
+
 ## Driving it
 
     POST /api/command  {"name": "music-player", "arg": ACTION, ...}
@@ -90,7 +112,7 @@ same place (`next`), the same one again (`loop`) or nothing (`stop`), as the
 | `volume` | `"value": 0-100` | send it once the slider settles |
 | `move` | `"output": "computer"`, `"device:<id>"` or `"airplay:<name>"` | carries on there from the same spot |
 
-The answer is `{"said": "...", "now": {...}}`. `said` is for a spoken or
+The answer is `{"said": "...", "now": {...}}`, with `shows` and `own_state`. `said` is for a spoken or
 written reply only: a player shows `now` and says nothing on success. A
 failure comes back as an error with words to show.
 

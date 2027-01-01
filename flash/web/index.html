@@ -2801,7 +2801,7 @@ body.page-projects #dock, body.page-settings #dock, body.page-tool #dock { displ
 #own-music.om-pill .om-art { grid-row: auto; width: 32px; height: 32px; border-radius: 50%; }
 #own-music.om-pill .om-art svg { width: 16px; height: 16px; }
 #own-music.om-pill .om-title { font-size: 13px; }
-#own-music.om-pill :is(.om-sub, .om-row, .om-prev, .om-next, .om-like, .om-close, .om-fold) { display: none !important; }
+#own-music.om-pill :is(.om-sub, .om-row, .om-prev, .om-next, .om-like, .om-close, .om-fold, .om-more) { display: none !important; }
 #own-music.om-pill .om-play { width: 32px !important; height: 32px !important; }
 #own-music .om-menu .om-asleep { color: var(--text-3); }
 @media (prefers-reduced-motion: reduce) { #own-music, #own-music.om-leaving { animation: none; } }
@@ -2836,10 +2836,14 @@ body:has(#call-elsewhere:not([hidden])) #own-music { top: 64px; }
 #own-music .om-out > button svg { width: 13px; height: 13px; flex: none; }
 #own-music .om-menu { position: absolute; top: calc(100% + 8px); right: 0; min-width: 200px; display: flex; flex-direction: column; gap: 2px; padding: 6px; border-radius: 14px; border: 1px solid var(--border-strong, var(--border)); background: var(--surface); box-shadow: var(--shadow-lg, 0 8px 30px rgba(0,0,0,.18)); z-index: 2; }
 #own-music .om-menu[hidden] { display: none; }
+#own-music .om-more { position: relative; flex: none; display: flex; }
+#own-music .om-more[hidden] { display: none; }
+#own-music .om-shows { min-width: 220px; gap: 4px; }
+#own-music .om-shows .om-line { height: 1px; margin: 4px 10px; background: var(--border); }
 #own-music .om-menu button { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border: 0; border-radius: 9px; background: none; color: var(--text); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
 #own-music .om-menu button:hover { background: var(--surface-2, var(--bg)); }
 #own-music .om-menu button svg { width: 14px; height: 14px; color: var(--accent); flex: none; }
-#own-music .om-menu button .om-tick { width: 14px; flex: none; }
+#own-music .om-menu button .om-tick { width: 14px; flex: none; display: flex; }
 body.voice-on #music-bar { margin-top: 8px; }
 #own-music .om-keys .icon-btn:not(.om-play) { color: var(--text-2); }
 #own-music .om-keys .icon-btn:not(.om-play):is(:hover, :focus-visible) { color: var(--text); }
@@ -2851,6 +2855,8 @@ body.voice-on #music-bar { margin-top: 8px; }
   #own-music .om-seek { flex-basis: 126px; }
   #own-music .om-vol input { width: 48px; }
   #own-music .om-out > button { max-width: 130px; }
+  #own-music .om-more { position: static; }
+  #own-music .om-shows { right: 10px; }
   #own-music.om-pill .om-keys { grid-column: auto; }
 }
 .other-keeper .auto-takeover { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--text-3); cursor: pointer; }
@@ -6097,7 +6103,7 @@ html.mac-app:not(.mac-full) #board.side .board-top { padding-left: 20px; }
           <button type="button" class="icon-btn voice-end" data-tip="End voice mode" data-keys="Esc" aria-label="End voice mode"></button>
         </div>
         <div id="music-bar" hidden aria-label="Music"><span class="music-art"><span id="music-frame"></span></span><span class="music-what"><b class="music-title"></b><small class="music-said">Flash's player</small></span><button type="button" class="icon-btn music-toggle" aria-label="Pause"></button><input type="range" class="music-volume" min="0" max="100" value="70" aria-label="Volume"><button type="button" class="icon-btn music-close" aria-label="Stop"></button></div>
-        <div id="own-music" hidden role="region" aria-label="Now playing"><span class="om-art"></span><span class="om-words"><b class="om-title"></b><small class="om-sub"></small></span><span class="om-keys"><button type="button" class="icon-btn om-prev" aria-label="Previous" data-tip="Previous"></button><button type="button" class="icon-btn om-play" aria-label="Pause"></button><button type="button" class="icon-btn om-next" aria-label="Next" data-tip="Next"></button><button type="button" class="icon-btn om-like" aria-label="Like this song" data-tip="Like this song"></button><button type="button" class="icon-btn om-fold" aria-label="Make it small" data-tip="Make it small"></button><button type="button" class="icon-btn om-close" aria-label="Stop" data-tip="Stop"></button></span><span class="om-row"><span class="om-seek"><span class="om-at">0:00</span><input type="range" class="om-bar" min="0" max="100" step="1" value="0" aria-label="Where in the song"><span class="om-len">0:00</span></span><span class="om-live" hidden>Live</span><span class="om-vol"><span class="om-vol-icon"></span><input type="range" min="0" max="100" value="70" aria-label="Volume"></span><span class="om-out"><button type="button" aria-haspopup="menu" aria-label="Play on"></button><span class="om-menu" role="menu" hidden></span></span></span></div>
+        <div id="own-music" hidden role="region" aria-label="Now playing"><span class="om-art"></span><span class="om-words"><b class="om-title"></b><small class="om-sub"></small></span><span class="om-keys"><button type="button" class="icon-btn om-prev" aria-label="Previous" data-tip="Previous"></button><button type="button" class="icon-btn om-play" aria-label="Pause"></button><button type="button" class="icon-btn om-next" aria-label="Next" data-tip="Next"></button><button type="button" class="icon-btn om-like" aria-label="Like this song" data-tip="Like this song"></button><span class="om-more"><button type="button" class="icon-btn" aria-haspopup="menu" aria-expanded="false" aria-label="What the player shows" data-tip="What the player shows"></button><span class="om-menu om-shows" role="menu" hidden></span></span><button type="button" class="icon-btn om-fold" aria-label="Make it small" data-tip="Make it small"></button><button type="button" class="icon-btn om-close" aria-label="Stop" data-tip="Stop"></button></span><span class="om-row"><span class="om-seek"><span class="om-at">0:00</span><input type="range" class="om-bar" min="0" max="100" step="1" value="0" aria-label="Where in the song"><span class="om-len">0:00</span></span><span class="om-live" hidden>Live</span><span class="om-vol"><span class="om-vol-icon"></span><input type="range" min="0" max="100" value="70" aria-label="Volume"></span><span class="om-out"><button type="button" aria-haspopup="menu" aria-label="Play on"></button><span class="om-menu om-places" role="menu" hidden></span></span></span></div>
         <div class="shell"><div class="glow" aria-hidden="true"></div>
         <div id="timer-bar" hidden aria-label="Timers and alarms" aria-live="polite"></div>
         <div id="board-bar" hidden aria-label="Whiteboard"></div>
@@ -24108,6 +24114,16 @@ function drawMusicConnector(box) {
   box.innerHTML = `<h2 class="settings-section settings-gap">Music</h2><p class="settings-sub">Apple Music on a Mac, and YouTube Music, Amazon Music, Pandora, Tidal, Deezer or SoundCloud in your own signed-in player. Flash's own player sends your music, radio and YouTube to this computer, AirPlay speakers or a paired device that plays music. Say “move it to the kitchen”.</p>
     <div class="email-card music-card"><span class="email-icon">${icon("music")}</span><span class="what"><span class="name-row"><b>Flash's player</b><span class="state">Checking…</span></span><span class="said"></span></span><span class="email-actions"></span></div>`;
   const card = box.querySelector(".music-card");
+  // The player itself: every song, only Flash's own, or none at all.
+  const showsRow = el("div", "setting-row static music-row", `<span class="what"><b>Show the player</b><span>The song and its controls, on this page and in paired apps. Off, music still plays, and stops when you ask. Flash watches other apps' songs only while every song shows.</span></span><span class="side"><select aria-label="Show the player"></select></span>`);
+  const showsPick = showsRow.querySelector("select");
+  showsPick.replaceChildren(...PLAYER_SHOWS.map(([level, label]) => new Option(label, level)));
+  showsPick.value = ownMusic.shows;
+  command("player-shows").then((said) => { showsPick.value = said.shows; }).catch(() => { /* as this page has it */ });
+  showsPick.onchange = async () => {
+    try { await setPlayerShows(showsPick.value); }
+    catch (error) { showsPick.value = ownMusic.shows; showFailure(error); }
+  };
   const serviceRow = el("div", "setting-row static music-row", `<span class="what"><b>Music service</b><span>Where songs come from when you don't say. Automatic is Apple Music on a Mac and YouTube Music elsewhere. Web services open in your own signed-in player.</span></span><span class="side"><select aria-label="Music service"><option value="">Automatic</option><option value="apple_music">Apple Music</option><option value="youtube_music">YouTube Music</option><option value="youtube">YouTube</option><option value="spotify">Spotify</option><option value="amazon_music">Amazon Music</option><option value="pandora">Pandora</option><option value="tidal">Tidal</option><option value="deezer">Deezer</option><option value="soundcloud">SoundCloud</option></select></span>`);
   const servicePick = serviceRow.querySelector("select");
   servicePick.value = pref("music-service", "");
@@ -24130,7 +24146,7 @@ function drawMusicConnector(box) {
     toast(afterPick.value === "loop" ? "Each song plays again when it ends" : afterPick.value === "stop" ? "Music stops when a song ends" : "The next song plays when one ends");
   };
   const services = el("div", "music-services");
-  box.append(serviceRow, outRow, afterRow, services);
+  box.append(showsRow, serviceRow, outRow, afterRow, services);
   drawMusicServices(services);
   command("music-outputs").then(found => {
     if (!box.isConnected) return;
@@ -31472,7 +31488,7 @@ $("#music-bar .music-volume").oninput = (e) => musicDo("volume", e.target.value)
 // What Flash plays itself (on this computer with no window, on a paired device
 // or AirPlay): floating at the top with its controls, kept current by the
 // "now-playing" news every page hears, and moved from here.
-const ownMusic = { now: {}, at: 0, outputs: [], timer: 0, tick: 0, seeking: false, volumeTimer: 0 };
+const ownMusic = { now: {}, shows: "all", sounds: false, at: 0, outputs: [], timer: 0, tick: 0, seeking: false, volumeTimer: 0 };
 
 const songClock = (s) => { s = Math.max(0, Math.floor(Number(s) || 0)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
 const rangeFill = (input) => input.style.setProperty("--fill", `${(Number(input.value) - Number(input.min || 0)) * 100 / ((Number(input.max) - Number(input.min || 0)) || 1)}%`);
@@ -31493,13 +31509,58 @@ function drawOwnMusicTime() {
   rangeFill(range);
 }
 
+// What the player shows: every song, only what Flash plays itself, or
+// nothing at all (player.SHOWS).
+const PLAYER_SHOWS = [["all", "Every song that plays"], ["own", "Only what Flash plays"], ["off", "Off"]];
+const PLAYER_SAID = {
+  all: "The player shows every song now",
+  own: "The player shows only what Flash plays now",
+  off: "The player is off, and music still plays. Turn it back on in Settings, Connectors, Music.",
+};
+
+// What Flash said of the player (player.news()): the song to show, and
+// whether a song sounds at all, one the player leaves out too.
+function tookPlaying(said) {
+  ownMusic.shows = said.shows || "all";
+  ownMusic.sounds = !!(said.now?.title && !said.now.paused) || said.own_state === "playing";
+  showOwnMusic(said.now || {});
+}
+
+async function setPlayerShows(level) {
+  tookPlaying(await command("player-shows", level, null));
+  toast(PLAYER_SAID[level]);
+}
+
+function closeOwnMusicMenus() {
+  for (const menu of document.querySelectorAll("#own-music .om-menu")) menu.hidden = true;
+  $("#own-music .om-more > button").setAttribute("aria-expanded", "false");
+}
+
+function playerShowsMenu() {
+  const menu = $("#own-music .om-shows"), open = menu.hidden;
+  closeOwnMusicMenus();
+  if (!open) return;
+  menu.replaceChildren(...PLAYER_SHOWS.flatMap(([level, label]) => {
+    const off = level === "off", on = ownMusic.shows === level;
+    const b = el("button", "", `<span class="om-tick">${off ? icon("eyeOff") : on ? icon("check") : ""}</span><span></span>`);
+    b.type = "button";
+    b.setAttribute("role", off ? "menuitem" : "menuitemradio");
+    if (!off) b.setAttribute("aria-checked", String(on));
+    b.querySelector("span:last-child").textContent = off ? "Turn off the player" : label;
+    b.onclick = () => { closeOwnMusicMenus(); if (!on) setPlayerShows(level).catch(showFailure); };
+    return off ? [el("span", "om-line"), b] : [b];
+  }));
+  menu.hidden = false;
+  $("#own-music .om-more > button").setAttribute("aria-expanded", "true");
+}
+
 function showOwnMusic(now) {
   ownMusic.now = now || {};
   ownMusic.at = performance.now();
   const bar = $("#own-music"), n = ownMusic.now;
   clearInterval(ownMusic.tick);
   if (!n.title) {
-    bar.querySelector(".om-menu").hidden = true;
+    closeOwnMusicMenus();
     localStorage.removeItem("flash-om-pill");
     // Out the way it came in: up and away.
     if (bar.hidden || reducedMotion()) { bar.hidden = true; bar.classList.remove("om-leaving"); return; }
@@ -31521,6 +31582,7 @@ function showOwnMusic(now) {
   play.innerHTML = icon(n.paused ? "play" : "pause");
   play.setAttribute("aria-label", n.paused ? "Play" : "Pause");
   bar.querySelector(".om-prev").hidden = !n.has_previous;
+  bar.querySelector(".om-more").hidden = isMember();  // the owner's to say
   bar.querySelector(".om-next").hidden = !n.has_next;
   bar.querySelector(".om-seek").hidden = !n.can_seek;
   bar.querySelector(".om-live").hidden = !!n.can_seek;
@@ -31551,8 +31613,9 @@ function drawOwnMusicOut() {
 }
 
 async function ownMusicMenu() {
-  const menu = $("#own-music .om-menu");
-  if (!menu.hidden) { menu.hidden = true; return; }
+  const menu = $("#own-music .om-places"), open = menu.hidden;
+  closeOwnMusicMenus();
+  if (!open) return;
   try { ownMusic.outputs = ((await command("music-outputs", "", null)).outputs || []).filter((o) => o.id); } catch { /* the ones known */ }
   const here = ownMusicHere();
   menu.replaceChildren(...ownMusic.outputs.map((o) => {
@@ -31568,11 +31631,11 @@ async function ownMusicMenu() {
 }
 
 async function refreshOwnMusic() {
-  try { showOwnMusic((await command("music-now", "", null)).now || {}); } catch { /* not this person's player */ }
+  try { tookPlaying(await command("music-now", "", null)); } catch { /* not this person's player */ }
 }
 
 async function ownMusicDo(arg, extra = {}) {
-  try { const r = await command("music-player", arg, null, extra); if (r.now) showOwnMusic(r.now); }
+  try { const r = await command("music-player", arg, null, extra); if (r.now) tookPlaying(r); }
   catch (error) { showFailure(error); refreshOwnMusic(); }
 }
 
@@ -31595,7 +31658,7 @@ function ownMusicFold(small) {
   const bar = $("#own-music");
   const before = bar.getBoundingClientRect();
   bar.classList.toggle("om-pill", small);
-  bar.querySelector(".om-menu").hidden = true;
+  closeOwnMusicMenus();
   if (small) localStorage.setItem("flash-om-pill", "1"); else localStorage.removeItem("flash-om-pill");
   if (reducedMotion()) return;
   const after = bar.getBoundingClientRect();
@@ -31604,15 +31667,15 @@ function ownMusicFold(small) {
 }
 
 function onNowPlaying(event) {
-  const was = ownMusic.now || {}, now = event.now || {};
-  const started = now.title && !now.paused && !(was.title && !was.paused);
+  const was = ownMusic.sounds;
+  tookPlaying(event);
+  const started = ownMusic.sounds && !was;
   // Music starting pauses voice mode, so the song isn't heard as speech;
   // "resume", or a tap on the orb, carries on as after any pause.
   if (started && voice.on && !voice.team && !sparkCall.on && voice.how !== "wake" && voice.state !== "paused") {
     voice.pauseFor = "music";
     if (voice.state === "listening" && voice.turn) voice.turn.finish(null);
   }
-  showOwnMusic(now);
   if (event.error) toast(event.error);
 }
 
@@ -31658,7 +31721,10 @@ function watchOwnMusic() {
     ownMusic.volumeTimer = setTimeout(() => ownMusicDo("volume", { value: Number(volume.value) }), 250);
   };
   bar.querySelector(".om-out > button").onclick = ownMusicMenu;
-  document.addEventListener("click", (e) => { if (!e.target.closest("#own-music .om-out")) bar.querySelector(".om-menu").hidden = true; });
+  bar.querySelector(".om-more > button").innerHTML = icon("more");
+  bar.querySelector(".om-more > button").onclick = playerShowsMenu;
+  document.addEventListener("click", (e) => { if (!e.target.closest("#own-music :is(.om-out, .om-more)")) closeOwnMusicMenus(); });
+  bar.addEventListener("keydown", (e) => { if (e.key === "Escape") closeOwnMusicMenus(); });
   document.addEventListener("visibilitychange", watchOwnMusic);
   watchOwnMusic();
 }
