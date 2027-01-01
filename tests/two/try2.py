@@ -97,7 +97,7 @@ def registered(note):
 
 
 FIND = "mdfind \"kMDItemFSName == 'Flash.app'\""
-ONE = FIND + """ | grep -E -- '-(iphone|watch)(os|simulator)/Flash.app$' | while read -r a; do mv -v "$a" "${a%.app}.old"; done"""
+ONE = "L=" + LS + "\n" + FIND + """ | grep -E -- '-(iphone|watch)(os|simulator)/Flash.app$' | while read -r a; do "$L" -u "$a"; mv -v "$a" "${a%.app}.old"; done"""
 
 
 def found(note, want=None):
@@ -124,14 +124,28 @@ def hide():
     phone(HOME / "flash-ios/ios/build", "iphonesimulator", "iphonesimulator")
     settle(5)
     found("before")
-    print("$", ONE)
-    print(run("sh", "-c", ONE, show=False).stdout)
+    named("by name, before")
+    if sys.argv[2] == "mv":
+        print("$", ONE)
+        print(run("sh", "-c", ONE, show=False).stdout)
+    else:
+        for old in run("sh", "-c", FIND + " | grep -v Applications/", show=False).stdout.splitlines():
+            shutil.rmtree(old)
+    named("by name, straight after")
     time.sleep(20)
     found("after")
+    named("by name, 20 s later")
     print(run("sh", "-c", ONE, show=False).stdout or "(nothing the second time)")
+
+
+def named(note):
+    LOG.unlink(missing_ok=True)
+    run("killall", "Flash", show=False)
+    time.sleep(1)
+    print("==", note)
     run("open", "-a", "Flash")
     time.sleep(4)
-    print(LOG.read_text())
+    print("->", LOG.read_text().strip() if LOG.exists() else "the Mac app did NOT open", flush=True)
 
 
 def build():
