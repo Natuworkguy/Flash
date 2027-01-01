@@ -285,7 +285,8 @@ def test_real_remote_access_setting_roundtrip(host, monkeypatch):
     assert remoteagent.setting() == "off"
 
 
-def test_real_security_setting_in_chromium(host, monkeypatch):
+@pytest.mark.parametrize("motion", ["no-preference", "reduce"])
+def test_real_security_setting_in_chromium(host, monkeypatch, motion):
     import shutil
 
     sync = pytest.importorskip("playwright.sync_api")
@@ -303,29 +304,53 @@ def test_real_security_setting_in_chromium(host, monkeypatch):
         except sync.Error:
             pytest.skip("needs a working Chromium browser")
         try:
-            page = browser.new_page()
+            page = browser.new_page(reduced_motion=motion)
             page.add_init_script('localStorage.setItem('
                                  '"flash-setup-hidden", "1")')
-            page.goto(f"{target['address']}/?token={session.access.token}")
-            page.wait_for_function("typeof showSettings === 'function'")
-            page.evaluate('showSettings("security")')
+            page.goto(f"{target['address']}/settings/security"
+                      f"?token={session.access.token}")
             choices = page.get_by_role("radiogroup",
                                        name="Remote agent access")
             choices.wait_for()
             off = choices.get_by_role("radio", name="Off", exact=True)
             inspect = choices.get_by_role("radio", name="Inspection only")
             terminal = choices.get_by_role("radio", name="Terminal and files")
-            assert off.get_attribute("aria-checked") == "true"
+            # Mounting the picker precedes the authenticated settings read.
+            sync.expect(choices).to_have_attribute("aria-busy", "false")
+            sync.expect(off).to_have_attribute("aria-checked", "true")
+            # A view transition may still be painting the previous page.
+            page.wait_for_function("!document.getAnimations().some(a => "
+                                   "a.effect?.pseudoElement?.startsWith("
+                                   "'::view-transition'))")
             terminal.click()
             prompt = page.get_by_role("alertdialog")
+            sync.expect(prompt).to_be_visible()
+            assert config["mode"] == "off"
+            sync.expect(off).to_have_attribute("aria-checked", "true")
+            # A queued scroll event at the already-positioned anchor is not
+            # an actual move; the consent question must stay visible.
+            page.evaluate("document.querySelector('#log').dispatchEvent("
+                          "new Event('scroll'))")
+            sync.expect(prompt).to_be_visible()
+            # A real scroll away from the anchor must still cancel the prompt.
+            page.locator("#log").evaluate("el => el.scrollTop = 0")
+            sync.expect(prompt).not_to_be_visible()
+            sync.expect(choices).to_have_attribute("aria-busy", "false")
+            assert config["mode"] == "off"
+            terminal.click()
+            sync.expect(prompt).to_be_visible()
             prompt.get_by_role("button", name="Cancel", exact=True).click()
-            assert off.get_attribute("aria-checked") == "true"
+            sync.expect(prompt).not_to_be_visible()
+            sync.expect(choices).to_have_attribute("aria-busy", "false")
+            sync.expect(off).to_have_attribute("aria-checked", "true")
             assert config["mode"] == "off"
             off.focus()
             off.press("ArrowDown")
             assert config["mode"] == "off"
             assert inspect.evaluate("el => el === document.activeElement")
             inspect.press("Enter")
+            sync.expect(prompt).to_be_visible()
+            assert config["mode"] == "off"
             prompt.get_by_role("button", name="Allow", exact=True).click()
             page.wait_for_function(
                 "document.querySelector('[data-mode=inspect]')"
@@ -336,8 +361,16 @@ def test_real_security_setting_in_chromium(host, monkeypatch):
                 assert time.monotonic() < deadline
                 time.sleep(.02)
             page.set_viewport_size({"width": 390, "height": 844})
+            # A desktop sidebar becomes an overlay at this width. Close it
+            # as a user would before interacting with the settings page.
+            close_sidebar = page.get_by_role("button", name="Close sidebar")
+            if close_sidebar.is_visible():
+                close_sidebar.click()
             assert choices.evaluate("el => el.scrollWidth <= el.clientWidth")
             off.click()
+            sync.expect(choices).to_have_attribute("aria-busy", "false")
+            sync.expect(off).to_have_attribute("aria-checked", "true")
+            deadline = time.monotonic() + 3
             while config["mode"] != "off":
                 assert time.monotonic() < deadline
                 time.sleep(.02)

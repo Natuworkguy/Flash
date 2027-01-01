@@ -23497,12 +23497,21 @@ function confirmPop(anchor, { title, text = "", yes = "Confirm", danger = true }
       removeEventListener("mousedown", outside, true);
       removeEventListener("keydown", keys, true);
       removeEventListener("resize", no);
-      removeEventListener("scroll", no, true);
+      removeEventListener("scroll", scrolled, true);
       pop.remove();
       if (back && back.isConnected && !answer) back.focus({ preventScroll: true });
       resolve(answer);
     };
     const no = () => done(false);
+    const scrolled = () => {
+      // A click or keyboard focus may have already scrolled the control
+      // into view, but the browser can deliver that event after opening.
+      // Cancel only when the anchor has actually moved since positioning.
+      if (!r || !anchor.isConnected) { no(); return; }
+      const now = anchor.getBoundingClientRect();
+      if (Math.abs(now.top - r.top) > .5 || Math.abs(now.left - r.left) > .5 ||
+          Math.abs(now.bottom - r.bottom) > .5 || Math.abs(now.right - r.right) > .5) no();
+    };
     const outside = (e) => { if (!pop.contains(e.target)) done(false); };
     const keys = (e) => {
       if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); done(false); }
@@ -23520,7 +23529,7 @@ function confirmPop(anchor, { title, text = "", yes = "Confirm", danger = true }
     addEventListener("keydown", keys, true);
     addEventListener("resize", no);
     // It is pinned where its button was: once that moves, it goes.
-    addEventListener("scroll", no, true);
+    addEventListener("scroll", scrolled, true);
     pop.querySelector("[data-yes]").focus({ preventScroll: true });
   });
 }
@@ -40094,6 +40103,9 @@ window.addEventListener("keydown", (e) => {
   }
 
   if (typing() || mod || e.altKey) return;
+  // Chat shortcuts must not consume a settings radio's native Enter/Space,
+  // or move focus away from the explicit confirmation buttons.
+  if (e.target.closest?.(".remote-agent-choices, .confirm-pop")) return;
 
   const all = blocks();
   switch (e.key) {
