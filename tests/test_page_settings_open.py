@@ -96,8 +96,8 @@ let mode = "off", saysYes = false, changes = [], prompts = [];
 let failRead = false, failSave = false, saving = false, failures = [];
 const location = {port: 7433}, REMEMBER_DAYS = 180;
 const me = {team:false, role:"owner"};
-const confirmPop = async (anchor, words) => {
-  prompts.push(words.title); return saysYes;
+const confirmRemoteAgentAccess = async (owner, mode) => {
+  prompts.push(mode); return saysYes;
 };
 const signOutOthers = () => {}, sayRemembering = () => {};
 const renderBrowsers = async () => ({remember:false});

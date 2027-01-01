@@ -323,23 +323,41 @@ def test_real_security_setting_in_chromium(host, monkeypatch, motion):
                                    "a.effect?.pseudoElement?.startsWith("
                                    "'::view-transition'))")
             terminal.click()
-            prompt = page.get_by_role("alertdialog")
+            prompt = page.get_by_role("alertdialog",
+                                      name="Allow remote agents?")
             sync.expect(prompt).to_be_visible()
+            sync.expect(prompt).to_have_attribute("aria-modal", "true")
+            cancel = prompt.get_by_role("button", name="Cancel", exact=True)
+            allow = prompt.get_by_role("button", name="Allow", exact=True)
+            sync.expect(cancel).to_be_focused()
+            # The browser makes the background inert, so a focus attempt
+            # cannot take the user out of the actual permission question.
+            page.locator(".browser-list button").first.evaluate(
+                "el => el.focus()")
+            sync.expect(cancel).to_be_focused()
             assert config["mode"] == "off"
-            sync.expect(off).to_have_attribute("aria-checked", "true")
-            # A queued scroll event at the already-positioned anchor is not
-            # an actual move; the consent question must stay visible.
+            # Async content and scroll changes must not dismiss or accept a
+            # modal decision. The underlying checked state stays unchanged.
+            page.locator("#log").evaluate("el => el.scrollTop = 0")
             page.evaluate("document.querySelector('#log').dispatchEvent("
                           "new Event('scroll'))")
+            page.locator(".browser-list").evaluate(
+                "el => el.style.minHeight = '300px'")
             sync.expect(prompt).to_be_visible()
-            # A real scroll away from the anchor must still cancel the prompt.
-            page.locator("#log").evaluate("el => el.scrollTop = 0")
+            sync.expect(page.locator("[data-mode=off]")).to_have_attribute(
+                "aria-checked", "true")
+            page.keyboard.press("Tab")
+            sync.expect(allow).to_be_focused()
+            page.keyboard.press("Shift+Tab")
+            sync.expect(cancel).to_be_focused()
+            assert config["mode"] == "off"
+            page.keyboard.press("Escape")
             sync.expect(prompt).not_to_be_visible()
             sync.expect(choices).to_have_attribute("aria-busy", "false")
             assert config["mode"] == "off"
             terminal.click()
             sync.expect(prompt).to_be_visible()
-            prompt.get_by_role("button", name="Cancel", exact=True).click()
+            cancel.click()
             sync.expect(prompt).not_to_be_visible()
             sync.expect(choices).to_have_attribute("aria-busy", "false")
             sync.expect(off).to_have_attribute("aria-checked", "true")
@@ -367,6 +385,15 @@ def test_real_security_setting_in_chromium(host, monkeypatch, motion):
             if close_sidebar.is_visible():
                 close_sidebar.click()
             assert choices.evaluate("el => el.scrollWidth <= el.clientWidth")
+            terminal.click()
+            sync.expect(prompt).to_be_visible()
+            assert prompt.evaluate("el => el.getBoundingClientRect().width"
+                                   " <= innerWidth - 24")
+            assert config["mode"] == "inspect"
+            cancel.click()
+            sync.expect(prompt).not_to_be_visible()
+            sync.expect(choices).to_have_attribute("aria-busy", "false")
+            assert config["mode"] == "inspect"
             off.click()
             sync.expect(choices).to_have_attribute("aria-busy", "false")
             sync.expect(off).to_have_attribute("aria-checked", "true")
