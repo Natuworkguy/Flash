@@ -1,0 +1,57 @@
+diff --git a/scripts/watch.sh b/scripts/watch.sh
+index fce0c19..5d32723 100755
+--- a/scripts/watch.sh
++++ b/scripts/watch.sh
+@@ -69,6 +69,10 @@ fi
+ say "Making the Xcode project"
+ xcodegen generate --quiet
+ 
++# Builds made before they went to Products.noindex (Signing.xcconfig): still
++# in Spotlight, as apps this Mac can't open.
++rm -rf "$built/Build/Products"
++
+ build() {
+     xcodebuild build \
+         -project FlashWatch.xcodeproj \
+@@ -133,7 +137,7 @@ print(watches[-1][1]["udid"])
+ ')"
+     say "Building for the simulator"
+     build -destination "id=$udid" CODE_SIGNING_ALLOWED=NO
+-    app="$built/Build/Products/Debug-watchsimulator/Flash.app"
++    app="$built/Build/Products.noindex/Debug-watchsimulator/Flash.app"
+     say "Starting the simulator"
+     xcrun simctl boot "$udid" 2>/dev/null || true
+     open_simulator "$udid"
+@@ -161,7 +165,7 @@ for d in {watches[0]["udid"]: watches[0], watches[-1]["udid"]: watches[-1]}.valu
+     first="$(echo "$picks" | head -n 1 | cut -d' ' -f1)"
+     say "Building for the simulator"
+     build -destination "id=$first" CODE_SIGNING_ALLOWED=NO
+-    app="$built/Build/Products/Debug-watchsimulator/Flash.app"
++    app="$built/Build/Products.noindex/Debug-watchsimulator/Flash.app"
+     shots="$built/screens"
+     mkdir -p "$shots"
+     while read -r udid mm; do
+@@ -219,7 +223,7 @@ PY
+     ) || exit 1
+     say "Building for your watch"
+     build -destination "id=$udid" -allowProvisioningUpdates
+-    app="$built/Build/Products/Debug-watchos/Flash.app"
++    app="$built/Build/Products.noindex/Debug-watchos/Flash.app"
+     say "Installing (the first time can take a few minutes)"
+     xcrun devicectl device install app --device "$device" "$app"
+     xcrun devicectl device process launch --device "$device" "$(bundle_id "$app")" >/dev/null || true
+diff --git a/watch/Signing.xcconfig b/watch/Signing.xcconfig
+index 4997e93..c9e3597 100644
+--- a/watch/Signing.xcconfig
++++ b/watch/Signing.xcconfig
+@@ -10,4 +10,10 @@
+ // Without it, Xcode asks you to pick a team in Signing & Capabilities.
+ 
+ FLASH_BUNDLE_ID = com.natuworkguy.flash
++
++// Where the build goes: a folder whose name ends in .noindex, which Spotlight
++// leaves alone. In the usual one, Spotlight lists this app beside the Mac app
++// of the same name within a minute, and a Mac can't open this one.
++CONFIGURATION_BUILD_DIR = $(BUILD_DIR).noindex/$(CONFIGURATION)$(EFFECTIVE_PLATFORM_NAME)
++
+ #include? "Local.xcconfig"
