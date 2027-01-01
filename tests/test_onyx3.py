@@ -436,6 +436,7 @@ def test_connect_and_select_in_the_actual_settings_page(onyx):
         flash.shutdown()
         flash.server_close()
 
+
 def _png(width=32, height=32):
     from PIL import Image
 
@@ -445,7 +446,7 @@ def _png(width=32, height=32):
 
 
 def test_native_image_capabilities_and_assigned_engine(onyx, monkeypatch,
-                                                        tmp_path):
+                                                       tmp_path):
     from flash.sysprompt import model_sees_images
 
     onyx.capabilities += ["image_understanding", "image_generation",
@@ -487,7 +488,7 @@ def test_native_image_capabilities_and_assigned_engine(onyx, monkeypatch,
     attached = []
     monkeypatch.setattr(tools, "tool_file", lambda path: attached.append(path))
     answer = tools.run_tool(("image", {"action": "create",
-                                      "prompt": "Amber studio", "count": 2}))
+                                       "prompt": "Amber studio", "count": 2}))
     assert "Native Onyx 3 pictures" in answer
     assert "send_to_riptide" in answer and len(attached) == 2
     assert attached[0] != attached[1]
@@ -520,7 +521,7 @@ def test_native_image_capabilities_and_assigned_engine(onyx, monkeypatch,
 
 
 def test_generation_not_vision_and_bad_image_fails_closed(onyx, tmp_path,
-                                                           monkeypatch):
+                                                          monkeypatch):
     from ollama import ResponseError
 
     onyx.capabilities += ["image_generation"]
