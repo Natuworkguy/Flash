@@ -183,6 +183,54 @@ def test_unread_counts_what_the_sparks_said(team):
     assert teamchat.unread(team.id) == 1  # nosec B101
 
 
+def test_unread_survives_equal_and_backward_wall_clock(team, monkeypatch):
+    now = time.time()
+    monkeypatch.setattr(teamchat.time, "time", lambda: now)
+    teamchat.mark_read("desk")
+    prior = teamchat.read_marker(team.id)
+    scout = sparks.find("scout")
+    same = teamchat.event(team.id, scout, "report", "Same tick.")
+    assert same["at"] == prior[0]  # nosec B101
+    assert teamchat.unread(team.id) == 1  # nosec B101
+
+    now -= 3600
+    older = teamchat.event(team.id, scout, "report", "Clock corrected.")
+    assert older["at"] < prior[0]  # nosec B101
+    assert teamchat.unread(team.id) == 2  # nosec B101
+    # Sending a visible message marks these read, not the next report.
+    teamchat.say("desk", "Thanks.")
+    assert teamchat.unread(team.id) == 0  # nosec B101
+    teamchat.event(team.id, scout, "report", "New after sending.")
+    assert teamchat.unread(team.id) == 1  # nosec B101
+
+
+def test_legacy_timestamp_cursor_migrates_before_next_entry(team, monkeypatch):
+    now = time.time()
+    monkeypatch.setattr(teamchat.time, "time", lambda: now)
+    data = teamchat._read(team.id)
+    data.pop("read_seq")
+    data["read"] = now
+    teamchat._write(team.id, data)
+    assert teamchat.unread(team.id) == 0  # nosec B101
+    posted = teamchat.event(team.id, sparks.find("scout"), "report", "New.")
+    assert posted["at"] == now  # nosec B101
+    assert teamchat.unread(team.id) == 1  # nosec B101
+    saved = json.loads(teamchat._path(team.id).read_text(encoding="utf-8"))
+    assert saved["read_seq"] < posted["id"]  # nosec B101
+    assert teamchat.mark_read("desk")  # nosec B101
+    # Reloading the persisted marker, not a process-local clock.
+    assert teamchat.read_marker(team.id)[1] == posted["id"]  # nosec B101
+    assert teamchat.unread(team.id) == 0  # nosec B101
+
+
+def test_edits_do_not_make_previously_read_messages_unread(team):
+    scout = sparks.find("scout")
+    posted = teamchat.event(team.id, scout, "report", "Report.")
+    assert teamchat.mark_read("desk")  # nosec B101
+    teamchat.react("desk", posted["id"], THUMBS)
+    assert teamchat.unread(team.id) == 0  # nosec B101
+
+
 def test_history_hands_over_only_what_is_new(team):
     seq = teamchat.history("desk")["seq"]
     teamchat.say("desk", "One more thing.")
@@ -1774,6 +1822,28 @@ def test_opening_the_chat_says_when_it_was_last_read(team):
             and news[-1]["text"].startswith("Found two new bugs"))  # nosec B101
     assert opened["unread"] == 0  # nosec B101
     assert teamchat.read_at(team.id) > before  # nosec B101
+
+
+def test_open_chat_returns_read_sequence_even_with_equal_clock(
+    team, monkeypatch
+):
+    now = time.time()
+    monkeypatch.setattr(teamchat.time, "time", lambda: now)
+    session = web.Session(watch=False)
+    try:
+        web.command(session, {"name": "team-chat", "arg": team.id,
+                              "read": True})
+        marker = teamchat.read_marker(team.id)
+        posted = teamchat.event(team.id, sparks.find("lead"),
+                                "report", "Same time, new report.")
+        opened = web.command(session, {"name": "team-chat", "arg": team.id,
+                                       "read": True})
+        assert opened["seen_up_to"] == marker[0] == posted["at"]  # nosec B101
+        assert opened["seen_up_to_seq"] == marker[1]  # nosec B101
+        assert posted["id"] > opened["seen_up_to_seq"]  # nosec B101
+        assert opened["unread"] == 0  # nosec B101
+    finally:
+        session.close()
 
 
 # Threads: a side conversation hanging off one message.

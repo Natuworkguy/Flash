@@ -16695,7 +16695,7 @@ async function tcFetch(first = false) {
     const node = made.nodeType === Node.DOCUMENT_FRAGMENT_NODE ? (made.querySelector(".tc-msg, .tc-event-row, .tc-event") || made.lastElementChild) : made;
     log.appendChild(made);
     // What the sparks said since the user last looked glows when the chat opens, then fades.
-    if (node?.classList && first && r.seen_up_to && (entry.at || 0) > r.seen_up_to && entry.kind !== "user" && entry.kind !== "call") node.classList.add("unread");
+    if (node?.classList && first && r.seen_up_to && tcAfterRead(entry, r) && entry.kind !== "user" && entry.kind !== "call") node.classList.add("unread");
   });
   if (first) tcAway(log, r);
   if (first) {
@@ -17173,11 +17173,16 @@ function tcCardSend(node, text) {
 // Back after time away: a line where what came meanwhile starts, with
 // how much of it there is.
 const TC_AWAY_SECONDS = 30 * 60;
+function tcAfterRead(entry, r) {
+  // The timestamp is for elapsed time; the sequence determines what came
+  // later even when two events share a timestamp or the clock was reset.
+  return Number.isInteger(r.seen_up_to_seq) ? (entry.id || 0) > r.seen_up_to_seq : (entry.at || 0) > (r.seen_up_to || 0);
+}
 function tcAway(log, r) {
   log.querySelector(".tc-away")?.remove();
   const seen = r.seen_up_to || 0;
   if (!seen || Date.now() / 1000 - seen < TC_AWAY_SECONDS) return;
-  const fresh = (r.entries || []).filter((e) => !e.thread && !e.call && (e.at || 0) > seen && e.kind !== "user" && e.kind !== "call");
+  const fresh = (r.entries || []).filter((e) => !e.thread && !e.call && tcAfterRead(e, r) && e.kind !== "user" && e.kind !== "call");
   if (!fresh.length) return;
   const count = (n, one, many) => n ? `${n} ${n === 1 ? one : many}` : "";
   const needs = fresh.filter((e) => (e.ask && (r.asks || {})[String(e.id)] === "open") || (e.kind === "spark" && /@user\b/i.test(e.text || ""))).length;

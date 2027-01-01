@@ -617,9 +617,20 @@ def _read(team_id: str) -> dict:
         data = {}
     entries = [e for e in data.get("entries", []) if isinstance(e, dict)]
     typing = data.get("typing") if isinstance(data.get("typing"), dict) else {}
+    seq = int(data.get("seq") or 0)
+    read = float(data.get("read") or 0)
+    read_seq = data.get("read_seq")
+    if not isinstance(read_seq, int):
+        # Migrate legacy timestamp-only chats before any new entry is
+        # appended. Prefer the earliest outstanding entry if an old
+        # wall clock moved backward; do not silently lose unread news.
+        first = min((e["id"] for e in entries
+                     if isinstance(e.get("id"), int)
+                     and e.get("at", 0) > read), default=seq + 1)
+        read_seq = first - 1
     return {
-        "seq": int(data.get("seq") or 0), "entries": entries,
-        "typing": typing, "read": float(data.get("read") or 0),
+        "seq": seq, "entries": entries, "typing": typing, "read": read,
+        "read_seq": max(0, min(seq, read_seq)),
     }
 
 
@@ -1603,7 +1614,7 @@ def _unread(data: dict) -> int:
 
     return sum(
         1 for e in _live(data["entries"])
-        if e.get("at", 0) > data["read"] and (
+        if e.get("id", 0) > data["read_seq"] and (
             (e.get("kind") not in (USER, CALL)
              and not (e.get("kind") == EVENT and not e.get("spark"))
              # Heard on a call, not waiting in the chat.
@@ -1614,10 +1625,17 @@ def _unread(data: dict) -> int:
     )
 
 
+def read_marker(team_key: str) -> tuple[float, int]:
+    """The last read time (for display) and durable sequence (for order)."""
+
+    data = _read(_team(team_key).id)
+    return data["read"], data["read_seq"]
+
+
 def read_at(team_key: str) -> float:
     """When the user last read TEAM_KEY's chat, as a time."""
 
-    return float(_read(_team(team_key).id).get("read") or 0)
+    return read_marker(team_key)[0]
 
 
 def unread(team_id: str) -> int:
@@ -1630,13 +1648,16 @@ def mark_read(team_key: str) -> bool:
     looks does not set itself off again."""
 
     team = _team(team_key)
-    if not unread(team.id):
-        return False
-
-    def change(data: dict) -> None:
+    # Read and advance under the same lock as the event writer. Wall-clock
+    # resolution (or a clock correction) cannot hide a subsequent entry.
+    with sparks._held():
+        data = _read(team.id)
+        if not _unread(data):
+            return False
         data["read"] = time.time()
-
-    _change(team.id, change)
+        data["read_seq"] = data["seq"]
+        _write(team.id, data)
+    _changed(team.id)
     return True
 
 
@@ -1827,6 +1848,7 @@ def say(
             # A note the sparks answer, with no one at the chat, leaves
             # what came before it unread.
             data["read"] = time.time()
+            data["read_seq"] = data["seq"]
         return _add(data, entry)
 
     return _change(team.id, change)

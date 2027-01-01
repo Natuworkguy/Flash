@@ -245,6 +245,31 @@ def test_back_after_time_away_marks_where_the_news_starts():
     assert said["before"] == 1  # nosec B101
 
 
+def test_new_team_messages_follow_sequence_not_wall_clock():
+    said = run("""
+      const log = el("div", "tc-log");
+      const seen = Date.now() / 1000 - 3600;
+      const entries = [
+        { id: 4, kind: "spark", spark: "s1", at: seen + 10 },
+        { id: 5, kind: "event", what: "report", spark: "s1", at: seen },
+        { id: 6, kind: "spark", spark: "s2", at: seen - 10 },
+      ];
+      entries.forEach((e) => log.appendChild(el("div")).dataset.id = e.id);
+      const r = { seen_up_to: seen, seen_up_to_seq: 4, entries, asks: {} };
+      tcAway(log, r);
+      const line = log.querySelector(".tc-away");
+      console.log(JSON.stringify({ fresh: entries.map(e => tcAfterRead(e, r)),
+        text: line.textContent,
+        before: line.parentNode.children.indexOf(line) }));
+    """)
+
+    assert said == {  # nosec B101
+        "fresh": [False, True, True],
+        "text": "While you were away · 1 report, 1 message",
+        "before": 1,
+    }
+
+
 def test_no_away_line_after_a_short_break():
     said = run("""
       const log = el("div", "tc-log");
