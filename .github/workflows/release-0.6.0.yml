@@ -49,11 +49,12 @@ jobs:
           fi
           test "$(git rev-parse 'v0.5.12^{commit}')" = 1b5320781ddab1e7628f02037dd318238e30438f
           git merge-base --is-ancestor v0.5.12 "$SHA"
-          if [[ "$(git rev-parse "$SHA^")" != "7366af866cef71b64408b88da301154ba8015c0d" ]]; then
+          if [[ "$(git rev-parse "$SHA^")" != "5a253a9b0ce252c233db3392be2e3deb3967a44c" ]]; then
             echo "Not the exact authorized release candidate."
             exit 0
           fi
-          test "$(git rev-parse "$SHA^^")" = a0bb7343b069bfd375c99e2e95c96efaff939aa9
+          test "$(git rev-parse "$SHA^^")" = 7366af866cef71b64408b88da301154ba8015c0d
+          test "$(git rev-parse "$SHA^^^")" = a0bb7343b069bfd375c99e2e95c96efaff939aa9
           # A later unrelated main push with the same version cannot publish.
           git diff --name-only a0bb7343b069bfd375c99e2e95c96efaff939aa9 "$SHA" -- flash/version.py | grep -Fxq flash/version.py
           test -f docs/releases/v0.6.0.md
