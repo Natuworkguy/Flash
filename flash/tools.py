@@ -2585,7 +2585,7 @@ def image_tool(action: str = "create", prompt: str = "", path: str = "",
     """Make pictures with an image model, change one, cut its background away,
     or make it bigger (flash/imagine.py)."""
 
-    from . import imagine
+    from . import imagine, onyx3
 
     action = str(action or "create").strip().lower()
     tool_line(
@@ -2617,10 +2617,17 @@ def image_tool(action: str = "create", prompt: str = "", path: str = "",
         return result
     for p in made:
         tool_file(str(p))
+    native = (action == "create" and
+              (model or onyx3.picture_model()).startswith(onyx3.PREFIX))
     result = (
         "Made, and shown to the user:\n"
         + "\n".join(str(p) for p in made)
-        + "\nLook at it with view_image before saying it is right; edit it with action edit and this path."  # noqa: E501
+        + ("\nNative Onyx 3 pictures. Look at them with view_image "
+           "before judging quality. To animate in Riptide, use "
+           "send_to_riptide if installed; native image editing is not "
+           "available." if native else
+           "\nLook at it with view_image before saying it is right; "
+           "edit it with action edit and this path.")
     )
     tool_result(f"{len(made)} picture{'s' if len(made) > 1 else ''}")
     return result
@@ -14255,9 +14262,11 @@ tools: list[dict[str, Any]] = [
             "name": "image",
             "description": (
                 "Pictures on this computer. create: a picture from a prompt "
-                "with an image model in Ollama (a full "
+                "with the selected image model, including native Onyx 3 "
+                "when chosen in Settings (a full "
                 "description works best: subject, setting, light, style, "
-                "camera); edit: change a picture at path as "
+                "camera); edit (if the model supports it): change a "
+                "picture at path as "
                 "the prompt says (make it night, change the outfit, the same "
                 "character in a new pose), for keeping a "
                 "character the same across pictures; remove_background: the "

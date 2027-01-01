@@ -7,6 +7,8 @@ content is returned by the settings API or put in errors.
 
 from __future__ import annotations
 
+import base64
+import binascii
 import io
 import json
 import os
@@ -36,7 +38,10 @@ OWNER = "flash-onyx3"
 # them as Flash microphone/speaker choices until explicitly reintroduced.
 VOICE_ROLES_EXPOSED = False
 CAPABILITIES = {"completion", "tools", "decision", "audio_input",
-                "transcription", "speech"}
+                "transcription", "speech", "image_understanding",
+                "image_generation", "image_input"}
+PICTURE_SETTING = "ONYX3_PICTURE_MODEL"
+MAX_IMAGE_DIMENSION = 2048
 _ID = re.compile(r"[a-z0-9][a-z0-9_.:-]{0,127}")
 _lock = threading.Lock()
 _catalog = None
@@ -197,7 +202,18 @@ def _list(address=None, key=None) -> list[dict]:
                 if isinstance(c, str) and c in CAPABILITIES]
         if not caps:
             continue
+        # The native server calls attached-image chat "image_input".
+        # Flash uses Ollama's "vision" capability for the same routing.
+        # Image generation alone is not image-input support.
+        if "completion" in caps and "image_input" in caps:
+            caps.append("vision")
         model = {"name": name, "capabilities": caps}
+        vision = entry.get("vision")
+        if isinstance(vision, dict):
+            resolution = vision.get("resolution")
+            if (type(resolution) is int and
+                    1 <= resolution <= MAX_IMAGE_DIMENSION):
+                model["image_size"] = f"{resolution}x{resolution}"
         context = entry.get("context") or entry.get("context_length")
         if type(context) is int and context > 0:
             model["context"] = context
@@ -250,7 +266,8 @@ def status(*, refresh=False) -> dict:
     address, key = _connection()
     return {"url": address, "has_key": bool(key),
             "models": models(refresh=refresh),
-            "voice_roles": VOICE_ROLES_EXPOSED}
+            "voice_roles": VOICE_ROLES_EXPOSED,
+            "picture_model": picture_model()}
 
 
 def connect(address: str, key: str = "", *, trusted=False) -> dict:
@@ -296,6 +313,17 @@ def lines(request: dict, timeout: float = CHAT_TIMEOUT):
             if (isinstance(source, dict) and source.get("role") == "user"
                     and isinstance(source.get("content"), list)):
                 made["content"] = source["content"]
+        has_image = any(
+            part.get("type") == "image_url"
+            for message in body["messages"]
+            if isinstance(message.get("content"), list)
+            for part in message["content"] if isinstance(part, dict))
+        if has_image and not any(
+                item["name"] == body["model"] and
+                "image_input" in item["capabilities"]
+                for item in _list(address, key)):
+            raise OnyxError("This Onyx 3 chat checkpoint has no ready "
+                            "image-input component.", 400)
         if body["stream"]:
             with _client.stream(
                 "POST", address + "/v1/chat/completions", json=body,
@@ -317,6 +345,85 @@ def lines(request: dict, timeout: float = CHAT_TIMEOUT):
     except httpx.HTTPError:
         yield {"error": "Onyx 3 could not answer. Check your server, "
                         "access key and checkpoints.", "status": 502}
+
+
+def picture_model() -> str:
+    """The image role the user explicitly assigned to native Onyx."""
+    name = os.getenv(PICTURE_SETTING, "").strip()
+    return name if name.startswith(PREFIX) else ""
+
+
+def choose_picture_model(name: str) -> None:
+    """A separate, explicit role; choosing chat does not choose pictures."""
+    from . import ai
+
+    if not name:
+        if picture_model():
+            ai.set_config_var(PICTURE_SETTING, "")
+        return
+    if not any(PREFIX + m["name"] == name
+               and "image_generation" in m["capabilities"]
+               for m in models(refresh=True)):
+        raise OnyxError("That Onyx 3 image checkpoint is not ready.")
+    ai.set_config_var(PICTURE_SETTING, name)
+
+
+def generate_picture(name: str, prompt: str, size: str = "square",
+                     steps=None) -> bytes:
+    """Generate one real native PNG; no other provider is ever tried."""
+    if name != picture_model() or not name.startswith(PREFIX):
+        raise OnyxError("Select Onyx 3 for pictures in Settings first.")
+    if not isinstance(prompt, str) or not prompt.strip() or len(prompt) > 8000:
+        raise OnyxError("Enter an image prompt up to 8,000 characters.")
+    if steps is not None and (type(steps) is not int or not 1 <= steps <= 200):
+        raise OnyxError("Enter image steps between 1 and 200.")
+    pair = _route()
+    item = next((m for m in _list(*pair)
+                 if PREFIX + m["name"] == name
+                 and "image_generation" in m["capabilities"]), None)
+    if item is None:
+        raise OnyxError("That Onyx 3 image checkpoint is not ready.")
+    native = item.get("image_size")
+    body = {"model": item["name"], "prompt": prompt.strip(),
+            "n": 1, "response_format": "b64_json"}
+    # The current native checkpoint trains at one resolution. Leave it
+    # unspecified for a square image; never silently resize a result.
+    size = str(size or "square").strip().lower()
+    if size != "square":
+        if not re.fullmatch(r"[1-9][0-9]{0,3}x[1-9][0-9]{0,3}", size):
+            raise OnyxError("Onyx 3 generates at its native square size.")
+        if native and size != native:
+            raise OnyxError(f"Onyx 3 generates at {native}, not {size}.")
+        body["size"] = size
+    if steps is not None:
+        body["steps"] = steps
+    found = _object(_request("/v1/images/generations",
+                             address=pair[0], key=pair[1], json=body))
+    from PIL import Image
+
+    try:
+        entries = found["data"]
+        if not isinstance(entries, list) or len(entries) != 1:
+            raise ValueError("one image expected")
+        raw = base64.b64decode(entries[0]["b64_json"], validate=True)
+        if not raw.startswith(b"\x89PNG\r\n\x1a\n"):
+            raise ValueError("not PNG")
+        with Image.open(io.BytesIO(raw)) as image:
+            width, height = image.size
+            if (image.format != "PNG" or
+                    not 1 <= width <= MAX_IMAGE_DIMENSION or
+                    not 1 <= height <= MAX_IMAGE_DIMENSION or
+                    (native and f"{width}x{height}" != native) or
+                    (size != "square" and f"{width}x{height}" != size)):
+                raise ValueError("unexpected dimensions or format")
+            image.verify()
+        # Loading detects damaged data that verify() alone may miss.
+        with Image.open(io.BytesIO(raw)) as image:
+            image.load()
+    except (ValueError, KeyError, IndexError, TypeError, OSError,
+            binascii.Error, Image.DecompressionBombError):
+        raise OnyxError("Onyx 3 returned an invalid native PNG.") from None
+    return raw
 
 
 def system_one(name: str, state, questions: dict) -> dict:

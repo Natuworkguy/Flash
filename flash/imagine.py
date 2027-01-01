@@ -98,6 +98,39 @@ def make(prompt: str, size: str = "square", steps: Optional[int] = None,
     prompt = " ".join(str(prompt or "").split())
     if not prompt:
         raise ImageError("say what to make")
+    from . import onyx3
+
+    # A user-selected native picture role is explicit, including when
+    # its server goes down. Never fall back to an unrelated image model.
+    chosen = onyx3.picture_model()
+    if chosen and model and model != chosen:
+        raise ImageError("Onyx 3 is selected for pictures. Change the "
+                         "picture role in Settings to use another model.")
+    model = model or chosen
+    if model.startswith(onyx3.PREFIX):
+        if edit:
+            raise ImageError("Native Onyx 3 creates pictures only; "
+                             "image editing is not implemented.")
+        try:
+            made = []
+            say = progress or (lambda _: None)
+            for n in range(max(1, min(int(count or 1), MOST))):
+                say(f"Onyx 3: making native picture {n + 1}")
+                pixels = onyx3.generate_picture(model, prompt, size, steps)
+                # Exclusive creation protects an earlier picture from
+                # accidental overwrite if another turn has the same prompt.
+                while True:
+                    path = _name(prompt)
+                    try:
+                        with path.open("xb") as target:
+                            target.write(pixels)
+                        break
+                    except FileExistsError:
+                        continue
+                made.append(path)
+            return made
+        except onyx3.OnyxError as exc:
+            raise ImageError(str(exc)) from None
     if client is None:
         from . import ai
 

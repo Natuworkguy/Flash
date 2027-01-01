@@ -12254,6 +12254,9 @@ def command(session: Session, body: dict, browser: str = "",
             onyx3.disconnect()
             providers.forget_models()
             session.hub.publish({"type": "status"})
+        elif arg == "picture-model":
+            onyx3.choose_picture_model(str(body.get("model") or ""))
+            session.hub.publish({"type": "status"})
         elif arg not in ("", "check"):
             raise ValueError("Unknown Onyx 3 setting.")
         return onyx3.status(refresh=arg == "check")

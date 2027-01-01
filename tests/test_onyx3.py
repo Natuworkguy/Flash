@@ -1,14 +1,27 @@
 """Flash's normal providers, speech paths and settings against Onyx HTTP."""
 
+import base64
 import io
 import json
+import os
 import threading
 import wave
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 
 import pytest
 
-from flash import access, onyx3, people, providers, systemone, voice, web
+from flash import (
+    access,
+    imagine,
+    onyx3,
+    people,
+    providers,
+    systemone,
+    tools,
+    voice,
+    web,
+)
 
 MODEL = "@onyx3/onyx3"
 QUESTION = {"safe": {"type": "noul", "instructions": "Is this safe?"}}
@@ -33,6 +46,7 @@ class OnyxServer:
         self.audio = _wav()
         self.key = "test-connection-key"
         self.chat_error = ""
+        self.picture = ""
 
     def handler(self):
         server = self
@@ -63,7 +77,7 @@ class OnyxServer:
                 server.sent.append((self.path, None))
                 self._send(200, {"data": [{
                     "id": "onyx3", "capabilities": server.capabilities,
-                    "context": 4096,
+                    "context": 4096, "vision": {"resolution": 32},
                 }]})
 
             def do_POST(self):
@@ -81,6 +95,9 @@ class OnyxServer:
                     self._send(200, server.audio, "audio/wav")
                 elif self.path.endswith("/systemone"):
                     self._send(200, server.verdict)
+                elif self.path.endswith("/images/generations"):
+                    self._send(200, {"data": [{"b64_json": server.picture}],
+                                     "size": "32x32"})
                 elif self.path.endswith("/chat/completions"):
                     if server.chat_error:
                         self._send(400, {"error": {
@@ -111,6 +128,7 @@ def onyx(monkeypatch):
     fake.url = f"http://127.0.0.1:{httpd.server_address[1]}"
     monkeypatch.delenv("ONYX3_URL", raising=False)
     monkeypatch.delenv("ONYX3_API_KEY", raising=False)
+    monkeypatch.delenv(onyx3.PICTURE_SETTING, raising=False)
     monkeypatch.setattr(onyx3, "_catalog", None)
     providers.forget_models()
     yield fake
@@ -371,6 +389,7 @@ def test_connect_and_select_in_the_actual_settings_page(onyx):
                     document.getElementById('setup').hidden = true;
                     settingsTab = 'general'; view = 'settings'; drawPage();
                 """)
+                onyx.capabilities += ["image_generation", "image_input"]
                 box = page.locator(".onyx3-box")
                 box.get_by_label("Onyx 3 server address").fill(onyx.url)
                 box.get_by_label("Onyx 3 access key").fill(onyx.key)
@@ -380,7 +399,8 @@ def test_connect_and_select_in_the_actual_settings_page(onyx):
                 box.get_by_role("button", name="Connect again").wait_for()
                 field = box.get_by_label("Onyx 3 access key")
                 assert field.input_value() == ""
-                for title in ("Main model", "System One"):
+                for title in ("Main model", "System One",
+                              "Picture generation"):
                     box.locator(".setting-row", has_text=title).get_by_role(
                         "button", name="Use", exact=True).click()
                 assert box.locator(".setting-row",
@@ -391,11 +411,23 @@ def test_connect_and_select_in_the_actual_settings_page(onyx):
                     ".voice-models .vm-row[data-key*='@onyx3/']").count() == 0
                 page.wait_for_function("""
                     [...document.querySelectorAll(".onyx3-box button")]
-                      .filter(b => b.textContent === "Selected").length === 2
+                      .filter(b => b.textContent === "Selected").length === 3
                 """)
                 assert systemone.enabled() and systemone.model() == MODEL
                 assert voice.vosk_model() != onyx3.LISTEN
                 assert voice.piper_voice() != onyx3.SPEAK
+                assert onyx3.picture_model() == MODEL
+                assert not errors
+                box.locator(".setting-row", has_text="Riptide creative tools"
+                            ).get_by_role("button", name="Set up").click()
+                page.get_by_role("button", name="Add Riptide").click()
+                page.wait_for_function("""
+                    document.querySelector('.conn-form-host input[name=name]')
+                        ?.value === 'riptide'
+                """)
+                assert page.locator(".conn-form-host input[name=target]"
+                                    ).input_value() == (
+                    "http://127.0.0.1:5173/mcp")
                 assert not errors
                 page.close()
             finally:
@@ -403,3 +435,109 @@ def test_connect_and_select_in_the_actual_settings_page(onyx):
     finally:
         flash.shutdown()
         flash.server_close()
+
+def _png(width=32, height=32):
+    from PIL import Image
+
+    out = io.BytesIO()
+    Image.new("RGB", (width, height), (80, 40, 16)).save(out, "PNG")
+    return out.getvalue()
+
+
+def test_native_image_capabilities_and_assigned_engine(onyx, monkeypatch,
+                                                        tmp_path):
+    from flash.sysprompt import model_sees_images
+
+    onyx.capabilities += ["image_understanding", "image_generation",
+                          "image_input"]
+    pixels = _png()
+    onyx.picture = base64.b64encode(pixels).decode("ascii")
+    session = _connect(onyx)
+    info = web.command(session, {"name": "onyx3"})
+    assert info["models"][0]["image_size"] == "32x32"
+    assert "vision" in info["models"][0]["capabilities"]
+    assert model_sees_images("http://localhost:1", MODEL)
+    assert not info["picture_model"] and not info["voice_roles"]
+
+    # The model cannot opportunistically send a picture prompt to Onyx
+    # without the separate settings role the owner chose.
+    with pytest.raises(imagine.ImageError, match="Settings first"):
+        imagine.make("cinematic studio", model=MODEL)
+    assert all(path != "/v1/images/generations" for path, _ in onyx.sent)
+
+    monkeypatch.setattr(imagine, "folder", lambda: tmp_path)
+    monkeypatch.setenv(imagine.SETTING, "existing-ollama-image-model")
+    picked = web.command(session, {"name": "onyx3", "arg": "picture-model",
+                                   "model": MODEL})
+    assert picked["picture_model"] == MODEL
+
+    # Normal chat attachment mapping uses the model's advertised input.
+    reply = providers.client("http://localhost:1").chat(
+        model=MODEL, messages=[{"role": "user", "content": "Describe this",
+                               "images": [pixels]}])
+    assert reply.message.content == "hello from onyx"
+    sent = next(body for path, body in onyx.sent
+                if path == "/v1/chat/completions")
+    assert sent["messages"][0]["content"][1]["image_url"]["url"] == (
+        "data:image/png;base64," + onyx.picture)
+
+    # The real Flash tool path saves the binary and registers it as an
+    # ordinary generated image; the existing Send to Riptide button uses
+    # exactly this file type and the authorized extension route.
+    attached = []
+    monkeypatch.setattr(tools, "tool_file", lambda path: attached.append(path))
+    answer = tools.run_tool(("image", {"action": "create",
+                                      "prompt": "Amber studio", "count": 2}))
+    assert "Native Onyx 3 pictures" in answer
+    assert "send_to_riptide" in answer and len(attached) == 2
+    assert attached[0] != attached[1]
+    assert all(Path(path).read_bytes() == pixels
+               for path in attached)
+    requests = [body for path, body in onyx.sent
+                if path == "/v1/images/generations"]
+    assert len(requests) == 2
+    assert requests[0] == {"model": "onyx3", "prompt": "Amber studio",
+                           "n": 1, "response_format": "b64_json"}
+    assert not onyx3.supports_voice("listening")
+    assert not onyx3.supports_voice("speaking")
+    with pytest.raises(imagine.ImageError, match="Change the picture role"):
+        imagine.make("different provider", model="flux2")
+    with pytest.raises(imagine.ImageError, match="native square"):
+        imagine.make("panorama", size="wide")
+    with pytest.raises(imagine.ImageError, match="editing"):
+        imagine.make("change it", edit=attached[0])
+
+    # Disconnected or retired checkpoint is a visible failure rather
+    # than fallback to the existing configured Ollama image model.
+    onyx.capabilities.remove("image_generation")
+    with pytest.raises(imagine.ImageError, match="not ready"):
+        imagine.make("do not send this elsewhere")
+    reset = web.command(session, {"name": "onyx3", "arg": "picture-model",
+                                  "model": ""})
+    assert not reset["picture_model"]
+    assert os.environ[imagine.SETTING] == (
+        "existing-ollama-image-model")
+
+
+def test_generation_not_vision_and_bad_image_fails_closed(onyx, tmp_path,
+                                                           monkeypatch):
+    from ollama import ResponseError
+
+    onyx.capabilities += ["image_generation"]
+    session = _connect(onyx)
+    assert "vision" not in web.command(
+        session, {"name": "onyx3"})["models"][0]["capabilities"]
+    with pytest.raises(ResponseError, match="no ready image-input"):
+        providers.client("http://localhost:1").chat(
+            model=MODEL, messages=[{"role": "user", "content": "Describe",
+                                   "images": [_png()]}])
+    assert not any(path == "/v1/chat/completions" for path, _ in onyx.sent)
+    web.command(session, {"name": "onyx3", "arg": "picture-model",
+                          "model": MODEL})
+    monkeypatch.setattr(imagine, "folder", lambda: tmp_path)
+    for malformed in ("not base64", base64.b64encode(b"not an image").decode(),
+                      base64.b64encode(_png(64, 32)).decode()):
+        onyx.picture = malformed
+        with pytest.raises(imagine.ImageError, match="invalid native PNG"):
+            imagine.make("invalid result")
+    assert not list(tmp_path.iterdir())

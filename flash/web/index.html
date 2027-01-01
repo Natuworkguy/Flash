@@ -14489,9 +14489,9 @@ function drawGeneral(body) {
 
   body.insertAdjacentHTML("beforeend", `<h2 class="settings-section settings-gap">Remote speech</h2><p class="settings-sub">Use another Flash computer to do the speech processing while your conversations stay here.</p><div class="remote-speech-box"></div>`);
   drawRemoteSpeech(body.querySelector(".remote-speech-box"));
-  body.insertAdjacentHTML("beforeend", `<h2 class="settings-section settings-gap">Onyx 3</h2><p class="settings-sub">Connect your own Onyx 3 server for chat and System One.</p><div class="onyx3-box"></div>`);
+  body.insertAdjacentHTML("beforeend", `<h2 class="settings-section settings-gap">Onyx 3</h2><p class="settings-sub">Connect your own Onyx 3 server for chat, System One and native pictures.</p><div class="onyx3-box"></div>`);
   drawOnyx3(body.querySelector(".onyx3-box"));
-  body.insertAdjacentHTML("beforeend", `<h2 class="settings-section settings-gap">Voice models</h2><p class="settings-sub">Listening and speaking models for this computer, including your connected Onyx 3 server. They also power speech you share with another Flash.</p><div class="voice-models"></div>`);
+  body.insertAdjacentHTML("beforeend", `<h2 class="settings-section settings-gap">Voice models</h2><p class="settings-sub">Listening and speaking models for this computer. They also power speech you share with another Flash.</p><div class="voice-models"></div>`);
   drawVoiceModels(body.querySelector(".voice-models"));
 
   body.insertAdjacentHTML("beforeend", `<h2 class="settings-section settings-gap">Network</h2><p class="settings-sub">Who can reach Flash. A browser still has to open the link, with its random token, to get in.</p><div class="lan-box"></div>`);
@@ -21430,7 +21430,7 @@ async function drawOnyx3(box = document.querySelector(".onyx3-box")) {
   if (!box.isConnected) return;
   box.textContent = "";
   const card = box.appendChild(el("div", "onyx3-card"));
-  card.appendChild(el("p", "settings-sub", "Use only a server you trust. It receives the chat and System One requests you choose to send it. HTTPS protects data in transit, not from the server operator; plain HTTP on a network does not encrypt it."));
+  card.appendChild(el("p", "settings-sub", "Use only a server you trust. It receives the chat, System One and picture requests for the roles you select. HTTPS protects data in transit, not from the server operator; plain HTTP on a network does not encrypt it."));
   const row = card.appendChild(el("div", "setting-row static", `<span class="what"><b>Server address</b><span>Where Onyx 3 is running.</span></span><span class="side"><input type="url" aria-label="Onyx 3 server address" placeholder="http://127.0.0.1:8090" autocomplete="off" spellcheck="false"></span>`));
   const address = row.querySelector("input");
   address.value = r.url || "http://127.0.0.1:8090";
@@ -21467,11 +21467,26 @@ async function drawOnyx3(box = document.querySelector(".onyx3-box")) {
   if (r.url && !(r.models || []).length) {
     card.appendChild(el("p", "settings-sub", "No Onyx 3 checkpoints are answering yet. Start the server or finish training, then check again."));
   }
+  const creative = card.appendChild(el("div", "setting-row static", `<span class="what"><b>Riptide creative tools</b><span>Use Riptide's real editable scenes, animation and exports from an Onyx chat once connected. Start Riptide first and use a new project for new work.</span></span><span class="side"></span>`));
+  const riptideTools = creative.querySelector(".side").appendChild(el("button", "btn small", "Set up"));
+  riptideTools.type = "button";
+  riptideTools.onclick = () => box.closest(".settings")?.querySelector('[data-tab="connectors"]')?.click();
+  if (r.picture_model) {
+    const chosen = card.appendChild(el("div", "setting-row static", `<span class="what"><b>Picture model</b><span></span></span><span class="side"></span>`));
+    chosen.querySelector(".what span").textContent = "Onyx 3 is selected. If it stops responding, Flash will not use another image server instead.";
+    const reset = chosen.querySelector(".side").appendChild(el("button", "btn small", "Use default"));
+    reset.onclick = async () => {
+      reset.disabled = true;
+      try { await command("onyx3", "picture-model", null, { model: "" }); drawOnyx3(box); }
+      catch (error) { reset.disabled = false; showFailure(error); }
+    };
+  }
   // The role buttons use the same commands and approval settings as the
   // normal model menu, System One and Voice models. No automatic switch.
   const caps = [
     ["completion", "Main model", "Chat", (model) => command("model", model)],
     ["decision", "System One", "System One", (model) => command("system-one", "model", null, { model })],
+    ["image_generation", "Picture generation", "pictures", (model) => command("onyx3", "picture-model", null, { model })],
   ];
   if (r.voice_roles) caps.push(
     ["transcription", "Listening", "Listening", () => command("voice-model", "@onyx3/listen", null, { kind: "listening" })],
@@ -21485,7 +21500,8 @@ async function drawOnyx3(box = document.querySelector(".onyx3-box")) {
     for (const [cap, title, label, action] of caps) {
       const ready = (m.capabilities || []).includes(cap), full = "@onyx3/" + m.name;
       const selected = cap === "completion" ? info.model === full
-        : cap === "decision" ? info.system_one && info.system_one_model === full : false;
+        : cap === "decision" ? info.system_one && info.system_one_model === full
+        : cap === "image_generation" ? r.picture_model === full : false;
       const item = card.appendChild(el("div", "setting-row static", `<span class="what"><b></b><span></span></span><span class="side"></span>`));
       item.querySelector("b").textContent = title;
       item.querySelector(".what span").textContent = selected ? "Selected for this role" : ready ? "Available" : "Checkpoint not ready";
@@ -21502,6 +21518,13 @@ async function drawOnyx3(box = document.querySelector(".onyx3-box")) {
           drawOnyx3(box); if (r.voice_roles) drawVoiceModels();
         } catch (error) { pick.disabled = !ready; showFailure(error); }
       };
+    }
+    const mediaCaps = m.capabilities || [];
+    if (mediaCaps.includes("image_input") || mediaCaps.includes("image_generation")) {
+      const imageNote = [];
+      if (mediaCaps.includes("image_input")) imageNote.push("Image attachments can be described in Onyx chat (experimental).");
+      if (mediaCaps.includes("image_generation")) imageNote.push("Native pictures" + (m.image_size ? " at " + m.image_size : "") + "; no native image editing yet. With the Riptide extension installed, use Send to Riptide on a finished picture to add it as an editable animation layer.");
+      card.appendChild(el("p", "settings-sub", imageNote.join(" ")));
     }
     if (r.voice_roles && (m.capabilities || []).some(c => c === "transcription" || c === "speech")) {
       card.appendChild(el("p", "settings-sub", "Onyx 3 hears a finished recording. Live words and Hey Flash stay with their local listeners. If Remote speech above is enabled, that separate worker still takes priority."));
@@ -24051,6 +24074,17 @@ async function drawConnectors(body, given = null) {
     try { drawConnectors(body, await command("connector-reload")); } catch (error) { showFailure(error); reload.disabled = false; }
   };
   body.querySelector(".email-buttons").append(add, reload);
+  // Prefill, not connect: the owner still reviews the exact address and
+  // uses the ordinary connector Add and per-tool permission controls.
+  if (!c.connectors.some(server => server.name === "riptide")) {
+    const riptide = el("button", "btn with-icon", `${icon("plus")}<span>Add Riptide</span>`);
+    riptide.type = "button";
+    riptide.onclick = () => {
+      add.hidden = true;
+      drawConnectorForm(body, null, { name: "riptide", target: "http://127.0.0.1:5173/mcp" });
+    };
+    body.querySelector(".email-buttons").append(riptide);
+  }
   if (!c.connectors.length) { add.hidden = true; drawConnectorForm(body); }
   // A server that is still starting is looked at again in a moment.
   if (c.connectors.some((s) => s.state === "starting")) {
@@ -25215,7 +25249,7 @@ function connectorCard(body, server) {
 // Adding a connector, or with SERVER, changing one: its name, what it
 // runs or reaches, a command to start first for a URL, and its keys,
 // whose values are never shown (left empty, a key keeps its value).
-function drawConnectorForm(body, server = null) {
+function drawConnectorForm(body, server = null, preset = null) {
   const host = body.querySelector(".conn-form-host");
   host.innerHTML = `<form class="email-form" autocomplete="off">
     <div class="conn-head"><h3 class="email-form-title">${server ? "Edit the connector" : "Add a connector"}</h3>${server ? "" : `<div class="seg conn-mode" role="tablist"><button type="button" class="on" data-mode="fields">Fields</button><button type="button" data-mode="json">Paste JSON</button></div>`}</div>
@@ -25238,6 +25272,9 @@ function drawConnectorForm(body, server = null) {
     field("target").value = server.target || server.where;
     field("start").value = server.start || "";
     field("env").value = (server.secrets || []).map((k) => `${k}=`).join("\n");
+  } else if (preset) {
+    field("name").value = preset.name;
+    field("target").value = preset.target;
   }
   showStart();
   const error = form.querySelector(".form-error");
