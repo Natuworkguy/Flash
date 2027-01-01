@@ -21432,6 +21432,45 @@ async function drawRemoteSpeech(box) {
   watchSetup();
 }
 
+// Onyx's trust choice must not disappear because an unrelated settings
+// section expands or the browser scrolls its initiating button.
+function confirmOnyx3Server(owner, address) {
+  if (!owner.isConnected || document.querySelector(".remote-agent-confirm[open]")) return Promise.resolve(false);
+  return new Promise((resolve, reject) => {
+    const dialog = el("dialog", "remote-agent-confirm onyx3-confirm", `<h2 id="onyx3-confirm-title">Trust this Onyx 3 server?</h2><p id="onyx3-confirm-detail"></p><div class="row"><button type="button" class="btn" autofocus data-no>Cancel</button><button type="button" class="btn primary" data-yes>Connect</button></div>`);
+    dialog.setAttribute("role", "alertdialog");
+    dialog.setAttribute("aria-modal", "true");
+    dialog.setAttribute("aria-labelledby", "onyx3-confirm-title");
+    dialog.setAttribute("aria-describedby", "onyx3-confirm-detail");
+    dialog.querySelector("p").textContent = "Server: " + address + ". Only the roles you select will send their data there. A server operator can read that data. Use HTTPS or a trusted private network.";
+    const no = () => { if (dialog.open) dialog.close("cancel"); };
+    const cancel = dialog.querySelector("[data-no]");
+    cancel.onclick = no;
+    dialog.querySelector("[data-yes]").onclick = () => dialog.close("allow");
+    dialog.addEventListener("cancel", event => { event.preventDefault(); no(); });
+    const observer = new MutationObserver(() => { if (!owner.isConnected) no(); });
+    const clean = () => {
+      observer.disconnect();
+      removeEventListener("popstate", no);
+      removeEventListener("pagehide", no);
+      dialog.remove();
+    };
+    dialog.addEventListener("close", () => {
+      const allowed = dialog.returnValue === "allow" && owner.isConnected;
+      clean();
+      resolve(allowed);
+    }, { once: true });
+    document.body.appendChild(dialog);
+    try {
+      dialog.showModal();
+      observer.observe(document.body, { childList: true, subtree: true });
+      addEventListener("popstate", no);
+      addEventListener("pagehide", no);
+      cancel.focus({ preventScroll: true });
+    } catch (error) { clean(); reject(error); }
+  });
+}
+
 async function drawOnyx3(box = document.querySelector(".onyx3-box")) {
   if (!box) return;
   let r;
@@ -21450,10 +21489,16 @@ async function drawOnyx3(box = document.querySelector(".onyx3-box")) {
   const connect = actions.appendChild(el("button", "btn small primary", r.url ? "Connect again" : "Connect"));
   connect.type = "button";
   connect.onclick = async () => {
-    if (!(await confirmPop(connect, { title: "Trust this Onyx 3 server?", text: "Only the roles you select will send their data there. A server operator can read that data. Use HTTPS or a trusted private network.", yes: "Connect", danger: false }))) return;
+    const target = address.value, secret = key.value;
+    // A trust decision must stay visible even as settings finish loading
+    // and scroll. Bind the decision to the exact server and key submitted.
     connect.disabled = true;
     try {
-      await command("onyx3", "connect", null, { url: address.value, key: key.value, trusted: true });
+      const allowed = await confirmOnyx3Server(connect, target);
+      if (!allowed || !connect.isConnected || address.value !== target || key.value !== secret) {
+        connect.disabled = false; return;
+      }
+      await command("onyx3", "connect", null, { url: target, key: secret, trusted: true });
       key.value = "";
       toast("Onyx 3 connected");
       drawOnyx3(box); drawVoiceModels();

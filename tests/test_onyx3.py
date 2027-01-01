@@ -393,8 +393,24 @@ def test_connect_and_select_in_the_actual_settings_page(onyx):
                 box = page.locator(".onyx3-box")
                 box.get_by_label("Onyx 3 server address").fill(onyx.url)
                 box.get_by_label("Onyx 3 access key").fill(onyx.key)
-                box.get_by_role("button", name="Connect", exact=True).click()
-                page.get_by_role("alertdialog").get_by_role(
+                connect = box.get_by_role("button", name="Connect", exact=True)
+                sent = len(onyx.sent)
+                connect.click()
+                consent = page.get_by_role("alertdialog")
+                consent.wait_for()
+                assert onyx.url in consent.inner_text()
+                assert consent.get_by_role("button", name="Cancel").evaluate(
+                    "el => el === document.activeElement")
+                page.keyboard.press("Escape")
+                consent.wait_for(state="hidden")
+                assert len(onyx.sent) == sent
+                connect.click()
+                consent.wait_for()
+                # Layout/scroll events used to dismiss the anchored popover.
+                page.evaluate("window.dispatchEvent(new Event('resize'));")
+                page.evaluate("window.dispatchEvent(new Event('scroll'));")
+                assert consent.is_visible()
+                consent.get_by_role(
                     "button", name="Connect", exact=True).click()
                 box.get_by_role("button", name="Connect again").wait_for()
                 field = box.get_by_label("Onyx 3 access key")

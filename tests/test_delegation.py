@@ -249,11 +249,24 @@ def test_parent_chat_review_then_remote_build(other_flash):
     parent.send(chat, "I like your proposal. Have Astra review it and "
                 "Neon build it on Mac mini.")
     import time
-    deadline = time.monotonic() + 12
+    deadline = time.monotonic() + 20
     try:
-        while not (folder / "build.txt").exists():
+        # A destination write creates the path before its content has been
+        # flushed. Wait for the actual adopted remote agent's final status,
+        # not mere path existence. A failed build must still fail this test.
+        build = None
+        while build is None:
+            build = next((entry for ident in parent.owned(chat.id)
+                          if (entry := agent.status(ident)) is not None
+                          and entry.computer == "Mac mini"), None)
             assert time.monotonic() < deadline, str(chat.log)[-2000:]
-            time.sleep(0.02)
+            if build is None:
+                time.sleep(0.02)
+        done = agent.follow(build.id,
+                            timeout=max(0, deadline - time.monotonic()))
+        assert done is not None
+        assert done.status == agent.DONE, done.result
+        assert done.result == "Remote build completed."
         assert (folder / "build.txt").read_text() == "Built on destination"
         routed = [x["model"] for x in calls]
         assert routed.index("astra") < routed.index("neon:latest")
