@@ -3001,8 +3001,13 @@ class Session:
         """WATCH False makes one that changes settings only (the
         terminal's /settings): it leaves waits for the real one to watch."""
 
+        from . import uninstall_ui
+
         self.hub = hub or Hub()
         self.lan = False
+        self.ui_uninstall_standalone = False
+        self.uninstall_confirmation = uninstall_ui.Confirmation()
+        self.pending_uninstall = None
         # Documents the user edited in the page since each chat's last
         # turn: chat id -> the paths, told to the model with its next
         # message so it reads them again rather than writing over them.
@@ -15454,6 +15459,11 @@ class Handler(BaseHTTPRequestHandler):
     _body_read = True
 
     def do_POST(self) -> None:
+        # Uninstall itself must reserve an idle maintenance window. Its
+        # dedicated authenticated endpoint does not count as occupied work.
+        if self.path == "/api/uninstall":
+            self._post_request()
+            return
         with maintenance.activity() as admitted:
             if not admitted:
                 self._body_read = False
@@ -15668,6 +15678,30 @@ class Handler(BaseHTTPRequestHandler):
                 and DEVICE_AGENT not in about.get("agent", "")
                 and _runs_this_computer())
 
+    def _uninstall(self, body: dict) -> dict:
+        from . import uninstall_ui
+
+        # Same-site cookie, not an extension/device/API token. Require the
+        # actual loopback browser and refuse forwarded/tunneled requests.
+        host = self.headers.get("Host", "")
+        about = self.server.session.access.about(self.browser)
+        if (not self._at_this_computer() or not _is_loopback(self._address())
+                or self.headers.get("Origin") != f"http://{host}"
+                or self.headers.get("Sec-Fetch-Site", "same-origin")
+                != "same-origin"
+                or not self.browser or self._cookie() != self.browser
+                or self.for_extension or people.device()
+                or people.current() != people.OWNER
+                or not about or about.get("app") or about.get("product")
+                or about.get("ext") or DEVICE_AGENT in about.get("agent", "")
+                or any(self.headers.get(key) is not None for key in (
+                    "X-Flash-Token", "X-Flash-Device", "Forwarded",
+                    "X-Forwarded-For", "X-Forwarded-Host",
+                    "X-Forwarded-Proto", "X-Real-IP", "CF-Connecting-IP"))):
+            raise ValueError("Uninstall is only available to the owner "
+                             "in a signed-in browser on this computer.")
+        return uninstall_ui.request(self.server.session, self.browser, body)
+
     def _reading_now(self, body: dict) -> dict:
         """A page on this computer reads something aloud, holds it or is
         over with it: a press on the headphones, or a media key, is its
@@ -15799,6 +15833,9 @@ class Handler(BaseHTTPRequestHandler):
 
         if path == "/api/servers":
             return self._servers(body)
+
+        if path == "/api/uninstall":
+            return self._uninstall(body)
 
         if path == "/api/wake":
             # Wake a sleeping device: {"device": its id or name, "why"}.
@@ -17413,6 +17450,7 @@ def _attach(server: "Server", standalone: bool) -> None:
     # process, for `flash --web`; just the web UI beside a terminal chat).
     session.stop_server = ((lambda: server.shutdown()) if standalone
                            else stop_background)
+    session.ui_uninstall_standalone = standalone and os.name != "nt"
     session.switch_lan = lambda on: threading.Timer(
         SWITCH_DELAY, _switch_lan, (server, on),
     ).start()
@@ -17765,6 +17803,11 @@ def serve(
     finally:
         forget_running(server)
         running[0].server_close()
+        plan = running[0].session.pending_uninstall
+        if plan is not None:
+            from . import uninstall_ui
+
+            uninstall_ui.launch_after_close(plan)
 
 
 # The server /web started from inside a terminal session, if any.

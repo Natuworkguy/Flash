@@ -118,6 +118,12 @@ Once the updated app has run and migrated its old files, remove
 the active profile, but leaves `~/.flash-backups` and independently
 installed provider logins alone.
 
+To uninstall from a supported macOS or Linux standalone web installation,
+open Settings > General > Uninstall Flash, review the data choice and
+type the confirmation shown. The default keeps your profile. The host
+will only close and uninstall when it is idle, and the control is local
+to the owner's signed-in browser. Other installation types use the CLI.
+
 To take Flash off a machine, run `flash uninstall`. It turns off the
 sparks and Hey Flash services that start at login, removes the flash://
 handler and the shortcut, then the flash command itself. It asks before

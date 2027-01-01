@@ -3070,6 +3070,16 @@ body.voice-on #music-bar { margin-top: 8px; }
 .remote-agent-confirm .row { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; margin-top: 20px; }
 .remote-agent-confirm .btn { min-height: 38px; }
 .remote-agent-confirm .btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.uninstall-settings { margin-top: 36px; padding: 14px; border: 1px solid var(--border); border-radius: 10px; }
+.uninstall-settings summary { cursor: pointer; color: var(--text-2); font-weight: 600; }
+.uninstall-settings > p { margin: 12px 0; }
+.uninstall-dialog fieldset { border: 1px solid var(--border); border-radius: 8px; padding: 12px; margin: 16px 0; }
+.uninstall-dialog fieldset label { display: flex; align-items: flex-start; gap: 8px; margin: 9px 0; }
+.uninstall-dialog legend { padding: 0 5px; }
+.uninstall-dialog [data-typed] label { margin: 14px 0; }
+.uninstall-dialog [data-error] { color: var(--del); margin-top: 10px; }
+.uninstall-dialog [hidden] { display: none !important; }
+
 
 /* The Developer tab: its parts, the debug text and the last model calls, each with space around it. */
 .dev-part { max-width: 620px; }
@@ -14692,6 +14702,108 @@ function drawGeneral(body) {
   };
   halt.querySelector(".side").appendChild(stop);
   body.appendChild(halt);
+  drawUninstall(body);
+}
+
+// A separate, collapsed danger zone. Opening it or continuing never removes
+// anything. The server binds the precise data choice to a one-time challenge.
+async function drawUninstall(body) {
+  if (remotePage() || (me.team && me.role !== "owner")) return;
+  const panel = el("details", "uninstall-settings");
+  panel.innerHTML = '<summary>Uninstall Flash</summary><p class="settings-sub">Remove Flash from this computer. This is separate from stopping or restarting it. Your saved data stays unless you explicitly choose to delete it.</p><button type="button" class="btn danger" disabled>Review uninstall…</button><p class="settings-sub uninstall-reason" role="status"></p>';
+  body.appendChild(panel);
+  const review = panel.querySelector("button");
+  try {
+    const info = await api("/api/uninstall", { do: "status" });
+    if (!panel.isConnected) return;
+    review.disabled = !info.available;
+    panel.querySelector(".uninstall-reason").textContent = info.reason || "";
+    if (!info.available) return;
+  } catch (_) { panel.remove(); return; }
+  review.onclick = () => uninstallDialog(panel);
+}
+
+function uninstallDialog(owner) {
+  if (!owner.isConnected || document.querySelector(".uninstall-dialog[open]")) return;
+  const dialog = el("dialog", "remote-agent-confirm uninstall-dialog", '<h2 id="uninstall-title">Uninstall Flash?</h2><div data-choice><p>Flash and its shortcuts and login services will be removed. All open pages and paired devices will disconnect. Finish any ongoing work first.</p><fieldset><legend>Saved data</legend><label><input type="radio" name="uninstall-data" value="keep" checked> Keep chats, memories and settings (recommended)</label><label><input type="radio" name="uninstall-data" value="purge"> Permanently delete the Flash profile (~/.flash)</label></fieldset><p>Separate backups and files outside the Flash profile are not removed.</p></div><div data-typed hidden><p data-consequence></p><label class="field"><span>Type <strong data-phrase></strong> exactly to confirm.</span><input type="text" autocomplete="off" spellcheck="false" autocapitalize="off" data-confirmation></label><p>Confirmation expires after two minutes.</p></div><p role="alert" data-error></p><div class="row"><button type="button" class="btn" data-no autofocus>Cancel</button><button type="button" class="btn" data-next>Continue</button><button type="button" class="btn danger solid" data-final disabled hidden>Uninstall Flash</button></div>');
+  dialog.setAttribute("role", "alertdialog");
+  dialog.setAttribute("aria-labelledby", "uninstall-title");
+  dialog.setAttribute("aria-modal", "true");
+  const choice = dialog.querySelector("[data-choice]");
+  const typed = dialog.querySelector("[data-typed]");
+  const input = dialog.querySelector("[data-confirmation]");
+  const cancel = dialog.querySelector("[data-no]");
+  const next = dialog.querySelector("[data-next]");
+  const final = dialog.querySelector("[data-final]");
+  const error = dialog.querySelector("[data-error]");
+  let challenge = null, committing = false;
+  const close = () => { if (!committing && dialog.open) dialog.close(); };
+  const observer = new MutationObserver(() => { if (!owner.isConnected) close(); });
+  cancel.onclick = close;
+  dialog.addEventListener("cancel", e => { e.preventDefault(); close(); });
+  dialog.addEventListener("close", () => {
+    challenge = null;
+    observer.disconnect();
+    dialog.remove();
+    owner.querySelector("button")?.focus();
+  }, { once: true });
+  next.onclick = async () => {
+    next.disabled = true;
+    error.textContent = "";
+    const purge = choice.querySelector('input[value="purge"]').checked;
+    choice.querySelectorAll("input").forEach(n => n.disabled = true);
+    try {
+      const received = await api("/api/uninstall", { do: "prepare", purge });
+      if (!dialog.open || !owner.isConnected) return;
+      challenge = received;
+      dialog.querySelector("[data-phrase]").textContent = challenge.phrase;
+      dialog.querySelector("[data-consequence]").textContent = purge
+        ? "The Flash profile, including chats, memories and settings, will be permanently deleted."
+        : "Your saved Flash profile will be kept.";
+      next.hidden = choice.hidden = true;
+      typed.hidden = final.hidden = false;
+      input.value = "";
+      final.disabled = true;
+      cancel.focus();
+    } catch (e) {
+      error.textContent = e.message;
+      next.disabled = false;
+      choice.querySelectorAll("input").forEach(n => n.disabled = false);
+    }
+  };
+  input.oninput = () => { final.disabled = !challenge || input.value !== challenge.phrase; };
+  final.onclick = async () => {
+    if (!challenge || input.value !== challenge.phrase || !owner.isConnected || committing) return;
+    committing = true;
+    final.disabled = cancel.disabled = input.disabled = true;
+    error.textContent = "";
+    try {
+      const result = await api("/api/uninstall", { do: "confirm", token: challenge.token, phrase: input.value });
+      if (!result.scheduled) throw new Error("Uninstall was not scheduled.");
+      dialog.close();
+      serverUninstalling();
+    } catch (e) {
+      // The challenge is single-use. A failed request never offers retry
+      // of a destructive operation without a fresh explicit review.
+      challenge = null;
+      error.textContent = e.message + " Close this dialog and review again.";
+      committing = false;
+      cancel.disabled = false;
+      cancel.focus();
+    }
+  };
+  document.body.appendChild(dialog);
+  dialog.showModal();
+  observer.observe(document.body, { childList: true, subtree: true });
+  cancel.focus();
+}
+
+function serverUninstalling() {
+  chessCancelDictation("Flash disconnected. Dictation stopped.", false);
+  if (document.getElementById("stopped-screen")) return;
+  const screen = el("div", "", '<div class="ss-card"><b>Flash is closing to uninstall</b><p>The uninstall runs after Flash exits. Reinstall Flash if you want to use it again.</p></div>');
+  screen.id = "stopped-screen";
+  document.body.appendChild(screen);
 }
 
 // Stop the server: asked once more if a reply is still being written.
@@ -32056,6 +32168,7 @@ function apply(event) {
   if (event.type === "whiteboard") { boardEvent(event); return; }
   if (event.type === "whiteboard-print") { boardPrintAsked(event); return; }
   if (event.type === "server-stopping") { setTimeout(serverStopped, 500); return; }
+  if (event.type === "server-uninstalling") { setTimeout(serverUninstalling, 500); return; }
   if (event.type === "calendar") { const box = document.querySelector(".cal-box"); if (box) drawCalendarSettings(box); toast("Google Calendar is connected"); return; }
   // Flash ended the spoken conversation: voice mode goes off once its
   // reply is said.
