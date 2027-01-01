@@ -29,7 +29,9 @@
 
 Flash reads your code, edits it a line at a time, runs your commands,
 drives a real browser, talks out loud, and keeps a team of agents working
-while you sleep. On your machine, on your models. No account, no API keys.
+while you sleep. Use local models without a hosted account or API key, or explicitly connect supported hosted providers.
+
+[What's new in Flash 0.6.0](docs/releases/v0.6.0.md).
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Natuworkguy/Flash/main/install.sh | bash
@@ -332,3 +334,4 @@ window (for example, 1,024 tokens) may not fit Flash's full system
 instructions and tool catalog even in a new chat. Flash reports an overflow
 instead of silently dropping those instructions. For the main model, train
 a checkpoint with a context large enough for the full Flash request.
+

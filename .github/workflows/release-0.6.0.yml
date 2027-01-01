@@ -1,0 +1,75 @@
+name: Flash 0.6.0 release
+
+# One release only. The main-branch CI for the exact source must have passed.
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: flash-v0.6.0-release
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      SHA: ${{ github.event.workflow_run.head_sha }}
+      TAG: v0.6.0
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Verify release target
+        id: verify
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$SHA" =~ ^[0-9a-f]{40}$ ]]
+          test "$(git rev-parse HEAD)" = "$SHA"
+          test "$(gh api "repos/$GH_REPO/git/ref/heads/main" --jq .object.sha)" = "$SHA"
+          # Never import or execute code to read the version.
+          version="$(python3 -c 'import ast; from pathlib import Path; tree=ast.parse(Path("flash/version.py").read_text()); print(next(ast.literal_eval(n.value) for n in tree.body if isinstance(n,ast.Assign) and any(isinstance(t,ast.Name) and t.id=="__version__" for t in n.targets)))')"
+          if [[ "v$version" != "$TAG" ]]; then
+            echo "Release not requested for this version."
+            exit 0
+          fi
+          test "$(git rev-parse 'v0.5.12^{commit}')" = 1b5320781ddab1e7628f02037dd318238e30438f
+          git merge-base --is-ancestor v0.5.12 "$SHA"
+          if [[ "$(git rev-parse "$SHA^")" != "a0bb7343b069bfd375c99e2e95c96efaff939aa9" ]]; then
+            echo "Not the exact authorized release candidate."
+            exit 0
+          fi
+          # A later unrelated main push with the same version cannot publish.
+          git diff --name-only "$SHA^" "$SHA" -- flash/version.py | grep -Fxq flash/version.py
+          test -f docs/releases/v0.6.0.md
+          # Refuse any existing tag, lightweight or annotated. If GitHub is
+          # unavailable, the authoritative ref creation below must still pass.
+          if gh api "repos/$GH_REPO/git/ref/tags/$TAG" >/dev/null 2>&1; then
+            echo "::error::Tag already exists; refusing to move or reuse it."
+            exit 1
+          fi
+          echo "publish=true" >> "$GITHUB_OUTPUT"
+      - name: Publish release
+        if: steps.verify.outputs.publish == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GH_REPO/git/ref/heads/main" --jq .object.sha)" = "$SHA"
+          gh api --method POST "repos/$GH_REPO/git/refs" -f "ref=refs/tags/$TAG" -f "sha=$SHA" >/dev/null
+          test "$(gh api "repos/$GH_REPO/git/ref/tags/$TAG" --jq .object.sha)" = "$SHA"
+          gh release create "$TAG" --verify-tag --title "Flash 0.6.0" \
+            --notes-file docs/releases/v0.6.0.md
