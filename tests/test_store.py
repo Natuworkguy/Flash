@@ -572,12 +572,13 @@ def test_update_with_a_change_is_shown_first_and_goes_in(tmp_path):
 
 
 def test_official_icons_stay_local_online_offline_and_installed(
-        tmp_path, monkeypatch):
+    tmp_path, monkeypatch,
+):
     """A remote catalog/manifest cannot replace the matching bundled art."""
     bundled = store._bundled()["extensions"]
     official = json.loads(store.OFFICIAL_FILE.read_text())["extensions"]
     _online(monkeypatch, [dict(entry, icon="missing.png")
-                         for entry in official])
+                          for entry in official])
     monkeypatch.setattr(store, "manifest", lambda source: {
         "name": "claude", "icon": "missing.svg"})
     for entry in store.catalogs()[0]["extensions"]:

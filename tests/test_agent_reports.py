@@ -155,6 +155,8 @@ def test_real_chat_panel_shows_completed_result(monkeypatch):
                 pytest.skip(f"No local Chromium: {exc}")
             try:
                 page = browser.new_page()
+                page.add_init_script('localStorage.setItem('
+                                     '"flash-setup-hidden", "1")')
                 url = (
                     f"http://127.0.0.1:{server.server_address[1]}"
                     f"/c/{chat.id}?token={server.token}"

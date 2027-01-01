@@ -131,6 +131,9 @@ def test_redirects_stay_on_github():
 @pytest.fixture(autouse=True)
 def _installed_here(monkeypatch, tmp_path):
     monkeypatch.setattr(updater, "INSTALLED", tmp_path / "install.json")
+    # Simulate a fresh user install without runner-wide pipx destinations.
+    monkeypatch.delenv("PIPX_HOME", raising=False)
+    monkeypatch.delenv("PIPX_BIN_DIR", raising=False)
 
 
 def _fake_update(monkeypatch, said):

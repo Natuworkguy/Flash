@@ -219,6 +219,7 @@ const voiceMic = () => new Promise(r => opened = r);
 """)
     assert result == {"pcm": None, "stopped": 1}
 
+
 def test_common_pawn_mishearings_are_only_normalized_as_piece_names():
     got = matches(chess.new_game("g"), "pollen to f4", "one to f4", "pon to f4", "one to f5", "I saw pollen to f4", "pawn to f one")
     assert [m.get("move") for m in got] == ["f2f4", "f2f4", "f2f4", None, None, None]

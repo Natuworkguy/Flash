@@ -526,6 +526,7 @@ def game_summary(game: dict) -> str:
             f"{pos.diagram(game.get('side') == 'black')}\nFEN {pos.fen()}\n"
             + after)
 
+
 # ----- Read-only game flashbacks -----
 PIECE_VALUES = {"p": 1, "n": 3, "b": 3, "r": 5, "q": 9, "k": 0}
 REVIEW_MATE = 1000
@@ -553,10 +554,12 @@ def _review_score(pos: Position, move, white: bool):
         # Don't describe an ordinary defended exchange as a hanging piece:
         # a legal immediate recapture is part of the material estimate.
         if replied.board[reply[1]] is not None and (
-                after.board[reply[1]] is not None or reply[1] == after.ep or reply[2]):
+                after.board[reply[1]] is not None
+                or reply[1] == after.ep or reply[2]):
             for response in replied.legal():
                 if response[1] == reply[1]:
-                    value = max(value, _review_material(replied.play(response), white))
+                    value = max(value, _review_material(
+                        replied.play(response), white))
         if value < worst:
             worst, threat = value, reply
     return worst, threat
@@ -567,7 +570,8 @@ def review_move(game: dict, ply: int) -> dict:
     active game. The engine checks every historical move using its rules.
     No model, network service, or guessed notation is involved."""
     moves = game.get("moves") or []
-    if isinstance(ply, bool) or not isinstance(ply, int) or not 0 <= ply < len(moves):
+    if (isinstance(ply, bool) or not isinstance(ply, int)
+            or not 0 <= ply < len(moves)):
         raise ChessError("That move has not been played.")
     if len(moves) > MAX_GAME_MOVES:
         raise ChessError("This game is too long to review.")
@@ -581,17 +585,20 @@ def review_move(game: dict, ply: int) -> dict:
     review = {"ply": ply, "count": len(moves), "number": pos.fullmove,
               "turn": pos.turn, "before": pos.fen(), "after": after.fen(),
               "played": san, "uci": pos.uci(move), "by": played["by"],
-              "title": "Flash's move" if played["by"] == "flash" else "Your move",
+              "title": ("Flash's move" if played["by"] == "flash"
+                        else "Your move"),
               "text": "Review this position before and after the move.",
               "better": "", "better_uci": "", "better_fen": "",
-              "method": "Legal moves, mate-in-one and shallow material checks. Not a full chess engine."}
+              "method": ("Legal moves, mate-in-one and shallow material "
+                         "checks. Not a full chess engine.")}
     if played["by"] != "user":
         return review
     white = pos.turn == "w"
     legal = pos.legal()
     score, threat = _review_score(pos, move, white)
     if score == REVIEW_MATE:
-        review.update(title="Checkmate", text=f"{san} gives checkmate. Well played.")
+        review.update(title="Checkmate",
+                      text=f"{san} gives checkmate. Well played.")
         return review
     # Prioritize a stronger guaranteed mate, then shallow material only.
     best, best_move = score, move
@@ -605,12 +612,14 @@ def review_move(game: dict, ply: int) -> dict:
             break
     if best == REVIEW_MATE:
         review.update(title="Missed mate in one",
-                      text=f"{pos.san(best_move)} would have given immediate checkmate instead of {san}.")
+                      text=f"{pos.san(best_move)} would have given "
+                           f"immediate checkmate instead of {san}.")
     elif score == -REVIEW_MATE and best > score:
         reply = after.san(threat)
         review.update(title="Avoid immediate mate",
                       text=f"{san} permits {reply}, which is checkmate. "
-                           f"{pos.san(best_move)} prevents mate on the very next move.")
+                           f"{pos.san(best_move)} prevents mate on the "
+                           "very next move.")
     elif best - score >= 2:
         reply = after.san(threat) if threat is not None else ""
         reply_note = f" One reply to check is {reply}." if reply else ""
@@ -621,14 +630,19 @@ def review_move(game: dict, ply: int) -> dict:
             if piece:
                 reply_note = f" {reply} can take your {piece}."
         review.update(title="Material to watch",
-                      text=f"Compare {san} with {pos.san(best_move)}. The alternative looks better "
-                           f"by about {best - score} pawn units in a shallow exchange check."
-                           f"{reply_note} Look at captures and possible recaptures, "
+                      text=f"Compare {san} with {pos.san(best_move)}. "
+                           "The alternative looks better "
+                           f"by about {best - score} pawn units in a shallow "
+                           "exchange check."
+                           f"{reply_note} Look at captures and possible "
+                           "recaptures, "
                            "but calculate further before choosing it.")
     else:
         review.update(title="No clear immediate tactical loss",
-                      text=f"The local check found no substantially better immediate material "
-                           f"or mate-in-one move than {san}. Longer tactics and strategy may differ.")
+                      text="The local check found no substantially better "
+                           "immediate material "
+                           f"or mate-in-one move than {san}. Longer tactics "
+                           "and strategy may differ.")
         return review
     review.update(better=pos.san(best_move), better_uci=pos.uci(best_move),
                   better_fen=pos.play(best_move).fen())

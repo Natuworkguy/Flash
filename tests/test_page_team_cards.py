@@ -26,6 +26,7 @@ def run(script: str):
     page = PAGE.read_text(encoding="utf-8")
     code = "\n".join([
         DOM.read_text(encoding="utf-8"),
+        'const me = {team: true, role: "member"};',
         _slice(page, "// --- Cards on a message:",
                "// A call's one entry in the chat"),
         _slice(page, "function tcThreadLink(entry)",
@@ -172,7 +173,7 @@ def test_a_draft_card_sends_what_the_user_changed():
         state: card.dataset.state, line: texts(card, ".tc-draft-state") }));
     """)
 
-    assert said["fields"] == ["to", "cc", "subject", "body"]  # nosec B101
+    assert said["fields"] == ["to", "cc", "bcc", "subject", "body"]  # nosec B101
     assert said["acts"] == ["Send", "Don't send", "Copy"]  # nosec B101
     assert said["sent"]["body"] == "We launch Monday at 9."  # nosec B101
     assert said["sent"]["send"] is True  # nosec B101

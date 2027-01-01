@@ -109,7 +109,7 @@ def test_cleanup_of_crashed_temporary_archive(profile):
 
 
 @pytest.mark.parametrize("name", ["../escaped", ".flash/../../escaped",
-                                  "/tmp/absolute", ".flash/CON",
+                                  "/tmp/absolute", ".flash/CON",  # nosec B108
                                   ".flash\\escaped", ".flash/file:stream"])
 def test_malicious_archive_cannot_escape(profile, name):
     saved = backups.create(profile)

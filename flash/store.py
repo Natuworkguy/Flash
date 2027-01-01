@@ -394,7 +394,6 @@ def _bundled() -> dict:
     return parse(data, "/static/store/catalog.json", official=True)
 
 
-
 def bundled_icon(source: str, name: str = "") -> str:
     """Known XN artwork ships with Flash. Match the repository, not a name
     another catalog or locally installed extension can impersonate."""

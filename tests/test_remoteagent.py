@@ -304,14 +304,11 @@ def test_real_security_setting_in_chromium(host, monkeypatch):
             pytest.skip("needs a working Chromium browser")
         try:
             page = browser.new_page()
+            page.add_init_script('localStorage.setItem('
+                                 '"flash-setup-hidden", "1")')
             page.goto(f"{target['address']}/?token={session.access.token}")
-            page.wait_for_function("typeof drawSecurity === 'function'")
-            page.evaluate("""async () => {
-              document.getElementById('setup').hidden = true;
-              const box = document.createElement('div');
-              document.body.appendChild(box);
-              await drawSecurity(box);
-            }""")
+            page.wait_for_function("typeof showSettings === 'function'")
+            page.evaluate('showSettings("security")')
             choices = page.get_by_role("radiogroup",
                                        name="Remote agent access")
             choices.wait_for()

@@ -19,14 +19,18 @@ class ChessReviewTests(unittest.TestCase):
         if alternative:
             self.assertEqual(got["better"], alternative)
             pos = chess.Position.from_fen(got["before"])
-            self.assertEqual(pos.play(pos.find(got["better_uci"])).fen(), got["better_fen"])
+            self.assertEqual(
+                pos.play(pos.find(got["better_uci"])).fen(),
+                got["better_fen"])
         return got
 
     def test_missed_mate_is_exact(self):
         got = self.check_review(
             "6k1/5ppp/8/8/8/8/5PPP/3R2K1 w - - 0 1",
             "Rd7", "Missed mate in one", "Rd8#")
-        self.assertEqual(chess.Position.from_fen(got["better_fen"]).outcome(), "checkmate")
+        self.assertEqual(
+            chess.Position.from_fen(got["better_fen"]).outcome(),
+            "checkmate")
 
     def test_avoid_opponents_immediate_mate(self):
         got = self.check_review(
@@ -34,7 +38,8 @@ class ChessReviewTests(unittest.TestCase):
             "Ra2", "Avoid immediate mate", "Rb1")
         self.assertIn("Rd1#", got["text"])
         pos = chess.Position.from_fen(got["better_fen"])
-        self.assertFalse(any(pos.play(m).outcome() == "checkmate" for m in pos.legal()))
+        self.assertFalse(any(pos.play(m).outcome() == "checkmate"
+                             for m in pos.legal()))
 
     def test_hanging_queen_with_valid_alternative(self):
         got = self.check_review(
@@ -44,7 +49,8 @@ class ChessReviewTests(unittest.TestCase):
         self.assertIn("shallow", got["method"])
 
     def test_opening_does_not_invent_a_mistake(self):
-        got = self.check_review(chess.START, "e4", "No clear immediate tactical loss")
+        got = self.check_review(chess.START, "e4",
+                                "No clear immediate tactical loss")
         self.assertFalse(got["better"])
 
     def test_replays_the_other_players_move_and_black_turn(self):
@@ -53,7 +59,8 @@ class ChessReviewTests(unittest.TestCase):
         first = game["fen"]
         game = chess.play_move(game, "e5", "user")
         got = chess.review_move(game, 1)
-        self.assertEqual((got["before"], got["after"], got["turn"]), (first, game["fen"], "b"))
+        self.assertEqual((got["before"], got["after"], got["turn"]),
+                         (first, game["fen"], "b"))
         self.assertEqual(chess.review_move(game, 0)["title"], "Flash's move")
         for wrong in (-1, 2, True, "0"):
             with self.assertRaises(chess.ChessError):

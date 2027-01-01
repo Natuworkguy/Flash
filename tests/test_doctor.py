@@ -65,6 +65,9 @@ def test_a_package_for_another_system_is_not_missing(monkeypatch):
 
 def test_a_fix_that_is_a_command_runs_on_request(monkeypatch):
     monkeypatch.setattr(models, "installed_names", lambda client: {"b:1"})
+    # This test isolates the missing-model fix, not the host packages.
+    monkeypatch.setattr(doctor, "_packages",
+                        lambda: doctor.Check("Packages", doctor.OK, "OK"))
     monkeypatch.setattr(doctor.shutil, "which", lambda name: "/bin/" + name)
     checks = doctor.run("http://x", "alpha:8b")
     [model] = [c for c in checks if c.name == "Model"]

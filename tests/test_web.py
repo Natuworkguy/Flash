@@ -5249,6 +5249,8 @@ class TestSparkChats:
         assert FakeClient.requests == []
 
     def test_the_page_knows_each_spark_for_its_badge(self):
+        from flash import sparks
+
         spark = self._spark()
 
         listed = web.Session().state(lite=True)["sparks"]
@@ -5256,6 +5258,7 @@ class TestSparkChats:
         assert listed == [{
             "id": spark.id, "name": "Scout", "handle": "@scout-spark",
             "title": "", "colour": spark.colour, "project": "",
+            **sparks.look_of(spark),
             "project_ids": [],
             "status": "idle", "paused": False, "waiting": False,
             "answering": False, "unread": 0, "activity": "",

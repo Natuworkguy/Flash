@@ -67,7 +67,8 @@ console.log(JSON.stringify(seen));
     out = subprocess.run(
         [NODE, "-e", script], capture_output=True, text=True, check=True
     )
-    want = [["2", 0], ["3", 1], ["3", 1], ["1", 1], ["4", 1]]
+    want = [[f"Notifications ({count})", bumps]
+            for count, bumps in [(2, 0), (3, 1), (3, 1), (1, 1), (4, 1)]]
     assert json.loads(out.stdout) == want
 
 

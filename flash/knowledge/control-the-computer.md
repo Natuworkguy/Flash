@@ -44,7 +44,13 @@ A line can use x, y, to_x, to_y; for a path use points (up to 64).
 
 ```
 computer_use {"action":"draw","shape":"arrow","color":"yellow","points":[{"x":200,"y":100},{"x":400,"y":200}]}
+```
+
+```
 computer_use {"action":"stroke","points":[{"x":100,"y":100},{"x":120,"y":145},{"x":150,"y":100}]}
+```
+
+```
 computer_use {"action":"clear_drawing"}
 ```
 

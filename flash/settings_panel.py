@@ -1324,6 +1324,12 @@ GENERAL = Page("general", "General", [
                 write=lambda p, _v: p.run("update"),
                 shown=lambda p: bool(_update(p).get("available")),
                 confirm="Update Flash now?"),
+        Setting("general.update-auto", "Automatic updates",
+                "Download in the background and install only when idle.",
+                read=lambda p: bool(_update(p).get("automatic")),
+                write=lambda p, on: p.run("update-auto", _onoff(on)),
+                locked=lambda p: str(_update(p).get("auto_reason") or "")
+                if not _update(p).get("automatic") else ""),
         Setting("general.update-dev", "Dev builds",
                 "Follow the dev branch instead of releases.",
                 read=lambda p: bool(_update(p).get("dev_builds")),

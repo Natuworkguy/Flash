@@ -56,6 +56,9 @@ def _installed_here(monkeypatch, tmp_path):
     the real ~/.flash."""
 
     monkeypatch.setattr(updater, "INSTALLED", tmp_path / "install-record.json")
+    # Host pipx settings must not affect simulated installations.
+    monkeypatch.delenv("PIPX_HOME", raising=False)
+    monkeypatch.delenv("PIPX_BIN_DIR", raising=False)
 
 
 def _fake_tools(monkeypatch):
@@ -691,14 +694,15 @@ def test_update_fallback_is_specific_to_desktop_github_dns(
 
 
 def test_before_install_can_discard_download_without_touching_pipx(
-        monkeypatch):
+        monkeypatch, tmp_path):
     _fake_posix(monkeypatch)
     ran = _record_commands(monkeypatch)
     checked = []
     monkeypatch.setattr(updater, "_cloned_commit", lambda folder: "a" * 40)
     target = updater.InstallTarget(
-        "pipx", updater.Path("/tmp/pipx/venvs/flash"),
-        updater.Path("/tmp/pipx/venvs/flash/lib/flash"), sys.executable)
+        "pipx", tmp_path / "pipx" / "venvs" / "flash",
+        tmp_path / "pipx" / "venvs" / "flash" / "lib" / "flash",
+        sys.executable)
     monkeypatch.setattr(updater, "current_installation", lambda: target)
     monkeypatch.setattr(updater, "_owned_writable", lambda path: True)
 
