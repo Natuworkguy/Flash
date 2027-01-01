@@ -72,8 +72,23 @@ def hide() -> None:
     if process is not None and process.poll() is None:
         with contextlib.suppress(OSError):
             process.kill()
+        # Windows can keep the renderer's file handles alive briefly after
+        # kill(). Do not race its exit against deletion of the IPC files.
+        deadline = time.monotonic() + 0.5
+        while process.poll() is None and time.monotonic() < deadline:
+            time.sleep(0.02)
     if folder is not None:
-        shutil.rmtree(folder, ignore_errors=True)
+        # A closing renderer (or virus scanner) can hold a file open briefly.
+        # Retry only this private IPC folder; never wait indefinitely.
+        deadline = time.monotonic() + 0.5
+        while True:
+            try:
+                shutil.rmtree(folder)
+                break
+            except OSError:
+                if not folder.exists() or time.monotonic() >= deadline:
+                    break
+                time.sleep(0.02)
 
 
 def ink(mark: Optional[dict] = None) -> bool:

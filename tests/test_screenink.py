@@ -69,6 +69,74 @@ def test_ink_appends_clears_and_removes_on_release(monkeypatch):
     assert not screenglow.ink(a)
 
 
+def test_hide_waits_for_renderer_and_retries_temporary_lock(monkeypatch):
+    """Reproduce the Windows sharing violation without a Windows GUI."""
+    real_rmtree = screenglow.shutil.rmtree
+    clock = [0.]
+    events = []
+
+    class ClosingRenderer:
+        def __init__(self):
+            self.closing = False
+
+        def poll(self):
+            if self.closing and clock[0] >= .04:
+                return 0
+            return None
+
+        def kill(self):
+            self.closing = True
+
+    renderer = ClosingRenderer()
+
+    def sleep(delay):
+        clock[0] += delay
+
+    def temporarily_locked(folder, **kwargs):
+        assert renderer.poll() == 0
+        events.append(folder)
+        if len(events) < 3:
+            raise PermissionError("renderer is closing a handle")
+        real_rmtree(folder)
+
+    monkeypatch.setattr(screenglow, "_launch", lambda *_: renderer)
+    screenglow.show("mac")
+    folder = screenglow._glow["folder"]
+    (folder / "ink.json").write_text('{"marks": []}')
+    with monkeypatch.context() as m:
+        m.setattr(screenglow.time, "monotonic", lambda: clock[0])
+        m.setattr(screenglow.time, "sleep", sleep)
+        m.setattr(screenglow.shutil, "rmtree", temporarily_locked)
+        screenglow.hide()
+    assert renderer.closing and clock[0] >= .08
+    assert events == [folder] * 3
+    assert not folder.exists()
+    assert not screenglow.shown()
+
+
+def test_hide_does_not_wait_forever_for_a_locked_file(monkeypatch):
+    real_rmtree = screenglow.shutil.rmtree
+    clock = [0.]
+
+    def locked(folder, **kwargs):
+        raise PermissionError("another process holds a handle")
+
+    monkeypatch.setattr(screenglow, "_launch", lambda *_: Native())
+    screenglow.show("mac")
+    folder = screenglow._glow["folder"]
+    try:
+        with monkeypatch.context() as m:
+            m.setattr(screenglow.time, "monotonic", lambda: clock[0])
+            m.setattr(screenglow.time, "sleep",
+                      lambda delay: clock.__setitem__(0, clock[0] + delay))
+            m.setattr(screenglow.shutil, "rmtree", locked)
+            screenglow.hide()
+        assert .5 <= clock[0] < .6
+        assert not screenglow.shown()
+    finally:
+        real_rmtree(folder)
+
+
 def test_dead_or_unsupported_renderer_never_claims_success(monkeypatch):
     monkeypatch.setattr(screenglow, "_launch", lambda *_: Native())
     monkeypatch.setattr(screenglow, "INK_WAIT", .01)
