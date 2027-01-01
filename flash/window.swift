@@ -142,6 +142,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
         Siri.app = siri
         SiriIndex.keepFresh()
         #endif
+        claimLinks()
         start()
         Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in self?.look() }
     }
@@ -466,6 +467,16 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
     #endif
 
     // ----- flash:// links -----
+    // Another app on this Mac can say it opens them too, such as a phone app built here, which macOS then refuses to
+    // open. On this Mac they are this app's.
+    func claimLinks() {
+        guard let link = URL(string: "flash://open") else { return }
+        let mine = Bundle.main.bundleURL
+        let now = NSWorkspace.shared.urlForApplication(toOpen: link)
+        if now?.standardizedFileURL.path == mine.standardizedFileURL.path { return }
+        NSWorkspace.shared.setDefaultApplication(at: mine, toOpenURLsWithScheme: "flash") { _ in }
+    }
+
     func application(_ app: NSApplication, open urls: [URL]) {
         for url in urls where url.scheme == "flash" {
             let prompt = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "prompt" }?.value

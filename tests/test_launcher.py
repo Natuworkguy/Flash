@@ -212,6 +212,19 @@ def test_a_mac_with_swift_gets_flash_in_a_window_of_its_own(
     assert launcher.refresh() is True and made
 
 
+def test_the_mac_window_takes_back_flash_links_as_it_opens():
+    """A phone app built on the same Mac can say it opens flash:// too, and
+    macOS would then refuse to open it: Flash.app asks to be the one."""
+
+    swift = launcher.WINDOW_SOURCE.read_text(encoding="utf-8")
+    opened = swift.split("func applicationDidFinishLaunching")[1]
+    assert opened.index("claimLinks()") < opened.index("        start()")
+    claim = swift.split("func claimLinks()")[1].split("\n    }\n")[0]
+    assert "urlForApplication(toOpen: link)" in claim
+    assert ('setDefaultApplication(at: mine, toOpenURLsWithScheme: "flash")'
+            in claim)
+
+
 def test_without_swift_or_when_it_fails_the_mac_still_gets_the_applet(
     monkeypatch, tmp_path
 ):
