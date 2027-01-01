@@ -122,12 +122,43 @@ def test_malicious_archive_cannot_escape(profile, name):
         z.writestr(backups.MANIFEST, json.dumps(
             {"version": 1, "files": 1, "bytes": 3}))
         info = zipfile.ZipInfo(name)
+        # Write the literal archive name even on Windows, where ZipInfo
+        # otherwise silently replaces backslashes during construction.
+        info.filename = name
         info.external_attr = 0o100600 << 16
         z.writestr(info, "bad")
     with pytest.raises(backups.BackupError, match="Unsafe"):
         backups.restore(saved["id"], profile)
     assert not (profile / ".flash").exists()
     assert not list(profile.glob(".flash-restore-*"))
+
+
+def test_zipinfo_normalized_filename_is_rejected(profile, monkeypatch):
+    saved = backups.create(profile)
+    shutil.rmtree(profile / ".flash")
+    for name in (".flash.env", ".flash_memory.md",
+                 ".flash_memory.md.meta.json"):
+        (profile / name).unlink()
+    archive = backups.folder(profile) / saved["id"]
+    with zipfile.ZipFile(archive, "w") as z:
+        z.writestr(backups.MANIFEST, json.dumps(
+            {"version": 1, "files": 1, "bytes": 3}))
+        info = zipfile.ZipInfo(".flash/escaped")
+        info.filename = r".flash\escaped"
+        info.external_attr = 0o100600 << 16
+        z.writestr(info, "bad")
+    # Emulate the standard library's Windows filename normalization even
+    # on a POSIX runner. orig_filename remains the raw archive spelling.
+    original = zipfile.ZipInfo.__init__
+
+    def normalize(self, filename="NoName", *args, **kwargs):
+        original(self, filename, *args, **kwargs)
+        self.filename = self.filename.replace("\\", "/")
+
+    monkeypatch.setattr(zipfile.ZipInfo, "__init__", normalize)
+    with pytest.raises(backups.BackupError, match="Unsafe"):
+        backups.restore(saved["id"], profile)
+    assert not (profile / ".flash").exists()
 
 
 def test_cli_real_backup_restore_and_cancel(profile):

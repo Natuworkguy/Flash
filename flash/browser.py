@@ -2606,12 +2606,17 @@ def address(text: str, local: bool = True) -> str:
     text = text.strip()
     if re.match(r"^(https?:|about:blank$)", text, re.I):
         return text
-    if local and re.match(r"^(file|view-source):", text, re.I):
-        return text
-    if local and re.match(r"^(/|~/|[A-Za-z]:[\\/])", text):
-        found, _ = resolve_target(text)
-        if found:
-            return found
+    if re.match(r"^(file|view-source):", text, re.I):
+        return text if local else SEARCH + quote_plus(text)
+    # Treat local path syntax as a path on every platform, never as an
+    # HTTPS host (Windows paths can contain dots and backslashes).
+    if re.match(r"^(/|~[\\/]|[A-Za-z]:[\\/]|\\\\)", text):
+        # Do not probe UNC shares as part of address-bar classification.
+        if local and not text.startswith(("\\\\", "//")):
+            found, _ = resolve_target(text)
+            if found:
+                return found
+        return SEARCH + quote_plus(text)
     if re.match(r"^(localhost|127\.0\.0\.1|\[::1\]|0\.0\.0\.0"
                 r"|[\w-]+\.local|10\.[\d.]+|192\.168\.[\d.]+)(:\d+)?(/|$|\?)",
                 text, re.I) or re.match(r"^[\w.-]+:\d+(/|$)", text):

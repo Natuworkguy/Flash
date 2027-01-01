@@ -377,6 +377,11 @@ def _unpack(snapshot: Path, stage: Path) -> None:
         seen = set()
         for info in entries:
             name = info.filename
+            # ZipInfo normalizes native separators on Windows and truncates
+            # at NUL. Reject transformed names before inspecting or opening
+            # a member; Flash archives always use literal forward slashes.
+            if info.orig_filename != name:
+                raise BackupError("Unsafe file in backup.")
             key = name.casefold()
             if key in seen:
                 raise BackupError("Duplicate backup file.")

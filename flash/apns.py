@@ -24,8 +24,14 @@ TOKEN = re.compile(r"[0-9a-f]{32,512}\Z")
 IDENT = re.compile(r"[A-Za-z0-9._-]{1,128}\Z")
 
 
+def _supported() -> bool:
+    """Owner-only POSIX file checks are not a Windows ACL implementation."""
+    return (os.name != "nt" and callable(getattr(os, "getuid", None))
+            and hasattr(os, "O_NOFOLLOW"))
+
+
 def _read(path: Path) -> bytes:
-    if os.name == "nt" or path.is_symlink():
+    if not _supported() or path.is_symlink():
         raise ValueError("APNs requires private files on macOS or Linux")
     with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW), "rb") as file:
         info = os.fstat(file.fileno())
@@ -48,7 +54,7 @@ def _config():
 
     root = _root()
     if (
-        os.name == "nt"
+        not _supported()
         or root.is_symlink()
         or root.stat().st_uid != os.getuid()
         or root.stat().st_mode & 0o077
@@ -183,6 +189,8 @@ class Delivery:
             return {}
 
     def _save(self):
+        if not _supported():
+            raise ValueError("APNs requires private files on macOS or Linux")
         root = _root()
         root.mkdir(mode=0o700, exist_ok=True)
         if (
@@ -233,6 +241,13 @@ class Delivery:
                 "Remote notifications require your paired iPhone."
             )
         action = body.get("arg")
+        # Still authenticate the exact paired phone above. Never try to
+        # create token files or use POSIX mode bits as Windows ACLs.
+        if not _supported():
+            result = {"configured": False}
+            if action != "status":
+                result["registered"] = False
+            return result
         if action == "status":
             return {"configured": configured()}
         with self.lock:
@@ -332,6 +347,8 @@ class Delivery:
             return {"configured": True, "registered": action == "register"}
 
     def enqueue(self, event):
+        if not _supported():
+            return
         kind, chat = event.get("type"), event.get("chat")
         if (
             kind

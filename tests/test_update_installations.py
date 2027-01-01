@@ -13,14 +13,23 @@ import pytest
 from flash import updater
 
 
-@pytest.fixture
-def fake_venv(monkeypatch, tmp_path):
+@pytest.fixture(params=("platform", "fixture-ownership"))
+def fake_venv(monkeypatch, tmp_path, request):
     home = tmp_path / "home"
     home.mkdir()
     monkeypatch.setattr(updater.Path, "home", lambda: home)
     monkeypatch.delenv("PIPX_HOME", raising=False)
     monkeypatch.delenv("XDG_DATA_HOME", raising=False)
+    windows = os.name == "nt"
     monkeypatch.setattr(updater.os, "name", "posix")
+    if windows or request.param == "fixture-ownership":
+        # Simulate ownership of only the disposable POSIX environment, not
+        # Windows st_uid/ACLs. Production Windows still uses manual handoff.
+        monkeypatch.setattr(
+            updater, "_owned_writable",
+            lambda path: path.exists() and path.resolve().is_relative_to(
+                home.resolve()),
+        )
     monkeypatch.setattr(updater, "_pip_available", lambda: True)
 
     def make(prefix, *, editable=False, metadata=False):
@@ -115,6 +124,25 @@ def test_user_install_and_external_management(fake_venv, monkeypatch):
     assert "--user" in updater._direct_install(target, "/staged")
     (standard / "EXTERNALLY-MANAGED").write_text("")
     assert "externally managed" in updater.auto_update_reason()
+
+
+def test_windows_requires_manual_handoff(monkeypatch):
+    monkeypatch.setattr(updater.os, "name", "nt")
+    assert updater.current_installation() is None
+    assert "manual installer handoff" in updater.auto_update_reason()
+
+
+def test_posix_ownership_checks_fail_closed(monkeypatch, tmp_path):
+    owned = SimpleNamespace(stat=lambda: SimpleNamespace(st_uid=1000))
+    monkeypatch.setattr(updater.os, "access", lambda *_: True)
+    monkeypatch.setattr(updater.os, "geteuid", lambda: 1000, raising=False)
+    assert updater._owned_writable(owned)
+    monkeypatch.setattr(updater.os, "geteuid", lambda: 1001)
+    assert not updater._owned_writable(owned)
+    monkeypatch.setattr(updater.os, "geteuid", lambda: 0)
+    assert not updater._owned_writable(owned)
+    monkeypatch.delattr(updater.os, "geteuid")
+    assert not updater._owned_writable(tmp_path)
 
 
 def test_no_target_override_or_system_flag(monkeypatch, tmp_path):

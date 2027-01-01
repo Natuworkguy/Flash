@@ -13,8 +13,8 @@ from cryptography.hazmat.primitives.asymmetric import ec, utils
 from flash import apns, people
 
 
-@pytest.fixture
-def setup(tmp_path, monkeypatch):
+@pytest.fixture(params=("platform", "memory"))
+def setup(tmp_path, monkeypatch, request):
     monkeypatch.setattr(apns.paths, "FLASH_DIR", tmp_path)
     root = tmp_path / "apns"
     root.mkdir(mode=0o700)
@@ -42,6 +42,22 @@ def setup(tmp_path, monkeypatch):
         return 200, ""
 
     delivery = apns.Delivery(session, SimpleNamespace(send=send))
+    if request.param == "memory" or not apns._supported():
+        # Keep the registration/state-machine tests on Windows using
+        # memory only, not a counterfeit POSIX filesystem permission check.
+        monkeypatch.setattr(apns, "_supported", lambda: True)
+        kept = {}
+
+        def load():
+            return json.loads(json.dumps(kept))
+
+        def save():
+            kept.clear()
+            kept.update(json.loads(json.dumps(delivery.records)))
+
+        monkeypatch.setattr(delivery, "_load", load)
+        monkeypatch.setattr(delivery, "_save", save)
+        root = None
     args = {
         "arg": "register",
         "server": "phone-server",
@@ -67,8 +83,10 @@ def test_registration_scope_and_revocation(setup):
     with pytest.raises(ValueError):
         d.command({**args, "environment": "production"}, browser, "")
     assert d.command(args, browser, "")["registered"]
-    assert (root / "tokens.json").stat().st_mode & 0o077 == 0
-    assert browser not in (root / "tokens.json").read_text()
+    if root is not None:
+        assert (root / "tokens.json").stat().st_mode & 0o077 == 0
+        assert browser not in (root / "tokens.json").read_text()
+    assert browser not in json.dumps(d._load())
     d.command({**args, "token": "b" * 64}, browser, "")
     session.asks["approval"] = SimpleNamespace(
         chat="test", done=threading.Event()
@@ -170,6 +188,10 @@ def test_private_key_permissions(tmp_path):
     with pytest.raises(ValueError):
         apns._read(path)
     path.chmod(0o600)
+    if not apns._supported():
+        with pytest.raises(ValueError, match="private files"):
+            apns._read(path)
+        return
     assert apns._read(path) == b"secret"
     symlink = tmp_path / "link"
     symlink.symlink_to(path)
@@ -226,7 +248,11 @@ def test_authenticated_command_over_http(tmp_path, monkeypatch):
         status, body = call(
             {"X-Flash-Device": browser, "User-Agent": "FlashDevice/1.0 iOS"}
         )
-        assert status == 200 and body["registered"]
+        assert status == 200
+        assert body["configured"] is apns._supported()
+        assert body["registered"] is apns._supported()
+        if not apns._supported():
+            assert not (tmp_path / "apns" / "tokens.json").exists()
         device = session.access.about(browser)
         session.access.sign_out(device["id"])
         assert (
@@ -241,3 +267,29 @@ def test_authenticated_command_over_http(tmp_path, monkeypatch):
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_unsupported_platform_never_reads_or_writes_tokens(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setattr(apns.paths, "FLASH_DIR", tmp_path)
+    monkeypatch.setattr(apns.os, "name", "nt")
+    assert not apns._supported()
+    browser = "authenticated-device"
+    fingerprint = hashlib.sha256(browser.encode()).hexdigest()
+    valid = {fingerprint: {"agent": "FlashDevice/1.0 iOS", "product": "iOS"}}
+    access = SimpleNamespace(apns_device=lambda k: valid.get(k, {}))
+    delivery = apns.Delivery(SimpleNamespace(access=access))
+    with pytest.raises(ValueError, match="paired iPhone"):
+        delivery.command({"arg": "register"}, "", "")
+    assert delivery.command({"arg": "status"}, browser, "") == {
+        "configured": False}
+    for action in ("register", "off", "remove"):
+        assert delivery.command({"arg": action}, browser, "") == {
+            "configured": False, "registered": False}
+    assert not apns.configured()
+    with pytest.raises(ValueError, match="private files"):
+        delivery._save()
+    delivery.enqueue({"type": "ask", "chat": "ignored"})
+    assert delivery.worker is None
+    assert not (tmp_path / "apns").exists()

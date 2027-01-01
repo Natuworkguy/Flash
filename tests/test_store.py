@@ -639,8 +639,8 @@ def test_bundled_store_icons_are_served_and_drawn():
     node = shutil.which("node")
     if not node:
         pytest.skip("DOM check requires Node")
-    dom = Path(__file__).with_name("page_dom.js").read_text()
-    page = (web.WEB_DIR / "index.html").read_text()
+    dom = Path(__file__).with_name("page_dom.js").read_text(encoding="utf-8")
+    page = (web.WEB_DIR / "index.html").read_text(encoding="utf-8")
     script = page[page.index("function storeIcon("):
                   page.index("// An extension's page in the store:")]
     code = dom + "\n" + script + "\n" + f"""

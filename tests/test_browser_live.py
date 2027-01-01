@@ -32,6 +32,18 @@ def test_this_computers_files_are_only_for_its_owner(tmp_path):
         assert browser.address(typed, local=False).startswith(browser.SEARCH)
 
 
+@pytest.mark.parametrize("typed", [
+    r"C:\Users\someone\report.html", "D:/work/report.html",
+    r"\\example\share\report.html", r"~\report.html",
+])
+def test_windows_paths_are_not_web_hosts_for_nonowners(typed, monkeypatch):
+    def no_probe(_target):
+        pytest.fail("Non-owner must not probe a local file")
+
+    monkeypatch.setattr(browser, "resolve_target", no_probe)
+    assert browser.address(typed, local=False).startswith(browser.SEARCH)
+
+
 def test_the_picture_has_the_pixels_the_screen_has():
     panel = {"width": 1200, "height": 700, "scale": 2}
     assert fitted(panel, None, (1, 1)) == (1200, 700, 2400, 1400)

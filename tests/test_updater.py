@@ -97,6 +97,9 @@ def _fake_posix(monkeypatch):
 
     _fake_tools(monkeypatch)
     monkeypatch.setattr(updater.os, "name", "posix")
+    monkeypatch.setattr(updater.os, "geteuid", lambda: 1000, raising=False)
+    monkeypatch.setattr(updater, "current_installation", lambda: None)
+    monkeypatch.setattr(updater, "global_venv", lambda: None)
     # Never this machine's own Flash app.
     monkeypatch.setattr(updater, "_remake_app", lambda *_a: False)
 

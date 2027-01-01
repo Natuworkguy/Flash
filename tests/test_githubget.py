@@ -140,6 +140,10 @@ def _fake_update(monkeypatch, said):
     monkeypatch.setattr(updater, "_which", lambda name: f"/usr/bin/{name}")
     monkeypatch.setattr(updater, "pipx_command", lambda: ["pipx"])
     monkeypatch.setattr(updater.os, "name", "posix")
+    # This is an unprivileged POSIX install, including on a Windows runner.
+    monkeypatch.setattr(updater.os, "geteuid", lambda: 1000, raising=False)
+    monkeypatch.setattr(updater, "current_installation", lambda: None)
+    monkeypatch.setattr(updater, "global_venv", lambda: None)
     monkeypatch.setattr(updater, "_remake_app", lambda *_a: False)
     monkeypatch.setattr(updater, "_install_voice", lambda *_a: True)
     monkeypatch.setattr(updater.macapp, "alternate_git", lambda _: iter(()))
