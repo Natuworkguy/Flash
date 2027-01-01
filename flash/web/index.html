@@ -22311,7 +22311,7 @@ function renderUpdates(box = document.querySelector(".updates-box")) {
   let action = null;
   let busy = false;
   if (state === "checking") { line = "Checking for updates…"; busy = true; }
-  else if (state === "updating") { line = `${u.step || "Updating"}…`; busy = true; }
+  else if (state === "updating") { line = u.waiting && (u.wait_blockers || []).length ? `Waiting for: ${u.wait_blockers.join("; ")}.` : `${u.step || "Updating"}…`; busy = true; }
   else if (state === "restarting") { line = "Restarting into the new version…"; busy = true; }
   else if (state === "updated") {
     line = u.message || "Updated.";
@@ -22329,7 +22329,7 @@ function renderUpdates(box = document.querySelector(".updates-box")) {
     line = u.picked ? `Following the ${u.picked} branch. ${u.label} is ready to install.` : u.dev_builds ? `Dev builds is on. ${u.label} is ready to install.` : `Dev builds is off. ${u.label} is the latest release.`;
     action = [`Switch to ${u.label}`, startUpdate, true];
   }
-  else if (u.available) { line = `${u.label || `Version ${u.latest}`} is available.`; action = [`Update to ${u.label || `v${u.latest}`}`, startUpdate, true]; }
+  else if (u.available) { line = u.message || `${u.label || `Version ${u.latest}`} is available.`; action = [`Update to ${u.label || `v${u.latest}`}`, startUpdate, true]; }
   else if (u.message) { line = u.message; action = ["Try again", checkUpdates, false]; }
   else if (u.checked) { line = "You're on the latest version."; action = ["Check again", checkUpdates, false]; }
   else { line = "Not checked yet."; action = ["Check for updates", checkUpdates, false]; }
@@ -22356,6 +22356,17 @@ function renderUpdates(box = document.querySelector(".updates-box")) {
     wait.textContent = u.when_done ? "Don't wait" : "Restart when done";
     wait.onclick = () => restartWhenDone(!u.when_done);
     side.appendChild(wait);
+  }
+  if (u.waiting) {
+    const cancel = el("button", "btn small");
+    cancel.type = "button";
+    cancel.textContent = "Cancel waiting";
+    cancel.onclick = async () => {
+      cancel.disabled = true;
+      try { info.update = await command("update-cancel-wait"); onUpdate(); }
+      catch (error) { cancel.disabled = false; showFailure(error); }
+    };
+    side.appendChild(cancel);
   }
   if (busy) side.appendChild(el("span", "spin"));
   else if (action) {
@@ -28627,7 +28638,12 @@ async function startGptLive() {
 function keepVoiceReady() {
   clearInterval(voice.readying);
   const ready = () => { if (voice.on) api("/api/voice/ready", { chat: voice.team ? "" : current || "", project: viewProject || "" }).catch(() => {}); else clearInterval(voice.readying); };
-  voice.readying = setInterval(ready, 230000);
+  let warmed = Date.now();
+  voice.readying = setInterval(() => {
+    if (!voice.on) { clearInterval(voice.readying); return; }
+    if (Date.now() - warmed >= 230000) { warmed = Date.now(); ready(); }
+    else api("/api/voice/ready", { heartbeat: true }).catch(() => {});
+  }, 3000);
   ready();
 }
 
@@ -28707,6 +28723,7 @@ function endVoice() {
   setTimeout(startWake, 800);
   if (!wasGptLive && voice.state === "setup") command("voice-cancel").catch(() => {});
   voice.on = false;
+  clearInterval(voice.readying);
   if (voice.source) { try { voice.source.stop(); } catch (_) { /* already over */ } }
   voice.interp = null;
   drawInterp();

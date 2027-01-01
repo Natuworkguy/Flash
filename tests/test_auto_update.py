@@ -264,3 +264,155 @@ def test_failed_update_resumes_drained_keeper(host, monkeypatch):
     finally:
         keeper.close()
         keeper.thread.join(3)
+
+
+def test_passive_wake_does_not_block_but_active_voice_does(host):
+    host.always.page_listening(passive=True)
+    assert host.always.page_has_microphone()
+    assert "A voice conversation" not in host.auto_update_blockers()
+    host.always.page_listening()
+    assert "A voice conversation" in host.auto_update_blockers()
+
+
+def test_queued_message_after_chat_job_runs(host, monkeypatch):
+    started = threading.Event()
+    finish = threading.Event()
+    seen = []
+    chat = host.new_chat()
+    monkeypatch.setattr(web, "run_turn",
+                        lambda session, chat, text, *a, **kw:
+                        seen.append(text))
+
+    def job():
+        started.set()
+        finish.wait(3)
+
+    host._chat_job(chat, job)
+    assert started.wait(2)
+    host.send(chat, "queued after review")
+    assert chat.pending
+    finish.set()
+    eventually(lambda: seen == ["queued after review"] and not chat.busy
+               and not chat.queued)
+    assert not chat.pending
+    assert not host.auto_update_blockers()
+
+
+def test_dead_or_absent_keeper_drains(monkeypatch):
+    from flash import sparks
+
+    monkeypatch.setattr(sparks, "_keeper", None)
+    keeper = maintenance.Keeper()
+    assert keeper.drain()
+    assert keeper.pausing
+
+
+def test_deleted_or_cleared_retry_does_not_block(host):
+    first = host.new_chat()
+    second = host.new_chat()
+    host.resumable[first.id] = ""
+    host.resumable[second.id] = ""
+    assert "A failed turn waiting to be retried" in host.auto_update_blockers()
+    host.clear_chat(first)
+    host.delete_chat(second.id)
+    assert "A failed turn waiting to be retried" not in (
+        host.auto_update_blockers())
+
+
+def test_wait_shows_generic_blockers_and_can_cancel(host, monkeypatch):
+    chat = host.new_chat()
+    chat.title = "Private title"
+    chat.busy = True
+    host.restart = lambda **kw: pytest.fail("unexpected restart")
+
+    def update(on_step, on_output, branch, before_install):
+        assert not before_install(branch, SHA)
+        return False, "Automatic update deferred; no install was started."
+
+    monkeypatch.setattr(updater, "perform_update", update)
+    assert host.auto_update_once()
+    eventually(lambda: bool(host.updates.wait_blockers))
+    status = host.updates.snapshot()
+    assert status["waiting"]
+    assert "A chat reply or queued message" in status["wait_blockers"]
+    assert "Private title" not in str(status["wait_blockers"])
+    with pytest.raises(ValueError, match="signed-in browser"):
+        web.command(host, {"name": "update-cancel-wait"})
+    browser = host.access.sign_in("127.0.0.1", "Browser")
+    web.command(host, {"name": "update-cancel-wait"}, browser)
+    eventually(lambda: not host.updates.automatic)
+    assert host.updates.state == "idle"
+    assert "Cancelled" in host.updates.message
+    assert chat.busy
+    assert not maintenance.reserved()
+
+
+def test_wait_times_out_without_install(host, monkeypatch):
+    host.new_chat().busy = True
+    host.restart = lambda **kw: pytest.fail("unexpected restart")
+    monkeypatch.setattr(web, "UPDATE_WAIT_LIMIT", .06)
+
+    def update(on_step, on_output, branch, before_install):
+        assert not before_install(branch, SHA)
+        return False, "Automatic update deferred; no install was started."
+
+    monkeypatch.setattr(updater, "perform_update", update)
+    assert host.auto_update_once()
+    eventually(lambda: not host.updates.automatic)
+    assert host.updates.state == "idle"
+    assert "Timed out" in host.updates.message
+    assert not maintenance.reserved()
+
+
+def test_browser_wait_reason_and_cancel(host, monkeypatch):
+    import os
+
+    playwright = pytest.importorskip("playwright.sync_api")
+    monkeypatch.setattr(web.providers, "every_model", lambda: [])
+    chat = host.new_chat()
+    chat.busy = True
+    host.restart = lambda **kw: pytest.fail("unexpected restart")
+
+    def update(on_step, on_output, branch, before_install):
+        assert not before_install(branch, SHA)
+        return False, "Automatic update deferred; no install was started."
+
+    monkeypatch.setattr(updater, "perform_update", update)
+    server = web.Server(0, session=host)
+    worker = threading.Thread(target=server.serve_forever, daemon=True)
+    worker.start()
+    try:
+        with playwright.sync_playwright() as engine:
+            options = {"executable_path": os.environ["TEST_CHROMIUM"]} \
+                if os.getenv("TEST_CHROMIUM") else {"channel": "chrome"}
+            try:
+                browser = engine.chromium.launch(**options)
+            except playwright.Error:
+                pytest.skip("Chrome is not installed")
+            try:
+                page = browser.new_page()
+                page.goto(server.url)
+                page.wait_for_function("typeof renderUpdates === 'function'")
+                page.evaluate("""() => {
+                    document.getElementById('setup').hidden = true;
+                    settingsTab = 'general'; view = 'settings'; drawPage();
+                }""")
+                assert host.auto_update_once()
+                panel = page.locator(".updates-box")
+                cancel = panel.get_by_role("button", name="Cancel waiting")
+                cancel.wait_for()
+                panel.get_by_text(
+                    "Waiting for: A chat reply or queued message").wait_for(
+                        timeout=5000)
+                cancel.click()
+                eventually(lambda: not host.updates.automatic)
+                assert "Cancelled" in host.updates.message
+                assert chat.busy
+                assert not maintenance.reserved()
+            finally:
+                browser.close()
+    finally:
+        host.updates.wait_cancel.set()
+        server.shutdown()
+        server.server_close()
+        worker.join(3)

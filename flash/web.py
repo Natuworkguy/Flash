@@ -2705,6 +2705,10 @@ class Updates:
         self.branches: list[str] = []
         self.automatic = False
         self.auto_failed = False
+        self.waiting = False
+        self.wait_blockers: list[str] = []
+        self.wait_cancel = threading.Event()
+        self.wait_note = ""
         self.auto_cleanup: Optional[Callable[[], None]] = None
 
     def snapshot(self) -> dict:
@@ -2738,6 +2742,8 @@ class Updates:
             "when_done": self.when_done,
             "automatic": updater.auto_update(),
             "auto_running": self.automatic,
+            "waiting": self.waiting,
+            "wait_blockers": list(self.wait_blockers),
             "auto_failed": self.auto_failed,
             "auto_reason": (updater.auto_update_reason() if self.can_restart
                             else "Requires a standalone Flash host."),
@@ -2843,6 +2849,10 @@ class Updates:
             self.state = "updating"
             self.checks += 1  # a network check may still be returning
             self.automatic = before_install is not None
+            self.waiting = False
+            self.wait_blockers = []
+            self.wait_cancel.clear()
+            self.wait_note = ""
             self.auto_failed = False
             self.step = "Starting"
             self.message = ""
@@ -2867,9 +2877,16 @@ class Updates:
 
         def gate(source: str, commit: str) -> bool:
             nonlocal reserved
-            on_step("Downloaded; waiting for ongoing work to finish")
-            reserved = before_install(source, commit)
-            return reserved
+            self.waiting = True
+            on_step("Downloaded; checking for ongoing work")
+            try:
+                reserved = before_install(source, commit)
+                return reserved
+            finally:
+                with self.lock:
+                    self.waiting = False
+                    self.wait_blockers = []
+                self._publish()
 
         try:
             ok, message = updater.perform_update(
@@ -2883,7 +2900,7 @@ class Updates:
         with self.lock:
             self.state = "updated" if ok else "failed"
             self.step = ""
-            self.message = message
+            self.message = self.wait_note or message
             if ok:
                 # What is installed now is what the channel had.
                 self.latest = self.latest or __version__
@@ -3377,6 +3394,7 @@ class Session:
 
     def delete_chat(self, chat_id: str) -> None:
         chat = self.chats.pop(chat_id, None)
+        self.resumable.pop(chat_id, None)
         for agent_id in self.owned(chat_id):
             self.agents.pop(agent_id, None)
         if chat is not None:
@@ -3406,6 +3424,7 @@ class Session:
         chat.stop.set()
         keep_usage_of(chat)
         self.unqueue(chat)
+        self.resumable.pop(chat.id, None)
         chat.messages.clear()
         chat.log.clear()
         chat.agent_reports.clear()
@@ -3462,6 +3481,12 @@ class Session:
                     chess=following.get("chess") or "",
                     live=following.get("live") or "",
                     hint=following.get("hint") or "",
+                )
+                self._run(
+                    chat, following["text"], following.get("files") or [],
+                    quiet=following.get("quiet") or "",
+                    deep=following.get("deep", False),
+                    chess=following.get("chess") or "",
                 )
 
         threading.Thread(target=work, daemon=True).start()
@@ -4193,7 +4218,7 @@ class Session:
             out.append("Queued or finishing chat work")
         if self._checking or self.asks or self.debating or self.canvas_waits:
             out.append("A pending check or agent interaction")
-        if self.always.talking or self.always.page_has_microphone():
+        if self.always.talking or self.always.page_voice_active():
             out.append("A voice conversation")
         if quickwrite.active():
             out.append("Writing by voice")
@@ -4228,7 +4253,7 @@ class Session:
             ):
                 out.append("An answer awaiting its parent chat")
                 break
-        if self.resumable:
+        if any(cid in self.chats for cid in self.resumable):
             out.append("A failed turn waiting to be retried")
         return out
 
@@ -4238,27 +4263,67 @@ class Session:
         if (branch != source or not re.fullmatch(r"[0-9a-f]{40}", commit)
                 or (expected and commit != expected)):
             return False
+        deadline = time.monotonic() + UPDATE_WAIT_LIMIT
+        updates = self.updates
+
+        def report(blockers: list[str]) -> None:
+            # This status is shared with connected clients. Do not expose
+            # another person’s chat titles, commands or agent prompts.
+            labels = []
+            for item in blockers:
+                if item.startswith("A reply in "):
+                    item = "A chat reply or queued message"
+                elif item.startswith("Sub-agent: "):
+                    item = "A sub-agent"
+                elif item.startswith("Command: "):
+                    item = "A terminal command"
+                elif item.startswith("Background task: "):
+                    item = "A background task"
+                elif item.endswith("'s shift"):
+                    item = "A Spark shift"
+                if item not in labels:
+                    labels.append(item)
+            if labels != updates.wait_blockers:
+                updates.wait_blockers = labels
+                updates._publish()
+
         while not self._stop_watching.is_set() and updater.auto_update():
+            if updates.wait_cancel.is_set() or time.monotonic() >= deadline:
+                why = ("Cancelled" if updates.wait_cancel.is_set()
+                       else "Timed out")
+                updates.wait_note = (f"{why} waiting for an idle update. "
+                                     "No installation was started.")
+                if updates.wait_blockers:
+                    updates.wait_note += " Waiting for: " + "; ".join(
+                        updates.wait_blockers) + "."
+                return False
             if updater.channel() != branch or updater.auto_update_reason():
                 return False
             keeper = self.spark_keeper
-            if self.auto_update_blockers():
+            blockers = self.auto_update_blockers()
+            if blockers:
+                report(blockers)
                 if keeper is not None:
                     keeper.resume()
                 self._stop_watching.wait(UPDATE_WAIT_LOOK)
                 continue
             if keeper is not None and not keeper.drain():
+                report(["The Spark scheduler is finishing its current tick"])
                 # The existing keeper may have started work since the
                 # previous look. Wait for its normal tick boundary.
                 self._stop_watching.wait(UPDATE_WAIT_LOOK)
                 continue
             if maintenance.reserve_if_idle(self.auto_update_blockers):
                 # Off may have been selected just before admission closed.
-                if (updater.auto_update() and updater.channel() == branch
-                        and not self._stop_watching.is_set()):
-                    return True
+                with updates.lock:
+                    if (updater.auto_update() and updater.channel() == branch
+                            and not self._stop_watching.is_set()
+                            and not updates.wait_cancel.is_set()):
+                        updates.waiting = False
+                        return True
                 maintenance.release()
                 return False
+            report(["Finishing current requests"])
             if keeper is not None:
                 keeper.resume()
             self._stop_watching.wait(UPDATE_WAIT_LOOK)
@@ -5674,7 +5739,9 @@ class Session:
             self._asks_again(chat)
             if chat.log[-1].get("resume"):
                 # After a restart: carried on by the chat's own speaker.
-                self.resumable.setdefault(chat.id, chat.spark or "")
+                self.resumable.setdefault(
+                    chat.id, chat.log[-1].get(
+                        "resume_spark", chat.spark or ""))
                 # Only the model call that failed is asked again: the
                 # error goes, and every step before it stays.
                 del chat.log[-1]
@@ -6052,6 +6119,7 @@ class Session:
                         # Retry asks the model again from the steps the
                         # turn took: the message stays where it is.
                         failed["retry"] = failed["resume"] = True
+                        failed["resume_spark"] = self.resumable[chat.id]
                         self.asked.pop(chat.id, None)
                     elif self._take_back(chat):
                         failed["retry"] = True
@@ -6073,6 +6141,11 @@ class Session:
                     # done finds the reply on disk too.
                     chat.partial = chat.thinking = ""
                     self.save(chat)
+                    if (not chat.incognito and chat.log
+                            and chat.log[-1].get("resume")
+                            and "resume_spark" in chat.log[-1]):
+                        # Retry is now durable, including its speaker.
+                        self.resumable.pop(chat.id, None)
                     with self._lock:
                         following = self._take_next(chat)
                         chat.busy = False
@@ -11112,6 +11185,16 @@ def command(session: Session, body: dict, browser: str = "",
                 )
         session._publish_pending(chat)
         return {"pending": [dict(p) for p in chat.pending]}
+
+    if name == "update-cancel-wait":
+        from . import remoteagent
+
+        remoteagent._owner(session, browser, for_extension)
+        with session.updates.lock:
+            if not session.updates.waiting:
+                raise ValueError("No update is waiting for ongoing work.")
+            session.updates.wait_cancel.set()
+        return session.updates.snapshot()
 
     if name == "update-auto":
         from . import remoteagent
@@ -16218,6 +16301,8 @@ class Handler(BaseHTTPRequestHandler):
             # Voice mode opened on a page or a phone, and every few minutes
             # while it is: everything it uses is kept ready.
             session.always.page_listening()
+            if body.get("heartbeat") is True:
+                return {}
             if body.get("muted") is True:
                 # Their microphone is off there, and "Hey Flash" on this
                 # computer's own is not to hear them instead.
@@ -16232,7 +16317,7 @@ class Handler(BaseHTTPRequestHandler):
             return session.times.done(chat.id, body)
 
         if path == "/api/voice/wake":
-            session.always.page_listening()
+            session.always.page_listening(passive=True)
             # Listening for "Hey Flash", while the page is open.
             try:
                 pcm = base64.b64decode(
@@ -17116,6 +17201,7 @@ def _listen(
 RESTART_DELAY = 0.4
 # How often a restart waiting for work to finish looks again, in seconds.
 UPDATE_WAIT_LOOK = 3.0
+UPDATE_WAIT_LIMIT = 15 * 60
 AUTO_UPDATE_LOOK = 5.0
 AUTO_UPDATE_INTERVAL = 3600
 

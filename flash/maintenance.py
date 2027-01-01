@@ -90,13 +90,15 @@ class Keeper:
         """Ask a tick to end normally; never terminate a running shift."""
         from . import sparks
 
-        with self.lock:
-            if self.thread is None or sparks._keeper is not self.thread:
+        with self.lock, sparks._lock:
+            existing = sparks._keeper
+            if (existing is not None and existing is not self.thread
+                    and existing.is_alive()):
                 return False
             self.pausing = True
             self.stop.set()
             sparks.wake()
-            return not self.thread.is_alive()
+            return self.thread is None or not self.thread.is_alive()
 
     def resume(self) -> None:
         """If a prior pause is still ending, restart only after it ends."""

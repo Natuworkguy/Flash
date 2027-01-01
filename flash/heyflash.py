@@ -245,6 +245,7 @@ class Listener:
         self.talking = False
         self.problem = ""
         self._page = -PAGE_SECONDS
+        self._active_page = -PAGE_SECONDS
         self._stop = threading.Event()
         self._changed = threading.Event()
         self._thread: Optional[threading.Thread] = None
@@ -281,10 +282,18 @@ class Listener:
 
         self._changed.set()
 
-    def page_listening(self) -> None:
+    def page_listening(self, *, passive: bool = False) -> None:
         """A page is listening for "Hey Flash", or in voice mode."""
 
         self._page = time.monotonic()
+        if not passive:
+            self._active_page = self._page
+
+    def page_voice_active(self) -> bool:
+        """Distinguish passive wake-word listening from active voice."""
+        return (time.monotonic() - self._active_page < PAGE_SECONDS
+                or any(c.heard and (c.busy or c.queued)
+                       for c in list(self.session.chats.values())))
 
     def page_has_microphone(self) -> bool:
         """A page listening, or in voice mode: speaking, listening, or

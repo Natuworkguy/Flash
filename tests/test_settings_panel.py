@@ -46,7 +46,7 @@ SETTINGS_DRAWN_BY = (
 NOT_SETTINGS = {
     "showcase", "chat-json", "email-signin", "email-signin-cancel",
     "extension-press-status",
-    "connector-edit", "system-one-reviews",
+    "connector-edit", "system-one-reviews", "update-cancel-wait",
 }
 
 
