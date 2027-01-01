@@ -11,6 +11,7 @@ from . import (
     agent as subagents,
 )
 from . import (
+    agent_recovery,
     agent_reports,
     bgtasks,
     flows,
@@ -57,8 +58,9 @@ def _agent_rows(session, visible, caller):
     scopes = {}
     rows = []
     for chat in visible:
-        if not getattr(chat, "agent_reports", {}) and not session.owned(
-                chat.id):
+        if (not getattr(chat, "agent_reports", {})
+                and not session.owned(chat.id)
+                and not agent_recovery.reports(chat.id)):
             continue
         for report in session.agent_list(chat.id):
             ident = report["id"]
@@ -67,6 +69,9 @@ def _agent_rows(session, visible, caller):
             can_stop = (report["status"] == "running" and live is not None
                         and live.status == subagents.RUNNING
                         and (live.person or people.OWNER) == caller)
+            can_recover = (report["status"] == "unknown" and live is None
+                           and _private(chat, caller)
+                           and agent_recovery.available(chat.id, ident))
             result = str(report.get("result") or "")
             # The original full report stays in the agent result panel.
             # A long history should not make the inbox itself enormous.
@@ -85,7 +90,8 @@ def _agent_rows(session, visible, caller):
                 activity=report.get("activity", ""),
                 steps=report.get("steps", []), result=preview,
                 shortened=len(result) > len(preview),
-                action="stop" if can_stop else ""))
+                action="stop" if can_stop else
+                "recover" if can_recover else ""))
     return rows, scopes
 
 
@@ -247,7 +253,13 @@ def action(session, key: str, asked: str) -> dict:
     changed = False
     if kind == "agent":
         entry = subagents.status(ident)
-        if (entry is not None and (entry.person or people.OWNER) == _person()
+        if asked == "recover":
+            chat = _now_private(session, row.get("chat"))
+            if chat is not None and entry is None:
+                changed = subagents.recover(chat.id, ident)
+                if changed:
+                    session.adopt(chat, {ident})
+        elif (entry is not None and (entry.person or people.OWNER) == _person()
                 and entry.status == subagents.RUNNING):
             changed = subagents.stop(ident)
     elif kind == "chat":

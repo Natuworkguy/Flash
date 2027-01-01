@@ -1141,3 +1141,5 @@ def delete_chat(chat_id: str) -> None:
     path = _chat_file(chat_id)
     if path is not None:
         path.unlink(missing_ok=True)
+        from . import agent_recovery
+        agent_recovery.remove_chat(chat_id)

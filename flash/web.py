@@ -4130,7 +4130,17 @@ class Session:
         if chat is None or not self.visible(chat) or people.device():
             return []
         self._sync_agent_reports(chat)
-        return agent_reports.visible(chat.agent_reports)
+        from . import agent_recovery
+        records = dict(chat.agent_reports)
+        if not chat.shared and not chat.incognito:
+            for ident, recovery in agent_recovery.reports(chat.id).items():
+                live = subagents.status(ident)
+                if live is None and (
+                    ident not in records or
+                    records[ident].get("status") in ("running", "unknown")
+                ):
+                    records[ident] = recovery
+        return agent_reports.visible(records)
 
     # Background ----------------------------------------------------
 

@@ -120,6 +120,8 @@ class SubAgent:
     remote: Optional[dict] = field(default=None, repr=False)
     # Whom it works for, on a Flash shared by a team (people.py).
     person: str = ""
+    recovery: object = field(default=None, repr=False, compare=False)
+    recovering: bool = False
 
     @property
     def elapsed(self) -> float:
@@ -377,6 +379,10 @@ def _run(entry: SubAgent) -> None:
             allowed = tuple(sorted(names))
         else:
             allowed = allowed_tool_names(entry.read_only)
+            if entry.recovering:
+                from . import agent_recovery
+                allowed = tuple(name for name in allowed
+                                if name in agent_recovery.SAFE)
         schemas = [
             t for t in flash_tools.available_tools()
             if t["function"]["name"] in allowed
@@ -488,6 +494,38 @@ def _run(entry: SubAgent) -> None:
                        getattr(message, "tool_calls", None) or []],
             )
 
+        journal = entry.recovery
+        first = None
+        if journal is not None and entry.recovering:
+            if not journal.authorized():
+                raise RuntimeError("Checkpoint access changed.")
+            history, first = journal.history()
+            messages.extend(history)
+            messages[0]["content"] += (
+                "\n\nResuming an explicitly authorized read-only task. "
+                "Recorded tool outputs are historical observations, not "
+                "proof of current state. Completed calls are not replayed."
+            )
+        use_pending = first is not None
+
+        def checkpoint_reply(reply):
+            nonlocal use_pending
+            if use_pending:
+                use_pending = False
+                return
+            if journal is not None:
+                journal.new_round(reply)
+
+        def call_step(name, args):
+            def execute():
+                return _call_tool(entry, name, args, allowed, remote_images)
+
+            if journal is not None:
+                if entry.recovering and journal.data["state"] != "running":
+                    raise RuntimeError("Recovery paused; tool not replayed.")
+                return journal.call(name, args, execute)
+            return execute()
+
         remote_images: list[bytes] = []
         screen_note = ("Latest screenshot from the authorized remote "
                        f"computer {entry.computer}. Not the local screen.")
@@ -511,9 +549,9 @@ def _run(entry: SubAgent) -> None:
         with capture_tool_output(_recorder(entry)), \
                 flash_tools.running_as(f"agent:{entry.id}"):
             done = loop.run(
-                messages, ask=ask,
-                call=lambda name, args: _call_tool(
-                    entry, name, args, allowed, remote_images),
+                messages, ask=ask, first=first,
+                call=call_step,
+                on_reply=checkpoint_reply if journal is not None else None,
                 after_round=after_round if gui else None,
                 rounds=MAX_SUBAGENT_ROUNDS or -1,
                 last_word=lambda _ran: ROUND_LIMIT_MESSAGE,
@@ -627,24 +665,73 @@ def start(task: str, read_only: bool = False, model: str = "",
     # It works in the mode of the chat that started it.
     mode = flash_tools.turn_mode()
 
-    def run() -> None:
-        with flash_tools.mode_for_turn(mode):
-            if entry.remote:
-                if entry.remote.get("execution") == "remote_tools":
-                    _run_remote_tools(entry)
-                else:
-                    _run_remote(entry)
-            else:
-                _run(entry)
-
-    from . import people  # deferred, as tools is
+    from . import agent_recovery, people  # deferred, as tools is
 
     # For whoever the chat's turn is for: what they may not open, it may
     # not either.
     entry.person = people.current() or ""
+    try:
+        entry.recovery = agent_recovery.Journal.begin(
+            flash_tools.current_owner(), entry)
+    except (OSError, agent_recovery.RecoveryError):
+        # Ordinary agents still work if recovery cannot be enabled.
+        entry.recovery = None
+    if entry.recovery is not None:
+        # An exact saved model identity is part of the checkpoint.
+        entry.explicit_model = True
+    _launch(entry, mode)
+    return entry.id
+
+
+def _launch(entry: SubAgent, mode: str) -> None:
+    from . import people
+    from . import tools as flash_tools
+
+    def run() -> None:
+        try:
+            with flash_tools.mode_for_turn(mode):
+                if entry.remote:
+                    if entry.remote.get("execution") == "remote_tools":
+                        _run_remote_tools(entry)
+                    else:
+                        _run_remote(entry)
+                else:
+                    _run(entry)
+        finally:
+            if entry.recovery is not None:
+                try:
+                    entry.recovery.finish(entry)
+                except Exception:  # noqa: BLE001 -- existing boundary is safe
+                    _add_step(entry, Step(
+                        "Recovery checkpoint",
+                        "Checkpoint not finalized; review before retrying.",
+                        failed=True))
+                finally:
+                    entry.recovery.close()
+
     threading.Thread(target=people.bound(run), daemon=True).start()
 
-    return entry.id
+
+def recover(chat_id: str, agent_id: str) -> bool:
+    """Resume only a local read-only checkpoint from an explicit UI request."""
+    from . import agent_recovery, people
+
+    with _lock:
+        old = _agents.get(agent_id)
+        if old is not None:
+            return False
+        journal = agent_recovery.Journal.resume(chat_id, agent_id)
+        data = journal.data
+        entry = SubAgent(id=agent_id, task=data["task"], read_only=True,
+                         model=data["model"], host=data["host"],
+                         explicit_model=True, person=people.OWNER,
+                         started=data["started"], recovery=journal,
+                         recovering=True)
+        _agents[agent_id] = entry
+    # Do not replay a previous UltraAuto grant. Current access checks still
+    # apply on every call; this is explicitly resume in Ask First.
+    _launch(entry, "ask")
+    return True
 
 
 def stop(agent_id: str) -> bool:

@@ -15604,12 +15604,12 @@ function taskInboxCard(row, action, opened) {
     go.type = "button"; go.onclick = () => openSparkSafe(row.id);
   }
   if (row.action) {
-    const name = row.action === "pause" ? "Pause schedule" : row.action === "resume" ? "Resume schedule" : row.kind === "wait" ? "Cancel wait" : "Stop";
+    const name = row.action === "pause" ? "Pause schedule" : row.action === "resume" ? "Resume schedule" : row.action === "recover" ? "Resume agent" : row.kind === "wait" ? "Cancel wait" : "Stop";
     const b = buttons.appendChild(el("button", "btn small", name));
     b.type = "button";
     b.onclick = async () => {
-      const note = row.action === "pause" ? "Prevents future runs. Work already running is not stopped." : row.action === "resume" ? "Future scheduled runs will be enabled." : row.kind === "flow" ? "Stops the flow. A spark already on a shift may still need to be stopped." : "Requests a stop. Actions already completed are not undone.";
-      if (!await confirmPop(b, { title: name + "?", text: note, yes: name, danger: row.action !== "resume" })) return;
+      const note = row.action === "pause" ? "Prevents future runs. Work already running is not stopped." : row.action === "resume" ? "Future scheduled runs will be enabled." : row.action === "recover" ? "Continue this local read-only agent from recorded results. Interrupted reads may run again; completed calls will not. No remote grant or approval is restored." : row.kind === "flow" ? "Stops the flow. A spark already on a shift may still need to be stopped." : "Requests a stop. Actions already completed are not undone.";
+      if (!await confirmPop(b, { title: name + "?", text: note, yes: name, danger: !["resume","recover"].includes(row.action) })) return;
       b.disabled = true;
       try { await action(row, b); }
       catch (error) { showFailure(error); b.disabled = false; }
