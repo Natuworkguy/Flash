@@ -90,3 +90,13 @@ def test_shared_parser_still_accepts_remote_and_backup_actions():
     assert cli.parse_args(["--update", "--dev", "-y"]).yes
     speech = cli.parse_args(["speech", "share", "--network", "tailscale"])
     assert speech.network == "tailscale"
+
+
+def test_dev_is_branch_dev_alias():
+    assert cli.parse_args(["--update", "--dev"]).branch == "dev"
+    assert cli.parse_args(["--update", "--branch", "dev"]).branch == "dev"
+    assert cli.parse_args(["--update"]).branch is None
+    assert cli.parse_args(
+        ["--update", "--dev", "--branch", "main"]).branch == "main"
+    assert cli.parse_args(
+        ["--update", "--branch", "main", "--dev"]).branch == "main"

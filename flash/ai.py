@@ -7856,7 +7856,8 @@ def _run_update(*, force: bool = False, dev: Optional[bool] = None,
             "Updates follow releases." if branch == updater.RELEASES
             else f"Updates follow the {branch} branch.", style=DIM))
         dev = None
-    if dev is not None and dev != updater.dev_builds():
+    if dev is not None and (updater.picked_branch()
+                            or dev != updater.dev_builds()):
         updater.set_dev_builds(dev)
         console.print(Text(
             "Dev builds on: updates follow the dev branch." if dev

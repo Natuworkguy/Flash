@@ -76,7 +76,10 @@ downloaded, and Docker's containers, images and volumes, stay unless you
 choose to delete them too (`--purge`); on Windows, Docker's own uninstaller
 always deletes them, and Flash says so first. `flash setup models` fetches
 the speech models again. `--dev` (`-Dev` on
-Windows) installs the dev branch, where changes land first. It also adds a Flash shortcut (the Start menu on
+Windows) installs the dev branch, where changes land first. For updates,
+`flash --update --dev -y` is shorthand for `flash --update --branch dev -y`
+and follows dev even when a different branch was previously selected.
+The installer also adds a Flash shortcut (the Start menu on
 Windows, ~/Applications on a Mac, the applications menu on Linux) that
 opens Flash as an app of its own, starting it out of sight if it is not
 running; `flash --shortcut` makes it again, `flash --shortcut remove`

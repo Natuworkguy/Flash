@@ -303,7 +303,7 @@ def build_parser() -> argparse.ArgumentParser:
     maintenance.add_argument(
         "--dev",
         action="store_true",
-        help="with --update, install and follow the dev branch",
+        help="with --update, shorthand for --branch dev",
     )
     maintenance.add_argument(
         "--branch",
@@ -515,6 +515,9 @@ def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
     if argv and argv[0].lower().startswith("flash:"):
         argv = ["--uri", *argv]
     args = parser.parse_args(argv)
+    # An explicit branch still wins, independent of flag order.
+    if args.dev and args.branch is None:
+        args.branch = "dev"
     if args.command in ("install", "remove") and not args.target:
         parser.error(f"flash {args.command} needs "
                      + ("a source, like github@owner/repo"

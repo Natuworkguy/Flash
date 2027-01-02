@@ -244,6 +244,57 @@ def test_run_update_dev_turns_dev_builds_on_and_keeps_it(monkeypatch):
     assert updater.channel() == "dev"  # nosec B101
 
 
+@pytest.mark.parametrize("dev_setting", ["0", "1"])
+@pytest.mark.parametrize("branch_flags,expected_branch", [
+    (["--dev"], "dev"),
+    (["--branch", "dev"], "dev"),
+    (["--dev", "--branch", "another"], "another"),
+    (["--branch", "another", "--dev"], "another"),
+])
+def test_cli_dev_selects_branch_even_with_previous_selection(
+    monkeypatch, dev_setting, branch_flags, expected_branch
+):
+    import sys
+
+    from flash import theme, updater
+
+    updater.record("main", "a" * 40)
+    monkeypatch.setenv(updater.DEV_SETTING, dev_setting)
+    monkeypatch.setenv(updater.BRANCH_SETTING, "previous")
+    monkeypatch.setattr(updater, "remote_branches",
+                        lambda: ["main", "dev", "previous", "another"])
+    monkeypatch.setattr(updater, "remote_commit", lambda branch: "b" * 40)
+    monkeypatch.setattr(theme, "ASSUME_YES", False)
+    monkeypatch.setattr(sys, "argv",
+                        ["flash", "--update", *branch_flags, "-y"])
+    called = []
+
+    def install(**kw):
+        called.append(kw["branch"])
+        return True, "fixture update"
+
+    monkeypatch.setattr(ai, "perform_update", install)
+    with pytest.raises(SystemExit) as done:
+        ai._main()
+    assert done.value.code == 0
+    assert called == [expected_branch]
+    assert updater.channel() == expected_branch
+    if expected_branch == "dev":
+        assert not updater.picked_branch()
+
+
+def test_interactive_dev_clears_picked_branch(monkeypatch):
+    from flash import updater
+
+    monkeypatch.setenv(updater.DEV_SETTING, "1")
+    monkeypatch.setenv(updater.BRANCH_SETTING, "previous")
+    monkeypatch.setattr(updater, "remote_commit", lambda branch: "b" * 40)
+    monkeypatch.setattr("builtins.input", lambda: "n")
+    assert _run_update(dev=True)
+    assert updater.channel() == "dev"
+    assert not updater.picked_branch()
+
+
 def test_run_update_already_on_the_newest_dev_commit(monkeypatch):
     from flash import updater
 
