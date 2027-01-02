@@ -55,6 +55,8 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
     var web: WKWebView!
     var base: URL?
     var pendingPrompt: String?
+    var linkClaimInFlight = false
+    var linkClaimAttemptedHandler: String?
     var ran: [String] = []                              // the command that started Flash, for what a failure says
     var starting = false                                // waiting for a Flash this app has just started
     var misses = 0                                      // looks in a row that the open page's Flash didn't answer
@@ -90,6 +92,12 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
     }
 
     func applicationWillTerminate(_ note: Notification) { ringer.quit() }
+
+    // A newly built iPhone app can claim flash:// while this Mac app stays
+    // open. Recheck on foreground activation, not from a background timer.
+    func applicationDidBecomeActive(_ note: Notification) {
+        if window != nil { claimLinks() }
+    }
 
     func applicationDidFinishLaunching(_ note: Notification) {
         menus()
@@ -473,8 +481,24 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
         guard let link = URL(string: "flash://open") else { return }
         let mine = Bundle.main.bundleURL
         let now = NSWorkspace.shared.urlForApplication(toOpen: link)
-        if now?.standardizedFileURL.path == mine.standardizedFileURL.path { return }
-        NSWorkspace.shared.setDefaultApplication(at: mine, toOpenURLsWithScheme: "flash") { _ in }
+        let handler = now?.standardizedFileURL.path ?? "<no handler>"
+        if handler == mine.standardizedFileURL.path {
+            linkClaimAttemptedHandler = nil
+            return
+        }
+        // macOS may request consent. Never keep reopening the same prompt
+        // on every focus change if the user declines.
+        guard !linkClaimInFlight, linkClaimAttemptedHandler != handler else { return }
+        linkClaimInFlight = true
+        linkClaimAttemptedHandler = handler
+        NSWorkspace.shared.setDefaultApplication(at: mine, toOpenURLsWithScheme: "flash") { [weak self] error in
+            DispatchQueue.main.async {
+                self?.linkClaimInFlight = false
+                if let error { NSLog("Flash link registration: %@", error.localizedDescription) }
+                // The next foreground check verifies the actual handler. A
+                // successful callback alone is not proof it stayed selected.
+            }
+        }
     }
 
     func application(_ app: NSApplication, open urls: [URL]) {

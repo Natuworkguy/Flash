@@ -677,6 +677,8 @@ def _xcode_project() -> str:
         GENERATE_INFOPLIST_FILE = YES;
         INFOPLIST_KEY_CFBundleDisplayName = Flash;
         MACOSX_DEPLOYMENT_TARGET = 14.0;
+        SUPPORTED_PLATFORMS = macosx;
+        SUPPORTS_MACCATALYST = NO;
         ARCHS = @ARCH@;
         SWIFT_VERSION = 5.0;
         SWIFT_COMPILATION_MODE = wholemodule;
@@ -710,7 +712,8 @@ def _siri_build(work: Path, xcode: Path) -> Path:
     built = work / "built"
     done = subprocess.run(  # nosec B603 -- Apple's tool, Flash's own source
         [str(xcode / "usr" / "bin" / "xcodebuild"), "-project", str(project),
-         "-target", NAME, "-configuration", "Release", "build",
+         "-target", NAME, "-sdk", "macosx", "-configuration", "Release",
+         "build",
          f"SYMROOT={built}", f"OBJROOT={work / 'between'}"],
         capture_output=True, text=True, encoding="utf-8", errors="replace",
         timeout=900, check=False,
@@ -824,6 +827,7 @@ def _window_app(target: Path, base: list[str], swiftc: str) -> None:
             "CFBundleExecutable": NAME,
             "CFBundleIdentifier": "app.flash.open",
             "CFBundleIconFile": "Flash", "CFBundlePackageType": "APPL",
+            "CFBundleSupportedPlatforms": ["MacOSX"],
             "CFBundleShortVersionString": "1.0", "CFBundleVersion": "1",
             "LSMinimumSystemVersion": f"{SIRI_MACOS}.0" if (
                 contents / "Resources" / ACTIONS).is_dir() else "12.0",
@@ -880,6 +884,8 @@ def _mac(target: Path, argv: list[str]) -> None:
     info.update({
         "CFBundleName": NAME, "CFBundleDisplayName": NAME,
         "CFBundleIdentifier": "app.flash.open", "CFBundleIconFile": "applet",
+        "CFBundlePackageType": "APPL",
+        "CFBundleSupportedPlatforms": ["MacOSX"],
         "LSUIElement": True,
         "CFBundleURLTypes": [{"CFBundleURLName": "Flash link",
                               "CFBundleURLSchemes": ["flash"]}],

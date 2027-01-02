@@ -46,6 +46,7 @@ def test_a_mac_gets_an_app_that_opens_flash_and_flash_links(
     script = ran[1]
     assert "~/Applications" in said and "flash:// links" in said
     assert info["CFBundleName"] == "Flash" and info["LSUIElement"]
+    assert info["CFBundleSupportedPlatforms"] == ["MacOSX"]
     assert info["CFBundleURLTypes"][0]["CFBundleURLSchemes"] == ["flash"]
     # opened: the web UI; a link: the web UI with its prompt, both in the
     # background
@@ -193,6 +194,7 @@ def test_a_mac_with_swift_gets_flash_in_a_window_of_its_own(
     assert (app / "MacOS" / "Flash").read_bytes().startswith(b"\xcf\xfa")
     # a Dock icon, as an app has
     assert info["CFBundleExecutable"] == "Flash" and "LSUIElement" not in info
+    assert info["CFBundleSupportedPlatforms"] == ["MacOSX"]
     assert (info["CFBundleURLTypes"][0]["CFBundleURLSchemes"] == ["flash"]
             and info["NSMicrophoneUsageDescription"])
     assert launch["command"][-2:] == ["--uri", "flash://open"] and launch[
@@ -223,6 +225,21 @@ def test_the_mac_window_takes_back_flash_links_as_it_opens():
     assert "urlForApplication(toOpen: link)" in claim
     assert ('setDefaultApplication(at: mine, toOpenURLsWithScheme: "flash")'
             in claim)
+
+
+def test_mac_links_recheck_on_foreground_without_repeated_consent():
+    swift = launcher.WINDOW_SOURCE.read_text(encoding="utf-8")
+    active = swift.split("func applicationDidBecomeActive")[1].split(
+        "    }")[0]
+    assert "claimLinks()" in active and "window != nil" in active
+    claim = swift.split("func claimLinks()")[1].split("\n    }\n")[0]
+    assert "linkClaimAttemptedHandler != handler" in claim
+    assert "!linkClaimInFlight" in claim
+    assert "linkClaimAttemptedHandler = nil" in claim
+    assert "linkClaimInFlight = false" in claim
+    # No repeated unattended default-app prompt from the periodic health check.
+    assert "claimLinks()" not in swift.split("func look()")[1].split(
+        "\n    }\n")[0]
 
 
 def test_without_swift_or_when_it_fails_the_mac_still_gets_the_applet(

@@ -256,6 +256,9 @@ def test_with_xcode_flash_app_tells_siri_what_it_can_do(
     assert (app / "Resources" / launcher.ACTIONS).is_dir()
     info = plistlib.loads((app / "Info.plist").read_bytes())
     assert info["LSMinimumSystemVersion"] == "14.0"
+    assert info["CFBundleSupportedPlatforms"] == ["MacOSX"]
+    xcode = next(a for a in ran if a[0].endswith("xcodebuild"))
+    assert xcode[xcode.index("-sdk") + 1] == "macosx"
     assert not any(a[0] == "/usr/bin/swiftc" for a in ran)
     assert launcher.siri_status()["on"]
     assert launcher.refresh() is False
@@ -281,6 +284,8 @@ def test_the_xcode_project_names_only_things_it_has():
     made = set(re.findall(r"(F1A5[0-9A-F]{20}) = \{isa", text))
     assert ids == made and len(made) == 12
     assert text.count("{") == text.count("}") and "@" not in text
+    assert "SUPPORTED_PLATFORMS = macosx;" in text
+    assert "SUPPORTS_MACCATALYST = NO;" in text
 
 
 # What Siri and Spotlight are told of the chats ------------------------------
